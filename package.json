@@ -9,7 +9,7 @@
     "start": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js",
     "host": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js --host",
     "test": "turbo run test",
-    "typecheck": "turbo run typecheck",
+    "typecheck": "turbo run typecheck && tsc -p scripts",
     "lint": "oxlint --deny-warnings",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

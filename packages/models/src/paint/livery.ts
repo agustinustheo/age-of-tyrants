@@ -324,7 +324,7 @@ const PAINT: Record<Cell, (u: number, v: number) => number[]> = {
     const y = (v * f) % 1;
     const r = Math.floor(v * f);
     const x = (u * 34 + (r % 2) * 0.5) % 1;
-    let k =
+    const k =
       (0.55 + 0.5 * y) * round(u) * (0.75 + 0.35 * smooth(0.0, 0.2, x) * smooth(1, 0.8, x)) -
       0.4 * smooth(0.12, 0, y);
     let c = grey(Math.max(0.05, k * 1.15));
@@ -366,7 +366,7 @@ const PAINT: Record<Cell, (u: number, v: number) => number[]> = {
       k -= 0.4 * bump(v - y, 0.012);
       k += 0.22 * bump(v - y - 0.025, 0.014);
     }
-    let c = grey(Math.max(0.08, k));
+    const c = grey(Math.max(0.08, k));
     const [r] = rivet(u, v, 5, 0.5, 0.03);
     return [...mx(c, GOLDC, r), 0];
   },
@@ -460,7 +460,7 @@ const PAINT: Record<Cell, (u: number, v: number) => number[]> = {
   kabuto: (u, v) => {
     const x = u - 0.5;
     const z = (u * 18) % 1;
-    let k =
+    const k =
       (0.5 + 0.5 * smooth(0.0, 0.3, z) * smooth(1, 0.6, z)) * (0.75 + 0.5 * bump(x + 0.1, 0.09)) +
       0.1 * noise(u * 9, v * 9, 1);
     let c = grey(k);

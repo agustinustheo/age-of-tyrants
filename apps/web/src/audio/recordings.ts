@@ -6,7 +6,7 @@ import { outlet } from './synth.ts';
 
 type Recorded = readonly [takes: number, loudness: number, wander: number];
 /** How many takes there are, how loud they are, and how far the pitch may wander. */
-const RECORDED: Partial<Record<SoundName, Recorded>> = {
+export const RECORDED: Partial<Record<SoundName, Recorded>> = {
   clash: [5, 0.5, 0.12],
   thud: [3, 0.6, 0.12],
   arrow: [3, 0.3, 0.15],

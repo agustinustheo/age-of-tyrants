@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "import"],
+  "categories": { "correctness": "error" },
+  "env": { "es2024": true },
+  "rules": {
+    "oxc/approx-constant": "off",
+    "eqeqeq": "error",
+    "import/no-cycle": "error",
+    "no-var": "error",
+    "no-unused-vars": ["error", { "argsIgnorePattern": "^_", "varsIgnorePattern": "^_" }],
+    "prefer-const": ["error", { "destructuring": "all" }],
+    "unicorn/no-useless-spread": "off",
+    "typescript/no-explicit-any": "error",
+    "typescript/ban-ts-comment": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/consistent-type-imports": "error"
+  },
+  "ignorePatterns": ["dist", "**/fixtures"]
+}

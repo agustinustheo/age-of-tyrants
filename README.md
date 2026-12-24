@@ -48,16 +48,16 @@ Press F1 in the game for the controls and F2 for the tech tree. W A S D or the a
 
 The game draws flat, pre-rendered sprites from a fixed camera. The full 3D models they are rendered from are in the repository:
 
-| File | Contents |
-| --- | --- |
-| `js/models.js` | Units, animals, trees, resources, missiles |
-| `js/creatures.js` | The dinosaurs: body, head, colours and tack of each species |
-| `js/skin.js` | Paints each dinosaur's 2D skin: markings, muscle shading, wrinkles, speckle |
-| `js/sculpt.js` | Blends bones and muscles into one simple mesh |
-| `js/livery.js` | Paints the shared 2D sheet people wear: faces, tunics, mail, plate, boots, shields |
-| `js/people.js` | Soldiers, villagers and riders: simple bodies wrapped in that sheet |
-| `js/buildings.js` | Buildings in eight faction styles |
-| `js/geo.js` | The shapes, materials and animation they are built from |
+| File              | Contents                                                                           |
+| ----------------- | ---------------------------------------------------------------------------------- |
+| `js/models.js`    | Units, animals, trees, resources, missiles                                         |
+| `js/creatures.js` | The dinosaurs: body, head, colours and tack of each species                        |
+| `js/skin.js`      | Paints each dinosaur's 2D skin: markings, muscle shading, wrinkles, speckle        |
+| `js/sculpt.js`    | Blends bones and muscles into one simple mesh                                      |
+| `js/livery.js`    | Paints the shared 2D sheet people wear: faces, tunics, mail, plate, boots, shields |
+| `js/people.js`    | Soldiers, villagers and riders: simple bodies wrapped in that sheet                |
+| `js/buildings.js` | Buildings in eight faction styles                                                  |
+| `js/geo.js`       | The shapes, materials and animation they are built from                            |
 
 To look at them, run `npm start` and open http://localhost:5173/models.html, or choose **Model viewer** on the title screen. **Villager for scale** stands a villager beside the bigger models.
 
@@ -75,26 +75,26 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 
 ## Code
 
-| File | Contents |
-| --- | --- |
-| `js/data.js` | All balance: units, buildings, technologies, factions, difficulty |
-| `js/sim.js` | The simulation, 20 steps a second, with no rendering in it |
-| `js/ai.js` | The computer players, which use the same commands as a person |
-| `js/match.js` | A battle between computers: gathers everyone's orders into numbered turns that every player runs on the same tick, compares results and repairs differences |
-| `js/link.js` | The two ways messages travel: this repository's server, or a claude.ai room |
-| `js/online.js` | The friends screen and the battle room |
-| `js/exact.js` | Sine, cosine and distance that give the same digits in every browser |
-| `js/ticker.js` | Keeps a hosted battle going while its tab is hidden |
-| `dev/serve.mjs`, `dev/relay.mjs` | The server: hands out the game and passes messages between players |
-| `js/path.js`, `js/map.js` | Pathfinding and map generation |
-| `js/sprites.js` | Renders the models to 8-direction sprite sheets when they are first needed |
-| `js/render.js` | Terrain, water, fog, sprite drawing, effects |
-| `js/ui.js`, `js/main.js` | Panels, minimap, menus, input, saving |
-| `js/audio.js` | Sound effects, and music that follows the battle |
-| `audio/` | Public-domain recordings; sources in [audio/CREDITS.md](audio/CREDITS.md) |
-| `art/` | Paintings for the title and faction screens, made from `concept/` |
-| `concept/` | The original full-size concept art, painted from the game's own units |
-| `vendor/` | Three.js 0.187.0 |
+| File                             | Contents                                                                                                                                                    |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `js/data.js`                     | All balance: units, buildings, technologies, factions, difficulty                                                                                           |
+| `js/sim.js`                      | The simulation, 20 steps a second, with no rendering in it                                                                                                  |
+| `js/ai.js`                       | The computer players, which use the same commands as a person                                                                                               |
+| `js/match.js`                    | A battle between computers: gathers everyone's orders into numbered turns that every player runs on the same tick, compares results and repairs differences |
+| `js/link.js`                     | The two ways messages travel: this repository's server, or a claude.ai room                                                                                 |
+| `js/online.js`                   | The friends screen and the battle room                                                                                                                      |
+| `js/exact.js`                    | Sine, cosine and distance that give the same digits in every browser                                                                                        |
+| `js/ticker.js`                   | Keeps a hosted battle going while its tab is hidden                                                                                                         |
+| `dev/serve.mjs`, `dev/relay.mjs` | The server: hands out the game and passes messages between players                                                                                          |
+| `js/path.js`, `js/map.js`        | Pathfinding and map generation                                                                                                                              |
+| `js/sprites.js`                  | Renders the models to 8-direction sprite sheets when they are first needed                                                                                  |
+| `js/render.js`                   | Terrain, water, fog, sprite drawing, effects                                                                                                                |
+| `js/ui.js`, `js/main.js`         | Panels, minimap, menus, input, saving                                                                                                                       |
+| `js/audio.js`                    | Sound effects, and music that follows the battle                                                                                                            |
+| `audio/`                         | Public-domain recordings; sources in [audio/CREDITS.md](audio/CREDITS.md)                                                                                   |
+| `art/`                           | Paintings for the title and faction screens, made from `concept/`                                                                                           |
+| `concept/`                       | The original full-size concept art, painted from the game's own units                                                            |
+| `vendor/`                        | Three.js 0.187.0                                                                                                                                            |
 
 Only orders travel between players, never the state of the battle, so everything in `js/sim.js` and `js/ai.js` must be repeatable: use `w.R()` for chance and `js/exact.js` instead of `Math.sin`, `Math.hypot` and the like. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 

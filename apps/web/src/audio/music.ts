@@ -6,8 +6,8 @@ import { theMixer, volume } from './mixer.ts';
 import { playPlucked } from './plucked.ts';
 
 type Scene = 'title' | 'game' | 'win' | 'lose';
-const TOWN = ['town1', 'town2', 'town3', 'town4', 'town5', 'town6'] as const;
-const WAR = ['war1', 'war2', 'war3'] as const;
+export const TOWN = ['town1', 'town2', 'town3', 'town4', 'town5', 'town6'] as const;
+export const WAR = ['war1', 'war2', 'war3'] as const;
 type Tune = Exclude<Scene, 'game'> | (typeof TOWN)[number] | (typeof WAR)[number];
 const SILENT = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
 

@@ -123,7 +123,7 @@ export const great = {
     }
     if (k === 'spike' || k === 'norse') {
       for (const s of [1, -1]) {
-        g.at(s * 0.0, 1.48, 1.72, (q) => {
+        g.at(0, 1.48, 1.72, (q) => {
           if (s > 0) {
             q.ball(0, 0, 0, 0.18, 0.15, 0.2, { c: BONE });
             for (const e of [1, -1]) {

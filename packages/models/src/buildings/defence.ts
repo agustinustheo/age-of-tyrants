@@ -13,16 +13,14 @@ export const defence = {
   palisade(g) {
     for (let i = 0; i < 4; i++) {
       for (let j = 0; j < 4; j++) {
-        if (i === 0 || i === 3 || j === 0 || j === 3 || true) {
-          const x = -0.38 + i * 0.253;
-          const z = -0.38 + j * 0.253;
-          if (Math.abs(x) < 0.2 && Math.abs(z) < 0.2) {
-            continue;
-          }
-          const h = 0.95 + ((i * 3 + j * 5) % 4) * 0.05;
-          g.cyl(x, -0.6, z, 0.12, 0.11, 0.6 + h, { c: '#7a5634', m: M.WOOD, s: 6 });
-          g.cyl(x, h, z, 0.11, 0, 0.18, { c: '#a57c4c', s: 6 });
+        const x = -0.38 + i * 0.253;
+        const z = -0.38 + j * 0.253;
+        if (Math.abs(x) < 0.2 && Math.abs(z) < 0.2) {
+          continue;
         }
+        const h = 0.95 + ((i * 3 + j * 5) % 4) * 0.05;
+        g.cyl(x, -0.6, z, 0.12, 0.11, 0.6 + h, { c: '#7a5634', m: M.WOOD, s: 6 });
+        g.cyl(x, h, z, 0.11, 0, 0.18, { c: '#a57c4c', s: 6 });
       }
     }
     g.box(0, 0.5, 0, 1.0, 0.06, 1.0, { c: '#5a3d24', m: M.WOOD });
