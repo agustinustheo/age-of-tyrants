@@ -1,247 +1,212 @@
 // Passes messages between the players of a room over WebSockets. It keeps nothing and does not know the game.
 // A socket opens /play?room=CODE to be in a room, or /play?list=1 to hear which rooms are open.
-import { createHash } from 'crypto';
+import type { Server } from 'node:http';
+import type { Duplex } from 'node:stream';
+import {
+  isCode,
+  readToRelay,
+  RELAY_PATH,
+  type Ad,
+  type FromRelay,
+  type OpenRoom,
+} from '@tyrants/net/relay';
+import { acceptKey, CLOSE, frame, frameReader, PING, PONG, TEXT } from './frames.ts';
 
+/** Most bytes in one message. */
 const MOST = 64 * 1024;
-const SEATS = 12;
+/** Most connections in a room, and most rooms. */
+const PLACES = 12;
 const ROOMS = 300;
+/** Messages a second each connection may send, and how many at once. */
 const RATE = 90;
 const BURST = 400;
+/** Milliseconds between two checks whether someone is still there, and silence after which they are not. */
+const CHECK = 4000;
+const SILENCE = 13_000;
 
-export function relay(server, where = () => []) {
-  const rooms = new Map();
-  const lists = new Set();
+interface Client {
+  socket: Duplex;
+  id: string;
+  /** null for someone who only wants the list. */
+  room: string | null;
+  /** Messages it may still send, and when that was last worked out. */
+  tokens: number;
+  since: number;
+  seen: number;
+  gone: boolean;
+}
+interface Room {
+  clients: Set<Client>;
+  /** Its place in the list, and who put it there. */
+  ad: Ad | null;
+  host: Client | null;
+}
+
+function tell(c: Client, m: FromRelay | string): void {
+  if (!c.socket.destroyed && c.socket.writableLength < 4e6) {
+    c.socket.write(frame(TEXT, Buffer.from(typeof m === 'string' ? m : JSON.stringify(m))));
+  }
+}
+
+function sameSite(origin: string | undefined, host: string | undefined): boolean {
+  if (!origin) {
+    return true;
+  }
+  return URL.canParse(origin) && new URL(origin).host === host;
+}
+
+/** `where` gives the addresses at which friends on the network can open the game. */
+export function relay(server: Server, where: () => string[] = () => []): void {
+  const rooms = new Map<string, Room>();
+  const watchers = new Set<Client>();
   let n = 0;
-  const frame = (op, b) => {
-    const L = b.length;
-    const h =
-      L < 126
-        ? Buffer.from([128 | op, L])
-        : L < 65536
-          ? Buffer.from([128 | op, 126, L >> 8, L & 255])
-          : (() => {
-              const q = Buffer.alloc(10);
-              q[0] = 128 | op;
-              q[1] = 127;
-              q.writeBigUInt64BE(BigInt(L), 2);
-              return q;
-            })();
-    return Buffer.concat([h, b]);
+
+  const list = (): string => {
+    const open: OpenRoom[] = [];
+    for (const [code, r] of rooms) {
+      if (r.ad && open.length < 40) {
+        open.push({ code, ...r.ad });
+      }
+    }
+    return JSON.stringify({ rooms: open } satisfies FromRelay);
   };
-  const say = (s, o) => {
-    if (!s.k.destroyed && s.k.writableLength < 4e6) {
-      s.k.write(frame(1, Buffer.from(typeof o === 'string' ? o : JSON.stringify(o))));
+  const listChanged = () => {
+    const text = list();
+    for (const c of watchers) {
+      tell(c, text);
     }
   };
-  const open = () =>
-    JSON.stringify({
-      rooms: [...rooms]
-        .filter(([, r]) => r.ad)
-        .map(([code, r]) => ({ code, ...r.ad }))
-        .slice(0, 40),
-    });
-  const tell = () => {
-    const o = open();
-    for (const s of lists) {
-      say(s, o);
+  const peersChanged = (r: Room) => {
+    const text = JSON.stringify({ p: [...r.clients].map((c) => c.id) } satisfies FromRelay);
+    for (const c of r.clients) {
+      tell(c, text);
     }
   };
-  const here = (r) => {
-    const p = JSON.stringify({ p: [...r.S].map((s) => s.id) });
-    for (const s of r.S) {
-      say(s, p);
-    }
-  };
-  const bye = (s) => {
-    if (s.over) {
+
+  const bye = (c: Client) => {
+    if (c.gone) {
       return;
     }
-    s.over = 1;
-    s.k.destroy();
-    lists.delete(s);
-    const r = rooms.get(s.room);
-    if (!r?.S.delete(s)) {
+    c.gone = true;
+    c.socket.destroy();
+    watchers.delete(c);
+    const r = c.room === null ? undefined : rooms.get(c.room);
+    if (c.room === null || !r?.clients.delete(c)) {
       return;
     }
-    if (r.host === s) {
+    if (r.host === c) {
       r.ad = null;
-      tell();
+      listChanged();
     }
-    if (r.S.size) {
-      here(r);
+    if (r.clients.size) {
+      peersChanged(r);
     } else {
-      rooms.delete(s.room);
+      rooms.delete(c.room);
     }
   };
-  function got(s, text) {
+
+  const hear = (c: Client, text: string) => {
     const now = Date.now();
-    s.tok = Math.min(BURST, s.tok + ((now - s.t) / 1000) * RATE);
-    s.t = now;
-    if (s.tok < 1) {
+    c.tokens = Math.min(BURST, c.tokens + ((now - c.since) / 1000) * RATE);
+    c.since = now;
+    if (c.tokens < 1) {
       return;
     }
-    s.tok--;
-    let m;
-    try {
-      m = JSON.parse(text);
-    } catch {
-      return;
-    }
-    const r = rooms.get(s.room);
-    if (!r || !m || typeof m !== 'object') {
+    c.tokens--;
+    const m = readToRelay(text);
+    const r = c.room === null ? undefined : rooms.get(c.room);
+    if (!r || !m) {
       return;
     }
     if ('ad' in m) {
-      const a = m.ad;
-      r.host = s;
-      r.ad =
-        a && typeof a === 'object'
-          ? {
-              host: String(a.host || '').slice(0, 24),
-              map: String(a.map || '').slice(0, 16),
-              n: a.n | 0,
-            }
-          : null;
-      return tell();
+      r.host = c;
+      r.ad = m.ad;
+      listChanged();
+      return;
     }
-    if ('d' in m) {
-      const o = JSON.stringify({ f: s.id, d: m.d });
-      for (const q of r.S) {
-        if (q !== s) {
-          say(q, o);
-        }
+    const passed = JSON.stringify({ f: c.id, d: m.d } satisfies FromRelay);
+    for (const other of r.clients) {
+      if (other !== c) {
+        tell(other, passed);
       }
     }
-  }
-  server.on('upgrade', (q, k) => {
-    const u = new URL(q.url, 'http://x');
+  };
+
+  const hasPlace = (code: string): boolean => {
+    const r = rooms.get(code);
+    return isCode(code) && (r ? r.clients.size < PLACES : rooms.size < ROOMS);
+  };
+
+  server.on('upgrade', (q, socket) => {
+    const url = new URL(q.url ?? '/', 'http://x');
     const key = q.headers['sec-websocket-key'];
-    const from = q.headers.origin;
-    let site = null;
-    try {
-      site = new URL(from).host;
-    } catch {}
-    const room = u.searchParams.get('room');
-    const list = u.searchParams.has('list');
+    const room = url.searchParams.has('list') ? null : (url.searchParams.get('room') ?? '');
+    // other websites may not use it
     if (
-      u.pathname !== '/play' ||
+      url.pathname !== RELAY_PATH ||
       !key ||
-      (from && site !== q.headers.host) ||
-      (!list &&
-        (!/^[a-z0-9]{4,12}$/.test(room || '') ||
-          (rooms.get(room)?.S.size || 0) >= SEATS ||
-          (!rooms.has(room) && rooms.size >= ROOMS)))
+      !sameSite(q.headers.origin, q.headers.host) ||
+      (room !== null && !hasPlace(room))
     ) {
-      return k.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
-    } // other websites may not use it
-    k.write(
-      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ' +
-        createHash('sha1')
-          .update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
-          .digest('base64') +
-        '\r\n\r\n',
+      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+      return;
+    }
+    socket.write(
+      'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n' +
+        `Sec-WebSocket-Accept: ${acceptKey(key)}\r\n\r\n`,
     );
-    k.setNoDelay(true);
-    const s = {
-      k,
-      id: 'p' + (++n).toString(36) + Math.random().toString(36).slice(2, 6),
-      room: list ? null : room,
-      tok: BURST,
-      t: Date.now(),
-      seen: Date.now(),
+    if ('setNoDelay' in socket && typeof socket.setNoDelay === 'function') {
+      socket.setNoDelay(true);
+    }
+    const now = Date.now();
+    const c: Client = {
+      socket,
+      id: `p${(++n).toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      room,
+      tokens: BURST,
+      since: now,
+      seen: now,
+      gone: false,
     };
-    let buf = Buffer.alloc(0);
-    let parts = [];
-    let size = 0;
-    k.on('error', () => bye(s));
-    k.on('close', () => bye(s));
-    k.on('end', () => bye(s));
-    k.on('data', (d) => {
-      s.seen = Date.now();
-      buf = buf.length ? Buffer.concat([buf, d]) : d;
-      for (;;) {
-        if (buf.length < 2) {
-          return;
-        }
-        const fin = buf[0] & 128;
-        const op = buf[0] & 15;
-        let L = buf[1] & 127;
-        let o = 2;
-        if (!(buf[1] & 128)) {
-          return bye(s);
-        }
-        if (L === 126) {
-          if (buf.length < 4) {
-            return;
-          }
-          L = buf.readUInt16BE(2);
-          o = 4;
-        } else if (L === 127) {
-          if (buf.length < 10) {
-            return;
-          }
-          L = Number(buf.readBigUInt64BE(2));
-          o = 10;
-        }
-        if (L + size > MOST) {
-          return bye(s);
-        }
-        if (buf.length < o + 4 + L) {
-          return;
-        }
-        const m = buf.subarray(o, o + 4);
-        const b = Buffer.from(buf.subarray(o + 4, o + 4 + L));
-        for (let i = 0; i < L; i++) {
-          b[i] ^= m[i & 3];
-        }
-        buf = buf.subarray(o + 4 + L);
-        if (op === 8) {
-          k.write(frame(8, b.subarray(0, 2)));
-          return bye(s);
-        }
-        if (op === 9) {
-          k.write(frame(10, b));
-          continue;
-        }
-        if (op === 10) {
-          continue;
-        }
-        if (op !== 0 && op !== 1) {
-          return bye(s);
-        }
-        parts.push(b);
-        size += L;
-        if (fin) {
-          const t = Buffer.concat(parts).toString();
-          parts = [];
-          size = 0;
-          got(s, t);
-        }
-      }
+    const read = frameReader(MOST, {
+      message: (text) => hear(c, text),
+      ping: (body) => socket.write(frame(PONG, body)),
+      close: (body) => {
+        socket.write(frame(CLOSE, body.subarray(0, 2)));
+        bye(c);
+      },
+      broken: () => bye(c),
     });
-    if (list) {
-      lists.add(s);
-      say(s, open());
+    for (const end of ['error', 'close', 'end']) {
+      socket.on(end, () => bye(c));
+    }
+    socket.on('data', (chunk: Buffer) => {
+      c.seen = Date.now();
+      read(chunk);
+    });
+    if (room === null) {
+      watchers.add(c);
+      tell(c, list());
       return;
     }
     let r = rooms.get(room);
     if (!r) {
-      rooms.set(room, (r = { S: new Set(), ad: null, host: null }));
+      r = { clients: new Set(), ad: null, host: null };
+      rooms.set(room, r);
     }
-    r.S.add(s);
-    say(s, { i: s.id, u: where() });
-    here(r);
+    r.clients.add(c);
+    tell(c, { i: c.id, u: where() });
+    peersChanged(r);
   });
-  const t = setInterval(() => {
+
+  setInterval(() => {
     const now = Date.now();
-    for (const s of [...lists, ...[...rooms.values()].flatMap((r) => [...r.S])]) {
-      if (now - s.seen > 13e3) {
-        bye(s);
-      } else if (!s.k.destroyed) {
-        s.k.write(frame(9, Buffer.alloc(0)));
+    for (const c of [...watchers, ...[...rooms.values()].flatMap((r) => [...r.clients])]) {
+      if (now - c.seen > SILENCE) {
+        bye(c);
+      } else if (!c.socket.destroyed) {
+        c.socket.write(frame(PING, Buffer.alloc(0)));
       }
     }
-  }, 4000);
-  t.unref();
-  return rooms;
+  }, CHECK).unref();
 }

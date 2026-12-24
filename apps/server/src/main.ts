@@ -1,69 +1,55 @@
-// Serves the game and passes messages between players.
-// npm start: this computer only. npm run host: everyone on the network, or on the internet when it runs on a public machine.
-import { createServer } from 'http';
-import { readFile } from 'fs/promises';
-import { networkInterfaces } from 'os';
-import { extname, join, normalize, sep } from 'path';
-import { fileURLToPath } from 'url';
-import { relay } from './relay.mjs';
+// Serves the built game and passes messages between players.
+// Without options only this computer can reach it. With --host everyone on the network can, or on the internet when it
+// runs on a public machine. PORT sets the port, WEB_DIR the folder with the built game.
+// With --relay-only it only passes messages, one port higher: `pnpm dev` runs it that way beside Vite.
+import { existsSync } from 'node:fs';
+import { createServer, type RequestListener } from 'node:http';
+import { networkInterfaces } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { relay } from './relay.ts';
+import { serveFolder } from './static.ts';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
-
-const T = {
-  '.html': 'text/html',
-  '.js': 'text/javascript',
-  '.css': 'text/css',
-  '.jpg': 'image/jpeg',
-  '.png': 'image/png',
-  '.mp3': 'audio/mpeg',
-};
-
-const port = +process.env.PORT || 5173;
 const all = process.argv.includes('--host');
-const OPEN =
-  /^(index\.html|models\.html|style\.css|(js|art|audio|vendor|dev|docs)[\\/][^.][^\\]*)$/;
+const relayOnly = process.argv.includes('--relay-only');
+const port = (Number(process.env.PORT) || 5173) + (relayOnly ? 1 : 0);
+// from src/ and from dist/ alike
+const web = process.env.WEB_DIR
+  ? resolve(process.env.WEB_DIR)
+  : fileURLToPath(new URL('../../web/dist', import.meta.url));
 
-const lan = () =>
+/** The addresses at which others on the network can open the game. */
+const lan = (): string[] =>
   all
     ? Object.values(networkInterfaces())
-        .flat()
+        .flatMap((list) => list ?? [])
         .filter((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'))
         .map((a) => `http://${a.address}:${port}`)
     : [];
 
-const s = createServer(async (q, r) => {
-  try {
-    const p = normalize(join(root, decodeURIComponent(new URL(q.url, 'http://x').pathname)));
-    const f = p.endsWith(sep) ? join(p, 'index.html') : p;
-    if (!f.startsWith(root) || !OPEN.test(f.slice(root.length))) {
-      throw 0;
-    }
-    const b = await readFile(f);
-    r.writeHead(200, {
-      'Content-Type': T[extname(f)] || 'application/octet-stream',
-      'Cache-Control': 'no-cache',
-    });
-    r.end(b);
-  } catch {
-    r.writeHead(404);
-    r.end('Not found');
-  }
-});
+const nothing: RequestListener = (_, r) => {
+  r.writeHead(404);
+  r.end('Not found');
+};
 
-relay(s, lan);
-s.listen(port, all ? '0.0.0.0' : '127.0.0.1', () => {
+if (!relayOnly && !existsSync(join(web, 'index.html'))) {
+  console.error(`There is no built game in ${web}. Run pnpm build first.`);
+  process.exit(1);
+}
+const server = createServer(relayOnly ? nothing : serveFolder(web));
+relay(server, lan);
+server.listen(port, all ? '0.0.0.0' : '127.0.0.1', () => {
+  if (relayOnly) {
+    console.log(`Passing messages between players on port ${port}`);
+    return;
+  }
   console.log(
     `Age of Tyrants: http://localhost:${port}\nModel viewer:   http://localhost:${port}/models.html`,
   );
   if (all) {
-    console.log(
-      `Friends on your network can open:\n${
-        lan()
-          .map((a) => '  ' + a)
-          .join('\n') || '  (no network found)'
-      }`,
-    );
+    const urls = lan().map((a) => `  ${a}`);
+    console.log(`Friends on your network can open:\n${urls.join('\n') || '  (no network found)'}`);
   } else {
-    console.log('Only this computer can reach it. To play with friends: npm run host');
+    console.log('Only this computer can reach it. To play with friends: pnpm host');
   }
 });

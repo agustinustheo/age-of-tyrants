@@ -2,7 +2,19 @@
   "name": "@tyrants/server",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "node --watch src/main.ts --relay-only", "build": "vite build", "test": "vitest run", "typecheck": "tsc" },
-  "dependencies": { "@tyrants/net": "workspace:*" },
-  "devDependencies": { "@types/node": "catalog:", "typescript": "catalog:", "vite": "catalog:", "vitest": "catalog:" }
+  "scripts": {
+    "dev": "node --watch src/main.ts --relay-only",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test"
+  },
+  "dependencies": {
+    "@tyrants/net": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:"
+  }
 }

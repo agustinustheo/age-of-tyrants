@@ -1,155 +1,181 @@
-// The server: what it serves, and that it passes messages between the players of a room. node test/relay.mjs
-import { spawn } from 'child_process';
-import { fileURLToPath } from 'url';
-import { request } from 'http';
+// The server: what it serves, and that it passes messages between the players of a room.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import type { OpenRoom } from '@tyrants/net/relay';
 
-if (typeof WebSocket === 'undefined') {
-  console.log('skipped: needs Node 22');
-  process.exit(0);
-}
 const port = (20000 + Math.random() * 20000) | 0;
-const srv = spawn(process.execPath, [fileURLToPath(new URL('../dev/serve.mjs', import.meta.url))], {
-  env: { ...process.env, PORT: port },
-});
-await new Promise((r) => srv.stdout.once('data', r));
-let bad = 0;
-const ok = (n, c, x = '') => {
-  if (!c) {
-    bad++;
-  }
-  console.log(c ? 'ok  ' : 'BAD ', n, x);
-};
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const folder = mkdtempSync(join(tmpdir(), 'tyrants-'));
+let server: ChildProcess;
 
-const get = (p) =>
-  new Promise((r) =>
-    request({ port, path: p }, (q) => {
+beforeAll(async () => {
+  const web = join(folder, 'dist');
+  mkdirSync(join(web, 'assets'), { recursive: true });
+  writeFileSync(join(folder, 'package.json'), '{}');
+  writeFileSync(join(web, '.hidden'), 'x');
+  writeFileSync(join(web, 'index.html'), '<title>x</title>');
+  writeFileSync(join(web, 'assets', 'a.js'), '1');
+  server = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url))], {
+    env: { ...process.env, PORT: String(port), WEB_DIR: web },
+  });
+  await new Promise((r) => server.stdout?.once('data', r));
+});
+afterAll(() => {
+  server.kill();
+  rmSync(folder, { recursive: true });
+});
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const get = (path: string) =>
+  new Promise<number | undefined>((r) => {
+    request({ port, path }, (q) => {
       q.resume();
       r(q.statusCode);
-    }).end(),
-  );
-
-const enter = (q, o) =>
-  new Promise((r, no) => {
-    const w = new WebSocket(`ws://127.0.0.1:${port}/play?${q}`, o);
-    const s = {
-      w,
-      id: null,
-      p: [],
-      got: [],
-      rooms: null,
-      say: (d) => w.send(JSON.stringify({ d })),
-      raw: (t) => w.send(t),
-      closed: false,
-    };
-    w.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.i) {
-        s.id = m.i;
-        r(s);
-      }
-      if (m.p) {
-        s.p = m.p;
-      }
-      if (m.f) {
-        s.got.push([m.f, m.d]);
-      }
-      if (m.rooms) {
-        s.rooms = m.rooms;
-        r(s);
-      }
-    };
-    w.onclose = () => {
-      s.closed = true;
-      r(null);
-    };
-    w.onerror = () => {
-      s.closed = true;
-      r(null);
-    };
+    }).end();
   });
 
-ok(
-  'serves the game',
-  (await get('/')) === 200 &&
-    (await get('/js/match.js')) === 200 &&
-    (await get('/art/title.jpg')) === 200,
-);
-ok(
-  'serves nothing else',
-  (
-    await Promise.all(
-      [
-        '/.git/config',
-        '/package.json',
-        '/%2e%2e/%2e%2e/etc/passwd',
-        '/js/../package.json',
-        '/js/../../x',
-        '/js/.x',
-        '/concept/prompts.md',
-      ].map(get),
-    )
-  ).every((c) => c === 404),
-);
-const l = await enter('list=1');
-const a = await enter('room=k7mpq');
-const b = await enter('room=k7mpq');
-const c = await enter('room=other');
-await wait(60);
-ok(
-  'players of a room see each other',
-  a.p.join() === [a.id, b.id].join() && b.p.length === 2 && c.p.length === 1,
-  a.p.join(),
-);
-a.say({ t: 'x', s: 'Zoë' });
-await wait(60);
-ok(
-  'a message reaches the others of the room only',
-  b.got.length === 1 &&
-    b.got[0][0] === a.id &&
-    b.got[0][1].s === 'Zoë' &&
-    !a.got.length &&
-    !c.got.length,
-);
-b.say('y'.repeat(40000));
-await wait(80);
-ok('long messages arrive whole', a.got[0]?.[1].length === 40000);
-a.raw(JSON.stringify({ ad: { host: 'Ana', map: 'river', n: 2, junk: 'z'.repeat(99) } }));
-await wait(60);
-ok(
-  'open battles are listed',
-  JSON.stringify(l.rooms) === '[{"code":"k7mpq","host":"Ana","map":"river","n":2}]',
-  JSON.stringify(l.rooms),
-);
-a.raw('{nonsense');
-a.raw('null');
-a.raw('[1]');
-await wait(60);
-ok('nonsense is ignored', !a.closed);
-ok('a bad code is refused', (await enter('room=../x')) === null && (await enter('')) === null);
-ok(
-  'another website may not connect',
-  (await enter('room=k7mpq', { headers: { origin: 'https://example.com' } })) === null,
-);
-b.raw('z'.repeat(70000));
-await wait(100);
-ok('oversized messages end the connection', b.closed && a.p.length === 1);
-a.w.close();
-await wait(100);
-ok('the listing goes with the host', l.rooms.length === 0);
-{
-  const L = [];
-  for (let i = 0; i < 13; i++) {
-    L.push(await enter('room=crowd'));
+class Client {
+  readonly socket: WebSocket;
+  id = '';
+  peers: string[] = [];
+  readonly got: [from: string, message: unknown][] = [];
+  rooms: OpenRoom[] | null = null;
+  closed = false;
+  constructor(socket: WebSocket) {
+    this.socket = socket;
   }
-  ok('a room holds twelve connections', L.filter(Boolean).length === 12);
-  const n = L[1].got.length;
+  say(d: unknown): void {
+    this.socket.send(JSON.stringify({ d }));
+  }
+}
+
+/** Null when the server does not let us in. */
+const enter = (query: string, options?: { headers: Record<string, string> }) =>
+  new Promise<Client | null>((done) => {
+    // Node's WebSocket takes headers, which the type for browsers does not know
+    const c = new Client(
+      new WebSocket(`ws://127.0.0.1:${port}/play?${query}`, options as unknown as string[]),
+    );
+    c.socket.onmessage = (e) => {
+      const m = JSON.parse(String(e.data));
+      if (m.i) {
+        c.id = m.i;
+        done(c);
+      }
+      if (m.p) {
+        c.peers = m.p;
+      }
+      if (m.f) {
+        c.got.push([m.f, m.d]);
+      }
+      if (m.rooms) {
+        c.rooms = m.rooms;
+        done(c);
+      }
+    };
+    c.socket.onclose = c.socket.onerror = () => {
+      c.closed = true;
+      done(null);
+    };
+  });
+const mustEnter = async (query: string): Promise<Client> => {
+  const c = await enter(query);
+  if (!c) {
+    throw new Error(`not let in: ${query}`);
+  }
+  return c;
+};
+
+test('serves the game', async () => {
+  expect(await get('/')).toBe(200);
+  expect(await get('/index.html')).toBe(200);
+  expect(await get('/assets/a.js?x=1')).toBe(200);
+});
+
+test.each([
+  '/.git/config',
+  '/.hidden',
+  '/package.json',
+  '/%2e%2e/package.json',
+  '/%2e%2e/%2e%2e/etc/passwd',
+  '/assets/../../package.json',
+  '/..%2fpackage.json',
+  '/assets/.x',
+  '/assets',
+  '/%',
+])('does not serve %s', async (path) => {
+  expect(await get(path)).toBe(404);
+});
+
+test('passes messages in a room, and lists open battles', async () => {
+  const list = await mustEnter('list=1');
+  const a = await mustEnter('room=k7mpq');
+  const b = await mustEnter('room=k7mpq');
+  const c = await mustEnter('room=other');
+  await wait(60);
+  expect(a.peers).toEqual([a.id, b.id]);
+  expect(b.peers).toHaveLength(2);
+  expect(c.peers).toHaveLength(1);
+
+  a.say({ t: 'x', s: 'Zoë' });
+  await wait(60);
+  expect(b.got).toEqual([[a.id, { t: 'x', s: 'Zoë' }]]);
+  expect(a.got).toEqual([]);
+  expect(c.got).toEqual([]);
+
+  b.say('y'.repeat(40000));
+  await wait(80);
+  expect(a.got[0]?.[1]).toHaveLength(40000);
+
+  const ad = { host: 'Ana', map: 'river', n: 2, junk: 'z'.repeat(99) };
+  a.socket.send(JSON.stringify({ ad }));
+  await wait(60);
+  expect(list.rooms).toEqual([{ code: 'k7mpq', host: 'Ana', map: 'river', n: 2 }]);
+
+  for (const nonsense of ['{nonsense', 'null', '[1]']) {
+    a.socket.send(nonsense);
+  }
+  await wait(60);
+  expect(a.closed).toBe(false);
+
+  b.socket.send('z'.repeat(70000)); // too long
+  await wait(100);
+  expect(b.closed).toBe(true);
+  expect(a.peers).toHaveLength(1);
+
+  a.socket.close();
+  await wait(100);
+  expect(list.rooms).toEqual([]);
+  list.socket.close();
+  c.socket.close();
+});
+
+test('refuses bad codes and other websites', async () => {
+  expect(await enter('room=../x')).toBeNull();
+  expect(await enter('')).toBeNull();
+  expect(await enter('room=k7mpq', { headers: { origin: 'https://example.com' } })).toBeNull();
+});
+
+test('a room holds twelve connections, and a flood is cut off', async () => {
+  const inside: Client[] = [];
+  for (let i = 0; i < 13; i++) {
+    const c = await enter('room=crowd');
+    if (c) {
+      inside.push(c);
+    }
+  }
+  expect(inside).toHaveLength(12);
   for (let i = 0; i < 900; i++) {
-    L[0].say(i);
+    inside[0].say(i);
   }
   await wait(250);
-  ok('a flood is cut off', L[1].got.length - n < 600, L[1].got.length - n);
-}
-console.log(bad ? bad + ' FAILED' : 'all passed');
-srv.kill();
-process.exit(bad ? 1 : 0);
+  expect(inside[1].got.length).toBeGreaterThan(300);
+  expect(inside[1].got.length).toBeLessThan(600);
+  for (const c of inside) {
+    c.socket.close();
+  }
+});
