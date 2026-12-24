@@ -1,12 +1,14 @@
 // Serves the built game and passes messages between players.
 // Without options only this computer can reach it. With --host everyone on the network can, or on the internet when it
 // runs on a public machine. PORT sets the port, WEB_DIR the folder with the built game.
+// SENTRY_DSN sends crashes of this server to a Sentry project. Without it nothing is sent.
 // With --relay-only it only passes messages, one port higher: `pnpm dev` runs it that way beside Vite.
 import { existsSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { networkInterfaces } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openServerReports, reportCrashes } from '@tyrants/telemetry/server';
 import { relay } from './relay.ts';
 import { serveFolder } from './static.ts';
 
@@ -26,6 +28,16 @@ const lan = (): string[] =>
         .filter((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.'))
         .map((a) => `http://${a.address}:${port}`)
     : [];
+
+if (process.env.SENTRY_DSN) {
+  reportCrashes(
+    openServerReports({
+      dsn: process.env.SENTRY_DSN,
+      release: typeof __RELEASE__ === 'string' ? __RELEASE__ : 'age-of-tyrants',
+      environment: process.env.SENTRY_ENVIRONMENT || 'production',
+    }),
+  );
+}
 
 const nothing: RequestListener = (_, r) => {
   r.writeHead(404);

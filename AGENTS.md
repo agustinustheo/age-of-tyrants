@@ -4,14 +4,15 @@ A real-time strategy game in the browser. [README.md](README.md) says what the g
 
 ## Layout
 
-| Folder            | What belongs there                                                    | May import          |
-| ----------------- | --------------------------------------------------------------------- | ------------------- |
-| `packages/sim`    | Rules, balance, maps, computer players, the format of a saved battle  | nothing             |
-| `packages/net`    | Matches between players, and every message that crosses the network   | sim                 |
-| `packages/models` | 3D models and how they are painted                                    | sim, three          |
-| `packages/assets` | The only home of pictures and sounds                                  | nothing             |
-| `apps/web`        | Everything with a page: drawing, panels, input, menus, sound, storage | every package       |
-| `apps/server`     | Serves the build and passes messages on. It does not know the game    | net (`/relay` only) |
+| Folder               | What belongs there                                                                          | May import                                    |
+| -------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `packages/sim`       | Rules, balance, maps, computer players, the format of a saved battle                        | nothing                                       |
+| `packages/net`       | Matches between players, and every message that crosses the network                         | sim                                           |
+| `packages/models`    | 3D models and how they are painted                                                          | sim, three                                    |
+| `packages/assets`    | The only home of pictures and sounds                                                        | nothing                                       |
+| `packages/telemetry` | Error reports, bug reports and play statistics. The only code that knows Sentry and PostHog | nothing                                       |
+| `apps/web`           | Everything with a page: drawing, panels, input, menus, sound, storage                       | every package                                 |
+| `apps/server`        | Serves the build and passes messages on. It does not know the game                          | net (`/relay`) and telemetry (`/server`) only |
 
 Import a package by its name (`@tyrants/sim`), never by a path into it. What it offers is in its `src/index.ts`. Packages are used as TypeScript source, so only the apps are built.
 
@@ -27,6 +28,7 @@ In `apps/web/src`:
 | `hud/`            | The panels around the battlefield                                                                              |
 | `input/`          | Mouse, touch, wheel, keyboard                                                                                  |
 | `view/`           | Draws the battlefield. `view/sprites/` turns the 3D models into pictures                                       |
+| `telemetry/`      | What the game reports and counts, and what happens after an error                                              |
 | `audio/`          | Effects and music                                                                                              |
 | `page/storage.ts` | Everything kept in the browser                                                                                 |
 
@@ -37,6 +39,7 @@ In `apps/web/src`:
 - **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
 - **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts` and the format in `packages/sim/src/save.ts` readable.
 - **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
+- **Reports hold nothing private.** No names, chat, typed text or room codes. A build without keys sends nothing. When you add an event or a fact, add it to `docs/telemetry.md` too. Do not swallow an error that matters: `telemetry.report` it.
 - **One place decides where the player is.** `Game.place` is the title, a room, a battle and so on. Only the methods of `Game` change it.
 - Types are strict. No `any`, no `@ts-ignore`. Files import each other with the `.ts` ending and without cycles.
 - Text that players read is plain and short, without jargon.

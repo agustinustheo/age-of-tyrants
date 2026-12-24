@@ -27,6 +27,7 @@ export function reloadAll(m: Match, w: World, n: number, to: unknown[]): void {
   if (!m.host && to.includes(m.slot)) {
     m.halt = true;
     m.t.snap = m.now;
+    m.on.drift?.({ what: 'repaired', turn: n, behind: Math.max(m.top, m.max) - n });
     return;
   }
   const text = JSON.stringify(w.save());

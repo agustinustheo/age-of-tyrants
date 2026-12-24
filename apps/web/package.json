@@ -13,9 +13,11 @@
     "@tyrants/models": "workspace:*",
     "@tyrants/net": "workspace:*",
     "@tyrants/sim": "workspace:*",
+    "@tyrants/telemetry": "workspace:*",
     "three": "catalog:"
   },
   "devDependencies": {
+    "@sentry/bundler-plugins": "11.29.0",
     "@types/node": "catalog:",
     "@types/three": "catalog:",
     "typescript": "catalog:",

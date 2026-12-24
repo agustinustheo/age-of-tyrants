@@ -2,6 +2,7 @@
 import type { StoredBattle } from '../page/storage.ts';
 import { writeOptions } from '../page/storage.ts';
 import { titleAlert } from '../screens/title.ts';
+import { telemetry } from '../telemetry/telemetry.ts';
 import type { Game } from './game.ts';
 import { newBattle } from './new-battle.ts';
 
@@ -27,8 +28,9 @@ export function tryStart(g: Game, start: () => void): void {
   try {
     start();
   } catch (e) {
-    console.error(e);
     const noGl = !g.v;
+    telemetry.report(e, { where: noGl ? '3D graphics' : 'opening a battle' });
+    telemetry.track('error_shown', { where: noGl ? '3D graphics' : 'opening a battle' });
     g.go({ at: 'title' });
     titleAlert(
       noGl

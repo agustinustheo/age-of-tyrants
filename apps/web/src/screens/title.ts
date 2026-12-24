@@ -18,6 +18,7 @@ export function drawTitle(g: Game): void {
     friendBtn('friends', 'Play with friends'),
     btn('help', 'How to play'),
     btn('models', 'Model viewer'),
+    btn('report', 'Report a bug'),
   ];
   $('#menu').innerHTML =
     `<div class="title" style="--art:url(${painting('title')})"><h1>Age of<br>Tyrants</h1><div><p>Raise a town, breed an army of saurians, and take the field by land, water and air.</p><div class="row">${buttons.join('')}</div></div></div>`;

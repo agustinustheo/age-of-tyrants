@@ -163,8 +163,16 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
   check('the host sets the speed for all', world(c).tick - t1 > 160, (world(c).tick - t1) / 4);
 
   // ---- someone drifts
+  const told: string[] = [];
+  a.m.on.drift = (d) => told.push(`${d.what} by the host`);
+  b.m.on.drift = (d) => told.push(`${d.what}, ${d.behind < 40 ? 'not' : ''} behind`);
   world(b).players[2].res.f += 77;
   await go(8);
+  check(
+    'both pages hear of it',
+    told[0] === 'found by the host' && told.includes('repaired, not behind'),
+    told.join('; '),
+  );
   check(
     'someone who drifts is noticed and put back in step',
     (a.m.drift ?? 0) >= 1 &&

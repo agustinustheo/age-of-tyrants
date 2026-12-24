@@ -1,9 +1,11 @@
 // What the buttons of the menus and dialogs do. A button names its action in data-a.
 import { play } from '../audio/play.ts';
+import { copyReport, downloadReport, openReport, sendReport } from '../dialogs/report.ts';
 import type { Game } from '../game/game.ts';
 import { startNew, startSaved, tryStart } from '../game/start.ts';
 import { $ } from '../page/dom.ts';
 import { newSeed, readBattle } from '../page/storage.ts';
+import { goOn } from '../telemetry/trouble.ts';
 
 const ACTIONS = {
   setup: newSetup,
@@ -36,6 +38,12 @@ const ACTIONS = {
     g.net?.order(['resign']);
   },
   watch: (g) => g.watch(),
+  report: openReport,
+  sendReport,
+  copyReport,
+  downloadReport,
+  /** Plays on after an error. */
+  goOn,
 } satisfies Record<string, (g: Game) => void>;
 export type Action = keyof typeof ACTIONS;
 

@@ -7,6 +7,9 @@ import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
 import { $ } from '../page/dom.ts';
 import { readName, writeSeat } from '../page/storage.ts';
+import { joinFailed, reportDrift, watchRoom } from '../telemetry/online.ts';
+import { telemetry } from '../telemetry/telemetry.ts';
+import { guard } from '../telemetry/trouble.ts';
 import { startBeat } from './beat.ts';
 import { drawFinder } from './finder.ts';
 import { drawRoom } from './room.ts';
@@ -37,7 +40,7 @@ export class Friends {
 
   constructor(g: Game) {
     this.g = g;
-    startBeat(() => this.beat());
+    startBeat(() => guard(g, 'the online beat', () => this.beat()));
   }
 
   private beat(): void {
@@ -119,6 +122,7 @@ export class Friends {
     const { g } = this;
     const code = typed.trim().toLowerCase();
     if (!isCode(code)) {
+      joinFailed('bad_code');
       this.note = 'A code is five letters and numbers, like k7mpq.';
       g.go({ at: 'friends' });
       return;
@@ -136,6 +140,7 @@ export class Friends {
       return;
     }
     if (!link) {
+      joinFailed(hub ? 'not_opened' : 'no_connection');
       this.note = hub ? 'That room could not be opened. It may be full.' : '';
       g.go({ at: 'friends' });
       return;
@@ -155,6 +160,9 @@ export class Friends {
     setTimeout(() => {
       if (g.place.at === 'room') {
         this.drawRoom();
+      }
+      if (m === this.match && !m.lob) {
+        joinFailed('nobody_there');
       }
     }, 7000);
   }
@@ -222,10 +230,13 @@ export class Friends {
         this.banner();
       },
       state: () => this.banner(),
+      fault: (e, where) => telemetry.report(e, { where, level: 'warning' }),
+      drift: reportDrift,
     };
   }
 
   private changed(m: Match): void {
+    watchRoom(m);
     if (m.host && m.lob) {
       const { cfg, seats, map } = m.lob;
       const ad =

@@ -30,6 +30,8 @@ import type { Options } from '../page/storage.ts';
 import { readOptions, removeBattle, writeBattle } from '../page/storage.ts';
 import { drawSetup } from '../screens/setup.ts';
 import { drawTitle } from '../screens/title.ts';
+import { battleBegan, battleEnded, battleLeft, battleSaved } from '../telemetry/battle.ts';
+import { telemetry } from '../telemetry/telemetry.ts';
 import type { Ghost, OrderMark } from '../view/marks.ts';
 import { View } from '../view/view.ts';
 import type { Alarm } from './news.ts';
@@ -71,6 +73,8 @@ export class Game {
   /** The last attack on this player, and when they were last told. */
   alarm: Alarm | null = null;
   alarmT = -99;
+  /** An error has broken the battle: it must not take the place of a good save. */
+  broken = false;
   /** The goals for a first battle are hidden. */
   noAdvice = false;
 
@@ -117,6 +121,7 @@ export class Game {
     if (inBattle(this.place) && !inBattle(next)) {
       this.closeBattle();
     }
+    telemetry.step(next.at);
     this.place = next;
     $('#menu').hidden = inBattle(next);
     switch (next.at) {
@@ -136,6 +141,7 @@ export class Game {
   }
 
   begin(cfg: BattleConfig, load: SavedWorld | null = null): World {
+    const t0 = performance.now();
     this.go({ at: 'playing' });
     this.hideDialog();
     if (!this.v) {
@@ -153,6 +159,7 @@ export class Game {
     this.alarm = null;
     this.alarmT = -99;
     this.noAdvice = !!load;
+    this.broken = false;
     this.speed = cfg.speed || 1.5;
     w.ev.length = 0;
     v.reveal = false;
@@ -175,6 +182,7 @@ export class Game {
         `${FACTIONS[cfg.players[this.me - 1].faction].name} marches on ${MAPS[cfg.map].name}.`,
       );
     }
+    battleBegan(this, cfg, load, performance.now() - t0);
     return w;
   }
 
@@ -182,6 +190,7 @@ export class Game {
     if (!this.w) {
       return;
     }
+    battleLeft();
     scene('title');
     this.w = null;
     this.v?.stopWorld();
@@ -205,11 +214,12 @@ export class Game {
 
   /** Battles between friends are not saved: a computer minds the town, and the seat is kept. */
   save(quiet = false): boolean {
-    if (this.net || !this.w || !this.v || this.ended) {
+    if (this.net || !this.w || !this.v || this.ended || this.broken) {
       return false;
     }
     const { tx, tz } = this.v;
     const ok = writeBattle({ ...this.w.save(), when: Date.now(), cam: [tx, tz] });
+    battleSaved(ok, quiet);
     if (!quiet) {
       this.ui?.log(
         ok ? 'Game saved.' : 'Could not save: this browser blocks or has run out of storage.',
@@ -253,6 +263,7 @@ export class Game {
       }
       return;
     }
+    battleEnded(result);
     if (!this.net) {
       removeBattle();
     }

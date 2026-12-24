@@ -9,7 +9,8 @@
     "typecheck": "tsc && tsc -p test"
   },
   "dependencies": {
-    "@tyrants/net": "workspace:*"
+    "@tyrants/net": "workspace:*",
+    "@tyrants/telemetry": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "catalog:",
