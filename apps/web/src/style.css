@@ -642,7 +642,7 @@ svg {
   grid-template-rows: 1fr auto;
   background:
     linear-gradient(#0000 35%, #14110fd9 78%, #14110f 99%) 0 0 / 100% calc(100% + 2px),
-    var(--art) 57% 22% / cover no-repeat;
+    var(--art) 53% 22% / cover no-repeat;
   padding: 5vh 6vw;
 }
 .title h1 {
