@@ -1,0 +1,75 @@
+/* Reporting a bug, and the box after an error. */
+.report {
+  display: grid;
+  gap: 12px;
+  width: min(640px, calc(100vw - 90px));
+}
+.report textarea {
+  width: 100%;
+  min-height: 118px;
+  padding: 9px 12px;
+  background: #302b26;
+  border: 1px solid #fff4;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.report .ask {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+}
+.report .tick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.report input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  accent-color: var(--cloth);
+}
+.report img {
+  display: block;
+  width: 100%;
+  max-height: 26vh;
+  object-fit: contain;
+  background: #0006;
+}
+.report summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.report dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 16px;
+  margin-top: 6px;
+  padding: 10px 12px;
+  background: #0004;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+.report dt {
+  color: var(--dim);
+}
+.report dd {
+  margin: 0;
+}
+.report .hint,
+.trouble p,
+.box .col .hint {
+  max-width: 58ch;
+}
+.report [role="status"] {
+  font-weight: 600;
+}
+.trouble p {
+  margin-bottom: 12px;
+}
+.box .col .hint {
+  max-width: 34ch;
+}

@@ -1,0 +1,174 @@
+// What a page and the relay say to each other over the socket. The relay passes `d` on without looking into it.
+// This file needs neither the page nor the game, so both ends import it.
+import { isRecord, parseJson } from './check.ts';
+import { isCode } from './code.ts';
+
+export { isCode, newCode } from './code.ts';
+
+/** May someone new still get a seat? */
+export type RoomNow = 'open' | 'full' | 'begun';
+
+/** What the host tells the relay about the room. */
+export interface Ad {
+  host: string;
+  map: string;
+  /** Seats taken. */
+  n: number;
+  now: RoomNow;
+}
+export interface OpenRoom extends Ad {
+  code: string;
+}
+
+/** Why the relay does not let someone in. */
+export type Refusal =
+  /** There is no room with this code here. */
+  | 'missing'
+  /** There was one, and everybody has left it. */
+  | 'over'
+  /** There is one, but nobody is in it at the moment. */
+  | 'away'
+  | 'full'
+  | 'begun'
+  /** The server has as many rooms as it can hold. */
+  | 'busy'
+  /** Too many tries from this address. */
+  | 'many'
+  /** The page comes from a website that may not use this server. */
+  | 'site'
+  /** The server is about to restart. */
+  | 'stopping';
+const REFUSALS: readonly string[] = [
+  'missing',
+  'over',
+  'away',
+  'full',
+  'begun',
+  'busy',
+  'many',
+  'site',
+  'stopping',
+] satisfies Refusal[];
+
+/** The first thing a page says: why it has come. */
+export type Arrival =
+  /** To hear which rooms are open. */
+  | { list: 1 }
+  /** To open a room. The relay chooses the code. */
+  | { open: 1 }
+  /** To hear how a room is, without going in. */
+  | { ask: string }
+  | {
+      join: string;
+      /** They say they have a seat there. The players check that themselves. */
+      back?: boolean;
+      /** The secret of their last connection, which this one replaces. */
+      was?: string;
+      /** Shows that they were in the room. With it a room comes back after a restart of the server. */
+      pass?: string;
+    };
+
+/** And later, in a room: something for everyone in it, or how it is. */
+export type ToRelay = Arrival | { d: unknown } | { ad: Ad | null };
+
+/** From the relay. A message may hold several of these. */
+export interface FromRelay {
+  /** Your connection's id, which others see, and its secret, which they do not. */
+  i?: string;
+  k?: string;
+  /** The room's code, and the pass to it. */
+  c?: string;
+  s?: string;
+  /** Addresses at which friends can open the game. */
+  u?: string[];
+  /** Connections in the room, oldest first. */
+  p?: string[];
+  /** A message: who sent it, and what. */
+  f?: string;
+  d?: unknown;
+  /** Open rooms, for those who asked for the list. null when this server keeps them to itself. */
+  rooms?: OpenRoom[] | null;
+  /** How a room is that was asked about. */
+  is?: 'open' | Refusal;
+  /** Not let in, or sent away. */
+  no?: Refusal;
+  /** Nothing but a sign of life. */
+  b?: 1;
+}
+
+export const RELAY_PATH = '/play';
+/** Milliseconds between two signs of life from the relay. */
+export const BEAT = 4000;
+/** A page closes its socket with this code when the player leaves for good. */
+export const LEFT = 4000;
+
+const text = (v: unknown, n: number): string => String(v || '').slice(0, n);
+const strings = (v: unknown): string[] | undefined =>
+  Array.isArray(v) ? v.filter((x) => typeof x === 'string') : undefined;
+const string = (v: unknown): string | undefined =>
+  typeof v === 'string' && v ? v.slice(0, 200) : undefined;
+const refusal = (v: unknown): Refusal | undefined =>
+  REFUSALS.includes(v as string) ? (v as Refusal) : undefined;
+
+export function readAd(v: unknown): Ad | null {
+  return isRecord(v)
+    ? {
+        host: text(v.host, 24),
+        map: text(v.map, 16),
+        n: Number(v.n) | 0,
+        now: v.now === 'full' || v.now === 'begun' ? v.now : 'open',
+      }
+    : null;
+}
+
+/** What a page sent, or null when it makes no sense. */
+export function readToRelay(raw: string): ToRelay | null {
+  const m = parseJson(raw);
+  if (!isRecord(m)) {
+    return null;
+  }
+  if ('d' in m) {
+    return { d: m.d };
+  }
+  if ('ad' in m) {
+    return { ad: readAd(m.ad) };
+  }
+  if (m.list) {
+    return { list: 1 };
+  }
+  if (m.open) {
+    return { open: 1 };
+  }
+  if ('ask' in m) {
+    return isCode(String(m.ask)) ? { ask: String(m.ask) } : null;
+  }
+  return isCode(String(m.join))
+    ? { join: String(m.join), back: !!m.back, was: string(m.was), pass: string(m.pass) }
+    : null;
+}
+
+/** What the relay sent, or null when it makes no sense. */
+export function readFromRelay(raw: unknown): FromRelay | null {
+  const m = typeof raw === 'string' ? parseJson(raw) : undefined;
+  if (!isRecord(m)) {
+    return null;
+  }
+  return {
+    i: string(m.i),
+    k: string(m.k),
+    c: string(m.c),
+    s: string(m.s),
+    u: strings(m.u),
+    p: strings(m.p),
+    f: string(m.f),
+    d: m.d,
+    rooms: Array.isArray(m.rooms) ? m.rooms.flatMap(readRoom) : m.rooms === null ? null : undefined,
+    is: m.is === 'open' ? 'open' : refusal(m.is),
+    no: refusal(m.no),
+  };
+}
+
+function readRoom(v: unknown): OpenRoom[] {
+  const ad = readAd(v);
+  return ad && isRecord(v) && isCode(String(v.code)) ? [{ code: String(v.code), ...ad }] : [];
+}

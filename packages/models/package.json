@@ -1,0 +1,24 @@
+{
+  "name": "@tyrants/models",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test",
+    "record": "node test/record.ts"
+  },
+  "dependencies": {
+    "@tyrants/sim": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/three": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

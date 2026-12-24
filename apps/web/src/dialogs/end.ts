@@ -1,0 +1,40 @@
+// The end of a battle: who won, why, and how everyone did.
+import type { Player, WinReason, World } from '@tyrants/sim';
+import type { Game } from '../game/game.ts';
+import { isOver } from '../game/place.ts';
+import { byScore, score } from '../hud/score.ts';
+import { clock, esc, readable } from '../page/dom.ts';
+import { btn } from '../screens/parts.ts';
+
+const WON: Partial<Record<WinReason, string>> = {
+  wonder: 'Your Wonder still stands.',
+  relics: 'The relics are yours.',
+};
+const LOST: Partial<Record<WinReason, string>> = {
+  wonder: 'An enemy Wonder outlasted you.',
+  relics: 'The enemy kept every relic.',
+};
+
+export function endDialog(g: Game): string {
+  const { w, place } = g;
+  if (!w || !isOver(place)) {
+    return '';
+  }
+  const { won, why } = place.result;
+  const reason = won
+    ? ((why && WON[why]) ?? 'No enemy banner is left on the field.')
+    : ((why && LOST[why]) ?? 'Your town has fallen.');
+  return `<div data-end="1"><h2>${won ? 'Victory' : 'Defeat'}</h2><p style="margin-bottom:10px">${reason} ${clock(w.time)} played.</p><table><tr><th>Player</th><th>Trained</th><th>Kills</th><th>Lost</th><th>Razed</th><th>Gathered</th><th>Score</th></tr>${byScore(w).map(line).join('')}</table><div class="row" style="margin-top:18px">${next(g, w)}${btn('quit', 'Main menu')}</div></div>`;
+}
+
+const line = (p: Player): string =>
+  `<tr><td style="color:${readable(p.color)}">${esc(p.name)}</td><td>${p.stat.trained}</td><td>${p.stat.kills}</td><td>${p.stat.lost}</td><td>${p.stat.razed || 0}</td><td>${Math.round(p.stat.gathered)}</td><td>${score(p)}</td></tr>`;
+
+function next(g: Game, w: World): string {
+  const watch = w.over ? '' : btn('watch', 'Watch the rest', g.net ? 'go' : '');
+  if (g.net) {
+    return (w.over ? btn('room', 'Back to the room', 'go') : '') + watch;
+  }
+  const saves = g.saves.list.length ? btn('saves', 'Saved battles') : '';
+  return btn('again', 'New battle', 'go') + saves + watch;
+}

@@ -1,3 +1,7 @@
 node_modules/
+dist/
+.turbo/
 .DS_Store
 *.log
+# keys of your own builds
+.env*

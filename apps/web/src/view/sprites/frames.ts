@@ -1,0 +1,118 @@
+// Which pictures each unit, building and tree needs.
+import type { NatureModel, UnitModel } from '@tyrants/models';
+import { buildingGeo, natureGeo, unitGeo } from '@tyrants/models';
+import type { BuildingId, FactionId } from '@tyrants/sim';
+import { BUILDINGS, UNITS } from '@tyrants/sim';
+import { unitOf } from '../unit.ts';
+import type { Sheet } from './bake.ts';
+import { bake } from './bake.ts';
+import type { Frame } from './pack.ts';
+
+/** Pictures of a unit in each of 8 directions: standing, walking, a swing, and falling. */
+export const DIRS = 8;
+export const WALK = 8;
+export const ATK = 6;
+export const DIE = 3;
+export const PER = 1 + WALK + ATK + DIE;
+/** First frame of each. */
+export const F = { idle: 0, walk: 1, atk: 1 + WALK, die: 1 + WALK + ATK };
+
+/** `vr` picks the tools a villager holds. */
+export function bakeUnit(type: UnitModel, vr = 0): Sheet {
+  const known = unitOf(type);
+  const load = !known;
+  const d = known ?? UNITS.villager;
+  const air = d.domain === 'air';
+  const sea = d.domain === 'water';
+  const fr: Frame[] = [];
+  for (let k = 0; k < DIRS; k++) {
+    const yaw = (k * Math.PI) / 4;
+    const b = { yaw, vr };
+    const rest = fr.length;
+    const calm = d.volley || load ? { as: rest } : {}; // on the howdah the archers do the shooting: the animal just stands. Nobody works or dies with a load in hand
+    fr.push({ ...b, phase: air ? 0.6 : 0, time: 0.4 });
+    for (let i = 0; i < WALK; i++) {
+      fr.push({
+        ...b,
+        phase: (i / WALK) * 6.2832,
+        move: 1,
+        time: (i / WALK) * 1.396,
+        pitch: air ? 0.08 : 0,
+      });
+    }
+    for (let i = 0; i < ATK; i++) {
+      fr.push({
+        ...b,
+        ...calm,
+        atk: (i + 0.5) / ATK,
+        time: 0.4 + i * 0.1,
+        phase: air ? (i / ATK) * 6.2832 : 0,
+      });
+    }
+    for (let i = 1; i <= DIE; i++) {
+      const t = i / DIE;
+      fr.push({
+        ...b,
+        ...(load ? calm : {}),
+        roll: (sea ? 0.4 : 1.45) * t,
+        y: sea ? -0.12 * i : d.r * 0.32 * t,
+        time: 0.4,
+      });
+    }
+  }
+  return bake([unitGeo(type)], fr, {
+    shadow: !air && !sea,
+    flap: air,
+    margin: air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
+  });
+}
+
+/** Frames of a building: finished, three stages of work, rubble, and the turning mill. */
+export const BF = { full: 0, s1: 1, s2: 2, s3: 3, rubble: 4, spin: 5 };
+
+export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0): Sheet {
+  const d = BUILDINGS[type];
+  const yaw = rot ? Math.PI / 2 : 0;
+  const size = Math.max(d.w, d.d);
+  const sc = d.wall ? undefined : { s: size, sy: Math.min(1, (d.h / size) * 1.05), clip: 1e3 };
+  const b = { yaw };
+  const fr: Frame[] = [
+    { ...b, time: 0.4 },
+    { ...b, clip: 0.07, extra: sc },
+    { ...b, clip: d.h * 0.3, extra: sc },
+    { ...b, clip: d.h * 0.62, extra: sc },
+    { ...b, clip: Math.min(0.3, d.h * 0.3) },
+  ];
+  if (type === 'mill') {
+    for (let i = 0; i < 8; i++) {
+      fr.push({ ...b, time: ((i / 8) * (Math.PI / 2)) / 0.9 });
+    }
+  }
+  return bake([buildingGeo(type, style), buildingGeo('scaffold', style)], fr, {
+    margin: 0.08,
+    deep: type === 'dock',
+    shadow: type !== 'dock',
+  });
+}
+
+const TREES: readonly NatureModel[] = ['oak', 'redwood', 'fern', 'palm', 'pine'];
+
+export function bakeNature(kind: NatureModel, v: number): Sheet {
+  const tree = TREES.includes(kind);
+  const fr: Frame[] = [{ yaw: v * 2 }];
+  if (tree) {
+    for (const r of [0.5, 1.1, 1.5]) {
+      fr.push({ yaw: v * 2, roll: r });
+    }
+  }
+  if (kind === 'fish') {
+    for (let i = 1; i < 4; i++) {
+      fr.push({ yaw: i * 0.39, time: i });
+    }
+  }
+  return bake([natureGeo(kind, v)], fr, {
+    shadow: kind !== 'fish' && kind !== 'tuft',
+    leaf: tree || kind === 'bush',
+    margin: 0.14,
+  });
+}

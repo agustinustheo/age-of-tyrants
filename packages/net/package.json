@@ -1,0 +1,22 @@
+{
+  "name": "@tyrants/net",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./relay": "./src/messages/relay.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test"
+  },
+  "dependencies": {
+    "@tyrants/sim": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

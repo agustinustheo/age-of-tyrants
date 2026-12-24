@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Age of Tyrants</title>
+    <meta
+      name="claude:search"
+      content="A 2.5D isometric real-time strategy game in the style of Age of Empires 2, with dinosaur cavalry, boats and flying units. Gather, build, advance through four ages and conquer computer opponents as one of eight factions."
+    />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="color-scheme" content="dark" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23a32c1e' d='M0 0h24v24H0z'/%3E%3Cpath fill='%23fff' d='M5 3c5 4 5 10 1 17C3 14 3 8 5 3zM12 2c5 5 5 12 1 19-4-6-4-13-1-19zM19 3c4 5 4 11 0 17-3-6-3-11 0-17z'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@500;700&family=Grenze:ital,wght@0,400;0,600;1,400&display=swap"
+    />
+    <link rel="stylesheet" href="src/style.css" />
+  </head>
+  <body>
+    <canvas id="gl"></canvas>
+    <canvas id="over"></canvas>
+    <div id="hud" hidden>
+      <header id="top">
+        <div id="res"></div>
+        <div id="age"></div>
+        <div id="tools"></div>
+      </header>
+      <div id="hold"></div>
+      <div id="wait" role="status" hidden></div>
+      <div id="log" aria-live="polite"></div>
+      <div id="advice"></div>
+      <div id="scores"></div>
+      <form id="chat" hidden>
+        <input
+          maxlength="200"
+          aria-label="Say something to the other players"
+          placeholder="Say something, then Enter"
+          autocomplete="off"
+        />
+      </form>
+      <footer id="bar">
+        <div id="cmd"></div>
+        <div id="info"></div>
+        <div id="mapbox">
+          <canvas id="mini" width="320" height="160" aria-label="Map"></canvas
+          ><button id="idle" type="button"></button>
+        </div>
+      </footer>
+    </div>
+    <div id="tip" hidden></div>
+    <main id="menu"></main>
+    <div id="modal" hidden></div>
+    <noscript>This game needs JavaScript.</noscript>
+    <script type="module" src="src/main.ts"></script>
+  </body>
+</html>

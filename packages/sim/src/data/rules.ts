@@ -1,0 +1,80 @@
+// Ages, formations, stances, maps and difficulty.
+import type { DifficultyId, FormationId, MapId, ResourceKey, StanceId } from './ids.ts';
+import type { DifficultyDef, MapDef, Named } from './types.ts';
+
+export const AGES: readonly string[] = ['Nesting Age', 'Feather Age', 'Fang Age', 'Tyrant Age'];
+
+export const RES: Record<ResourceKey, string> = { f: 'Food', w: 'Wood', g: 'Gold', s: 'Stone' };
+
+export const FORMATIONS: Record<FormationId, Named> = {
+  line: { name: 'Line', desc: 'Broad ranks: melee in front, ranged behind, siege at the rear.' },
+  box: { name: 'Box', desc: 'Sturdy units form a ring around archers, shamans and siege.' },
+  stagger: { name: 'Staggered', desc: 'Loose ranks that suffer less from bombs and cannon.' },
+  flank: { name: 'Flank', desc: 'Split into two wings that strike from both sides.' },
+};
+
+export const STANCES: Record<StanceId, Named> = {
+  aggressive: { name: 'Aggressive', desc: 'Chase any enemy in sight.' },
+  defensive: { name: 'Defensive', desc: 'Engage nearby enemies, then return to post.' },
+  stand: { name: 'Stand ground', desc: 'Never move; attack only what comes in range.' },
+  passive: { name: 'No attack', desc: 'Hold fire.' },
+};
+
+/** Computer and human opponents one battle can have. There is no battle without any. */
+export type Opponents = 1 | 2 | 3 | 4 | 5;
+
+/** Tiles along one side of the map, by number of opponents. */
+export const MAP_SIZE: Record<Opponents, number> = { 1: 80, 2: 96, 3: 108, 4: 120, 5: 132 };
+
+/** The number of opponents a map is made for, whatever was asked. */
+export function opponents(n: number): Opponents {
+  return Math.max(1, Math.min(5, Math.floor(n) || 1)) as Opponents;
+}
+
+export const MAPS: Record<MapId, MapDef> = {
+  plains: {
+    name: 'Golden Steppe',
+    desc: 'Open grassland and scattered woods. Fast raids, early battles.',
+    biome: 'steppe',
+  },
+  river: {
+    name: 'The Long River',
+    desc: 'A river with shallow fords splits the land. Boats and crocodiles matter.',
+    biome: 'forest',
+  },
+  isles: {
+    name: 'Shattered Isles',
+    desc: 'Everyone starts on an island. Win by sea, by swimming, or from the sky.',
+    biome: 'forest',
+  },
+  dunes: {
+    name: 'Dune Sea',
+    desc: 'Desert with oases and little wood. Gold is plentiful.',
+    biome: 'desert',
+  },
+  fjord: {
+    name: 'Frostfjord',
+    desc: 'Snowbound pine forest around a frozen-edged lake.',
+    biome: 'snow',
+  },
+};
+
+export const DIFFICULTY: Record<DifficultyId, DifficultyDef> = {
+  easy: {
+    name: 'Squire',
+    eco: 0.65,
+    vills: 22,
+    army: 10,
+    think: 2.6,
+    start: 0,
+    calm: 840,
+    rest: 240,
+    grow: 1,
+    bands: true,
+    most: 14,
+    troops: 6,
+  },
+  normal: { name: 'Knight', eco: 1, vills: 42, army: 16, think: 1.3, start: 0 },
+  hard: { name: 'Warlord', eco: 1.15, vills: 62, army: 22, think: 0.9, start: 100 },
+  brutal: { name: 'Tyrant', eco: 1.4, vills: 78, army: 28, think: 0.6, start: 300 },
+};

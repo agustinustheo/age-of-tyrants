@@ -1,0 +1,154 @@
+// The panel in the middle: one unit or building in detail, or all that are selected.
+import type { NatureModel } from '@tyrants/models';
+import type {
+  Biome,
+  Building,
+  Fighter,
+  Job,
+  Player,
+  Resource,
+  ResourceKey,
+  ResourceType,
+  Unit,
+} from '@tyrants/sim';
+import { BUILDINGS, FACTIONS, MAPS, RES, TECHS, UNITS } from '@tyrants/sim';
+import type { Battle } from '../game/game.ts';
+import { esc, readable } from '../page/dom.ts';
+import { svg } from '../page/glyphs.ts';
+import { natureIcon, unitIcon } from '../view/sprites/icons.ts';
+import { portrait, statsLine } from './parts.ts';
+import { GIVES, symbol } from './resources.ts';
+
+const NAME: Record<ResourceType, string> = {
+  tree: 'Tree',
+  berry: 'Berry Bush',
+  gold: 'Gold Vein',
+  stone: 'Stone Outcrop',
+  fish: 'Shoal of Fish',
+  carcass: 'Carcass',
+  relic: 'Amber Relic',
+};
+const TREE: Record<Biome, NatureModel> = {
+  desert: 'palm',
+  snow: 'pine',
+  steppe: 'oak',
+  forest: 'oak',
+};
+/** Most pictures in the panel, and most jobs of a queue. */
+const MANY = 44;
+const JOBS = 11;
+
+export function selectionPanel(g: Battle): string {
+  const es = [...g.sel].flatMap((i) => g.w.get(i) ?? []);
+  if (es.length > 1) {
+    return `<div class="many">${es
+      .slice(0, MANY)
+      .map((e) => (e.k === 'r' ? '' : small(g, e)))
+      .join('')}</div>`;
+  }
+  const [e] = es;
+  return !e ? '' : e.k === 'r' ? resource(g, e) : fighter(g, e);
+}
+
+const small = (g: Battle, e: Fighter): string =>
+  `<button type="button" class="c" data-u="${e.id}" data-tip="${esc(g.w.S(e).name)}"><img alt="" src="${portrait(g.w, e)}"><u><i style="width:${Math.round((e.hp / e.max) * 20) * 5}%"></i></u></button>`;
+
+function resource(g: Battle, e: Resource): string {
+  let picture: string;
+  let note: string;
+  if (e.type === 'relic') {
+    picture = natureIcon('relic');
+    note =
+      '<p class="note">A shaman can carry it to a shrine, where it yields gold. Hold every relic for 200 seconds to win.</p>';
+  } else {
+    const k = GIVES[e.type];
+    picture =
+      e.type === 'carcass'
+        ? unitIcon(e.a ?? 'dryo')
+        : natureIcon(
+            e.type === 'tree'
+              ? TREE[MAPS[g.w.map.kind].biome]
+              : e.type === 'berry'
+                ? 'bush'
+                : e.type,
+          );
+    note = `<div class="stats"><span>${symbol(k)}${Math.ceil(e.amt)} ${RES[k].toLowerCase()} left</span></div>`;
+  }
+  return `<div class="face"><div><img alt="" src="${picture}"></div></div><div class="about"><h3>${NAME[e.type]}</h3>${note}</div>`;
+}
+
+function healthBar(e: Fighter): string {
+  const f = e.hp / e.max;
+  return `<div class="hp${f < 0.3 ? ' low' : f < 0.6 ? ' mid' : ''}"><i style="width:${f * 100}%"></i></div>`;
+}
+
+function fighter(g: Battle, e: Fighter): string {
+  const { w } = g;
+  const o = w.players[e.owner];
+  const stats = w.S(e);
+  const mine = e.owner === g.me;
+  const armed = e.k === 'u' || w.S(e).arrows;
+  const owner = e.owner
+    ? `<b style="color:${readable(o.color, '#86a9f5')}">${esc(o.name)}</b>, ${FACTIONS[o.faction].name}`
+    : e.k === 'u' && UNITS[e.type].cat === 'animal'
+      ? 'Wild'
+      : '';
+  const inside = mine && e.gar?.length ? `. ${e.gar.length} garrisoned` : '';
+  const desc = (e.k === 'u' ? UNITS[e.type] : BUILDINGS[e.type]).desc;
+  const doing = (mine && (e.k === 'u' ? unitNote(g, e) : buildingNote(g, e))) || note(esc(desc));
+  return `<div class="face"><div><img alt="" src="${portrait(w, e)}"></div>${healthBar(e)}<small>${Math.ceil(e.hp)} / ${e.max}</small></div><div class="about"><h3>${esc(stats.name)}</h3><p>${owner}${inside}</p>${statsLine(armed ? stats : { ...stats, atk: 0, range: 0 }, true)}${doing}</div>`;
+}
+
+const note = (text: string): string => `<p class="note">${text}</p>`;
+const holding = (k: ResourceKey, text: string): string =>
+  `<div class="stats"><span>${symbol(k)}${text}</span></div>`;
+const progress = (text: string, part: number): string =>
+  `<div class="prog">${text}<div><i style="width:${part * 100}%"></i></div></div>`;
+
+/** What one of the player's own units carries. */
+function unitNote(g: Battle, u: Unit): string {
+  const aboard = g.w.cargo(u).length;
+  if (aboard) {
+    return note(`${aboard} of ${UNITS[u.type].cap} aboard.`);
+  }
+  return u.carry && u.carry.n >= 1
+    ? holding(u.carry.k, `Carrying ${u.carry.n | 0} ${RES[u.carry.k].toLowerCase()}`)
+    : '';
+}
+
+/** What one of the player's own buildings is busy with. */
+function buildingNote(g: Battle, b: Building): string {
+  if (!b.done) {
+    return progress(`Under construction, ${Math.round(b.prog * 100)}%`, b.prog);
+  }
+  if (b.q.length) {
+    return queue(g, b);
+  }
+  if (b.type === 'farm') {
+    return holding('f', `${Math.ceil(b.food)} food left`);
+  }
+  return b.type === 'shrine' && b.relics ? note(`Relics held: ${b.relics}`) : '';
+}
+
+function queue(g: Battle, b: Building): string {
+  const p = g.w.players[g.me];
+  const [now] = b.q;
+  const time = now.k === 'u' ? UNITS[now.id].time : TECHS[now.id].time;
+  const name = now.k === 'u' ? p.us[now.id].name : TECHS[now.id].name;
+  return `<div class="queue">${progress(
+    esc(name) + (b.held ? ' waits for houses' : ''),
+    Math.min(1, now.t / (time ?? 1)),
+  )}${b.q
+    .slice(0, JOBS)
+    .map((q, i) => job(p, q, i))
+    .join('')}</div>`;
+}
+
+function job(p: Player, q: Job, i: number): string {
+  const name = q.k === 'u' ? UNITS[q.id].name : TECHS[q.id].name;
+  const unit = q.k === 'u' ? q.id : TECHS[q.id].line?.[0];
+  const picture = unit
+    ? `<img alt="" src="${unitIcon(unit, p.color)}">`
+    : svg((q.k === 't' && TECHS[q.id].icon) || 'star');
+  return `<button type="button" class="c" data-q="${i}" data-tip="Cancel ${esc(name)}">${picture}</button>`;
+}

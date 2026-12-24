@@ -1,0 +1,17 @@
+{
+  "$schema": "https://turborepo.com/schema.json",
+  "ui": "stream",
+  "globalDependencies": ["tsconfig.base.json"],
+  "tasks": {
+    "dev": { "cache": false, "persistent": true, "passThroughEnv": ["PORT"] },
+    "build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["VITE_*", "SENTRY_*", "GIT_COMMIT"]
+    },
+    "through": { "dependsOn": ["^through"] },
+    "test": { "dependsOn": ["through"], "outputs": [] },
+    "typecheck": { "dependsOn": ["through"], "outputs": [] }
+  }
+}
