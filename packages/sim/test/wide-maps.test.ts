@@ -60,7 +60,8 @@ test.each(KINDS)('%s: nobody is cut off, and everyone has as much to find', (map
         const homes = m.starts.map((s) => at(nav, s));
         expect(homes.every(Boolean), `${name}: everyone stands on open ground`).toBe(true);
         const apart = new Set(homes).size;
-        expect(apart, `${name}: lands`).toBe(map === 'isles' ? foes + 1 : 1);
+        // two or three players have an island each. For more of them a ring of shallows joins the isles
+        expect(apart, `${name}: lands`).toBe(map === 'isles' && foes < 3 ? foes + 1 : 1);
 
         // what is closer to home than to anyone else and within walking distance
         const own = m.starts.map(() => ({ gold: 0, stone: 0, berry: 0, food: 0 }));
@@ -91,6 +92,46 @@ test.each(KINDS)('%s: nobody is cut off, and everyone has as much to find', (map
   expect(poor.length, poor.join('\n')).toBeLessThanOrEqual(
     WIDE.length * FOES.length * SEEDS.length * 4 * 0.03,
   );
+});
+
+test('isles: a ring of equal shallows joins four players and more, and leaves the sea in one piece', () => {
+  for (const size of WIDE) {
+    for (const foes of [3, 4, 5]) {
+      for (const seed of SEEDS) {
+        const name = `${size} ${foes + 1} players seed ${seed}`;
+        const m = make('isles', size, foes, seed);
+        const { N } = m;
+        // walking without the island of any one player still leads to all the others: it is a ring, not a chain
+        m.starts.forEach((gone, i) => {
+          const dry = m.ter.map((t, k) =>
+            Math.hypot((k % N) - gone.x, Math.floor(k / N) - gone.z) < N * 0.2 ? 4 : t,
+          );
+          const nav = new Nav(N, dry);
+          nav.regions();
+          const rest = m.starts.filter((_, k) => k !== i).map((s) => at(nav, s));
+          expect(new Set(rest).size, `${name}: without player ${i + 1}`).toBe(1);
+        });
+        const nav = walk(m);
+        const steps = m.starts.map((s, i) => {
+          const to = m.starts[(i + 1) % m.starts.length];
+          const goal = { x0: to.x, z0: to.z, x1: to.x + 1, z1: to.z + 1 };
+          const way = nav.find(s.x, s.z, goal, 0, 0, -1, N * N) ?? [];
+          expect(nav.partial, name).toBe(false);
+          let from = [s.x, s.z];
+          let far = 0;
+          for (const next of way) {
+            far += Math.hypot(next[0] - from[0], next[1] - from[1]);
+            from = next;
+          }
+          return far;
+        });
+        expect(Math.max(...steps) / Math.min(...steps), `${name}: ${steps}`).toBeLessThan(1.5);
+        // ships sail over shallows, so every coast is on the same sea
+        const seas = nav.size[1].filter((tiles) => tiles > 40);
+        expect(seas.length, `${name}: seas`).toBe(1);
+      }
+    }
+  }
 });
 
 const FINDS = [['gold'], ['stone'], ['berry'], ['tree'], ['dryo', 'proto', 'pachy']];

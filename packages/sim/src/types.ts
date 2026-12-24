@@ -322,7 +322,6 @@ export interface Stats {
   converted: number;
 }
 
-/** What a computer player has in mind. Saved with the battle. */
 /** A trip across the sea. */
 export interface Ferry {
   ship: number;
@@ -335,6 +334,8 @@ export interface Ferry {
   /** When this step began. */
   t: number;
 }
+
+/** What a computer player has in mind. Saved with the battle. */
 export interface Mind {
   home: Point;
   wave: number;

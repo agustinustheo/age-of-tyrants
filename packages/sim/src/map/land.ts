@@ -37,6 +37,40 @@ export function placeStarts(m: Draft): void {
 /** Tiles from one ford to the next on a map with room to explore. */
 const FORDS = 27;
 
+/** Whether shallows join the isles: they do for four players or more, on a map with room to explore. */
+export const joined = (m: Draft): boolean => m.wide && m.kind === 'isles' && m.players > 3;
+
+/** Tiles from the middle of such a shallow to its sides. */
+const CAUSEWAY = 3.4;
+
+/**
+ * Whether a tile lies on the way from one isle to the next. The ways make a ring, so everyone has two neighbours to walk
+ * to. The island in the middle and those outside the ring are for ships, which cross the shallows as they do a ford.
+ */
+function onCauseway(m: Draft, x: number, z: number, half: number): boolean {
+  return m.starts.some((a, i) => {
+    const b = m.starts[(i + 1) % m.starts.length];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const k = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+    return hypot(a.x + dx * k - x, a.z + dz * k - z) < half;
+  });
+}
+
+/** Keeps forests and deposits off the middle of the ways between isles, so that they are as short for everyone. */
+export function keepWaysFree(m: Draft): void {
+  if (!joined(m)) {
+    return;
+  }
+  for (let z = 0; z < m.N; z++) {
+    for (let x = 0; x < m.N; x++) {
+      if (onCauseway(m, x, z, 1.5)) {
+        m.used[z * m.N + x] = 1;
+      }
+    }
+  }
+}
+
 /** How far the island someone starts on reaches. With room to explore, water always lies between two of them. */
 function homeIsland(m: Draft): number {
   const r = m.N * 0.185;
@@ -172,6 +206,10 @@ export function layGround(m: Draft): void {
           w = Math.max(w, e.r - hypot(x - e.x, z - e.z) + n * 8);
         }
         w = Math.min(w, edge - 3 + n * 4);
+        if (w < 0 && joined(m) && onCauseway(m, x, z, CAUSEWAY)) {
+          m.ter[i] = TER.SHALLOW;
+          continue;
+        }
       } else if (m.kind === 'river') {
         const dx = x - c;
         const dz = z - c;

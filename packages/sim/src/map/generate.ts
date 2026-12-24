@@ -1,7 +1,7 @@
 // Seeded random maps. Pure data, no rendering.
 import type { MapId } from '../data/ids.ts';
 import type { LandRules } from '../data/land.ts';
-import { layGround, placeLandmarks, placeStarts, raiseHills } from './land.ts';
+import { keepWaysFree, layGround, placeLandmarks, placeStarts, raiseHills } from './land.ts';
 import { noise2, rng } from './random.ts';
 import { openWays, placeSites } from './sites.ts';
 import { placeBases, placeFish, placeForests, placeIslands, placeNeutral } from './things.ts';
@@ -37,6 +37,7 @@ export function generateMap(
   placeLandmarks(m);
   layGround(m);
   const hgt = raiseHills(m);
+  keepWaysFree(m);
   placeBases(m);
   if (m.wide) {
     placeIslands(m);

@@ -1,6 +1,7 @@
 // What stands on the ground: bases, resources, animals, forests and fish.
 import { cos, hypot, sin, sq } from '../exact.ts';
 import type { Point, Spot } from '../types.ts';
+import { joined } from './land.ts';
 import type { Draft, ResourceThing } from './types.ts';
 import { inside, isLand, startDistance, TER } from './types.ts';
 
@@ -231,8 +232,8 @@ export function placeNeutral(m: Draft): void {
 
 /** Forests from noise, keeping bases and centre lanes open. */
 export function placeForests(m: Draft): void {
-  // islands of a wide map are apart from each other, so there is less ground for the trees
-  const isles = m.wide ? 0.5 : 0.56;
+  // islands of a wide map are apart from each other, so there is less ground for the trees, and least on joined ones
+  const isles = m.wide ? (joined(m) ? 0.48 : 0.5) : 0.56;
   const T0 = { plains: 0.625, river: 0.585, isles, dunes: 0.7, fjord: 0.565 }[m.kind];
   for (let z = 1; z < m.N - 1; z++) {
     for (let x = 1; x < m.N - 1; x++) {
