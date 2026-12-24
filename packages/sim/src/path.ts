@@ -1,10 +1,13 @@
 // Grid A* with line-of-sight smoothing, plus connected regions per movement domain.
 // Domains: 0 land, 1 water, 2 amphibious. Flyers do not path.
-import { hypot } from './exact.js';
+import type { Domain } from './data/ids.ts';
+import { hypot } from './exact.ts';
+import type { Rect, Spot } from './types.ts';
 
-export const DOM = { land: 0, water: 1, amph: 2 };
+export type DomainIndex = 0 | 1 | 2;
+export const DOM: Record<Exclude<Domain, 'air'>, DomainIndex> = { land: 0, water: 1, amph: 2 };
 
-const D8 = [
+const D8: readonly (readonly [dx: number, dz: number, cost: number])[] = [
   [1, 0, 1],
   [-1, 0, 1],
   [0, 1, 1],
@@ -16,32 +19,53 @@ const D8 = [
 ];
 
 const POCKET = 40; // tiles
-export const rectDist = (x, z, r) =>
+export const rectDist = (x: number, z: number, r: Rect): number =>
   hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
 
 export class Nav {
-  constructor(N, ter) {
+  readonly N: number;
+  readonly ter: Uint8Array;
+  /** Something solid stands on the tile. */
+  readonly block: Uint8Array;
+  /** Team + 1 of a gate on this tile. */
+  readonly gate: Uint8Array;
+  /** Which connected region each tile is in, by domain. 0 is none. */
+  readonly comp: readonly Int32Array[];
+  /** Tiles in each region, by domain. */
+  readonly size: number[][] = [[0], [0], [0]];
+  /** The regions are out of date. */
+  dirty = true;
+  /** Tiles the last search looked at, and whether it fell short of the goal. */
+  exp = 0;
+  partial = false;
+  // scratch space for the search
+  private gen = 0;
+  private readonly g: Float32Array;
+  private readonly f: Float32Array;
+  private readonly from: Int32Array;
+  private readonly seen: Uint32Array;
+  private readonly done: Uint32Array;
+  private readonly heap: Int32Array;
+  private readonly stack: Int32Array;
+
+  constructor(N: number, ter: Uint8Array) {
     this.N = N;
     this.ter = ter;
     const S = N * N;
-    this.block = new Uint8Array(S); // solid thing on tile
-    this.gate = new Uint8Array(S); // team + 1 of a gate on this tile
+    this.block = new Uint8Array(S);
+    this.gate = new Uint8Array(S);
     this.comp = [new Int32Array(S), new Int32Array(S), new Int32Array(S)];
     this.g = new Float32Array(S);
     this.f = new Float32Array(S);
     this.from = new Int32Array(S);
     this.seen = new Uint32Array(S);
     this.done = new Uint32Array(S);
-    this.gen = 0;
     this.heap = new Int32Array(S * 4);
     this.stack = new Int32Array(S);
-    this.dirty = true;
-    this.exp = 0;
-    this.size = [[0], [0], [0]];
   }
 
   // team: -1 ignores gate ownership
-  pass(x, z, dom, team) {
+  pass(x: number, z: number, dom: DomainIndex, team: number): boolean {
     x |= 0;
     z |= 0;
     if (x < 0 || z < 0 || x >= this.N || z >= this.N) {
@@ -50,7 +74,7 @@ export class Nav {
     return this.passI(z * this.N + x, dom, team);
   }
 
-  passI(i, dom, team) {
+  passI(i: number, dom: DomainIndex, team: number): boolean {
     const t = this.ter[i];
     if (dom === 0 ? t === 4 : dom === 1 ? t !== 4 && t !== 3 : false) {
       return false;
@@ -61,11 +85,11 @@ export class Nav {
     return this.gate[i] > 0 && (team === -1 || this.gate[i] === team + 1);
   }
 
-  regions() {
+  regions(): void {
     this.dirty = false;
     const { N, stack } = this;
     const S = N * N;
-    for (let d = 0; d < 3; d++) {
+    for (const d of [0, 1, 2] as const) {
       const c = this.comp[d].fill(0);
       const size = (this.size[d] = [0]);
       let n = 0;
@@ -104,14 +128,14 @@ export class Nav {
     }
   }
 
-  compAt(x, z, dom) {
+  compAt(x: number, z: number, dom: DomainIndex): number {
     x |= 0;
     z |= 0;
     return x < 0 || z < 0 || x >= this.N || z >= this.N ? 0 : this.comp[dom][z * this.N + x];
   }
 
   // can something in region c stand within one tile of rect?
-  touches(rect, dom, c, m = 1) {
+  touches(rect: Rect, dom: DomainIndex, c: number, m = 1): boolean {
     if (!c) {
       return false;
     }
@@ -126,16 +150,16 @@ export class Nav {
   }
 
   // a pocket is a scrap of ground shut in by buildings, trees or rock
-  pocket(x, z, dom) {
+  pocket(x: number, z: number, dom: DomainIndex): boolean {
     const c = this.compAt(x, z, dom);
     return !c || this.size[dom][c] < POCKET;
   }
 
-  roomy(x, z, dom, team, max = 12) {
+  roomy(x: number, z: number, dom: DomainIndex, team: number, max = 12): Spot | null {
     // closest standable tile centre outside any pocket
     const X = x | 0;
     const Z = z | 0;
-    let best = null;
+    let best: Spot | null = null;
     let bd = 1e9;
     for (let v = Z - max; v <= Z + max; v++) {
       for (let u = X - max; u <= X + max; u++) {
@@ -152,14 +176,14 @@ export class Nav {
     return best;
   }
 
-  nearest(x, z, dom, c = 0, team = -1, max = 60) {
+  nearest(x: number, z: number, dom: DomainIndex, c = 0, team = -1, max = 60): Spot | null {
     // closest standable tile centre, optionally in region c
     const X = x | 0;
     const Z = z | 0;
     if (this.pass(X, Z, dom, team) && (!c || this.compAt(X, Z, dom) === c)) {
       return [x, z];
     }
-    let best = null;
+    let best: Spot | null = null;
     let bd = 1e9;
     for (let r = 1; r < max; r++) {
       if (best && r > bd + 1) {
@@ -188,7 +212,15 @@ export class Nav {
     return best;
   }
 
-  clear(x0, z0, x1, z1, dom, team, w = 0.28) {
+  clear(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    dom: DomainIndex,
+    team: number,
+    w = 0.28,
+  ): boolean {
     // corridor of half-width w is free
     const dx = x1 - x0;
     const dz = z1 - z0;
@@ -211,7 +243,15 @@ export class Nav {
   }
 
   // Path from a point until within `reach` of rect. Returns [[x,z],...] or null when already there.
-  find(sx, sz, rect, reach, dom, team, limit = 9000) {
+  find(
+    sx: number,
+    sz: number,
+    rect: Rect,
+    reach: number,
+    dom: DomainIndex,
+    team: number,
+    limit = 9000,
+  ): Spot[] | null {
     const { N, g, f, from, seen, done, heap } = this;
     const G = ++this.gen;
     this.exp = 0;
@@ -224,17 +264,17 @@ export class Nav {
       }
       s = (q[1] | 0) * N + (q[0] | 0);
     }
-    const H = (i) => {
+    const H = (i: number): number => {
       const x = (i % N) + 0.5;
       const z = ((i / N) | 0) + 0.5;
       const a = Math.max(rect.x0 - x, 0, x - rect.x1);
       const b = Math.max(rect.z0 - z, 0, z - rect.z1);
       return Math.max(a, b) + 0.4142 * Math.min(a, b);
     };
-    const D = (i) => rectDist((i % N) + 0.5, ((i / N) | 0) + 0.5, rect);
+    const D = (i: number): number => rectDist((i % N) + 0.5, ((i / N) | 0) + 0.5, rect);
     let n = 0;
     const cap = heap.length - 8;
-    const push = (i) => {
+    const push = (i: number): void => {
       let k = n++;
       while (k > 0) {
         const p = (k - 1) >> 1;
@@ -246,7 +286,7 @@ export class Nav {
       }
       heap[k] = i;
     };
-    const pop = () => {
+    const pop = (): number => {
       const r = heap[0];
       const l = heap[--n];
       let k = 0;
@@ -324,7 +364,7 @@ export class Nav {
       end = best;
       this.partial = true;
     }
-    const pts = [];
+    const pts: Spot[] = [];
     for (let i = end; i >= 0 && i !== s; i = from[i]) {
       pts.push([(i % N) + 0.5, ((i / N) | 0) + 0.5]);
     }
@@ -332,7 +372,7 @@ export class Nav {
     if (!pts.length) {
       return [];
     }
-    const out = [];
+    const out: Spot[] = [];
     let cx = sx;
     let cz = sz;
     let i = 0; // string pulling

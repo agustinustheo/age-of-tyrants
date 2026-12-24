@@ -3,10 +3,10 @@
 const PI = 3.141592653589793;
 const TAU = 6.283185307179586;
 const H = 1.5707963267948966;
-export const sq = (x) => x * x;
-export const hypot = (a, b) => Math.sqrt(a * a + b * b);
+export const sq = (x: number): number => x * x;
+export const hypot = (a: number, b: number): number => Math.sqrt(a * a + b * b);
 
-export function sin(x) {
+export function sin(x: number): number {
   x -= Math.round(x / TAU) * TAU;
   if (x > H) {
     x = PI - x;
@@ -30,9 +30,9 @@ export function sin(x) {
   );
 }
 
-export const cos = (x) => sin(x + H);
+export const cos = (x: number): number => sin(x + H);
 
-function atan(x) {
+function atan(x: number): number {
   // 0 to 1
   let k = 0;
   if (x > 0.2679491924311227) {
@@ -47,7 +47,7 @@ function atan(x) {
   return k + x * s;
 }
 
-export function atan2(y, x) {
+export function atan2(y: number, x: number): number {
   const a = Math.abs(x);
   const b = Math.abs(y);
   if (!a && !b) {

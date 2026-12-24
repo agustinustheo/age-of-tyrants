@@ -1,0 +1,194 @@
+// Saving, loading and comparing battles.
+import { UNITS } from './data/units.ts';
+import { addRes, markFootprint } from './entities.ts';
+import { Nav } from './path.ts';
+import { updateSight } from './sight.ts';
+import { rebuildGrid } from './space.ts';
+import { computeStats } from './stats.ts';
+import type { Runs, SavedWorld, Unit } from './types.ts';
+import type { World } from './world.ts';
+
+/** The two halves of a number, for the checksum. */
+const DOUBLE = new Float64Array(1);
+const WORDS = new Uint32Array(DOUBLE.buffer);
+
+/** Squeezes a map of zeros and ones into the lengths of its runs. */
+function pack(a: Uint8Array): Runs {
+  let c = a[0];
+  let n = 0;
+  const o = [c];
+  for (const v of a) {
+    if (v === c) {
+      n++;
+    } else {
+      o.push(n);
+      c = v;
+      n = 1;
+    }
+  }
+  o.push(n);
+  return o;
+}
+
+function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
+  const a = new Uint8Array(size);
+  let c = o[0];
+  let i = 0;
+  for (let k = 1; k < o.length; k++) {
+    a.fill(c, i, i + o[k]);
+    i += o[k];
+    c ^= 1;
+  }
+  return a;
+}
+
+export function saveWorld(world: World): SavedWorld {
+  return {
+    v: 2,
+    cfg: world.cfg,
+    tick: world.tick,
+    time: world.time,
+    nid: world.nid,
+    rng: world.R.at(),
+    over: world.over,
+    hold: world.hold,
+    remap: [...world.remap],
+    projs: world.projs,
+    units: world.units.filter((u) => !u.dead).map(({ path: _, ...rest }) => rest),
+    blds: world.blds.map((b) => ({ ...b })),
+    ress: world.ress.map((e) => [
+      e.id,
+      e.type,
+      +e.x.toFixed(2),
+      +e.z.toFixed(2),
+      Math.round(e.amt),
+      e.max,
+      e.a,
+      e.dir,
+      +e.v.toFixed(2),
+    ]),
+    players: world.players.map((p) => ({
+      res: p.res,
+      age: p.age,
+      techs: [...p.techs],
+      stat: p.stat,
+      market: p.market,
+      dead: p.dead,
+      ai: p.ai,
+      lv: p.aiLevel || null,
+      pop: p.pop,
+      cap: p.cap,
+      alarm: p.alarm,
+      exp: p.exp ? pack(p.exp) : null,
+    })),
+  };
+}
+
+export function restore(world: World, s: SavedWorld): void {
+  world.tick = s.tick;
+  world.time = s.time;
+  world.hold = s.hold;
+  world.over = s.over || null;
+  world.remap = new Map(s.remap || []);
+  world.projs = s.projs || [];
+  s.players.forEach((q, i) => {
+    const p = world.players[i];
+    Object.assign(p, {
+      res: q.res,
+      age: q.age,
+      techs: new Set(q.techs),
+      stat: q.stat,
+      market: q.market,
+      dead: q.dead,
+      ai: q.ai,
+    });
+    if ('lv' in q) {
+      Object.assign(p, { aiLevel: q.lv, pop: q.pop, cap: q.cap, alarm: q.alarm });
+    }
+    if (q.exp) {
+      p.exp = unpack(q.exp, world.N * world.N);
+    }
+    if (i) {
+      computeStats(world, p);
+    }
+  });
+  for (const [id, type, x, z, amt, max, a, dir, v] of s.ress) {
+    world.nid = id;
+    const r = addRes(world, type, x | 0, z | 0, amt, x, z);
+    r.max = max;
+    r.a = a ?? undefined;
+    r.dir = dir ?? undefined;
+    r.v = v;
+    if (a) {
+      r.r = UNITS[a].r;
+    }
+  }
+  for (const b of s.blds) {
+    if (s.v < 2 && b.known) {
+      b.known = 2;
+    }
+    world.ents.set(b.id, b);
+    world.blds.push(b);
+    markFootprint(world, b, true);
+  }
+  for (const saved of s.units) {
+    const u: Unit = Object.assign(saved, { path: null });
+    world.ents.set(u.id, u);
+    world.units.push(u);
+  }
+  world.nid = s.nid;
+  if (s.rng !== undefined) {
+    world.R.at(s.rng);
+  }
+}
+
+// In a network match everyone does this on the same tick, so whoever had
+// drifted or dropped out is back in step with the rest.
+export function reloadWorld(world: World, s: SavedWorld): void {
+  world.nav = new Nav(world.N, world.map.ter);
+  world.occ.fill(0);
+  world.ents = new Map();
+  world.units = [];
+  world.blds = [];
+  world.ress = [];
+  world.budget = 0;
+  restore(world, s);
+  world.nav.regions();
+  rebuildGrid(world);
+  for (const p of world.players) {
+    if (p.id) {
+      updateSight(world, p);
+    }
+  }
+}
+
+// a number that differs as soon as two copies of a match do
+export function checksum(world: World): number {
+  let h = world.tick ^ Math.imul(world.nid, 31);
+  const add = (v: number) => {
+    DOUBLE[0] = v;
+    h = Math.imul(h ^ WORDS[0], 0x01000193);
+    h = Math.imul(h ^ WORDS[1], 0x01000193) ^ (h >>> 15);
+  };
+  for (const u of world.units) {
+    add(u.id);
+    add(u.x);
+    add(u.z);
+    add(u.hp);
+  }
+  for (const b of world.blds) {
+    add(b.id);
+    add(b.hp);
+    add(b.prog);
+  }
+  for (const p of world.players) {
+    if (p.id) {
+      for (const k of ['f', 'w', 'g', 's'] as const) {
+        add(p.res[k]);
+      }
+    }
+  }
+  add(world.ress.length);
+  add(world.R.at());
+  return h >>> 0;
+}

@@ -1,0 +1,512 @@
+// The state of a battle: what stands on the map, who plays, and the orders they give.
+import type {
+  Age,
+  BuildingId,
+  DifficultyId,
+  FactionId,
+  FormationId,
+  MapId,
+  Missile,
+  ResourceKey,
+  StanceId,
+  StartId,
+  TechId,
+  UnitId,
+} from './data/ids.ts';
+import type { Bonus, BuildingStats, Cost, Economy, UnitStats } from './data/types.ts';
+
+export interface Point {
+  x: number;
+  z: number;
+}
+export type Spot = [x: number, z: number];
+export interface Rect {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+// ---- setting up
+export interface SeatConfig {
+  name: string;
+  faction: FactionId;
+  color: string;
+  /** Seats with the same number are allies. Everyone for themselves when left out. */
+  team?: number;
+  /** null for a person. */
+  ai: DifficultyId | null;
+}
+
+/** Everything a battle is made from. The same config and orders always give the same battle. */
+export interface BattleConfig {
+  map: MapId;
+  /** Tiles along one side. */
+  size: number;
+  seed: number;
+  /** Seat 0 is player 1, and so on. */
+  players: SeatConfig[];
+  start?: StartId;
+  /** Most population a player can have, 200 when left out. */
+  popCap?: number;
+  /** Speed the page plays it at. The simulation does not use it. */
+  speed?: number;
+}
+
+// ---- resources on the ground
+export type SolidResource = 'tree' | 'berry' | 'gold' | 'stone';
+export type ResourceType = SolidResource | 'fish' | 'carcass' | 'relic';
+/** What a villager or boat can be sent to gather. */
+export type GatherType = Exclude<ResourceType, 'relic'> | 'farm';
+
+// ---- orders one unit carries out
+export type MoveKind = 'move' | 'amove' | 'patrol';
+export interface MoveOrder {
+  t: MoveKind;
+  x: number;
+  z: number;
+  dir?: number;
+  /** The other end of a patrol. */
+  ax?: number;
+  az?: number;
+}
+export interface AttackOrder {
+  t: 'attack';
+  id: number;
+  force?: boolean;
+  /** The unit chose this itself. */
+  auto?: boolean;
+}
+export interface GatherOrder {
+  t: 'gather';
+  id: number;
+  res: GatherType;
+  /** 'drop' on the way home with a load. */
+  ph?: 'drop' | 0;
+  /** The building it brings the load to. */
+  site?: number;
+  /** Where it last gathered. */
+  lx?: number;
+  lz?: number;
+  /** Failures so far. */
+  fl?: number;
+  /** The patch of the farm it works on. */
+  fx?: number;
+  fz?: number;
+}
+export interface ConvertOrder {
+  t: 'convert';
+  id: number;
+  /** 0 to 1. */
+  p: number;
+}
+export interface UnloadOrder {
+  t: 'unload';
+  x: number;
+  z: number;
+}
+export interface TargetOrder {
+  t: 'deposit' | 'build' | 'repair' | 'garrison' | 'heal' | 'relic';
+  id: number;
+}
+export type Order =
+  MoveOrder | AttackOrder | GatherOrder | ConvertOrder | UnloadOrder | TargetOrder;
+
+// ---- things on the map
+export interface Load {
+  k: ResourceKey;
+  n: number;
+  /** What it came from, for the picture. */
+  r?: GatherType;
+}
+
+export interface Unit {
+  id: number;
+  k: 'u';
+  type: UnitId;
+  /** Player number, 0 for nature. */
+  owner: number;
+  x: number;
+  z: number;
+  /** Where it was at the start of the tick. */
+  px: number;
+  pz: number;
+  dir: number;
+  r: number;
+  hp: number;
+  max: number;
+  ord: Order | null;
+  q: Order[];
+  /** Seconds to the next swing. */
+  cd: number;
+  /** Seconds into a swing, -1 when still. */
+  sw: number;
+  stance: StanceId;
+  /** Never saved. */
+  path: Spot[] | null;
+  /** Id of the building or boat it is in, or 0. */
+  inside: number;
+  stuck: number;
+  /** Times it got stuck on the way. */
+  sn: number;
+  born: number;
+  vx: number;
+  vz: number;
+  /** Seconds left, for the risen dead. */
+  life?: number;
+  busy?: boolean;
+  mv?: 0 | 1;
+  want?: number;
+  /** Speed of the slowest in its group. */
+  vcap?: number;
+  tgt?: number;
+  /** A target it could not reach. */
+  skip?: number;
+  carry?: Load | null;
+  relic?: 0 | 1;
+  /** The order to go back to after sheltering. */
+  prev?: Order | null;
+  /** Ids of those on board. */
+  gar?: number[];
+  /** Where a bomber flies on to after a drop. */
+  pass?: (Point & { t: number }) | null;
+  wander?: Point | null;
+  run?: (Point & { t: number }) | null;
+  foe?: number;
+  /** Hidden from enemies. */
+  hid?: boolean;
+  lastAtk?: number;
+  lastHit?: number;
+  home?: Point;
+  face?: number;
+  hitDone?: boolean;
+  aim?: number;
+  /** Path following: goal, place in the path, partial path, earliest next search. */
+  gx?: number;
+  gz?: number;
+  pi?: number;
+  part?: boolean;
+  rp?: number;
+  dead?: boolean;
+}
+
+export interface UnitJob {
+  k: 'u';
+  id: UnitId;
+  t: number;
+  c: Cost;
+}
+export interface TechJob {
+  k: 't';
+  id: TechId;
+  t: number;
+  c: Cost;
+}
+export type Job = UnitJob | TechJob;
+
+export interface Rally extends Point {
+  id: number;
+  res: ResourceType | 'farm' | null;
+}
+
+export interface Building {
+  id: number;
+  k: 'b';
+  type: BuildingId;
+  owner: number;
+  /** Top left tile, and tiles covered. */
+  tx: number;
+  tz: number;
+  w: number;
+  d: number;
+  rot: 0 | 1;
+  x: number;
+  z: number;
+  r: number;
+  max: number;
+  hp: number;
+  done: boolean;
+  /** 0 to 1 while it is built. */
+  prog: number;
+  q: Job[];
+  rally: Rally | null;
+  gar: number[];
+  cd: number;
+  /** Food left on a farm. */
+  food: number;
+  /** The farm's villager, or 0. */
+  wk: number;
+  relics: number;
+  born: number;
+  fire: number;
+  /** One bit for each person who has seen it. */
+  known?: number;
+  /** Waiting for houses. */
+  held?: 0 | 1;
+  /** Builders on the last tick and on this one. */
+  nb?: number;
+  nb2?: number;
+  /** Tick on which it was last worked on. */
+  wt?: number;
+  wk2?: number;
+  told?: 0 | 1;
+  lastHit?: number;
+  dead?: boolean;
+}
+
+export interface Resource {
+  id: number;
+  k: 'r';
+  type: ResourceType;
+  owner: 0;
+  x: number;
+  z: number;
+  amt: number;
+  max: number;
+  r: number;
+  /** Gatherers at work on it. */
+  wk: number;
+  wk2?: number;
+  wt?: number;
+  /** 0 to 1, picks the picture. */
+  v: number;
+  /** For a carcass: what it was and which way it lies. */
+  a?: UnitId;
+  dir?: number;
+  dead?: boolean;
+}
+
+export type Fighter = Unit | Building;
+export type Entity = Unit | Building | Resource;
+
+export interface Damage {
+  atk: number;
+  bonus: Bonus;
+  pierce?: 1;
+  siege?: 1;
+  owner: number;
+  by: number;
+  /** Height it was struck from. */
+  h: number;
+}
+
+export interface Projectile {
+  kind: Missile;
+  sx: number;
+  sz: number;
+  x: number;
+  z: number;
+  t: number;
+  T: number;
+  id: number;
+  dmg: Damage;
+  splash: number;
+  from: number;
+  /** From a building, at a flyer, from a flyer. */
+  fb: boolean;
+  air: boolean;
+  fa: boolean;
+  n: number;
+}
+
+// ---- players
+export interface Stats {
+  kills: number;
+  lost: number;
+  razed: number;
+  gathered: number;
+  trained: number;
+  converted: number;
+}
+
+/** What a computer player has in mind. Saved with the battle. */
+export interface Mind {
+  home: Point;
+  wave: number;
+  /** Size of army that sets out. */
+  target: number;
+  attack: 0 | 1;
+  threat: (Point & { t: number; id: number }) | null;
+  scoutT: number;
+  n: number;
+  foe: number;
+  /** It can walk to the enemy. */
+  reach: boolean;
+  /** No new try at a building before this time. */
+  cd: Record<string, number>;
+  scout?: number;
+  start?: number;
+  band?: number[];
+  rest?: number;
+}
+
+export type Purse = Record<ResourceKey, number>;
+export type TradeKey = 'f' | 'w' | 's';
+
+export interface Player {
+  id: number;
+  name: string;
+  faction: FactionId;
+  color: string;
+  team: number;
+  /** null for a person. */
+  aiLevel: DifficultyId | null;
+  ai: Mind | null;
+  res: Purse;
+  age: Age;
+  /** In the order they were researched, which is the order they apply in. */
+  techs: Set<TechId>;
+  pop: number;
+  cap: number;
+  dead: boolean;
+  /** Tiles in sight now, and tiles ever seen. */
+  vis: Uint8Array;
+  exp: Uint8Array;
+  stat: Stats;
+  alarm: number;
+  market: Record<TradeKey, number>;
+  /** Units and buildings as this player has them. */
+  us: Record<UnitId, UnitStats>;
+  bs: Record<BuildingId, BuildingStats>;
+  /** Unit lines renamed by upgrades. */
+  names: Partial<Record<UnitId, string>>;
+  m: Economy;
+}
+
+// ---- what happened, for the page to show and play
+export type WinReason = 'wonder' | 'relics' | 'conquest';
+export type HoldReason = Exclude<WinReason, 'conquest'>;
+export interface Verdict {
+  team: number;
+  why: WinReason;
+  time: number;
+}
+
+export type GameEvent =
+  | { t: 'gone'; e: Resource }
+  | { t: 'age' | 'tech'; p: number; id: TechId }
+  | { t: 'defeat'; p: number }
+  | { t: 'herd'; x: number; z: number; p: number }
+  | { t: 'hold'; p: number; why: HoldReason }
+  | { t: 'over'; team: number; why: WinReason }
+  | { t: 'relic'; p: number; x: number; z: number }
+  | { t: 'heal'; x: number; z: number; id: number }
+  | { t: 'chant'; x: number; z: number; id: number; from: number }
+  | { t: 'converted'; x: number; z: number; p: number; old: number; id: number }
+  | { t: 'clash'; x: number; z: number; big: boolean; b: boolean }
+  | { t: 'shot'; kind: Missile; x: number; z: number; d: number }
+  | { t: 'boom'; kind: Missile; x: number; z: number; r: number }
+  | { t: 'alarm'; p: number; x: number; z: number; b: boolean }
+  | { t: 'die'; type: UnitId; x: number; z: number; dir: number; owner: number; id: number }
+  | { t: 'raise'; x: number; z: number }
+  | RuinEvent
+  | { t: 'work'; k: GatherType | 'build'; x: number; z: number }
+  | { t: 'fallow'; p: number; x: number; z: number }
+  | { t: 'built'; p: number; type: BuildingId; x: number; z: number; id: number }
+  | { t: 'housed'; p: number }
+  | { t: 'trained'; p: number; type: UnitId; x: number; z: number; id: number }
+  | { t: 'refused'; p: number; why: string };
+export interface RuinEvent {
+  t: 'ruin';
+  type: BuildingId;
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  owner: number;
+  done: boolean;
+}
+export type EventType = GameEvent['t'];
+export type EventOf<T extends EventType> = Extract<GameEvent, { t: T }>;
+
+// ---- orders from a player, as plain data
+export type Command =
+  | [
+      op: 'smart',
+      units: number[],
+      x: number,
+      z: number,
+      target: number | null,
+      form?: FormationId,
+      queue?: boolean,
+      into?: boolean,
+    ]
+  | [
+      op: 'move',
+      units: number[],
+      x: number,
+      z: number,
+      kind: MoveKind,
+      form?: FormationId,
+      queue?: boolean,
+    ]
+  | [op: 'rally', buildings: number[], x: number, z: number, target: number | null]
+  | [op: 'stop', units: number[]]
+  | [op: 'stance', units: number[], stance: StanceId]
+  | [op: 'train', buildings: number[], unit: UnitId, count?: number]
+  | [op: 'research', building: number, tech: TechId]
+  | [op: 'cancel', building: number, place: number, id: UnitId | TechId]
+  | [op: 'trade', what: TradeKey, buy: boolean]
+  | [op: 'destroy', ids: number[]]
+  | [op: 'bell']
+  | [op: 'eject', from: number]
+  | [
+      op: 'place',
+      building: BuildingId,
+      turned: 0 | 1 | boolean,
+      tiles: number[],
+      builders: number[],
+      queue?: boolean,
+    ]
+  | [op: 'resign'];
+/** A command that came over the network: nothing about it is known yet. */
+export type UntrustedCommand = readonly unknown[];
+/** null when done, a sentence when refused. A dry `smart` names the order, a dry `bell` the direction. */
+export type Answer = string | boolean | null;
+
+// ---- a saved battle
+export type SavedResource = [
+  id: number,
+  type: ResourceType,
+  x: number,
+  z: number,
+  amt: number,
+  max: number,
+  a: UnitId | null | undefined,
+  dir: number | null | undefined,
+  v: number,
+];
+/** First value, then the lengths of the runs. */
+export type Runs = number[];
+export interface SavedPlayer {
+  res: Purse;
+  age: Age;
+  techs: TechId[];
+  stat: Stats;
+  market: Record<TradeKey, number>;
+  dead: boolean;
+  ai: Mind | null;
+  /** Missing in saves from before a computer could take over a town. */
+  lv?: DifficultyId | null;
+  pop?: number;
+  cap?: number;
+  alarm?: number;
+  exp: Runs | null;
+}
+/** Terrain is not in here: it is made again from the config. */
+export interface SavedWorld {
+  v: number;
+  cfg: BattleConfig;
+  tick: number;
+  time: number;
+  nid: number;
+  rng?: number;
+  over: Verdict | null;
+  hold: Record<string, number>;
+  remap: [number, number][];
+  projs: Projectile[];
+  units: Omit<Unit, 'path'>[];
+  blds: Building[];
+  ress: SavedResource[];
+  players: SavedPlayer[];
+}
