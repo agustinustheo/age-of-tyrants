@@ -809,6 +809,62 @@
   ]
  },
  {
+  "name": "isles-4-standard",
+  "map": "isles",
+  "size": 132,
+  "land": 2,
+  "seed": 28,
+  "start": "standard",
+  "ticks": 9000,
+  "players": [
+   [
+    "pale",
+    "hard",
+    1
+   ],
+   [
+    "emerald",
+    "normal",
+    2
+   ],
+   [
+    "frost",
+    "brutal",
+    3
+   ],
+   [
+    "iron",
+    "hard",
+    4
+   ]
+  ],
+  "trace": [
+   "gqc5cx.10hm69w",
+   "11np2cr.19n8ht7.iyds01",
+   "1q8jvok.wq9xgz.8d6zto",
+   "x5x0mv.fgmcxx.15nd4jy",
+   "mi32p1.2ndoak.xyo57p",
+   "1tqv0vs.5w0p1.1p7gdkp",
+   "69b4x7.1kifrr9.l72olf",
+   "mj8qzo.133shqv.1xw4x9l",
+   "1diyr0d.1dyp6n.1i2m3wh",
+   "5b964d.likfu7.qaq0oi",
+   "fs1je8.d522pf.sy8vp4",
+   "ziyi4q.1ycz9se.1hcy59w",
+   "ge5ndj.18e54qd.k723m",
+   "1je9qh8.4ms5a5.1amzgod",
+   "1t2hcw2.1m0w5hk.778ke4",
+   "yhk66p.1qyrab6.1m7noug",
+   "fdmm9g.xwvo8w.vud83b",
+   "16jfvzj.falc4r.v4nrvp",
+   "10wtnfd.3wz5pj.k95dv5",
+   "1i45sm0.q5x0ey.1b4b2r9",
+   "125nwcy.1505uai.nakwau",
+   "1d0mr3k.13oexhq.rkbayl",
+   "f3ztek.61l701.1slj8tg"
+  ]
+ },
+ {
   "name": "isles-person-standard",
   "map": "isles",
   "size": 98,

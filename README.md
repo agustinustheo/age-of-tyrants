@@ -112,7 +112,7 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 19 whole battles, 65 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 20 whole battles, 65 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 
