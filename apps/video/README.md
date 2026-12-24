@@ -1,11 +1,15 @@
 # The trailer
 
-These scripts make the Age of Tyrants trailer from the real game, its paintings and its own music and sounds. They need Node 22, Google Chrome and ffmpeg (`/opt/homebrew/bin/ffmpeg`, or set `FFMPEG`). Nothing is installed and nothing in the game is changed.
+These scripts make the Age of Tyrants trailer from the real game, its paintings and its own music and sounds. They need Google Chrome and ffmpeg (`/opt/homebrew/bin/ffmpeg`, or set `FFMPEG`) on the computer that runs them, beside what the game needs. Nothing in the game is changed.
 
 ```sh
+pnpm install
+pnpm build                            # the shots are recorded from the built game
 node apps/video/capture.mjs --all     # records every shot, a few minutes
 node apps/video/edit.mjs              # cuts the trailer, about 4 minutes
 ```
+
+Run the two scripts with `node`, on the computer that has Chrome and a graphics card: they draw the game in a real browser.
 
 The result is `apps/video/work/trailer.mp4` with `poster.png` beside it: 62.8 seconds, 1920 x 1080, 60 frames a second, H.264 with AAC sound. `trailer-small.mp4` is the same film under 40 MB, for sending. Set `TRAILER_WORK` to keep the working files somewhere else. The `work` folder is never committed.
 
@@ -15,7 +19,9 @@ It opens in the middle of a chase: a scout rides for home with wild raptors behi
 
 ## How a shot is recorded
 
-`capture.mjs` starts the game's own server and a headless Chrome with a throwaway profile. `lib/rig.js` runs in the game's page. It builds a world and a view from the game's modules, places buildings and units, and gives them orders through `World.exec`, the same way a player's clicks do. For every frame of video it steps the simulation a fixed amount, draws at twice the size and reads the picture back, so the result is smooth however slowly it renders, and the same every time.
+`capture.mjs` starts the game's own server (`apps/server`) with the built page (`apps/web/dist`), and a headless Chrome with a throwaway profile. `lib/rig.js` runs in that page and reaches the game through `window.game`: `game.begin()` makes the world and the view of a shot, as it does for a battle. The rig then places buildings and units and gives them orders through `World.exec`, the same way a player's clicks do. The game's own frame loop is held back. For every frame of video the rig steps the simulation a fixed amount, draws at twice the size and reads the picture back, so the result is smooth however slowly it renders, and the same every time.
+
+The built page keeps the game's tables to itself, so `capture.mjs` reads the units, buildings and factions from `@tyrants/sim` and hands them to the rig. The music, the sounds and the paintings are read from the folders of `@tyrants/assets`, because ffmpeg needs the files themselves.
 
 Each scene is set up for the camera: who stands where, which building is already damaged, when a gate gives way. The game then plays it. What you see is the game's own drawing, with the fog of war and the controls left off. One more thing is left off for the recording only: the pink flash the game gives a unit or a building when it is hit, which looks like a fault in a film. A shot can ask for it back with `flash: true`.
 
@@ -33,9 +39,20 @@ node apps/video/capture.mjs --stills 0.1,1.4,2.7 g2
 
 The words are drawn by the game's page in the game's fonts. The sound is levelled to about -14 LUFS with true peaks under -1 dB, and `work/trailer.json` records what was measured.
 
+To try a part of the cut without the rest, for example after a change to a shot:
+
+```sh
+node apps/video/capture.mjs n1
+node apps/video/edit.mjs --cut n1     # -> work/test/test.mp4, with its words, sounds and music
+```
+
+## After the game changes
+
+The shots were staged for the game as it was when the trailer was made: who stands where, how long a gate holds, when a blow lands. A change to the rules or to the drawing can move any of that. Before a new trailer is rendered, look at each shot again (`--stills`, and the `near` the rig prints) and stage again what no longer fits.
+
 ## Changing a painting
 
-The paintings come from `packages/assets/concept/`, or from `concept/` in a checkout that still has the old layout. To use others:
+The paintings come from `packages/assets/concept/`. To use others:
 
 ```sh
 node apps/video/edit.mjs --art /path/to/folder
