@@ -9,7 +9,7 @@ A room exists only on the server where it was opened. So one public server, whos
 - **One instance.** Rooms are in its memory, so two instances would not know each other's rooms. Do not add replicas.
 - **WebSockets** at `/play`, on the same port as everything else.
 - **HTTPS** in front of it. The hosts below do that. Pages then use `wss:` by themselves.
-- About 100 MB of memory and hardly any processor time. The battle itself runs in the browsers. A page load is about 3 MB, and sounds follow as they are needed. A player in a battle uses a few kilobytes a second.
+- About 60 MB of memory and hardly any processor time. The battle itself runs in the browsers. The first page load is under 1 MB, and music and sounds follow as they are needed. In a battle of six, each player uses less than 10 kB a second.
 
 ## Settings
 
