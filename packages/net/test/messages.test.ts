@@ -1,5 +1,6 @@
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import {
+  fullToday,
   isCode,
   newCode,
   readCode,
@@ -8,6 +9,7 @@ import {
   readToRelay,
   readTurn,
 } from '../src/index.ts';
+import { addressFor, readAddress } from '../src/messages/relay.ts';
 
 test('messages that make no sense are ignored', () => {
   for (const m of [null, 1, 'x', [], {}, { t: 'x' }, { t: 'T' }, { t: 'T', n: 'a', c: [] }]) {
@@ -77,5 +79,40 @@ test('what a page says to the relay', () => {
   expect(readToRelay('{"ask":"nonsense"}')).toBeNull();
   expect(readToRelay('{"d":0}')).toEqual({ d: 0 });
   expect(readFromRelay('{"no":"nonsense"}')?.no).toBeUndefined();
+  expect(readFromRelay('{"no":"today"}')?.no).toBe('today');
+  const ad = { host: 'Ana', map: 'river', n: 2, now: 'begun' };
+  expect(readToRelay(JSON.stringify({ ad: { ...ad, run: true } }))).toEqual({
+    ad: { ...ad, run: true },
+  });
+  expect(readToRelay(JSON.stringify({ ad: { ...ad, run: 1 } }))).toEqual({ ad });
   expect(readFromRelay('{"rooms":null}')?.rooms).toBeNull();
+});
+
+test('the address of the socket names the room, and no secret', () => {
+  const to = (a: Parameters<typeof addressFor>[0]) => {
+    const [path, search] = addressFor(a).split('?');
+    expect(path).toBe('/play');
+    return readAddress(`?${search}`);
+  };
+  expect(to({ list: 1 })).toBe('list');
+  expect(to({ open: 1 })).toBe('open');
+  expect(to({ ask: 'f7k3m' })).toEqual({ room: 'f7k3m' });
+  const back = { join: 'f7k3m', back: true, was: 'hidden', pass: 'hidden' };
+  expect(to(back)).toEqual({ room: 'f7k3m' });
+  expect(addressFor(back)).not.toContain('hidden');
+  for (const bad of ['', '?', '?room=', '?room=../x', '?room=F7K3M', '?join=f7k3m']) {
+    expect(readAddress(bad), bad).toBeNull();
+  }
+});
+
+test('a server that has done all it may do in a day', async () => {
+  const answer = (status: number) =>
+    vi.stubGlobal('fetch', () => Promise.resolve(new Response(null, { status })));
+  answer(429);
+  expect(await fullToday('https://play.example')).toBe(true);
+  answer(200);
+  expect(await fullToday('https://play.example')).toBe(false);
+  vi.stubGlobal('fetch', () => Promise.reject(new TypeError('Failed to fetch')));
+  expect(await fullToday('https://play.example')).toBe(false);
+  vi.unstubAllGlobals();
 });

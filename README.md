@@ -23,7 +23,7 @@ You play against 1 to 5 computer opponents, or with friends.
 pnpm host        # builds the game and prints the addresses other people can open
 ```
 
-One person runs that and shares an address with everyone on the same network. To play over the internet, put the server where everybody can reach it: [docs/hosting.md](docs/hosting.md) has the steps. Everyone has to use the same server, because a room exists only where it was opened. Then choose **Play with friends** on the title screen:
+One person runs that and shares an address with everyone on the same network. To play over the internet, put the server where everybody can reach it, for example on Cloudflare for free: [docs/hosting.md](docs/hosting.md) has the steps. Everyone has to use the same server, because a room exists only where it was opened. Then choose **Play with friends** on the title screen:
 
 1. One player chooses **Open a new battle** and gets a link to send, and a five-letter code to read out.
 2. The others open the link or type the code. A battle has up to six seats, for people and computers in any mix, with teams.
@@ -85,30 +85,33 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/web`           | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saved battles. Also the model viewer                                                             |
 | `apps/server`        | The server: hands out the built game and passes messages between players                                                                                                     |
+| `apps/cloudflare`    | The same server for Cloudflare                                                                                                                                               |
 | `packages/sim`       | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
 | `packages/net`       | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |
+| `packages/rooms`     | What both servers have in common: who gets into a room, and the limits                                                                                                       |
 | `packages/models`    | The 3D models                                                                                                                                                                |
 | `packages/assets`    | Pictures and sounds. `art/` was made from the full-size paintings in `concept/`. The recordings are in the public domain: see [CREDITS.md](packages/assets/audio/CREDITS.md) |
 | `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
 | `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
-| Command          | What it does                                                                                               |
-| ---------------- | ---------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`       | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174 |
-| `pnpm build`     | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                |
-| `pnpm start`     | Builds, and serves the game to this computer                                                               |
-| `pnpm host`      | The same, for everyone on the network                                                                      |
-| `pnpm test`      | Runs all tests                                                                                             |
-| `pnpm typecheck` | Checks the types                                                                                           |
-| `pnpm lint`      | Looks for mistakes                                                                                         |
-| `pnpm format`    | Formats every file                                                                                         |
-| `pnpm pace`      | Shows how fast computer players grow                                                                       |
+| Command           | What it does                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174 |
+| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                |
+| `pnpm start`      | Builds, and serves the game to this computer                                                               |
+| `pnpm host`       | The same, for everyone on the network                                                                      |
+| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                            |
+| `pnpm test`       | Runs all tests                                                                                             |
+| `pnpm typecheck`  | Checks the types                                                                                           |
+| `pnpm lint`       | Looks for mistakes                                                                                         |
+| `pnpm format`     | Formats every file                                                                                         |
+| `pnpm pace`       | Shows how fast computer players grow                                                                       |
 
-`apps/web/dist` works on any plain file server, at any path. Only playing with friends needs the server in `apps/server`. It is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
+`apps/web/dist` works on any plain file server, at any path. Only playing with friends needs a server. The one in `apps/server` is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 12 whole battles, 30 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, the server, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 12 whole battles, 30 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 

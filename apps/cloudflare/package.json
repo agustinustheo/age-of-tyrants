@@ -6,7 +6,7 @@
   "scripts": {
     "check": "wrangler deploy --dry-run",
     "test": "vitest run",
-    "typecheck": "tsc && tsc -p test"
+    "typecheck": "tsc && tsc -p test && tsc -p test/hours"
   },
   "dependencies": {
     "@tyrants/net": "workspace:*",

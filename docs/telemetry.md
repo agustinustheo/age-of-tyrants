@@ -29,7 +29,7 @@ Where `pnpm` runs builds on another machine, that machine does not see the envir
 pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/web/dist apps/server/dist | base64' | base64 -d | tar xz
 ```
 
-The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them.
+The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them. The one in `apps/cloudflare` sends nothing.
 
 With Docker, pass the `VITE_` settings as `--build-arg`, and on Railway add them as variables of the service: see [hosting.md](hosting.md). `SENTRY_AUTH_TOKEN` is left out there, because the arguments of an image are not secret, so such a build sends no source maps.
 

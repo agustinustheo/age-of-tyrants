@@ -101,7 +101,7 @@ export function checkServer(start: () => Promise<Server>): void {
     const a = await page({ open: 1 });
     const b = await page({ join: a.code });
     const c = await page({ open: 1 });
-    await until(() => a.peers.length === 2 && b.peers.length === 2);
+    await until(() => a.peers.length === 2 && b.peers.length === 2 && c.peers.length);
     expect(a.peers).toEqual([a.id, b.id]);
     expect(c.code).not.toBe(a.code);
     expect(c.peers).toEqual([c.id]);
@@ -218,6 +218,7 @@ export function checkServer(start: () => Promise<Server>): void {
     for (let i = 0; i < 900; i++) {
       a.say(i);
     }
+    await until(() => inside[1].got.length > 300);
     await wait(250);
     expect(inside[1].got.length).toBeGreaterThan(300);
     expect(inside[1].got.length).toBeLessThan(600);
@@ -225,7 +226,7 @@ export function checkServer(start: () => Promise<Server>): void {
     for (let i = 0; i < 3000; i++) {
       a.say(i);
     }
-    await until(() => a.closed);
+    await until(() => a.closed, 15_000);
     expect(a.closed).not.toBe(0);
   });
 

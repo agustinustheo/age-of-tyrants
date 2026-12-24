@@ -77,6 +77,11 @@ const random = (bytes: number): string =>
     .replaceAll('+', '-')
     .replaceAll('/', '_');
 
+function noteOf(ws: WebSocket): Note | null {
+  const note: Note | null = ws.deserializeAttachment();
+  return note?.gone ? null : note;
+}
+
 export class BattleRoom extends DurableObject<Env> {
   private readonly code: string;
   private readonly clients = new Map<WebSocket, Client>();
@@ -84,8 +89,11 @@ export class BattleRoom extends DurableObject<Env> {
   /** The room, or null when there is none. */
   private room: Room<Client> | null = null;
   private still = Date.now();
-  /** When this object last looked who is silent, and last told the lobby that the room is there. */
-  private looked = Date.now();
+  /**
+   * When this object last looked who is silent, and last told the lobby that the room is there. After a sleep it looks
+   * at once: it slept because nobody had spoken for ten seconds, and whoever is quiet gives signs of life meanwhile.
+   */
+  private looked = 0;
   private renewed = 0;
   private listed = 'null';
   private pass: Promise<string> | null = null;
@@ -100,26 +108,25 @@ export class BattleRoom extends DurableObject<Env> {
 
   /** Takes everything up again after a sleep. After a restart there are no connections any more. */
   private wake(): void {
-    const now = Date.now();
-    const found = this.ctx.getWebSockets().flatMap((ws) => {
-      const note: Note | null = ws.deserializeAttachment();
-      return note && !note.gone
-        ? [{ ...note, ws, allowance: new Allowance(), heard: note.since }]
-        : [];
-    });
-    found.sort((a, b) => a.n - b.n);
-    for (const c of found) {
-      this.clients.set(c.ws, c);
+    if (this.kept?.open) {
+      this.room = new Room<Client>(this.code, this.kept.empty || Date.now());
     }
-    if (!this.kept?.open) {
+    const found = this.ctx.getWebSockets().map((ws) => ({ ws, note: noteOf(ws) }));
+    found.sort((a, b) => (a.note?.n ?? 0) - (b.note?.n ?? 0));
+    found.forEach(({ ws }) => this.takeUp(ws));
+  }
+
+  /** Reads from a connection who it is, and what the room gave it to keep. */
+  private takeUp(ws: WebSocket): Client | undefined {
+    const note = noteOf(ws);
+    if (!note) {
       return;
     }
-    const r = new Room<Client>(this.code, this.kept.empty || now);
-    this.room = r;
-    for (const c of found) {
-      if (c.inside) {
-        r.guests.add(c);
-      }
+    const c: Client = { ...note, ws, allowance: new Allowance(), heard: note.since };
+    this.clients.set(ws, c);
+    const r = this.room;
+    if (r && c.inside) {
+      r.guests.add(c);
       if (c.state) {
         r.ad = c.state.ad;
         r.keeper = c.state.keeper ? c : null;
@@ -127,6 +134,7 @@ export class BattleRoom extends DurableObject<Env> {
         this.renewed = c.state.renewed;
       }
     }
+    return c;
   }
 
   // ---- what is kept
@@ -268,10 +276,12 @@ export class BattleRoom extends DurableObject<Env> {
     c: Client,
     { back = false, was, pass }: Extract<Arrival, { join: string }>,
   ): Promise<Refusal | null> {
+    // without a secret anybody could make one
     const real =
       !this.room &&
       !!pass &&
-      (!readSettings(this.env).secret || samePass(await this.passTo(), pass));
+      !!readSettings(this.env).secret &&
+      samePass(await this.passTo(), pass);
     const how = () => entry(this.room, { over: !!this.kept, back, pass: real });
     const before = this.room?.before(was) ?? [];
     // whoever knows a secret of this room does not guess its code
@@ -365,13 +375,17 @@ export class BattleRoom extends DurableObject<Env> {
     const text = JSON.stringify(open);
     if (this.room && text !== this.listed && readSettings(this.env).listRooms) {
       this.listed = text;
-      await lobbyOf(this.env).known(this.code, open);
+      // the lobby hears of it again within the hour
+      await lobbyOf(this.env)
+        .known(this.code, open)
+        .catch(() => {});
     }
   }
 
   // ---- going
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    const c = this.clients.get(ws);
+    // when this wakes the object, the connection is no longer among those that Cloudflare names
+    const c = this.clients.get(ws) ?? this.takeUp(ws);
     const left = code === LEFT;
     if (c) {
       await this.bye(c, { code: left ? LEFT : 1000, left });
