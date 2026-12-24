@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { FACTIONS, MAPS, World, type FactionId, type MapId } from '../../src/index.ts';
+import { FACTIONS, MAPS, readSave, World, type FactionId, type MapId } from '../../src/index.ts';
 
 const MINUTES = 25;
 const TICKS_A_SECOND = 20;
@@ -44,6 +44,7 @@ export function checkBattle(map: MapId): void {
     expect(trained).toBeGreaterThan(50);
     expect(oldest).toBeGreaterThanOrEqual(2);
     const save = JSON.parse(JSON.stringify(w.save()));
+    expect(readSave(save)).toBe(save);
     const again = new World(save.cfg, save);
     expect(again.units.length).toBe(w.units.filter((u) => !u.dead).length);
     for (let i = 0; i < 200; i++) {
