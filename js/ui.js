@@ -6,7 +6,7 @@ import { svg } from './glyphs.js';
 import { play } from './audio.js';
 
 export const $ = s => document.querySelector(s);
-export const KEYS = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V', 'B'];
+export const KEYS = ['Q', 'Y', 'E', 'R', 'T', 'J', 'K', 'L', 'F', 'G', 'Z', 'X', 'C', 'V', 'B']; // W A S D scroll the map
 const RC = { f: '#e8705c', w: '#c58a4e', g: '#f0c542', s: '#b9bcc0' }, RI = { f: 'food', w: 'wood', g: 'gold', s: 'stone' }, RT = { tree: 'w', berry: 'f', carcass: 'f', farm: 'f', fish: 'f', gold: 'g', stone: 's' }, ORDER = ['w', 'f', 'g', 's'];
 const RNAME = { tree: 'Tree', berry: 'Berry Bush', gold: 'Gold Vein', stone: 'Stone Outcrop', fish: 'Shoal of Fish', carcass: 'Carcass', relic: 'Amber Relic' };
 const STONE = { iron: '#46423f', emerald: '#4c4a35', ivory: '#75664d', pale: '#3e3f45', frost: '#515b62', sapphire: '#434d58', jade: '#5a4740', sky: '#655641' };
