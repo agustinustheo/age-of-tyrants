@@ -9,7 +9,6 @@ import type {
   Entity,
   Fighter,
   FormationId,
-  SavedWorld,
   Spot,
   Unit,
 } from '@tyrants/sim';
@@ -27,7 +26,11 @@ import type { Friends } from '../online/friends.ts';
 import { $, find } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import type { Options } from '../page/storage.ts';
-import { readOptions, removeBattle, writeBattle } from '../page/storage.ts';
+import { leavingBattle, oldBattle, readOptions } from '../page/storage.ts';
+import { mapPicture } from '../saves/picture.ts';
+import { newId } from '../saves/record.ts';
+import { Saves } from '../saves/saves.ts';
+import { drawSaves } from '../screens/saves.ts';
 import { drawSetup } from '../screens/setup.ts';
 import { drawTitle } from '../screens/title.ts';
 import type { Ghost, OrderMark } from '../view/marks.ts';
@@ -54,6 +57,7 @@ export class Game {
   readonly options: Options = readOptions();
   /** Set right after this is made: they need each other. */
   friends!: Friends;
+  readonly saves = new Saves({ old: oldBattle, leaving: leavingBattle }, mapPicture);
 
   // ---- the battle
   w: World | null = null;
@@ -68,6 +72,10 @@ export class Game {
   /** Seconds to play, and seconds since the last save. */
   acc = 0;
   saveT = 0;
+  /** All saves of this battle carry it. */
+  battleId = '';
+  /** The battle whose player knows that it is not being saved. */
+  warned = '';
   /** The last attack on this player, and when they were last told. */
   alarm: Alarm | null = null;
   alarmT = -99;
@@ -126,6 +134,9 @@ export class Game {
       case 'setup':
         drawSetup(this);
         break;
+      case 'saves':
+        drawSaves(this);
+        break;
       case 'friends':
         this.friends.drawFinder();
         break;
@@ -135,7 +146,8 @@ export class Game {
     }
   }
 
-  begin(cfg: BattleConfig, load: SavedWorld | null = null): World {
+  /** `saved` is a battle that goes on from where it was, and `id` the one that its saves carry. */
+  begin(cfg: BattleConfig, saved: World | null = null, id = newId()): World {
     this.go({ at: 'playing' });
     this.hideDialog();
     if (!this.v) {
@@ -145,32 +157,37 @@ export class Game {
       }
     }
     const { v } = this;
-    const w = (this.w = new World(cfg, load));
+    const w = (this.w = saved ?? new World(cfg));
+    this.battleId = id;
     this.sel.clear();
     this.groups = {};
     this.mode = null;
     this.marks = [];
+    this.ghosts = null;
+    this.hover = null;
     this.alarm = null;
     this.alarmT = -99;
-    this.noAdvice = !!load;
+    this.noAdvice = !!saved;
     this.speed = cfg.speed || 1.5;
     w.ev.length = 0;
     v.reveal = false;
     v.start(w, this.me);
     const home =
       w.blds.find((b) => b.owner === this.me && b.type === 'tc') ||
-      w.units.find((u) => u.owner === this.me);
+      w.units.find((u) => u.owner === this.me) ||
+      w.blds.find((b) => b.owner === this.me);
     if (home) {
       v.center(home.x, home.z + 0.5);
     }
     this.ui ||= new Hud(this);
     this.ui.start();
+    this.showPause(false);
     this.acc = 0;
     this.saveT = 0;
     scene('game');
     this.resize();
     $('#hud').classList.toggle('net', !!this.net);
-    if (!load) {
+    if (!saved) {
       this.ui.log(
         `${FACTIONS[cfg.players[this.me - 1].faction].name} marches on ${MAPS[cfg.map].name}.`,
       );
@@ -191,9 +208,8 @@ export class Game {
     clearOverlay();
   }
 
-  /** Leaves the battle for the title screen. */
+  /** Leaves the battle for the title screen. It does not save: see leaveBattle in saves/saving.ts. */
   quit(): void {
-    this.save(true);
     if (this.net) {
       if (this.ended) {
         this.friends.forget();
@@ -201,22 +217,6 @@ export class Game {
       this.friends.leave();
     }
     this.go({ at: 'title' });
-  }
-
-  /** Battles between friends are not saved: a computer minds the town, and the seat is kept. */
-  save(quiet = false): boolean {
-    if (this.net || !this.w || !this.v || this.ended) {
-      return false;
-    }
-    const { tx, tz } = this.v;
-    const ok = writeBattle({ ...this.w.save(), when: Date.now(), cam: [tx, tz] });
-    if (!quiet) {
-      this.ui?.log(
-        ok ? 'Game saved.' : 'Could not save: this browser blocks or has run out of storage.',
-        !ok,
-      );
-    }
-    return ok;
   }
 
   pause(on = !this.paused): void {
@@ -254,7 +254,7 @@ export class Game {
       return;
     }
     if (!this.net) {
-      removeBattle();
+      this.saves.finish(this.battleId).catch(console.error);
     }
     play(result.won ? 'win' : 'lose');
     setTimeout(() => {
@@ -287,6 +287,7 @@ export class Game {
     this.dialog = name;
     const m = $('#modal');
     m.hidden = false;
+    this.shield(true);
     m.innerHTML = `<div class="box" role="dialog" aria-modal="true">${DIALOGS[name](this)}</div>`;
     find('button', m)?.focus({ preventScroll: true });
   }
@@ -296,13 +297,31 @@ export class Game {
     if (this.dialog === 'over' && this.place.at === 'over') {
       return;
     }
+    const back = this.dialog === 'saves' && this.place.at === 'over';
     this.hideDialog();
     this.ui?.tip(null);
+    if (back) {
+      this.openDialog('over');
+    }
+  }
+
+  /** Opens a dialog in place of the one that is open. */
+  swapDialog(name: DialogName): void {
+    this.hideDialog();
+    this.openDialog(name);
   }
 
   private hideDialog(): void {
     this.dialog = null;
     $('#modal').hidden = true;
+    this.shield(false);
+  }
+
+  /** Behind a dialog nothing can be reached, by Tab either. */
+  private shield(on: boolean): void {
+    for (const behind of ['#hud', '#menu']) {
+      $(behind).inert = on;
+    }
   }
 
   // ---- talking to the player

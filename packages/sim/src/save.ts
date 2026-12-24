@@ -8,6 +8,9 @@ import { computeStats } from './stats.ts';
 import type { Runs, SavedWorld, Unit } from './types.ts';
 import type { World } from './world.ts';
 
+/** Raise this when an older version of the game could not open what saveWorld makes. */
+export const SAVE_FORMAT = 2;
+
 /** The two halves of a number, for the checksum. */
 const DOUBLE = new Float64Array(1);
 const WORDS = new Uint32Array(DOUBLE.buffer);
@@ -44,7 +47,7 @@ function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
 
 export function saveWorld(world: World): SavedWorld {
   return {
-    v: 2,
+    v: SAVE_FORMAT,
     cfg: world.cfg,
     tick: world.tick,
     time: world.time,

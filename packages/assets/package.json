@@ -1,6 +1,7 @@
 {
   "name": "@tyrants/assets",
   "private": true,
+  "license": "SEE LICENSE IN README.md",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
