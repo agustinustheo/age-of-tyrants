@@ -73,7 +73,9 @@ The list is in `packages/telemetry/src/events.ts`, with types: an event that is 
 
 - Never sent: names, chat, room codes, typed text (except a bug report), the address of the page, cookies. Texts of errors are cleaned of codes and addresses on the way out.
 - No cookies, no recording of the screen, no counting of clicks or pages. PostHog gets a random number that lasts until the page closes, so two visits cannot be linked. No person profiles.
-- Neither service is told to look up a place, and the events carry `0.0.0.0` in place of the player's internet address. Both services still see that address when a message arrives, as every web server does. To be sure that it is not kept, also turn on **Discard client IP data** in the PostHog project and **Prevent storing of IP addresses** in the Sentry project.
+- The game asks neither service to keep the player's internet address or to look up a place, and the events for PostHog carry `0.0.0.0` in its stead. Both services still see the address when a message arrives, as every web server does.
+- **Sentry adds a rough place anyway.** It works out the city, region and country from the connection and keeps them with each error, even when it does not keep the address. The game cannot turn this off. To stop it, add the rule `[Remove] [Anything] from [$user.geo.**]` under **Security & Privacy**, **Advanced Data Scrubbing** in the Sentry project.
+- To be sure that no address is kept, also turn on **Prevent Storing of IP Addresses** in the Sentry project and **Discard client IP data** in the PostHog project.
 - A browser with Do Not Track or Global Privacy Control sends no errors and no statistics, unless the player turns them on.
 - **Share errors and play statistics** in the game menu and in the bug report box turns both off. The choice is kept in the browser as `tyrants.share`. A bug report that a player sends by hand goes out either way.
 
@@ -81,7 +83,7 @@ The game loads Sentry's code 15 seconds after the start, or when it is first nee
 
 ## Finding things
 
-- **Bug reports**: in Sentry, **User Feedback**, project `age-of-tyrants`. The picture and `battle.json` are attached. A report written after an error links to that error.
+- **Bug reports**: in Sentry, **User Feedback**, project `age-of-tyrants`. The picture and `battle.json` are attached. A report written after an error links to that error. Look in its **Spam** folder too: Sentry sorts reports by itself, and the test report was archived on arrival. **Enable Spam Detection** in the project's Feedback settings turns that off.
 - **Errors**: **Issues** in the same project. Search with tags, like `where:"the frame loop"`, `map:fjord` or `mode:friends`.
 - **To open a battle from a report**: download `battle.json`, start the same build, and in the console of the browser run `game.begin(s.cfg, s)`, where `s` is what is in the file.
 - **Statistics**: in PostHog, the project "Age of Tyrants". Filter on `environment = production` to leave tests out.
