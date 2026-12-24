@@ -2,8 +2,22 @@
   "name": "@tyrants/models",
   "private": true,
   "type": "module",
-  "exports": { ".": "./src/index.ts" },
-  "scripts": { "test": "vitest run", "typecheck": "tsc" },
-  "dependencies": { "@tyrants/sim": "workspace:*", "three": "catalog:" },
-  "devDependencies": { "@types/node": "catalog:", "@types/three": "catalog:", "typescript": "catalog:", "vitest": "catalog:" }
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test",
+    "record": "node test/record.ts"
+  },
+  "dependencies": {
+    "@tyrants/sim": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/three": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
 }

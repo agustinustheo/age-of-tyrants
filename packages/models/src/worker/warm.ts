@@ -1,0 +1,69 @@
+// Sculpting and painting a dinosaur takes a few tenths of a second, so workers prepare them ahead of
+// time. Anything asked for before it is ready, or where workers are not allowed, is made on the spot.
+import type { UnitModel } from '../library.ts';
+import { hasUnit, putUnit } from '../library.ts';
+import { U, wearLivery } from '../material/uniforms.ts';
+import type { Made, Wanted } from './messages.ts';
+
+export const BEASTS: readonly UnitModel[] = [
+  'proto',
+  'dryo',
+  'pachy',
+  'wildRaptor',
+  'flanker',
+  'marshRanger',
+  'duneRunner',
+  'skyback',
+  'tideRider',
+  'breacher',
+  'royalGuard',
+  'spinethrower',
+  'powderback',
+  'skylancer',
+  'shadeAgent',
+  'jadeCrest',
+  'frostclaw',
+  'riverReaper',
+  'tyrantRider',
+  'siegeWarden',
+  'skybomber',
+  'stormQuetzal',
+  'boneTyrant',
+];
+
+const done = (t: Wanted): boolean => (t === '@people' ? !!U.uPpl.value : hasUnit(t));
+
+export function warm(n = 2): void {
+  const queue: Wanted[] = ['@people', ...BEASTS];
+  for (let i = 0; i < n; i++) {
+    try {
+      const w = new Worker(new URL('./sculptor.ts', import.meta.url), { type: 'module' });
+      const next = () => {
+        let t = queue.shift();
+        while (t && done(t)) {
+          t = queue.shift();
+        }
+        if (t) {
+          w.postMessage(t);
+        } else {
+          w.terminate();
+        }
+      };
+      w.onerror = (e) => {
+        e.preventDefault();
+        w.terminate();
+      };
+      w.onmessage = ({ data: made }: MessageEvent<Made>) => {
+        if ('livery' in made) {
+          wearLivery(made.livery);
+        } else {
+          putUnit(made.type, made);
+        }
+        next();
+      };
+      next();
+    } catch {
+      return;
+    }
+  }
+}
