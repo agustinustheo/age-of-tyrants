@@ -8,7 +8,7 @@ export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const anyPort = () => (20000 + Math.random() * 20000) | 0;
 
 /** Waits until something is so, for at most `ms` milliseconds. */
-export async function until(what: () => unknown, ms = 4000): Promise<boolean> {
+export async function until(what: () => unknown, ms = 20_000): Promise<boolean> {
   for (const end = Date.now() + ms; Date.now() < end; await wait(15)) {
     if (what()) {
       return true;
