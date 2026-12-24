@@ -1,7 +1,7 @@
 // Playing with friends: the way to other players, the room this player is in, and the match while it runs.
 // The screens are finder.ts and room.ts, and words.ts has what they say when something goes wrong.
-import type { Hub, MatchEvents, RoomConnection, RoomSettings } from '@tyrants/net';
-import { findHub, Match, readCode, SEATS, showCode } from '@tyrants/net';
+import type { Ad, Hub, MatchEvents, RoomConnection, RoomSettings } from '@tyrants/net';
+import { findHub, fullToday, Match, readCode, SEATS, showCode } from '@tyrants/net';
 import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
 import { $, find } from '../page/dom.ts';
@@ -32,8 +32,9 @@ export class Friends {
   private readonly g: Game;
   /** The way to other players, once one is found. */
   hub: Hub | null = null;
-  /** No way was found. */
+  /** No way was found, and whether that is because the server has done all it may do today. */
   failed = false;
+  full = false;
   link: RoomConnection | null = null;
   match: Match | null = null;
   code = '';
@@ -51,6 +52,8 @@ export class Friends {
   private waits: string | null = null;
   /** What the server was last told about the room. */
   private ad = 'null';
+  /** Did the battle go on at the last beat? The server closes rooms in which nothing happens for hours. */
+  private runs = false;
   /** The seat as it was last written down, and when. */
   private kept = '';
   private keptAt = 0;
@@ -76,6 +79,9 @@ export class Friends {
     if (this.g.net) {
       this.g.drain();
     }
+    if (running(match) !== this.runs) {
+      this.report(match);
+    }
     if (now - this.keptAt > REMIND) {
       this.keep(match, true);
     }
@@ -97,6 +103,7 @@ export class Friends {
         }
       };
     }
+    this.full = !this.hub && (await fullToday(SERVER ?? location.origin));
     return this.hub;
   }
 
@@ -354,8 +361,13 @@ export class Friends {
       this.forget();
       this.drop();
       this.find(text);
-    } else if (this.waits !== UNREACHABLE) {
-      this.waits = UNREACHABLE;
+      return;
+    }
+    const gone = this.link?.gone;
+    const text =
+      gone === 'today' || gone === 'idle' ? whyNot(gone, showCode(this.code)) : UNREACHABLE;
+    if (this.waits !== text) {
+      this.waits = text;
       this.banner();
     }
   }
@@ -433,18 +445,29 @@ export class Friends {
       return;
     }
     if (m.lob) {
-      const { cfg, seats, map } = m.lob;
-      const now = cfg ? 'begun' : seats.length >= SEATS ? 'full' : 'open';
-      const ad = m.host ? ({ host: seats[0]?.n || '', map, n: seats.length, now } as const) : null;
-      const s = JSON.stringify(ad);
-      if (s !== this.ad) {
-        this.ad = s;
-        this.link?.report(ad);
-      }
+      this.report(m);
       this.keep(m);
     }
     if (this.g.place.at === 'room') {
       this.redraw();
+    }
+  }
+
+  /** The host tells the server how the room is, when that has changed. */
+  private report(m: Match): void {
+    this.runs = running(m);
+    if (!m.lob) {
+      return;
+    }
+    const { cfg, seats, map } = m.lob;
+    const now: Ad['now'] = cfg ? 'begun' : seats.length >= SEATS ? 'full' : 'open';
+    const ad: Ad | null = m.host
+      ? { host: seats[0]?.n || '', map, n: seats.length, now, ...(this.runs && { run: true }) }
+      : null;
+    const s = JSON.stringify(ad);
+    if (s !== this.ad) {
+      this.ad = s;
+      this.link?.report(ad);
     }
   }
 
@@ -500,6 +523,9 @@ export class Friends {
     }
   }
 }
+
+/** Does its battle go on: begun, not paused, and not over? */
+const running = (m: Match): boolean => !!m.w && !m.w.over && !m.paused;
 
 /** Waits up to `ms` milliseconds until someone else is in the room. */
 async function meetOthers(link: RoomConnection, ms: number): Promise<boolean> {

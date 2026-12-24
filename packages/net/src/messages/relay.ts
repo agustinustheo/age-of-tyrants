@@ -15,6 +15,8 @@ export interface Ad {
   /** Seats taken. */
   n: number;
   now: RoomNow;
+  /** A battle runs: it has begun, and is neither paused nor over. */
+  run?: true;
 }
 export interface OpenRoom extends Ad {
   code: string;
@@ -37,7 +39,11 @@ export type Refusal =
   /** The page comes from a website that may not use this server. */
   | 'site'
   /** The server is about to restart. */
-  | 'stopping';
+  | 'stopping'
+  /** The server has used up what it may do in a day. */
+  | 'today'
+  /** Nothing has happened in the room for hours. */
+  | 'idle';
 const REFUSALS: readonly string[] = [
   'missing',
   'over',
@@ -48,6 +54,8 @@ const REFUSALS: readonly string[] = [
   'many',
   'site',
   'stopping',
+  'today',
+  'idle',
 ] satisfies Refusal[];
 
 /** The first thing a page says: why it has come. */
@@ -97,10 +105,34 @@ export interface FromRelay {
 }
 
 export const RELAY_PATH = '/play';
+
+/**
+ * Where a page opens its socket. The server of Cloudflare keeps each room in a place of its own, so it has to know the
+ * room before it takes the connection. The page still says why it has come in its first message, because addresses are
+ * often written down and secrets must not be. apps/server does not need what is after the question mark.
+ */
+export const addressFor = (a: Arrival): string =>
+  `${RELAY_PATH}?${'join' in a ? `room=${a.join}` : 'ask' in a ? `room=${a.ask}` : 'open' in a ? 'open' : 'list'}`;
+
+/** What is after the question mark in such an address, or null when it makes no sense. */
+export function readAddress(search: string): 'list' | 'open' | { room: string } | null {
+  const q = search.replace(/^\?/, '');
+  if (q === 'list' || q === 'open') {
+    return q;
+  }
+  const room = /^room=(.*)$/.exec(q)?.[1] ?? '';
+  return isCode(room) ? { room } : null;
+}
+
 /** Milliseconds between two signs of life from the relay. */
 export const BEAT = 4000;
 /** A page closes its socket with this code when the player leaves for good. */
 export const LEFT = 4000;
+/**
+ * A page sends exactly this when it has been quiet or has heard nothing for a while. A server that does not speak by
+ * itself answers with the same, so that both know the other is still there.
+ */
+export const SIGN = '{"b":1}';
 
 const text = (v: unknown, n: number): string => String(v || '').slice(0, n);
 const strings = (v: unknown): string[] | undefined =>
@@ -117,6 +149,7 @@ export function readAd(v: unknown): Ad | null {
         map: text(v.map, 16),
         n: Number(v.n) | 0,
         now: v.now === 'full' || v.now === 'begun' ? v.now : 'open',
+        ...(v.run === true && { run: true }),
       }
     : null;
 }

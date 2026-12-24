@@ -1,23 +1,12 @@
-// A real server in a process of its own, and pages that talk to it.
+// A real server in a process of its own.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { FromRelay, OpenRoom } from '@tyrants/net/relay';
+import { anyPort, until } from '@tyrants/rooms/suite';
 
-export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export const anyPort = () => (20000 + Math.random() * 20000) | 0;
-
-/** Waits until something is so, for at most `ms` milliseconds. */
-export async function until(what: () => unknown, ms = 4000): Promise<boolean> {
-  for (const end = Date.now() + ms; Date.now() < end; await wait(15)) {
-    if (what()) {
-      return true;
-    }
-  }
-  return !!what();
-}
+export { Page, until, wait } from '@tyrants/rooms/suite';
 
 export class TestServer {
   readonly port = anyPort();
@@ -68,55 +57,5 @@ export class TestServer {
   async end(): Promise<void> {
     await this.stop('SIGKILL');
     rmSync(this.folder, { recursive: true });
-  }
-}
-
-export class Page {
-  readonly socket: WebSocket;
-  id = '';
-  secret = '';
-  code = '';
-  pass = '';
-  no = '';
-  is = '';
-  peers: string[] = [];
-  readonly got: [from: string, message: unknown][] = [];
-  rooms: OpenRoom[] | null | undefined;
-  closed = 0;
-
-  constructor(port: number, first: unknown, headers: Record<string, string> = {}) {
-    // Node's WebSocket takes headers, which the type for browsers does not know
-    this.socket = new WebSocket(`ws://127.0.0.1:${port}/play`, {
-      headers,
-    } as unknown as string[]);
-    this.socket.onopen = () => first !== undefined && this.send(first);
-    this.socket.onmessage = (e) => {
-      const m: FromRelay = JSON.parse(String(e.data));
-      this.id = m.i ?? this.id;
-      this.secret = m.k ?? this.secret;
-      this.code = m.c ?? this.code;
-      this.pass = m.s ?? this.pass;
-      this.no = m.no ?? this.no;
-      this.is = m.is ?? this.is;
-      this.peers = m.p ?? this.peers;
-      if (m.f) {
-        this.got.push([m.f, m.d]);
-      }
-      if (m.rooms !== undefined) {
-        this.rooms = m.rooms;
-      }
-    };
-    this.socket.onclose = (e) => {
-      this.closed = e.code;
-    };
-    this.socket.onerror = () => {
-      this.closed ||= 1006;
-    };
-  }
-  send(m: unknown): void {
-    this.socket.send(JSON.stringify(m));
-  }
-  say(d: unknown): void {
-    this.send({ d });
   }
 }

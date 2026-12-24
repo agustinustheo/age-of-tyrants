@@ -29,7 +29,7 @@ Where `pnpm` runs builds on another machine, that machine does not see the envir
 pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/web/dist apps/server/dist | base64' | base64 -d | tar xz
 ```
 
-The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them.
+The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them. The one in `apps/cloudflare` sends nothing.
 
 With Docker, pass the `VITE_` settings as `--build-arg`, and on Railway add them as variables of the service: see [hosting.md](hosting.md). `SENTRY_AUTH_TOKEN` is left out there, because the arguments of an image are not secret, so such a build sends no source maps.
 
@@ -67,7 +67,7 @@ The picture shows the battlefield without the panels, so neither names nor chat 
 | `join_failed`     | They did not get into a room, or could not open one       | `reason`: see below                                                        |
 | `error_shown`     | The game told the player that something went wrong        | `where`                                                                    |
 
-The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `busy`, `many`, `site`, `stopping`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
+The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `busy`, `many`, `site`, `stopping`, `today`, `idle`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
 
 "The battle" is `mode` (`solo` or `friends`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. `fps_low` is the pace of the slowest twentieth of all pictures. Every event also has `release` and `environment`.
 

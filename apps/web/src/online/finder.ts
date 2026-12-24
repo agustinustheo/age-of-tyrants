@@ -10,7 +10,7 @@ import { theme } from '../page/theme.ts';
 import { friendBtn } from '../screens/parts.ts';
 import type { Friends } from './friends.ts';
 import { SERVER } from './server.ts';
-import { LOST } from './words.ts';
+import { LOST, whyNot } from './words.ts';
 
 const elsewhere = (text: string, code = ''): string =>
   SERVER
@@ -41,7 +41,7 @@ const choice = (): string =>
 
 const searching = (f: Friends): string =>
   f.failed
-    ? `<p>${elsewhere('This page cannot reach the game server. Open the game there to play with friends:', f.code) || NOWHERE}</p><div class="row">${friendBtn('retry', 'Try again')}</div>`
+    ? `<p>${f.full ? whyNot('today', '') : elsewhere('This page cannot reach the game server. Open the game there to play with friends:', f.code) || NOWHERE}</p><div class="row">${friendBtn('retry', 'Try again')}</div>`
     : '<p>Looking for the server…</p>';
 
 const battles = (hub: Hub, typed: string): string =>

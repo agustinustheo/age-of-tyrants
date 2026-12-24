@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { invitation, serverAt } from '../src/online/server.ts';
+import { whyNot } from '../src/online/words.ts';
 
 const page = (href: string) => new URL(href);
 
@@ -28,4 +29,9 @@ test('the address of the server when the page was built', () => {
   expect(serverAt('play.example.com')).toBe('https://play.example.com');
   expect(serverAt('http://192.168.1.5:5173/')).toBe('http://192.168.1.5:5173');
   expect(serverAt('javascript:alert(1)')).toBeNull();
+});
+
+test('why it does not go on today', () => {
+  expect(whyNot('today', '')).toMatch(/^Online play is full for today\. It opens again at .*\d/);
+  expect(whyNot('idle', 'F7K3M')).toContain('room F7K3M');
 });

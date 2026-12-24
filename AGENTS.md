@@ -4,15 +4,17 @@ A real-time strategy game in the browser. [README.md](README.md) says what the g
 
 ## Layout
 
-| Folder               | What belongs there                                                                          | May import                                    |
-| -------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `packages/sim`       | Rules, balance, maps, computer players, the format of a saved battle                        | nothing                                       |
-| `packages/net`       | Matches between players, and every message that crosses the network                         | sim                                           |
-| `packages/models`    | 3D models and how they are painted                                                          | sim, three                                    |
-| `packages/assets`    | The only home of pictures and sounds                                                        | nothing                                       |
-| `packages/telemetry` | Error reports, bug reports and play statistics. The only code that knows Sentry and PostHog | nothing                                       |
-| `apps/web`           | Everything with a page: drawing, panels, input, menus, sound, storage                       | every package                                 |
-| `apps/server`        | Serves the build and passes messages on. It does not know the game                          | net (`/relay`) and telemetry (`/server`) only |
+| Folder               | What belongs there                                                                                               | May import                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `packages/sim`       | Rules, balance, maps, computer players, the format of a saved battle                                             | nothing                                              |
+| `packages/net`       | Matches between players, and every message that crosses the network                                              | sim                                                  |
+| `packages/rooms`     | What every server has to do: who gets into a room, how much anyone may ask, how settings are read. No Node in it | net (`/relay`) only                                  |
+| `packages/models`    | 3D models and how they are painted                                                                               | sim, three                                           |
+| `packages/assets`    | The only home of pictures and sounds                                                                             | nothing                                              |
+| `packages/telemetry` | Error reports, bug reports and play statistics. The only code that knows Sentry and PostHog                      | nothing                                              |
+| `apps/web`           | Everything with a page: drawing, panels, input, menus, sound, storage                                            | every package                                        |
+| `apps/server`        | Serves the build and passes messages on. It does not know the game                                               | net (`/relay`), rooms and telemetry (`/server`) only |
+| `apps/cloudflare`    | The same as a Worker of Cloudflare: an object for each room, and one that knows of them all                      | net (`/relay`) and rooms only                        |
 
 Import a package by its name (`@tyrants/sim`), never by a path into it. What it offers is in its `src/index.ts`. Packages are used as TypeScript source, so only the apps are built.
 
@@ -40,7 +42,8 @@ In `apps/web/src`:
 - **Old maps stay as they were.** `cfg.land` in a battle says which rules laid out its map and set the distances computer players think in: `map/generate.ts` and `limits.ts`. Without it a battle keeps the first rules, as every old save and every small map does. Change a map only behind a new number.
 - **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
 - **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts`, the `tyrants` database in `saves/shelf.ts` and the format in `packages/sim/src/save.ts` readable. When the format gains something, teach `check-save.ts` about it, and raise `SAVE_FORMAT` if an older game could not open it.
-- **A code never opens a room by itself.** Only `Rooms.open` on the server does, and it asks `mayOpen`. Who cannot come in hears why: the reasons are in `packages/net/src/messages/relay.ts` and their words in `online/words.ts`.
+- **A code never opens a room by itself.** Only the servers do, and they ask `mayOpen` in `packages/rooms/src/open.ts`. Who cannot come in hears why: the reasons are in `packages/net/src/messages/relay.ts` and their words in `online/words.ts`.
+- **Both servers behave the same.** What one of them must do is tested for both in `packages/rooms/test/suite.ts`. A room on Cloudflare sleeps and forgets its memory: use no timers there, pin what it needs to its connections, and write to storage rarely. `docs/hosting.md` says what the free plan holds, and every message to the server counts.
 - **Secrets stay at home.** Everyone in a room hears every message. A player shows whose seat it is with `packages/net/src/match/proof.ts`, never by sending the key.
 - **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
 - **Reports hold nothing private.** No names, chat, typed text or room codes. A build without keys sends nothing. When you add an event or a fact, add it to `docs/telemetry.md` too. Do not swallow an error that matters: `telemetry.report` it.

@@ -15,6 +15,13 @@ export const NO_3D =
   'This browser could not start 3D graphics, so the battle cannot be shown. Turn on hardware acceleration or try another browser.';
 export const NO_WORLD = 'The battle could not be opened in this browser.';
 
+/** When a new day begins for the server, on this player's clock. */
+function tomorrow(): string {
+  const day = 86_400_000;
+  const next = new Date(Math.ceil(Date.now() / day) * day);
+  return next.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
 /** Why someone did not get into a room. `code` as they know it. */
 export function whyNot(no: Failure, code: string): string {
   const room = code ? `room ${code}` : 'a room';
@@ -37,6 +44,10 @@ export function whyNot(no: Failure, code: string): string {
       return 'This page may not use the game server.';
     case 'stopping':
       return 'The server is starting again. Try again in a few seconds.';
+    case 'today':
+      return `Online play is full for today. It opens again at ${tomorrow()}. Battles against the computer still work.`;
+    case 'idle':
+      return `Nothing happened in ${room} for hours, so it was closed. You can open a new battle.`;
     case 'lost':
       return 'The server does not answer. Check your internet connection, then try again.';
   }

@@ -51,6 +51,8 @@ export interface Events {
       | 'many'
       | 'site'
       | 'stopping'
+      | 'today'
+      | 'idle'
       | 'lost'
       /** Someone is there, but the host does not answer. */
       | 'no_answer'
