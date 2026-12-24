@@ -120,4 +120,4 @@ Some pages stage things for a visual check: `dev/sheet.html` shows units and bui
 - **The sounds** in `packages/assets/audio` are in the public domain (CC0).
 - **The name** "Age of Tyrants" is not part of these licences. Give a changed version another name.
 
-Three.js is under the MIT licence, and the fonts are under the SIL Open Font License.
+Three.js and Sentry's code for error reports are under the MIT licence, and the fonts are under the SIL Open Font License.
