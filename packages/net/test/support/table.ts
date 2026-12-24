@@ -103,6 +103,9 @@ export interface Seated {
   wait: string | null | undefined;
   /** Gone for good. */
   closed: boolean;
+  /** Their browser cannot make the world. */
+  broken?: boolean;
+  failed: number;
 }
 
 export class Table {
@@ -123,6 +126,7 @@ export class Table {
     faction: 'iron' | 'jade' | 'sapphire' = 'iron',
   ): Seated {
     const link = this.air.link(`p${++this.n}`);
+    // the match gets this very object, so a test may change it later
     const p: Omit<Seated, 'm'> = {
       key,
       link,
@@ -131,16 +135,21 @@ export class Table {
       says: [],
       wait: null,
       closed: false,
+      failed: 0,
     };
     const m = new Match(
       link,
       { name, key, faction },
       {
         begin: (cfg) => {
+          if (p.broken) {
+            throw new Error('no 3D');
+          }
           p.world = new World(cfg);
           p.world.ev.length = 0;
           return p.world;
         },
+        failed: () => p.failed++,
         note: (t) => p.notes.push(t),
         say: (i, t) => p.says.push(`${i}:${t}`),
         wait: (t) => {

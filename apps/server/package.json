@@ -1,6 +1,7 @@
 {
   "name": "@tyrants/server",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "node --watch src/main.ts --relay-only",
@@ -9,9 +10,11 @@
     "typecheck": "tsc && tsc -p test"
   },
   "dependencies": {
-    "@tyrants/net": "workspace:*"
+    "@tyrants/net": "workspace:*",
+    "@tyrants/telemetry": "workspace:*"
   },
   "devDependencies": {
+    "@tyrants/sim": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

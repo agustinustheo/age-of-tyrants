@@ -45,7 +45,7 @@ export function hear(m: Match, from: string, raw: unknown): void {
     if (h.t === 'T') {
       takeTurn(m, h);
     } else if (h.t === 'S') {
-      takePiece(m, h).catch((e: unknown) => console.warn('Bad state from the host', e));
+      takePiece(m, h).catch((e: unknown) => m.fault(e, 'the state from the host'));
     }
   }
 }
@@ -81,6 +81,7 @@ function hearAsHost(m: Match, l: Lobby, from: string, slot: number, h: Heard): v
         const [turn, sum] = h.h;
         if (turn > m.synced && m.sums.has(turn) && m.sums.get(turn) !== sum) {
           m.drift = (m.drift || 0) + 1;
+          m.on.drift?.({ what: 'found', turn, behind: 0 });
           resync(m, slot);
         }
       }
@@ -88,6 +89,9 @@ function hearAsHost(m: Match, l: Lobby, from: string, slot: number, h: Heard): v
     case 'SN':
       if (m.blob && h.n === m.blob.n) {
         ship(m, m.blob, h.miss);
+      } else {
+        // it went with the old host, or came in broken
+        resync(m, slot);
       }
       break;
   }

@@ -35,5 +35,6 @@ function next(g: Game, w: World): string {
   if (g.net) {
     return (w.over ? btn('room', 'Back to the room', 'go') : '') + watch;
   }
-  return btn('again', 'New battle', 'go') + watch;
+  const saves = g.saves.list.length ? btn('saves', 'Saved battles') : '';
+  return btn('again', 'New battle', 'go') + saves + watch;
 }

@@ -182,7 +182,18 @@
   align-items: center;
 }
 .friends form input {
-  width: 130px;
+  width: 200px;
+  text-transform: uppercase;
+}
+.friends form input::placeholder {
+  text-transform: none;
+}
+.friends a {
+  color: inherit;
+  font-weight: 600;
+}
+.friends .hint {
+  max-width: 62ch;
 }
 .friends code,
 .opts u {
@@ -214,6 +225,7 @@
   grid-column: 1;
 }
 #r-link,
+#r-name,
 #r-set,
 #r-go {
   display: grid;
@@ -287,12 +299,29 @@
 .code b {
   font: 600 34px/1 var(--body);
   letter-spacing: 0.12em;
+  font-variant-numeric: lining-nums;
   user-select: text;
   -webkit-user-select: text;
 }
 .room .opts small {
   min-height: 0;
   overflow-wrap: anywhere;
+}
+#r-link {
+  gap: 8px;
+}
+#r-link u {
+  overflow-wrap: anywhere;
+}
+.room .opts input {
+  height: 38px;
+  width: 100%;
+  padding: 0 10px;
+  background: #302b26;
+  border: 1px solid #fff4;
+  font-weight: 400;
+  user-select: text;
+  -webkit-user-select: text;
 }
 .room .opts label span {
   font-weight: 400;

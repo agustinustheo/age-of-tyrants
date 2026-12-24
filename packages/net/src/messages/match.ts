@@ -29,8 +29,9 @@ export interface Seat {
   k: 'h' | 'c';
   /** Connection id. */
   p?: string;
-  /** Tag made from the player's secret key: it tells who owns the seat. */
+  /** Tag made from the player's secret. It tells whose seat it is, and their lock proves it: see match/proof.ts. */
   g?: string;
+  x?: string;
   /** Name. */
   n?: string;
   /** Faction and side. */
@@ -98,7 +99,9 @@ export interface Turn {
 export interface Hello {
   t: 'hi';
   n: string;
-  key: string;
+  /** Their tag, and what opens the lock of their seat. */
+  g: string;
+  x: string;
   f: FactionId;
   m: number;
   r: boolean;
@@ -150,6 +153,7 @@ function readSeat(s: unknown): Seat {
     k: s.k === 'c' ? 'c' : 'h',
     p: String(s.p || ''),
     g: String(s.g || ''),
+    x: String(s.x || '').slice(0, 64),
     n: clean(s.n),
     f: pick(FACTIONS, s.f, 'iron'),
     m: whole(s.m, 1, SEATS, 1),
@@ -197,7 +201,8 @@ export function readMessage(m: unknown): Heard | null {
       return {
         t: 'hi',
         n: clean(m.n),
-        key: String(m.key),
+        g: String(m.g || '').slice(0, 32),
+        x: String(m.x || '').slice(0, 64),
         f: m.f as FactionId, // whoever greets them picks it from the table
         m: whole(m.m, 1, SEATS, 0),
         r: !!m.r,

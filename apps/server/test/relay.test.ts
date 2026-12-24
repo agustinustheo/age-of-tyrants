@@ -1,181 +1,180 @@
-// The server: what it serves, and that it passes messages between the players of a room.
-import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { request } from 'node:http';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// The relay: who gets into a room, that it passes messages on, and what it does not let anyone do.
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import type { OpenRoom } from '@tyrants/net/relay';
+import { newCode } from '@tyrants/net/relay';
+import { Page, TestServer, until, wait } from './support.ts';
 
-const port = (20000 + Math.random() * 20000) | 0;
-const folder = mkdtempSync(join(tmpdir(), 'tyrants-'));
-let server: ChildProcess;
+const server = new TestServer({ TRUST_PROXY: '1' });
+beforeAll(() => server.start());
+afterAll(() => server.end());
 
-beforeAll(async () => {
-  const web = join(folder, 'dist');
-  mkdirSync(join(web, 'assets'), { recursive: true });
-  writeFileSync(join(folder, 'package.json'), '{}');
-  writeFileSync(join(web, '.hidden'), 'x');
-  writeFileSync(join(web, 'index.html'), '<title>x</title>');
-  writeFileSync(join(web, 'assets', 'a.js'), '1');
-  server = spawn(process.execPath, [fileURLToPath(new URL('../src/main.ts', import.meta.url))], {
-    env: { ...process.env, PORT: String(port), WEB_DIR: web },
-  });
-  await new Promise((r) => server.stdout?.once('data', r));
-});
-afterAll(() => {
-  server.kill();
-  rmSync(folder, { recursive: true });
-});
-
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const get = (path: string) =>
-  new Promise<number | undefined>((r) => {
-    request({ port, path }, (q) => {
-      q.resume();
-      r(q.statusCode);
-    }).end();
-  });
-
-class Client {
-  readonly socket: WebSocket;
-  id = '';
-  peers: string[] = [];
-  readonly got: [from: string, message: unknown][] = [];
-  rooms: OpenRoom[] | null = null;
-  closed = false;
-  constructor(socket: WebSocket) {
-    this.socket = socket;
-  }
-  say(d: unknown): void {
-    this.socket.send(JSON.stringify({ d }));
-  }
-}
-
-/** Null when the server does not let us in. */
-const enter = (query: string, options?: { headers: Record<string, string> }) =>
-  new Promise<Client | null>((done) => {
-    // Node's WebSocket takes headers, which the type for browsers does not know
-    const c = new Client(
-      new WebSocket(`ws://127.0.0.1:${port}/play?${query}`, options as unknown as string[]),
-    );
-    c.socket.onmessage = (e) => {
-      const m = JSON.parse(String(e.data));
-      if (m.i) {
-        c.id = m.i;
-        done(c);
-      }
-      if (m.p) {
-        c.peers = m.p;
-      }
-      if (m.f) {
-        c.got.push([m.f, m.d]);
-      }
-      if (m.rooms) {
-        c.rooms = m.rooms;
-        done(c);
-      }
-    };
-    c.socket.onclose = c.socket.onerror = () => {
-      c.closed = true;
-      done(null);
-    };
-  });
-const mustEnter = async (query: string): Promise<Client> => {
-  const c = await enter(query);
-  if (!c) {
-    throw new Error(`not let in: ${query}`);
-  }
-  return c;
+let n = 0;
+/** Each test comes from an address of its own, so that one does not use up the limits of another. */
+const from = () => ({ 'x-forwarded-for': `203.0.113.${++n}` });
+const page = async (first: unknown, headers = from()) => {
+  const p = new Page(server.port, first, headers);
+  await until(() => p.id || p.no || p.is || p.rooms !== undefined || p.closed);
+  return p;
 };
-
-test('serves the game', async () => {
-  expect(await get('/')).toBe(200);
-  expect(await get('/index.html')).toBe(200);
-  expect(await get('/assets/a.js?x=1')).toBe(200);
-});
-
-test.each([
-  '/.git/config',
-  '/.hidden',
-  '/package.json',
-  '/%2e%2e/package.json',
-  '/%2e%2e/%2e%2e/etc/passwd',
-  '/assets/../../package.json',
-  '/..%2fpackage.json',
-  '/assets/.x',
-  '/assets',
-  '/%',
-])('does not serve %s', async (path) => {
-  expect(await get(path)).toBe(404);
-});
+const ad = (now = 'open') => ({ host: 'Ana', map: 'river', n: 2, now });
 
 test('passes messages in a room, and lists open battles', async () => {
-  const list = await mustEnter('list=1');
-  const a = await mustEnter('room=k7mpq');
-  const b = await mustEnter('room=k7mpq');
-  const c = await mustEnter('room=other');
-  await wait(60);
+  const list = await page({ list: 1 });
+  const a = await page({ open: 1 });
+  const b = await page({ join: a.code });
+  const c = await page({ open: 1 });
+  await until(() => a.peers.length === 2 && b.peers.length === 2);
   expect(a.peers).toEqual([a.id, b.id]);
-  expect(b.peers).toHaveLength(2);
-  expect(c.peers).toHaveLength(1);
+  expect(c.code).not.toBe(a.code);
+  expect(c.peers).toEqual([c.id]);
 
   a.say({ t: 'x', s: 'Zoë' });
-  await wait(60);
+  await until(() => b.got.length);
   expect(b.got).toEqual([[a.id, { t: 'x', s: 'Zoë' }]]);
   expect(a.got).toEqual([]);
   expect(c.got).toEqual([]);
-
   b.say('y'.repeat(40000));
-  await wait(80);
+  await until(() => a.got.length);
   expect(a.got[0]?.[1]).toHaveLength(40000);
 
-  const ad = { host: 'Ana', map: 'river', n: 2, junk: 'z'.repeat(99) };
-  a.socket.send(JSON.stringify({ ad }));
-  await wait(60);
-  expect(list.rooms).toEqual([{ code: 'k7mpq', host: 'Ana', map: 'river', n: 2 }]);
+  a.send({ ad: { ...ad(), junk: 'z'.repeat(99) } });
+  await until(() => list.rooms?.length);
+  expect(list.rooms).toEqual([{ code: a.code, ...ad() }]);
 
   for (const nonsense of ['{nonsense', 'null', '[1]']) {
     a.socket.send(nonsense);
   }
   await wait(60);
-  expect(a.closed).toBe(false);
+  expect(a.closed).toBe(0);
 
   b.socket.send('z'.repeat(70000)); // too long
-  await wait(100);
-  expect(b.closed).toBe(true);
+  await until(() => b.closed && a.peers.length === 1);
   expect(a.peers).toHaveLength(1);
-
   a.socket.close();
-  await wait(100);
+  await until(() => !list.rooms?.length);
   expect(list.rooms).toEqual([]);
-  list.socket.close();
-  c.socket.close();
 });
 
-test('refuses bad codes and other websites', async () => {
-  expect(await enter('room=../x')).toBeNull();
-  expect(await enter('')).toBeNull();
-  expect(await enter('room=k7mpq', { headers: { origin: 'https://example.com' } })).toBeNull();
+test('only the host says how a room is', async () => {
+  const list = await page({ list: 1 });
+  const a = await page({ open: 1 });
+  const b = await page({ join: a.code });
+  const mine = () => list.rooms?.find((r) => r.code === a.code);
+  a.send({ ad: ad() });
+  await until(mine);
+  b.send({ ad: { ...ad(), host: 'Mallory' } });
+  await wait(300);
+  expect(mine()?.host).toBe('Ana');
+  // when the host goes someone else takes over
+  a.socket.close();
+  await until(() => !mine());
+  b.send({ ad: { ...ad(), host: 'Bo' } });
+  await until(mine);
+  expect(mine()?.host).toBe('Bo');
+  b.socket.close();
+});
+
+test('says why someone cannot come in, and never makes a room for a wrong code', async () => {
+  expect((await page({ join: 'zzzzz' })).no).toBe('missing');
+  expect((await page({ join: 'zzzzz' })).no).toBe('missing');
+  expect((await page({ join: 'zzzzz', back: true })).no).toBe('missing');
+  expect((await page({ ask: 'zzzzz' })).is).toBe('missing');
+
+  const a = await page({ open: 1 });
+  const { code } = a;
+  a.send({ ad: ad('full') });
+  await wait(60);
+  expect((await page({ join: code })).no).toBe('full');
+  a.send({ ad: ad('begun') });
+  await wait(60);
+  expect((await page({ join: code })).no).toBe('begun');
+  expect((await page({ ask: code })).is).toBe('begun');
+  // those who say they have a seat get in, and the players check it
+  const seated = await page({ join: code, back: true });
+  expect(seated.id).not.toBe('');
+  a.send({ ad: ad() });
+  await wait(60);
+  expect((await page({ ask: code })).is).toBe('open');
+
+  // the connections break, but nobody has left
+  seated.socket.close();
+  a.socket.close();
+  await until(() => a.closed && seated.closed);
+  await wait(60);
+  expect((await page({ join: code })).no).toBe('away');
+  const back = await page({ join: code, back: true });
+  expect(back.id).not.toBe('');
+  back.socket.close(4000); // for good
+  await until(() => back.closed);
+  expect((await page({ join: code })).no).toBe('over');
+  expect((await page({ join: code, back: true })).no).toBe('over');
+});
+
+test('a new connection takes the place of the old one', async () => {
+  const a = await page({ open: 1 });
+  const b = await page({ join: a.code });
+  // knowing the id of someone is not enough
+  const c = await page({ join: a.code, back: true, was: b.id });
+  await until(() => a.peers.length === 3);
+  expect(a.peers).toHaveLength(3);
+  const b2 = await page({ join: a.code, back: true, was: b.secret });
+  await until(() => a.peers.includes(b2.id));
+  expect(a.peers).toEqual([a.id, c.id, b2.id]);
+});
+
+test('other websites are told that they may not use it', async () => {
+  const at = (origin: string, more = {}) =>
+    page({ open: 1 }, { ...from(), origin, ...more } as ReturnType<typeof from>);
+  expect((await at('https://example.com')).no).toBe('site');
+  expect((await at('null')).no).toBe('site');
+  expect((await at(`http://127.0.0.1:${server.port}`)).id).not.toBe('');
+  // a proxy that changes Host says what it was
+  const proxied = await at('https://play.example.com', { 'x-forwarded-host': 'play.example.com' });
+  expect(proxied.id).not.toBe('');
 });
 
 test('a room holds twelve connections, and a flood is cut off', async () => {
-  const inside: Client[] = [];
-  for (let i = 0; i < 13; i++) {
-    const c = await enter('room=crowd');
-    if (c) {
-      inside.push(c);
-    }
+  const a = await page({ open: 1 });
+  const inside = [a];
+  for (let i = 0; i < 12; i++) {
+    inside.push(await page({ join: a.code }));
   }
-  expect(inside).toHaveLength(12);
+  expect(inside.filter((p) => p.id)).toHaveLength(12);
+  expect(inside.at(-1)?.no).toBe('full');
   for (let i = 0; i < 900; i++) {
-    inside[0].say(i);
+    a.say(i);
   }
   await wait(250);
   expect(inside[1].got.length).toBeGreaterThan(300);
   expect(inside[1].got.length).toBeLessThan(600);
-  for (const c of inside) {
-    c.socket.close();
+  expect(a.closed).toBe(0);
+  for (let i = 0; i < 3000; i++) {
+    a.say(i);
   }
+  await until(() => a.closed);
+  expect(a.closed).not.toBe(0);
+});
+
+test('nobody can try all codes, or fill the server with rooms', async () => {
+  const guesser = from();
+  const answers = [];
+  for (let i = 0; i < 25; i++) {
+    answers.push((await page({ join: newCode() }, guesser)).no);
+  }
+  expect(answers.slice(0, 20).every((no) => no === 'missing')).toBe(true);
+  expect(answers.at(-1)).toBe('many');
+  // the others notice nothing
+  expect((await page({ join: 'zzzzz' })).no).toBe('missing');
+
+  const opener = from();
+  const opened = [];
+  for (let i = 0; i < 14; i++) {
+    opened.push(await page({ open: 1 }, opener));
+  }
+  expect(opened.filter((p) => p.id)).toHaveLength(12);
+  expect(opened.at(-1)?.no).toBe('many');
+});
+
+test('writes down no codes, names or addresses', () => {
+  expect(server.out).toContain('refused a page from another website');
+  expect(server.out).not.toMatch(/203\.0\.113|Ana|Mallory|zzzzz/);
 });

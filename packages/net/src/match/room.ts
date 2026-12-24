@@ -4,9 +4,11 @@ import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, pick, whole } from '../messages/check.ts';
 import type { HeardLobby, Hello, Lobby, RoomSettings, Seat } from '../messages/match.ts';
 import { isSpeed, isStart, SEATS } from '../messages/match.ts';
+import { dropAhead } from './log.ts';
 import type { Match, Who } from './match.ts';
-import { present } from './seats.ts';
-import { setupOf, tagOf } from './setup.ts';
+import { opens } from './proof.ts';
+import { present, showLock } from './seats.ts';
+import { setupOf } from './setup.ts';
 
 export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown>>): Lobby {
   const id = m.link.id ?? '';
@@ -25,6 +27,7 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
         k: 'h',
         p: id,
         g: m.tag,
+        x: m.locks.at(-1),
         n: clean(m.who.name) || 'Player 1',
         f: pick(FACTIONS, m.who.faction, 'iron'),
         m: 1,
@@ -39,11 +42,15 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
 }
 
 export function hail(m: Match): void {
-  const { name, key, faction, team, ready } = m.who;
-  m.send({ t: 'hi', n: name, key, f: faction, m: team, r: ready });
+  const { name, faction, team, ready } = m.who;
+  m.shown = showLock(m);
+  m.send({ t: 'hi', n: name, g: m.tag, x: m.shown, f: faction, m: team, r: ready });
 }
 
-export function updateMe(m: Match, o: Partial<Pick<Who, 'faction' | 'team' | 'ready'>>): void {
+export function updateMe(
+  m: Match,
+  o: Partial<Pick<Who, 'name' | 'faction' | 'team' | 'ready'>>,
+): void {
   Object.assign(m.who, o);
   if (!m.host) {
     hail(m);
@@ -51,6 +58,7 @@ export function updateMe(m: Match, o: Partial<Pick<Who, 'faction' | 'team' | 're
   }
   const s = m.lob?.seats.find((s) => s.g === m.tag);
   if (s) {
+    s.n = clean(m.who.name) || s.n;
     s.f = pick(FACTIONS, m.who.faction, s.f);
     s.m = whole(m.who.team, 1, SEATS, s.m);
   }
@@ -149,22 +157,34 @@ export function startBattle(m: Match): void {
     return;
   }
   l.cfg = setupOf(l);
+  if (!openBattle(m, l, l.cfg)) {
+    // nobody has heard of it yet
+    l.cfg = null;
+  }
   m.changed();
-  openBattle(m, l, l.cfg);
 }
 
-function openBattle(m: Match, l: Lobby, cfg: BattleConfig): void {
+/** False when the world cannot be made, for one because this browser cannot draw it. */
+function openBattle(m: Match, l: Lobby, cfg: BattleConfig): boolean {
   m.fresh();
   m.slot = l.seats.findIndex((s) => s.g === m.tag) + 1;
   if (!m.slot) {
-    return;
+    return false;
   }
   m.speed = l.speed;
   m.seed = l.seed;
-  m.w = m.on.begin(cfg, m.slot);
+  try {
+    m.w = m.on.begin(cfg, m.slot);
+  } catch (e) {
+    m.w = null;
+    m.stale = l.seed;
+    m.on.failed?.(e);
+    return false;
+  }
   m.born = null;
   m.t.ack = -1e9;
   m.q = Math.max(m.q + 1, Date.now());
+  return true;
 }
 
 export function backToRoom(m: Match): void {
@@ -191,7 +211,7 @@ export function backToRoom(m: Match): void {
 
 /** Host: someone is at the door, or back. */
 export function greet(m: Match, l: Lobby, from: string, hi: Hello): void {
-  const g = tagOf(hi.key);
+  const { g } = hi;
   const i = l.seats.findIndex((s) => s.g === g);
   let s = l.seats[i];
   if (l.out.includes(g)) {
@@ -200,10 +220,16 @@ export function greet(m: Match, l: Lobby, from: string, hi: Hello): void {
   }
   if (s) {
     if (s.p !== from) {
+      if (!opens(hi.x, s.x ?? '')) {
+        // they find the lock in the room, and try again
+        m.changed();
+        return;
+      }
       if (m.here(s.p) && s.p !== m.link.id) {
         return;
       }
       s.p = from;
+      s.x = hi.x;
       delete m.st[i + 1];
     }
     if (l.cfg) {
@@ -220,6 +246,7 @@ export function greet(m: Match, l: Lobby, from: string, hi: Hello): void {
       k: 'h',
       p: from,
       g,
+      x: hi.x,
       n: hi.n || `Player ${l.seats.length + 1}`,
       f: 'iron',
       m: freeSide(l),
@@ -255,9 +282,11 @@ function mayHost(m: Match, from: string, heard: HeardLobby): boolean {
   if (!l.seats.some((s) => s.g === m.tag)) {
     return !m.here(l.h);
   }
-  const g = heard.seats.find((s) => s.p === from)?.g;
+  const now = heard.seats.find((s) => s.p === from);
+  const known = l.seats.find((s) => s.k === 'h' && s.g === now?.g);
   return (
-    l.seats.some((s) => s.k === 'h' && s.g === g) &&
+    !!known &&
+    (known.p === from || opens(now?.x ?? '', known.x ?? '')) &&
     (heard.e > l.e || (heard.e === l.e && from < l.h))
   );
 }
@@ -269,6 +298,8 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
   }
   const { begun, ...room } = heard;
   const moved = m.lob && m.lob.h !== from;
+  const hostTag = (r: { h: string; seats: Seat[] } | null) => r?.seats.find((s) => s.p === r.h)?.g;
+  const another = moved && hostTag(m.lob) !== hostTag(room);
   const seat = room.seats.findIndex((s) => s.g === m.tag);
   if (m.host) {
     m.host = false;
@@ -282,9 +313,16 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
   }
   const l: Lobby = { ...room, cfg: begun ? setupOf(room) : null };
   m.lob = l;
+  const sitting = seat >= 0 && l.seats[seat].p === m.link.id;
+  if (seat >= 0 && !sitting && showLock(m) !== m.shown) {
+    m.t.hi = -1e9;
+  }
+  m.twin = seat >= 0 && !sitting && m.here(l.seats[seat].p) ? m.twin || m.now : 0;
   m.refused =
     seat >= 0
-      ? null
+      ? m.twin && m.now - m.twin > 16
+        ? 'You are already in this battle in another tab or on another device.'
+        : null
       : l.out.includes(m.tag)
         ? 'The host has closed this room to you.'
         : begun
@@ -296,19 +334,21 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
     m.who.team = l.seats[seat].m;
   }
   if (moved) {
-    if (m.w) {
+    if (another) {
       m.on.note?.(`${l.seats.find((s) => s.p === from)?.n || 'Another player'} is hosting now.`);
     }
     m.t.ack = -1e9;
+    dropAhead(m);
   }
-  if (seat >= 0 && l.cfg) {
+  if (seat >= 0 && l.cfg && (sitting || m.w)) {
     if (m.w ? m.seed !== l.seed : m.stale !== l.seed) {
       openBattle(m, l, l.cfg);
     }
     if (m.w) {
       m.max = Math.max(m.max, l.n - 1);
       const q = l.q[m.slot - 1];
-      if (q) {
+      // only with every turn up to then: if the host goes, these orders have to be somewhere
+      if (q && m.top >= l.n) {
         m.pend = m.pend.filter((c) => c[0] > q);
       }
     }

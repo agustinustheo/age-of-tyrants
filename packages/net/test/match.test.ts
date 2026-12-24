@@ -163,8 +163,16 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
   check('the host sets the speed for all', world(c).tick - t1 > 160, (world(c).tick - t1) / 4);
 
   // ---- someone drifts
+  const told: string[] = [];
+  a.m.on.drift = (d) => told.push(`${d.what} by the host`);
+  b.m.on.drift = (d) => told.push(`${d.what}, ${d.behind < 40 ? 'not' : ''} behind`);
   world(b).players[2].res.f += 77;
   await go(8);
+  check(
+    'both pages hear of it',
+    told[0] === 'found by the host' && told.includes('repaired, not behind'),
+    told.join('; '),
+  );
   check(
     'someone who drifts is noticed and put back in step',
     (a.m.drift ?? 0) >= 1 &&
@@ -200,6 +208,9 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
     seats()[1].p === 'p99' && !world(a).players[2].aiLevel && agree(P) > 0 && behind < 60,
     `${lags()} ticks behind, resynced ${b.m.resynced}`,
   );
+  // also of one whose state arrived before they had come to its turn
+  const heard = told.filter((x) => x.startsWith('repaired')).length;
+  check('every repair is told', heard === b.m.resynced, `${heard} of ${b.m.resynced}`);
   {
     // the battle may have cost them every villager by now, so any unit or building of theirs will do
     const id = unitsOf(b)[0] ?? townOf(b)?.id;
@@ -226,13 +237,10 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
     `slot ${b2.m.slot}`,
   );
   const t = world(b2).tick;
-  // see leadTurns: when the new host does not hear in time that someone is a turn ahead, that one misses a turn
-  table.air.loss = 0;
   table.close(a);
   table.forget(a);
   b2.m.order(['say', 'hello?']);
   await go(9);
-  table.air.loss = LOSS;
   check(
     'when the host goes the next player takes over',
     b2.m.host && !c.m.host && world(b2).tick > t + 60 && agree(P) > 0,

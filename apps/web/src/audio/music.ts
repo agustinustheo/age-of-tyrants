@@ -1,6 +1,7 @@
 // The title has its theme. In play, six town tunes take turns with a breath between them. When fighting heats up the war
 // music fades in, and once it has been quiet for a while the tune it cut off picks up where it stopped.
 import { sound } from '@tyrants/assets';
+import { telemetry } from '../telemetry/telemetry.ts';
 import type { Mixer } from './mixer.ts';
 import { theMixer, volume } from './mixer.ts';
 import { playPlucked } from './plucked.ts';
@@ -99,8 +100,9 @@ async function start(m: Mixer, k: Tune, { from = 0, fade = 2 } = {}): Promise<vo
   let url: string;
   try {
     url = await file(k);
-  } catch {
+  } catch (e) {
     if (id === request) {
+      telemetry.report(e, { where: 'music', level: 'warning', extra: { tune: k } });
       works = false;
       now = null;
       if (!plucked) {

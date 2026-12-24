@@ -3,7 +3,7 @@
 import type { SavedWorld, World } from '@tyrants/sim';
 import type { Message } from '../messages/match.ts';
 import { CHUNK } from '../messages/match.ts';
-import { sweep } from './log.ts';
+import { overhear, sweep } from './log.ts';
 import type { Match, Parcel } from './match.ts';
 import { squeeze, unsqueeze } from './squeeze.ts';
 
@@ -77,12 +77,26 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
   if (++s.got < p.z) {
     return;
   }
-  const state: SavedWorld = JSON.parse(await unsqueeze(s.d.join('')));
-  if (m.snap !== s || !m.w || m.host) {
-    return;
+  try {
+    const state: SavedWorld = JSON.parse(await unsqueeze(s.d.join('')));
+    if (m.snap !== s || !m.w || m.host) {
+      return;
+    }
+    m.w.reload(state);
+  } catch (e) {
+    // ask for all of it again, and stand still until it is here
+    if (m.snap === s) {
+      m.snap = null;
+      m.halt = true;
+      m.spoilt++;
+    }
+    throw e;
   }
   m.snap = null;
-  m.w.reload(state);
+  m.spoilt = 0;
+  const { pos } = m;
+  // here and not in reloadAll: the state may be here before this player has come to its turn
+  m.on.drift?.({ what: 'repaired', turn: s.n, behind: s.n - pos });
   m.pos = s.n + 1;
   m.top = Math.max(m.top, m.pos);
   m.left = 0;
@@ -90,8 +104,11 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
   m.halt = false;
   m.synced = s.n;
   m.sums.clear();
-  for (const k of m.log.keys()) {
+  for (const [k, t] of m.log) {
     if (k < m.pos) {
+      if (k >= pos) {
+        overhear(m, t);
+      }
       m.log.delete(k);
     }
   }

@@ -57,11 +57,15 @@ function keydown(game: Game, e: KeyboardEvent): void {
     return;
   }
   const c = e.code;
-  if (c !== 'Escape' && e.target instanceof Element && /INPUT|SELECT/.test(e.target.tagName)) {
+  if (
+    c !== 'Escape' &&
+    e.target instanceof Element &&
+    /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)
+  ) {
     return;
   }
-  if (OURS.test(c)) {
-    e.preventDefault();
+  if (OURS.test(c) && (!g.dialog || c.startsWith('F'))) {
+    e.preventDefault(); // but a dialog needs Tab, Space and the arrows
   }
   if (c === 'Escape') {
     escape(g);

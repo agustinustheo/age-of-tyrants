@@ -139,7 +139,7 @@ export function placeIslands(m: Draft): void {
       ['gold', 8, 5],
       ['stone', 5, 5],
       ['berry', 5, 5],
-      ['tree', 14, 6],
+      ['tree', 20, 6],
     ];
     if (m.kind === 'isles') {
       const q = near(m, s, 0, 3);

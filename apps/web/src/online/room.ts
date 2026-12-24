@@ -1,10 +1,11 @@
 // The room before a battle: who plays, on which side, and where.
 import { painting } from '@tyrants/assets';
 import type { Hub, Lobby, Match, RoomConnection, RoomSettings, Seat } from '@tyrants/net';
-import { SEATS } from '@tyrants/net';
+import { SEATS, showCode } from '@tyrants/net';
 import { DIFFICULTY, FACTIONS } from '@tyrants/sim';
 import { $, esc, find } from '../page/dom.ts';
 import type { Options } from '../page/storage.ts';
+import { readName } from '../page/storage.ts';
 import { theme } from '../page/theme.ts';
 import type { Choice } from '../screens/parts.ts';
 import {
@@ -21,8 +22,12 @@ import {
 } from '../screens/parts.ts';
 import { drawPreview } from '../screens/preview.ts';
 import type { Friends } from './friends.ts';
+import { inviteTo } from './server.ts';
+import { LOST, NO_ANSWER } from './words.ts';
 
 const SIDES: readonly Choice[] = Array.from({ length: SEATS }, (_, i) => [i + 1, `Side ${i + 1}`]);
+/** Milliseconds after which a host who says nothing is not going to. */
+export const PATIENCE = 7000;
 /** The HTML of each part as it was last drawn. */
 let drawn: Record<string, string> = {};
 
@@ -32,17 +37,13 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
   const { match: m, hub, link } = f;
   const lob = m?.lob;
   const me = lob?.seats.find((s) => s.g === m?.tag);
-  const shut =
-    m?.refused ||
-    (!lob && performance.now() - f.since > 6500
-      ? 'Nobody is in that room. Check the code with your friend.'
-      : null);
+  const shut = m && !lob && performance.now() - f.since > PATIENCE ? NO_ANSWER : null;
   /** The host is still in the battle that has ended here. */
-  const again = lob?.cfg && !m?.w && !m?.refused;
+  const again = lob?.cfg && !m?.w && me?.p === link?.id;
   if (!m || !lob || !me || !hub || !link || shut || again) {
     const text = shut || (again ? 'Waiting for the host to open the room again…' : 'Going in…');
     theme(options.faction);
-    menu.innerHTML = `<div class="friends"><h2>Room ${esc(f.code)} ${friendBtn('out', 'Leave')}</h2><p>${esc(text)}</p></div>`;
+    menu.innerHTML = `<div class="friends"><h2>${f.code ? `Room ${esc(showCode(f.code))}` : 'New battle'} ${friendBtn('out', 'Leave')}</h2><p>${esc(text)}</p></div>`;
     return true;
   }
   // only what has changed is drawn again, and nothing under a finger, so a friend's choice never swallows a click
@@ -54,7 +55,8 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
     drawn = {};
     menu.innerHTML = frame(f.code);
   }
-  part('note', f.note ? `<p class="flag">${esc(f.note)}</p>` : '');
+  const note = link.up() ? f.note : LOST;
+  part('note', note ? `<p class="flag" role="status">${esc(note)}</p>` : '');
   for (let i = 0; i < SEATS; i++) {
     part(String(i), lob.seats[i] ? seat(m, lob, lob.seats[i], i) : '');
   }
@@ -65,7 +67,8 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
       : '',
   );
   part('lore', lore(me.f));
-  part('link', address(hub, link, f.code));
+  part('link', address(hub, link));
+  part('name', yourName());
   part('set', settings(lob, m.host));
   part('go', m.host ? march(m.why()) : ready(me.r));
   const view = JSON.stringify([lob.map, lob.size, lob.seed, lob.seats.map((s) => s.f)]);
@@ -84,7 +87,7 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
 }
 
 const frame = (code: string): string =>
-  `<div class="setup room"><h2>Battle room ${friendBtn('out', 'Leave')}</h2><div class="seats"><div id="r-note"></div>${Array.from({ length: SEATS }, (_, i) => `<div id="r-${i}"></div>`).join('')}<div id="r-add"></div></div><div id="r-lore"></div><div class="opts"><canvas width="600" height="300"></canvas><div class="code"><span>Room code</span><b>${esc(code)}</b></div><div id="r-link"></div><div id="r-set"></div><div id="r-go"></div></div></div>`;
+  `<div class="setup room"><h2>Battle room ${friendBtn('out', 'Leave')}</h2><div class="seats"><div id="r-note"></div>${Array.from({ length: SEATS }, (_, i) => `<div id="r-${i}"></div>`).join('')}<div id="r-add"></div></div><div id="r-lore"></div><div class="opts"><canvas width="600" height="300"></canvas><div class="code"><span>Room code</span><b>${esc(showCode(code))}</b></div><div id="r-link"></div><div id="r-name"></div><div id="r-set"></div><div id="r-go"></div></div></div>`;
 
 function part(id: string, html: string): void {
   if (drawn[id] === html) {
@@ -120,16 +123,19 @@ function seat(m: Match, lob: Lobby, s: Seat, i: number): string {
 }
 
 /** How friends get here. */
-function address(hub: Hub, link: RoomConnection, code: string): string {
+function address(hub: Hub, link: RoomConnection): string {
   if (hub.kind !== 'server') {
-    return '<small>Friends open this same page and choose “Play with friends”.</small>';
+    return '<small>Friends open this same page, choose “Play with friends” and type this code.</small>';
   }
-  const local = /^(localhost|127\.|\[::1)/.test(location.hostname);
-  const at = local ? link.urls[0] : location.origin;
-  return at
-    ? `<small>Friends open <u>${esc(at)}/?join=${esc(code)}</u></small>${friendBtn('copy', 'Copy the address', 'small')}`
+  const url = inviteTo(hub, link);
+  const share = 'share' in navigator ? friendBtn('share', 'Share', 'small') : '';
+  return url
+    ? `<small>Send friends this link. It brings them straight into this room.</small><u>${esc(url)}</u><div class="row">${friendBtn('copy', 'Copy the link', 'small')}${share}</div>`
     : '<small>Only this computer can reach this server. Start it with <u>pnpm host</u> to let friends in.</small>';
 }
+
+const yourName = (): string =>
+  `<label>Your name <input data-n="name" maxlength="20" value="${esc(readName())}" placeholder="Player" autocomplete="off"></label>`;
 
 /** The host chooses. The others see it. */
 function settings(l: Lobby, host: boolean): string {

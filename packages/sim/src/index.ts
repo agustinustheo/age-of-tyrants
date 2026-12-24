@@ -8,4 +8,6 @@ export { TER, WATER_Y, type GameMap, type Thing } from './map/types.ts';
 export { generateMap } from './map/generate.ts';
 export { DOM, Nav, rectDist, type DomainIndex } from './path.ts';
 export { findPlace } from './ai/town.ts';
+export { readSave, type SaveFault } from './check-save.ts';
+export { SAVE_FORMAT } from './save.ts';
 export { World } from './world.ts';

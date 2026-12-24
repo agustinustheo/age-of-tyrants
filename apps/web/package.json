@@ -1,6 +1,7 @@
 {
   "name": "@tyrants/web",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,11 +14,14 @@
     "@tyrants/models": "workspace:*",
     "@tyrants/net": "workspace:*",
     "@tyrants/sim": "workspace:*",
+    "@tyrants/telemetry": "workspace:*",
     "three": "catalog:"
   },
   "devDependencies": {
+    "@sentry/bundler-plugins": "11.29.0",
     "@types/node": "catalog:",
     "@types/three": "catalog:",
+    "fake-indexeddb": "6.2.9",
     "typescript": "catalog:",
     "vite": "catalog:",
     "vitest": "catalog:"

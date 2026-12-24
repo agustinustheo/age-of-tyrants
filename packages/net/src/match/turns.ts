@@ -1,9 +1,8 @@
 // Orders: from this player to the host, into a turn, and out of it into the simulation.
 import type { World } from '@tyrants/sim';
-import { clean } from '../messages/check.ts';
 import type { Lobby, MatchCommand, SentOrder, Turn, TurnOrder } from '../messages/match.ts';
 import { CHUNK, isSpeed } from '../messages/match.ts';
-import { takeTurn } from './log.ts';
+import { takeTurn, talk } from './log.ts';
 import type { Match } from './match.ts';
 import { reloadAll } from './repair.ts';
 
@@ -31,6 +30,20 @@ export function accept(m: Match, slot: number, c: SentOrder): void {
     return;
   }
   m.inbox.push([slot, ...c]);
+}
+
+/** Host: the last order number of a player that needs no sending again: all up to it are in turns, or were refused. */
+export function confirmed(m: Match, slot: number): number {
+  const waiting = m.inbox.find((c) => c[0] === slot);
+  return waiting ? waiting[1] - 1 : m.inq[slot] || 0;
+}
+
+/** A new host now has the last turns of the old one: orders in them must not go out a second time. */
+export function dropPlayed(m: Match): void {
+  m.inbox = m.inbox.filter(([player, q]) => !player || q > (m.seenq[player] || 0));
+  for (const [player, q] of Object.entries(m.seenq)) {
+    m.inq[Number(player)] = Math.max(m.inq[Number(player)] || 0, q);
+  }
 }
 
 /** Host: makes the next turn, k ticks long, from what is in the inbox. */
@@ -97,13 +110,9 @@ export function applyOrder(m: Match, w: World, [pid, q, op, ...a]: TurnOrder, n:
     case 'speed':
       m.on.note?.(`Game speed ${a[0]}×`);
       return;
-    case 'say': {
-      const s = clean(a[0], 200);
-      if (s) {
-        m.on.say?.(pid, s);
-      }
+    case 'say':
+      talk(m, pid, q, a[0]);
       return;
-    }
   }
   if (pid === 0) {
     if (op === 'sync') {

@@ -23,13 +23,13 @@ You play against 1 to 5 computer opponents, or with friends.
 pnpm host        # builds the game and prints the addresses other people can open
 ```
 
-One person runs that and shares an address with everyone on the same network. To play over the internet, run it on a machine your friends can reach. Then choose **Play with friends** on the title screen:
+One person runs that and shares an address with everyone on the same network. To play over the internet, put the server where everybody can reach it: [docs/hosting.md](docs/hosting.md) has the steps. Everyone has to use the same server, because a room exists only where it was opened. Then choose **Play with friends** on the title screen:
 
-1. One player chooses **Open a new battle** and gets a five-letter code and a link.
+1. One player chooses **Open a new battle** and gets a link to send, and a five-letter code to read out.
 2. The others open the link or type the code. A battle has up to six seats, for people and computers in any mix, with teams.
 3. The host starts the battle when everybody is ready.
 
-During a battle anyone can pause, and only the host sets the speed. A player who drops out or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
+During a battle anyone can pause, and only the host sets the speed. A player who drops out, reloads or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
 
 The game also plays inside a claude.ai artifact that has the `room` capability. There it needs no server, but only signed-in people from the owner's organization and invited guests can join each other.
 
@@ -43,9 +43,10 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
-- Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, saving, touch controls.
+- Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
+- **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
-Press F1 in the game for the controls and F2 for the tech tree. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
+Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 
@@ -80,15 +81,16 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 
 This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest tests it.
 
-| Folder            | Contents                                                                                                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saving. Also the model viewer                                                                    |
-| `apps/server`     | The server: hands out the built game and passes messages between players                                                                                                     |
-| `packages/sim`    | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
-| `packages/net`    | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |
-| `packages/models` | The 3D models                                                                                                                                                                |
-| `packages/assets` | Pictures and sounds. `art/` was made from the full-size paintings in `concept/`. The recordings are in the public domain: see [CREDITS.md](packages/assets/audio/CREDITS.md) |
-| `docs`, `scripts` | Pictures for this page, and tools                                                                                                                                            |
+| Folder               | Contents                                                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`           | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saved battles. Also the model viewer                                                             |
+| `apps/server`        | The server: hands out the built game and passes messages between players                                                                                                     |
+| `packages/sim`       | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
+| `packages/net`       | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |
+| `packages/models`    | The 3D models                                                                                                                                                                |
+| `packages/assets`    | Pictures and sounds. `art/` was made from the full-size paintings in `concept/`. The recordings are in the public domain: see [CREDITS.md](packages/assets/audio/CREDITS.md) |
+| `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
+| `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
 | Command          | What it does                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -111,3 +113,12 @@ The tests compare 12 whole battles, 30 maps and all 270 models with recordings o
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 
 [AGENTS.md](AGENTS.md) has the rules for changing the code.
+
+## Licence
+
+- **The code** is free software under the [GNU Affero General Public License, version 3](LICENSE). You may play it, change it, share it and host it. If you share a changed version, or let people play one over a network, you must offer them its source code under the same licence.
+- **The pictures** in `packages/assets/art`, `packages/assets/concept` and `docs` are under [Creative Commons Attribution-ShareAlike 4.0](packages/assets/LICENSE). Credit "Age of Tyrants" when you use them.
+- **The sounds** in `packages/assets/audio` are in the public domain (CC0).
+- **The name** "Age of Tyrants" is not part of these licences. Give a changed version another name.
+
+Three.js and Sentry's code for error reports are under the MIT licence, and the fonts are under the SIL Open Font License.

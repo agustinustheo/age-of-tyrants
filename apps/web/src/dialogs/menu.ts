@@ -7,10 +7,11 @@ import { setPace } from '../game/orders.ts';
 import { reverseWheel, wheelReversed } from '../input/wheel.ts';
 import type { Volume } from '../page/storage.ts';
 import { btn } from '../screens/parts.ts';
+import { sharingChoice } from './report.ts';
 
 export function menuDialog(g: Game): string {
   const guest = g.net && !g.net.host;
-  return `<h2>Game menu</h2><div class="col">${btn('shut', 'Back to battle', 'go')}${leaving(g)}<label${guest ? ' hidden' : ''}>Speed <select data-s="1">${SPEEDS.map((p) => `<option value="${p}"${p === g.speed ? ' selected' : ''}>${p}×</option>`).join('')}</select></label>${slider('fx', 'Effects')}${slider('music', 'Music')}<label>Mouse wheel <select data-w="1"><option value="">Up zooms in</option><option value="1"${wheelReversed() ? ' selected' : ''}>Reversed</option></select></label></div>`;
+  return `<h2>Game menu</h2><div class="col">${btn('shut', 'Back to battle', 'go')}${leaving(g)}<label${guest ? ' hidden' : ''}>Speed <select data-s="1">${SPEEDS.map((p) => `<option value="${p}"${p === g.speed ? ' selected' : ''}>${p}×</option>`).join('')}</select></label>${slider('fx', 'Effects')}${slider('music', 'Music')}<label>Mouse wheel <select data-w="1"><option value="">Up zooms in</option><option value="1"${wheelReversed() ? ' selected' : ''}>Reversed</option></select></label>${btn('report', 'Report a bug')}${sharingChoice()}</div>`;
 }
 
 function leaving(g: Game): string {
@@ -21,7 +22,7 @@ function leaving(g: Game): string {
   }
   return g.ended
     ? btn('quit', 'Main menu')
-    : btn('save', 'Save game') + btn('quit', 'Save and leave');
+    : btn('save', 'Save game') + btn('saves', 'Saved battles') + btn('quit', 'Save and leave');
 }
 
 const slider = (k: keyof Volume, name: string): string =>

@@ -8,6 +8,12 @@ import { computeStats } from './stats.ts';
 import type { Runs, SavedWorld, Unit } from './types.ts';
 import type { World } from './world.ts';
 
+/**
+ * The newest format. Raise it when an older version of the game could not open what saveWorld makes.
+ * 3 is a battle on land laid out by later rules (`cfg.land`). Others are still written as 2, so any version opens them.
+ */
+export const SAVE_FORMAT = 3;
+
 /** The two halves of a number, for the checksum. */
 const DOUBLE = new Float64Array(1);
 const WORDS = new Uint32Array(DOUBLE.buffer);
@@ -44,7 +50,7 @@ function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
 
 export function saveWorld(world: World): SavedWorld {
   return {
-    v: 2,
+    v: world.cfg.land ? SAVE_FORMAT : 2,
     cfg: world.cfg,
     tick: world.tick,
     time: world.time,

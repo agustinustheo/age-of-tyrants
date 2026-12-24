@@ -202,16 +202,6 @@ function countStuck(w: World, still: Map<number, { x: number; z: number; t: numb
       still.set(u.id, { x: u.x, z: u.z, t: w.time });
     } else if (w.time - s.t > 90) {
       n++;
-      if (process.env.WHO) {
-        console.error(
-          w.map.kind,
-          w.N,
-          w.cfg.seed,
-          w.time | 0,
-          u.type,
-          JSON.stringify({ ...u, path: u.path?.length }),
-        );
-      }
     }
   }
   return n;

@@ -3,6 +3,9 @@ import type { Fighter } from '@tyrants/sim';
 import { DT, UNITS, WATER_Y } from '@tyrants/sim';
 import { updateCursor } from '../input/aim.ts';
 import { scroll } from '../input/camera.ts';
+import { frames } from '../telemetry/battle.ts';
+import { guard } from '../telemetry/trouble.ts';
+import { autosave } from '../saves/saving.ts';
 import type { Reach } from '../view/marks.ts';
 import { MARK_TIME } from '../view/marks.ts';
 import type { Battle, Game } from './game.ts';
@@ -20,7 +23,13 @@ export function runLoop(g: Game): void {
   const frame = (now: number) => {
     requestAnimationFrame(frame);
     const dt = Math.min(0.1, (now - prev) / 1000);
+    if (g.battle && !g.held) {
+      frames.add(now - prev);
+    }
     prev = now;
+    guard(g, 'the frame loop', () => play(dt));
+  };
+  const play = (dt: number) => {
     if (!g.battle) {
       return;
     }
@@ -46,8 +55,7 @@ export function runLoop(g: Game): void {
       updateCursor(b);
     }
     if (!b.held && !b.ended && !b.net && (b.saveT += dt) > AUTOSAVE) {
-      b.saveT = 0;
-      b.save(true);
+      void autosave(b);
     }
   };
   requestAnimationFrame(frame);

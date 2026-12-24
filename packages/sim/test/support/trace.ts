@@ -9,6 +9,7 @@ import {
   type DifficultyId,
   type FactionId,
   type FormationId,
+  type LandRules,
   type MapId,
   type StanceId,
   type StartId,
@@ -20,6 +21,7 @@ export interface Recording {
   name: string;
   map: MapId;
   size: number;
+  land?: LandRules;
   seed: number;
   start: StartId;
   ticks: number;
@@ -61,6 +63,7 @@ const COLORS = ['#c62f1f', '#2c5fd0', '#2f8f4e', '#e0b526', '#17a79a', '#8d4fc4'
 export const configOf = (c: Omit<Recording, 'name' | 'ticks' | 'trace'>): BattleConfig => ({
   map: c.map,
   size: c.size,
+  ...(c.land && { land: c.land }),
   seed: c.seed,
   start: c.start,
   popCap: 150,

@@ -1,0 +1,23 @@
+{
+  "name": "@tyrants/telemetry",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/server.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test"
+  },
+  "dependencies": {
+    "@sentry/browser": "11.29.0",
+    "@sentry/core": "11.29.0"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
