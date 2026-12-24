@@ -1,6 +1,62 @@
-<!DOCTYPE html><title>Sprite frames</title><body style="margin:0;background:#7f9148"><canvas id=c style="display:block"></canvas><script type="module">
-// The baked sprite frames of some units, enlarged: frames.html#type,type,...  Each row: idle, 4 walk, 3 attack, dead.
-import * as THREE from '../vendor/three.module.js'; import { initSprites, bakeUnit, F, PER } from '../js/sprites.js';
-const T = (location.hash.slice(1) || 'flanker,tyrantRider,breacher').split(','), W = innerWidth, H = innerHeight, r = new THREE.WebGLRenderer({ canvas: document.getElementById('c') }); r.setSize(W, H); initSprites(r); r.setClearColor('#7f9148'); r.clear(); const fr = [0, F.walk, F.walk + 2, F.walk + 4, F.walk + 6, F.atk + 1, F.atk + 2, F.atk + 4, F.die + 2], cam = new THREE.OrthographicCamera(0, W, H, 0, -1, 1), sc = new THREE.Scene();
-T.forEach((t, j) => { const b = bakeUnit(t), rh = H / T.length, cw = W / fr.length; fr.forEach((f, i) => { const k = PER * ((i % 3 === 1 ? 1 : 2)) + f, d = b.tab.image.data, [x, y, w, h] = d.slice(k * 4, k * 4 + 4), s = Math.min(cw / w, rh / h, 2.5), m = new THREE.Mesh(new THREE.PlaneGeometry(w * s, h * s), new THREE.ShaderMaterial({ transparent: true, uniforms: { t: { value: b.tex }, q: { value: new THREE.Vector4(x / b.W, y / b.H, w / b.W, h / b.H) } }, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: 'uniform sampler2D t;uniform vec4 q;varying vec2 u;void main(){vec4 c=texture2D(t,q.xy+u*q.zw);if(c.a<.1)discard;float m=clamp((1.-c.a)*2.,0.,1.);if(c.a<.4){gl_FragColor=vec4(0.,0.,0.,.35);return;}vec3 k=mix(c.rgb,vec3(.13,.36,.85)*(dot(c.rgb,vec3(.33))*1.6),m);gl_FragColor=vec4(k,1.);}' })); m.position.set((i + .5) * cw, H - (j + .5) * rh, 0); sc.add(m); }); }); r.render(sc, cam); document.body.dataset.n = 1;
-</script>
+<!DOCTYPE html><title>Sprite frames</title>
+<body style="margin: 0; background: #7f9148">
+  <canvas id="c" style="display: block"></canvas>
+  <script type="module">
+    // The baked sprite frames of some units, enlarged: frames.html#type,type,...  Each row: idle, 4 walk, 3 attack, dead.
+    import * as THREE from "../vendor/three.module.js";
+    import { initSprites, bakeUnit, F, PER } from "../js/sprites.js";
+
+    const T = (location.hash.slice(1) || "flanker,tyrantRider,breacher").split(",");
+    const W = innerWidth;
+    const H = innerHeight;
+    const r = new THREE.WebGLRenderer({ canvas: document.getElementById("c") });
+    r.setSize(W, H);
+    initSprites(r);
+    r.setClearColor("#7f9148");
+    r.clear();
+
+    const fr = [
+      0,
+      F.walk,
+      F.walk + 2,
+      F.walk + 4,
+      F.walk + 6,
+      F.atk + 1,
+      F.atk + 2,
+      F.atk + 4,
+      F.die + 2,
+    ];
+
+    const cam = new THREE.OrthographicCamera(0, W, H, 0, -1, 1);
+    const sc = new THREE.Scene();
+    T.forEach((t, j) => {
+      const b = bakeUnit(t);
+      const rh = H / T.length;
+      const cw = W / fr.length;
+      fr.forEach((f, i) => {
+        const k = PER * (i % 3 === 1 ? 1 : 2) + f;
+        const d = b.tab.image.data;
+        const [x, y, w, h] = d.slice(k * 4, k * 4 + 4);
+        const s = Math.min(cw / w, rh / h, 2.5);
+        const m = new THREE.Mesh(
+          new THREE.PlaneGeometry(w * s, h * s),
+          new THREE.ShaderMaterial({
+            transparent: true,
+            uniforms: {
+              t: { value: b.tex },
+              q: { value: new THREE.Vector4(x / b.W, y / b.H, w / b.W, h / b.H) },
+            },
+            vertexShader:
+              "varying vec2 u;void main(){u=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
+            fragmentShader:
+              "uniform sampler2D t;uniform vec4 q;varying vec2 u;void main(){vec4 c=texture2D(t,q.xy+u*q.zw);if(c.a<.1)discard;float m=clamp((1.-c.a)*2.,0.,1.);if(c.a<.4){gl_FragColor=vec4(0.,0.,0.,.35);return;}vec3 k=mix(c.rgb,vec3(.13,.36,.85)*(dot(c.rgb,vec3(.33))*1.6),m);gl_FragColor=vec4(k,1.);}",
+          }),
+        );
+        m.position.set((i + 0.5) * cw, H - (j + 0.5) * rh, 0);
+        sc.add(m);
+      });
+    });
+    r.render(sc, cam);
+    document.body.dataset.n = 1;
+  </script>
+</body>
