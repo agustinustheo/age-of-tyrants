@@ -1,0 +1,72 @@
+/* Colours, letters and plain elements. theme.ts sets --cloth and --stone, grain.ts sets --grain. */
+:root {
+  --cloth: #a63524;
+  --stone: #48443f;
+  --ink: #efeae0;
+  --dim: #b9b2a4;
+  --hi: rgba(255, 255, 255, 0.2);
+  --lo: rgba(0, 0, 0, 0.55);
+  --head: "Grenze Gotisch", "Old English Text MT", Georgia, serif;
+  --body: "Grenze", Georgia, "Times New Roman", serif;
+}
+* {
+  box-sizing: border-box;
+  margin: 0;
+}
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  color: var(--ink);
+  font: 400 17px/1.3 var(--body);
+  -webkit-user-select: none;
+  user-select: none;
+  overscroll-behavior: none;
+}
+canvas {
+  display: block;
+}
+#gl,
+#over {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  touch-action: none;
+}
+#gl {
+  image-rendering: pixelated;
+}
+#over {
+  pointer-events: none;
+}
+button,
+select,
+input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  padding: 0;
+  touch-action: manipulation;
+}
+svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+}
+[hidden] {
+  display: none !important;
+}
+:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.stone {
+  background: var(--stone) var(--grain, none);
+  background-blend-mode: overlay;
+}

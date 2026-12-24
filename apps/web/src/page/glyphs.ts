@@ -1,5 +1,5 @@
 // Small drawn symbols for commands, technologies and resources. 24-unit grid.
-// "f:" paths are filled, "s:" paths are stroked.
+// "f:" paths are filled, "s:" paths are stroked, "d:" paths are filled with ink.
 const P = {
   // resources
   food: [
@@ -99,10 +99,41 @@ const P = {
   play: ['f:M6 3l14 9-14 9z'],
   help: ['s:M8 8c0-5 9-5 9 0 0 4-5 3-5 7', 'f:M10.500 18h3v3h-3z'],
   close: ['s:M5 5l14 14M19 5L5 19'],
-};
+} satisfies Record<string, readonly string[]>;
 
-export const svg = (n, c = 'currentColor', ink = 'rgba(0,0,0,.62)') =>
-  `<svg viewBox="0 0 24 24" aria-hidden="true">${(P[n] || P.star).map((p) => (p[0] === 's' ? `<path d="${p.slice(2)}" fill="none" stroke="${c}" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>` : `<path d="${p.slice(2)}" fill="${p[0] === 'd' ? ink : c}"/>`)).join('')}</svg>`;
-// A cursor: the symbol with a dark edge beside a pointer tip.
-export const cursor = (n, c) =>
-  `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M1 1l0 13 4-3 3 6 3-1-3-6 5-1z" fill="#fff" stroke="#000" stroke-width="1.200"/><g transform="translate(11 10) scale(.86)" stroke-linejoin="round">${P[n].map((p) => `<path d="${p.slice(2)}" fill="${p[0] === 's' ? 'none' : '#000'}" stroke="#000" stroke-width="5"/>`).join('')}${P[n].map((p) => (p[0] === 's' ? `<path d="${p.slice(2)}" fill="none" stroke="${c}" stroke-width="2.200" stroke-linecap="round"/>` : `<path d="${p.slice(2)}" fill="${p[0] === 'd' ? '#000' : c}"/>`)).join('')}</g></svg>`)}") 1 1, auto`;
+export type Glyph = keyof typeof P;
+const paths = (n: string): readonly string[] =>
+  (P as Partial<Record<string, string[]>>)[n] ?? P.star;
+
+/** An unknown name gives a star. */
+export const svg = (
+  n: Glyph | (string & {}),
+  c = 'currentColor',
+  ink = 'rgba(0,0,0,.62)',
+): string =>
+  `<svg viewBox="0 0 24 24" aria-hidden="true">${paths(n)
+    .map((p) =>
+      p[0] === 's'
+        ? `<path d="${p.slice(2)}" fill="none" stroke="${c}" stroke-width="2.200" stroke-linecap="round" stroke-linejoin="round"/>`
+        : `<path d="${p.slice(2)}" fill="${p[0] === 'd' ? ink : c}"/>`,
+    )
+    .join('')}</svg>`;
+
+/** A cursor: the symbol with a dark edge beside a pointer tip. */
+export const cursor = (n: Glyph, c: string): string =>
+  `url("data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M1 1l0 13 4-3 3 6 3-1-3-6 5-1z" fill="#fff" stroke="#000" stroke-width="1.200"/><g transform="translate(11 10) scale(.86)" stroke-linejoin="round">${paths(
+      n,
+    )
+      .map(
+        (p) =>
+          `<path d="${p.slice(2)}" fill="${p[0] === 's' ? 'none' : '#000'}" stroke="#000" stroke-width="5"/>`,
+      )
+      .join('')}${paths(n)
+      .map((p) =>
+        p[0] === 's'
+          ? `<path d="${p.slice(2)}" fill="none" stroke="${c}" stroke-width="2.200" stroke-linecap="round"/>`
+          : `<path d="${p.slice(2)}" fill="${p[0] === 'd' ? '#000' : c}"/>`,
+      )
+      .join('')}</g></svg>`,
+  )}") 1 1, auto`;

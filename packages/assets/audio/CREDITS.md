@@ -6,20 +6,20 @@ Everything here is made from recordings published under [CC0](https://creativeco
 
 Levelled to the same loudness and encoded as MP3.
 
-| File | Track | By |
-| --- | --- | --- |
-| `title` | [The Ancient Legend](https://opengameart.org/content/the-ancient-legend) | vitalezzz |
-| `town1` | [Medieval: Harvest Season](https://opengameart.org/content/medieval-harvest-season) | RandomMind |
-| `town2` | [Medieval: King's Feast](https://opengameart.org/content/medieval-kings-feast) | RandomMind |
-| `town3` | [Medieval: The Old Tower Inn](https://opengameart.org/content/medieval-the-old-tower-inn) | RandomMind |
-| `town4` | [Medieval: Rejoicing](https://opengameart.org/content/medieval-rejoicing) | RandomMind |
-| `town5` | [Medieval: Minstrel Dance](https://opengameart.org/content/medieval-minstrel-dance) | RandomMind |
-| `town6` | [Medieval: Exploration](https://opengameart.org/content/medieval-exploration) | RandomMind |
-| `war1` | [Medieval: Battle](https://opengameart.org/content/medieval-battle) | RandomMind |
-| `war2` | [War Theme](https://opengameart.org/content/war-theme) | Spring Spring |
-| `war3` | [Battle Theme](https://opengameart.org/content/battle-theme-0) | Wolfgang_ |
-| `win` | [Medieval: Victory Theme](https://opengameart.org/content/medieval-victory-theme) | RandomMind |
-| `lose` | [Medieval: Defeat Theme](https://opengameart.org/content/medieval-defeat-theme) | RandomMind |
+| File    | Track                                                                                     | By            |
+| ------- | ----------------------------------------------------------------------------------------- | ------------- |
+| `title` | [The Ancient Legend](https://opengameart.org/content/the-ancient-legend)                  | vitalezzz     |
+| `town1` | [Medieval: Harvest Season](https://opengameart.org/content/medieval-harvest-season)       | RandomMind    |
+| `town2` | [Medieval: King's Feast](https://opengameart.org/content/medieval-kings-feast)            | RandomMind    |
+| `town3` | [Medieval: The Old Tower Inn](https://opengameart.org/content/medieval-the-old-tower-inn) | RandomMind    |
+| `town4` | [Medieval: Rejoicing](https://opengameart.org/content/medieval-rejoicing)                 | RandomMind    |
+| `town5` | [Medieval: Minstrel Dance](https://opengameart.org/content/medieval-minstrel-dance)       | RandomMind    |
+| `town6` | [Medieval: Exploration](https://opengameart.org/content/medieval-exploration)             | RandomMind    |
+| `war1`  | [Medieval: Battle](https://opengameart.org/content/medieval-battle)                       | RandomMind    |
+| `war2`  | [War Theme](https://opengameart.org/content/war-theme)                                    | Spring Spring |
+| `war3`  | [Battle Theme](https://opengameart.org/content/battle-theme-0)                            | Wolfgang_     |
+| `win`   | [Medieval: Victory Theme](https://opengameart.org/content/medieval-victory-theme)         | RandomMind    |
+| `lose`  | [Medieval: Defeat Theme](https://opengameart.org/content/medieval-defeat-theme)           | RandomMind    |
 
 ## Sounds
 

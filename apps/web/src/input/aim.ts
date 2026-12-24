@@ -1,0 +1,82 @@
+// What the pointer means on the battlefield, and the cursor that shows it.
+import type { Answer, Entity } from '@tyrants/sim';
+import { UNITS } from '@tyrants/sim';
+import type { Battle } from '../game/game.ts';
+import { $ } from '../page/dom.ts';
+import { cursor } from '../page/glyphs.ts';
+
+const field = $<HTMLCanvasElement>('#gl');
+
+export const pickAt = (g: Battle, x: number, y: number): Entity | null =>
+  g.v.pick(x, y) || g.v.pick(x, y, 0.22);
+
+/** What an order at this spot would be. */
+export const wouldBe = (g: Battle, t: Entity): Answer => {
+  const us = g.mineUnits().map((u) => u.id);
+  return us.length
+    ? g.w.exec(g.me, ['smart', us, t.x, t.z, t.id, g.form, false, g.mode?.t === 'garrison'], true)
+    : 'move';
+};
+
+/** What an order at this spot is about. One of your own people hidden behind an enemy tower must not shield it. */
+export function aimAt(g: Battle, x: number, y: number): Entity | null {
+  const t = pickAt(g, x, y);
+  if (!t || t.k !== 'u' || g.w.foe(g.me, t.owner) || wouldBe(g, t) !== 'move') {
+    return t;
+  }
+  return g.v.pick(x, y, 0, (e) => e.k === 'u' && !g.w.foe(g.me, e.owner));
+}
+
+const CURSOR = {
+  amove: cursor('attack', '#ff6a55'),
+  gather: cursor('axe', '#fff'),
+  build: cursor('repair', '#fff'),
+  garrison: cursor('garrison', '#8fd0ff'),
+  patrol: cursor('patrol', '#fff'),
+};
+
+/** What the selected units would do to t. */
+function cursorFor(g: Battle, t: Entity): string | null {
+  const us = g.mineUnits();
+  if (!us.length) {
+    return null;
+  }
+  const worker = us.some((e) => e.type === 'villager');
+  if (t.k === 'r') {
+    return (worker && t.type !== 'relic' && t.type !== 'fish') ||
+      (t.type === 'fish' && us.some((e) => e.type === 'fishingShip'))
+      ? CURSOR.gather
+      : null;
+  }
+  if (t.owner && g.w.foe(g.me, t.owner)) {
+    return CURSOR.amove;
+  }
+  if (!t.owner) {
+    return worker && t.k === 'u' && UNITS[t.type].food ? CURSOR.gather : CURSOR.amove;
+  }
+  if (t.k === 'b' && worker) {
+    return !t.done || t.hp < t.max ? CURSOR.build : t.type === 'farm' ? CURSOR.gather : null;
+  }
+  return null;
+}
+
+export function updateCursor(g: Battle): void {
+  let c = 'default';
+  const { pointer: p, mode } = g;
+  if (p.inside && !p.drag) {
+    const t = (g.sel.size ? aimAt : pickAt)(g, p.x, p.y);
+    g.hover = t;
+    if (mode?.t === 'build') {
+      c = 'none';
+    } else if (mode) {
+      c = CURSOR[mode.t];
+    } else if (t) {
+      c = cursorFor(g, t) ?? c;
+    }
+  } else {
+    g.hover = null;
+  }
+  if (field.style.cursor !== c) {
+    field.style.cursor = c;
+  }
+}
