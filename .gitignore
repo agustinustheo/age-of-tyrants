@@ -6,3 +6,5 @@ dist/
 *.log
 # keys of your own builds
 .env*
+# recorded shots and what is cut from them
+apps/video/work/

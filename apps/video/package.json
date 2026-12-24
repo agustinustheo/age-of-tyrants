@@ -1,0 +1,15 @@
+{
+  "name": "@tyrants/video",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs",
+    "edit": "node edit.mjs",
+    "analyze": "node analyze.mjs"
+  },
+  "devDependencies": {
+    "@tyrants/assets": "workspace:*",
+    "@tyrants/sim": "workspace:*"
+  }
+}
