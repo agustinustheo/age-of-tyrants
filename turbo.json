@@ -3,7 +3,7 @@
   "ui": "stream",
   "globalDependencies": ["tsconfig.base.json"],
   "tasks": {
-    "dev": { "cache": false, "persistent": true },
+    "dev": { "cache": false, "persistent": true, "passThroughEnv": ["PORT"] },
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"], "env": ["VITE_*"] },
     "through": { "dependsOn": ["^through"] },
     "test": { "dependsOn": ["through"], "outputs": [] },

@@ -1,0 +1,55 @@
+# Working on Age of Tyrants
+
+A real-time strategy game in the browser. [README.md](README.md) says what the game is and lists the commands.
+
+## Layout
+
+| Folder            | What belongs there                                                    | May import          |
+| ----------------- | --------------------------------------------------------------------- | ------------------- |
+| `packages/sim`    | Rules, balance, maps, computer players, the format of a saved battle  | nothing             |
+| `packages/net`    | Matches between players, and every message that crosses the network   | sim                 |
+| `packages/models` | 3D models and how they are painted                                    | sim, three          |
+| `packages/assets` | The only home of pictures and sounds                                  | nothing             |
+| `apps/web`        | Everything with a page: drawing, panels, input, menus, sound, storage | every package       |
+| `apps/server`     | Serves the build and passes messages on. It does not know the game    | net (`/relay` only) |
+
+Import a package by its name (`@tyrants/sim`), never by a path into it. What it offers is in its `src/index.ts`. Packages are used as TypeScript source, so only the apps are built.
+
+In `apps/web/src`:
+
+| Folder            | Contents                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------- |
+| `main.ts`         | Start-up                                                                                                       |
+| `game/`           | `Game`, which holds the state, and what the player does: select, give orders, build. `loop.ts` runs the frames |
+| `screens/`        | Title, setup, and what their buttons do (`actions.ts`)                                                         |
+| `dialogs/`        | Game menu, help, tech tree, end of a battle                                                                    |
+| `online/`         | Finding friends, the room, and the match while it runs                                                         |
+| `hud/`            | The panels around the battlefield                                                                              |
+| `input/`          | Mouse, touch, wheel, keyboard                                                                                  |
+| `view/`           | Draws the battlefield. `view/sprites/` turns the 3D models into pictures                                       |
+| `audio/`          | Effects and music                                                                                              |
+| `page/storage.ts` | Everything kept in the browser                                                                                 |
+
+## Rules
+
+- **The simulation is deterministic.** Players only send each other orders, so the same orders must give the same battle on every computer, to the last digit. In `packages/sim` use `world.R` for chance and `exact.ts` instead of `Math.sin`, `Math.hypot` and the like. Never use `Math.random`, dates, or anything from the page. The order of units in a list matters too.
+- **Recordings guard it.** Tests compare battles, maps and models with recordings. When one differs, find out why. Record again only when the change is meant to change play or looks: the first lines of `test/record.ts` in `packages/sim` and `packages/models` say how.
+- **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
+- **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts` and the format in `packages/sim/src/save.ts` readable.
+- **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
+- **One place decides where the player is.** `Game.place` is the title, a room, a battle and so on. Only the methods of `Game` change it.
+- Types are strict. No `any`, no `@ts-ignore`. Files import each other with the `.ts` ending and without cycles.
+- Text that players read is plain and short, without jargon.
+
+## Before you commit
+
+Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` and `pnpm format`. For anything you can see, also look at it in a browser. `window.game` is the running `Game`, for scripts and the console.
+
+Where builds run on another machine, this brings the result back:
+
+```sh
+pnpm exec sh -c 'pnpm build >&2; tar cz apps/web/dist apps/server/dist | base64' | base64 -d | tar xz
+PORT=5173 node apps/server/dist/main.js
+```
+
+A commit message is one line in the imperative.
