@@ -67,12 +67,14 @@ async function visit(shelf?: Shelf): Promise<Saves> {
   return s;
 }
 
+const first = openBattle(OLD);
 /** A battle after so many seconds. */
-function at(seconds: number, battle = 'one'): Snapshot {
-  const { world } = openBattle(OLD);
-  world.time = seconds;
-  return { battle, text: JSON.stringify(world.save()), about: describe(world), picture: 'p' };
-}
+const at = (seconds: number, battle = 'one'): Snapshot => ({
+  battle,
+  text: JSON.stringify({ ...first.stored, time: seconds }),
+  about: { ...describe(first.world), time: seconds },
+  picture: 'p',
+});
 const times = (s: Saves, kind = 'auto') =>
   s.list.filter((i) => i.kind === kind).map((i) => i.about?.time);
 const why = (e: unknown) => (e instanceof SaveError ? e.why : e);
