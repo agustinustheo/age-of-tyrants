@@ -7,10 +7,15 @@ import type { SaveInfo, StoredBattle, Trouble } from './record.ts';
 import { describe, freshName, troubleOf } from './record.ts';
 import type { Snapshot } from './saves.ts';
 import { GAME_VERSION } from '../page/version.ts';
+import { battleSaved } from '../telemetry/battle.ts';
+import { savesFailed } from '../telemetry/saves.ts';
 import { TROUBLE } from './words.ts';
 
-/** The battle that can be saved now. Those between friends are not: a computer minds the town, and the seat is kept. */
-const running = (g: Game): Battle | null => (g.net || g.ended ? null : g.battle);
+/**
+ * The battle that can be saved now. Those between friends are not: a computer minds the town, and the seat is kept.
+ * Nor is one that an error has broken.
+ */
+const running = (g: Game): Battle | null => (g.net || g.ended || g.broken ? null : g.battle);
 
 function snapshot(g: Battle): Snapshot {
   const { w, v } = g;
@@ -40,7 +45,7 @@ async function quietly(g: Game, how: (now: Snapshot) => Promise<void>): Promise<
     failure = null;
     return true;
   } catch (e) {
-    console.error(e);
+    savesFailed(e);
     failure = troubleOf(e);
     if (g.warned !== battleId && g.battleId === battleId) {
       g.warned = battleId;
@@ -70,6 +75,7 @@ export async function saveAs(g: Game, name: string): Promise<SaveInfo | null> {
     return null;
   }
   const info = await g.saves.byHand(snapshot(b), name);
+  battleSaved();
   // asks the browser not to clear these when it runs out of room
   (navigator.storage as StorageManager | undefined)?.persist?.().catch(() => {});
   return info;

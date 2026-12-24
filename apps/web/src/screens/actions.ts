@@ -1,5 +1,6 @@
 // What the buttons of the menus and dialogs do. A button names its action in data-a.
 import { play } from '../audio/play.ts';
+import { copyReport, downloadReport, openReport, sendReport } from '../dialogs/report.ts';
 import type { Game } from '../game/game.ts';
 import { startNew, tryStart } from '../game/start.ts';
 import { $, find } from '../page/dom.ts';
@@ -7,6 +8,8 @@ import { newSeed } from '../page/storage.ts';
 import { troubleOf } from '../saves/record.ts';
 import { leaveAnyway, leaveBattle, loadBattle, saveToFile } from '../saves/saving.ts';
 import { TROUBLE } from '../saves/words.ts';
+import { savesFailed } from '../telemetry/saves.ts';
+import { goOn } from '../telemetry/trouble.ts';
 import { titleAlert } from './title.ts';
 
 const ACTIONS = {
@@ -27,7 +30,7 @@ const ACTIONS = {
       $('#latest b').textContent = 'Loading…';
       setTimeout(() => {
         loadBattle(g, s.id).catch((e: unknown) => {
-          console.error(e);
+          savesFailed(e);
           g.go({ at: 'title' });
           titleAlert(TROUBLE[troubleOf(e)]);
         });
@@ -41,7 +44,7 @@ const ACTIONS = {
     } else {
       g.go({ at: 'saves' });
     }
-    g.saves.refresh().catch(console.error);
+    g.saves.refresh().catch(savesFailed);
   },
   shut: (g) => g.shut(),
   save: (g) => g.swapDialog('save'),
@@ -61,6 +64,12 @@ const ACTIONS = {
     g.net?.order(['resign']);
   },
   watch: (g) => g.watch(),
+  report: openReport,
+  sendReport,
+  copyReport,
+  downloadReport,
+  /** Plays on after an error. */
+  goOn,
 } satisfies Record<string, (g: Game) => void>;
 export type Action = keyof typeof ACTIONS;
 

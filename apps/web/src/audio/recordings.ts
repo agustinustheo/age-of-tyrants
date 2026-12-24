@@ -1,5 +1,6 @@
 // Recorded sound effects, all public domain: see audio/CREDITS.md in packages/assets.
 import { sound } from '@tyrants/assets';
+import { telemetry } from '../telemetry/telemetry.ts';
 import type { SoundName } from './effects.ts';
 import type { Mixer } from './mixer.ts';
 import { outlet } from './synth.ts';
@@ -53,8 +54,9 @@ export async function loadRecordings(m: Mixer): Promise<void> {
             void m.ctx.decodeAudioData(b, done, fail);
           });
           (tapes[k] ??= []).push(d);
-        } catch {
-          /* the sound made by hand stands in */
+        } catch (e) {
+          // the sound made by hand stands in
+          telemetry.report(e, { where: 'sounds', level: 'warning' });
         }
       }),
     );

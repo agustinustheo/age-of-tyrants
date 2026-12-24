@@ -33,6 +33,9 @@ import { Saves } from '../saves/saves.ts';
 import { drawSaves } from '../screens/saves.ts';
 import { drawSetup } from '../screens/setup.ts';
 import { drawTitle } from '../screens/title.ts';
+import { battleBegan, battleEnded, battleLeft } from '../telemetry/battle.ts';
+import { savesFailed } from '../telemetry/saves.ts';
+import { telemetry } from '../telemetry/telemetry.ts';
 import type { Ghost, OrderMark } from '../view/marks.ts';
 import { View } from '../view/view.ts';
 import type { Alarm } from './news.ts';
@@ -79,6 +82,8 @@ export class Game {
   /** The last attack on this player, and when they were last told. */
   alarm: Alarm | null = null;
   alarmT = -99;
+  /** An error has broken the battle: until it runs again, it is not saved over a good one. */
+  broken = false;
   /** The goals for a first battle are hidden. */
   noAdvice = false;
 
@@ -125,6 +130,7 @@ export class Game {
     if (inBattle(this.place) && !inBattle(next)) {
       this.closeBattle();
     }
+    telemetry.step(next.at);
     this.place = next;
     $('#menu').hidden = inBattle(next);
     switch (next.at) {
@@ -148,6 +154,7 @@ export class Game {
 
   /** `saved` is a battle that goes on from where it was, and `id` the one that its saves carry. */
   begin(cfg: BattleConfig, saved: World | null = null, id = newId()): World {
+    const t0 = performance.now();
     this.go({ at: 'playing' });
     this.hideDialog();
     if (!this.v) {
@@ -168,6 +175,7 @@ export class Game {
     this.alarm = null;
     this.alarmT = -99;
     this.noAdvice = !!saved;
+    this.broken = false;
     this.speed = cfg.speed || 1.5;
     w.ev.length = 0;
     v.reveal = false;
@@ -192,6 +200,7 @@ export class Game {
         `${FACTIONS[cfg.players[this.me - 1].faction].name} marches on ${MAPS[cfg.map].name}.`,
       );
     }
+    battleBegan(this, cfg, saved, performance.now() - t0);
     return w;
   }
 
@@ -199,6 +208,7 @@ export class Game {
     if (!this.w) {
       return;
     }
+    battleLeft();
     scene('title');
     this.w = null;
     this.v?.stopWorld();
@@ -253,8 +263,9 @@ export class Game {
       }
       return;
     }
+    battleEnded(result);
     if (!this.net) {
-      this.saves.finish(this.battleId).catch(console.error);
+      this.saves.finish(this.battleId).catch(savesFailed);
     }
     play(result.won ? 'win' : 'lose');
     setTimeout(() => {

@@ -57,7 +57,11 @@ function keydown(game: Game, e: KeyboardEvent): void {
     return;
   }
   const c = e.code;
-  if (c !== 'Escape' && e.target instanceof Element && /INPUT|SELECT/.test(e.target.tagName)) {
+  if (
+    c !== 'Escape' &&
+    e.target instanceof Element &&
+    /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)
+  ) {
     return;
   }
   if (OURS.test(c) && (!g.dialog || c.startsWith('F'))) {

@@ -1,4 +1,6 @@
 // The page's own beat, which keeps going while the page is out of sight.
+import { workerFailed } from '../telemetry/start.ts';
+
 const EVERY = 50;
 
 export function startBeat(beat: () => void): void {
@@ -6,11 +8,13 @@ export function startBeat(beat: () => void): void {
   try {
     const t = new Worker(new URL('./ticker.ts', import.meta.url));
     t.onmessage = beat;
-    t.onerror = () => {
+    t.onerror = (e) => {
+      workerFailed(e);
       t.terminate();
       plain();
     };
-  } catch {
+  } catch (e) {
+    workerFailed(e);
     plain();
   }
 }

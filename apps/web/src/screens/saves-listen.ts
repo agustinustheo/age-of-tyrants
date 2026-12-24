@@ -6,6 +6,7 @@ import { chooseFile, download, fileName, fileText, readFile } from '../saves/fil
 import { troubleOf } from '../saves/record.ts';
 import { loadBattle, saveAs } from '../saves/saving.ts';
 import { titleOf, TROUBLE } from '../saves/words.ts';
+import { savesFailed } from '../telemetry/saves.ts';
 import type { SaveAction } from './saves.ts';
 import { showSaves } from './saves.ts';
 import { showLatest } from './title.ts';
@@ -54,7 +55,7 @@ async function act(g: Game, what: SaveAction, id: string): Promise<void> {
   try {
     await ACTIONS[what](g, id);
   } catch (e) {
-    console.error(e);
+    savesFailed(e);
     showSaves(g, { asks: null, note: TROUBLE[troubleOf(e)], bad: true });
     find('.saves [role=alert]')?.scrollIntoView({ block: 'nearest' });
   }
@@ -106,7 +107,7 @@ async function rename(g: Game, id: string, name: string): Promise<void> {
     await g.saves.rename(id, name);
     showSaves(g, { asks: null }, at('rename', id));
   } catch (e) {
-    console.error(e);
+    savesFailed(e);
     showSaves(g, { asks: null, note: TROUBLE[troubleOf(e)], bad: true });
   }
 }
@@ -125,7 +126,7 @@ async function save(g: Game, form: HTMLFormElement, name: string): Promise<void>
       g.ui?.log(`Saved as “${info.name}”.`);
     }
   } catch (e) {
-    console.error(e);
+    savesFailed(e);
     const says = $('[role=alert]', form);
     says.hidden = false;
     says.textContent = TROUBLE[troubleOf(e)];

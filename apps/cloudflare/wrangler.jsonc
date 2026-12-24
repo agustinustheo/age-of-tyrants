@@ -6,6 +6,8 @@
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
   "preview_urls": false,
+  // wrangler tells Cloudflare nothing about how it is used
+  "send_metrics": false,
 
   // The game itself. Cloudflare hands these files out without starting the Worker, and does not count them.
   "assets": {

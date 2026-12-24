@@ -3,7 +3,9 @@ FROM node:22-slim AS build
 WORKDIR /src
 RUN npm install --global pnpm@10.30.1
 COPY . .
-RUN pnpm install --frozen-lockfile && pnpm build
+# error reports and statistics, all optional: see docs/telemetry.md
+ARG VITE_SENTRY_DSN VITE_POSTHOG_KEY VITE_POSTHOG_HOST VITE_ENVIRONMENT GIT_COMMIT RAILWAY_GIT_COMMIT_SHA
+RUN pnpm install --frozen-lockfile && GIT_COMMIT="${GIT_COMMIT:-$RAILWAY_GIT_COMMIT_SHA}" pnpm build
 
 FROM node:22-alpine
 WORKDIR /app

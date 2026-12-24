@@ -28,6 +28,7 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
   ['Remove one / all selected', 'Del / Shift + Del'],
   ['Turn a gate', 'R while placing'],
   ['Pause / speed', 'P or F3, + −'],
+  ['Report a bug', 'F8'],
   ['Talk, when playing with friends', 'Enter'],
   ['Touch', 'Tap to order, drag to scroll, hold to box, pinch to zoom'],
 ];

@@ -33,7 +33,8 @@ export const BEASTS: readonly UnitModel[] = [
 
 const done = (t: Wanted): boolean => (t === '@people' ? !!U.uPpl.value : hasUnit(t));
 
-export function warm(n = 2): void {
+/** `failed` hears about a worker that does not run. The models are then made on the spot. */
+export function warm(n = 2, failed?: (e: unknown) => void): void {
   const queue: Wanted[] = ['@people', ...BEASTS];
   for (let i = 0; i < n; i++) {
     try {
@@ -52,6 +53,7 @@ export function warm(n = 2): void {
       w.onerror = (e) => {
         e.preventDefault();
         w.terminate();
+        failed?.(e);
       };
       w.onmessage = ({ data: made }: MessageEvent<Made>) => {
         if ('livery' in made) {
@@ -62,7 +64,8 @@ export function warm(n = 2): void {
         next();
       };
       next();
-    } catch {
+    } catch (e) {
+      failed?.(e);
       return;
     }
   }

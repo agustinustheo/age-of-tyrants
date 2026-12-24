@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs';
 import { createServer, type RequestListener } from 'node:http';
 import { join } from 'node:path';
+import { openServerReports, reportCrashes } from '@tyrants/telemetry/server';
 import { type Config, BadSetting, onNetwork, readConfig } from './config.ts';
 import { log } from './log.ts';
 import { relay } from './relay.ts';
@@ -26,6 +27,11 @@ function settings(): Config {
 }
 const config = settings();
 const { port, network, publicUrl, relayOnly, web } = config;
+
+if (config.reports) {
+  const release = typeof __RELEASE__ === 'string' ? __RELEASE__ : 'age-of-tyrants';
+  reportCrashes(openServerReports({ ...config.reports, release }));
+}
 
 if (!relayOnly && !existsSync(join(web, 'index.html'))) {
   console.error(`There is no built game in ${web}. Run pnpm build first.`);

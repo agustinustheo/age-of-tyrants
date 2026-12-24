@@ -1,6 +1,7 @@
 // Where saved battles are kept: a database, or whatever this browser allows instead. A shelf only keeps texts. What to
 // keep and what to replace is decided in saves.ts.
 import { parseJson } from '@tyrants/net';
+import { savesFailed } from '../telemetry/saves.ts';
 import type { SaveInfo } from './record.ts';
 import { SaveError } from './record.ts';
 
@@ -21,7 +22,7 @@ export async function openShelf(): Promise<Shelf> {
     await shelf.list();
     return shelf;
   } catch (e) {
-    console.warn('No database for saved battles', e);
+    savesFailed(e);
   }
   return smallShelf() ?? new Memory();
 }

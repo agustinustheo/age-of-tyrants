@@ -64,6 +64,18 @@ export interface MatchEvents {
   state?(m: Match): void;
   /** The world could not be made, so this player is not in the battle. */
   failed?(why: unknown): void;
+  /** Something went wrong that the match lives with, like a message that cannot be read. */
+  fault?(e: unknown, where: string): void;
+  /** Two players no longer have the same battle, or this one has fallen far behind. It is being repaired. */
+  drift?(d: Drift): void;
+}
+
+export interface Drift {
+  /** 'found' for the host who noticed, 'repaired' for the player who got the host's state. */
+  what: 'found' | 'repaired';
+  turn: number;
+  /** Turns the repair skipped for this player. None or a few mean that the battles really differed. */
+  behind: number;
 }
 
 /** A state on its way to someone, in pieces. */
@@ -198,7 +210,7 @@ export class Match {
       try {
         hear(this, from, m);
       } catch (e) {
-        console.warn('Bad message from another player', e);
+        this.fault(e, 'a message from another player');
       }
     };
     if (host) {
@@ -256,6 +268,14 @@ export class Match {
     }
     this.t[k] = this.now;
     return true;
+  }
+
+  fault(e: unknown, where: string): void {
+    if (this.on.fault) {
+      this.on.fault(e, where);
+    } else {
+      console.warn(`Trouble with ${where}`, e);
+    }
   }
 
   send(m: Message, low = false): void {

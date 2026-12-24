@@ -46,7 +46,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
-Press F1 in the game for the controls and F2 for the tech tree. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
+Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 
@@ -81,15 +81,16 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 
 This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest tests it.
 
-| Folder            | Contents                                                                                                                                                                     |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saved battles. Also the model viewer                                                             |
-| `apps/server`     | The server: hands out the built game and passes messages between players                                                                                                     |
-| `packages/sim`    | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
-| `packages/net`    | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |
-| `packages/models` | The 3D models                                                                                                                                                                |
-| `packages/assets` | Pictures and sounds. `art/` was made from the full-size paintings in `concept/`. The recordings are in the public domain: see [CREDITS.md](packages/assets/audio/CREDITS.md) |
-| `docs`, `scripts` | Pictures for this page, and tools                                                                                                                                            |
+| Folder               | Contents                                                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/web`           | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saved battles. Also the model viewer                                                             |
+| `apps/server`        | The server: hands out the built game and passes messages between players                                                                                                     |
+| `packages/sim`       | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
+| `packages/net`       | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |
+| `packages/models`    | The 3D models                                                                                                                                                                |
+| `packages/assets`    | Pictures and sounds. `art/` was made from the full-size paintings in `concept/`. The recordings are in the public domain: see [CREDITS.md](packages/assets/audio/CREDITS.md) |
+| `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
+| `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
 | Command          | What it does                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -120,4 +121,4 @@ Some pages stage things for a visual check: `dev/sheet.html` shows units and bui
 - **The sounds** in `packages/assets/audio` are in the public domain (CC0).
 - **The name** "Age of Tyrants" is not part of these licences. Give a changed version another name.
 
-Three.js is under the MIT licence, and the fonts are under the SIL Open Font License.
+Three.js and Sentry's code for error reports are under the MIT licence, and the fonts are under the SIL Open Font License.

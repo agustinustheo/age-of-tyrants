@@ -5,11 +5,13 @@ import {
   readName,
   readOptions,
   readSeat,
+  readSharing,
   readVolume,
   readWheel,
   writeName,
   writeOptions,
   writeSeat,
+  writeSharing,
   writeVolume,
   writeWheel,
 } from '../src/page/storage.ts';
@@ -113,4 +115,18 @@ test('a browser that blocks storage does not stop the game', () => {
   expect(oldBattle.read()).toBeNull();
   expect(oldBattle.write('{}')).toBe(false);
   expect(writeWheel(true)).toBe(false);
+});
+
+test('errors and statistics: the player decides, and otherwise the browser', () => {
+  vi.stubGlobal('navigator', {});
+  expect(readSharing()).toBe(true);
+  vi.stubGlobal('navigator', { doNotTrack: '1' });
+  expect(readSharing()).toBe(false);
+  vi.stubGlobal('navigator', { globalPrivacyControl: true });
+  expect(readSharing()).toBe(false);
+  writeSharing(true);
+  expect(readSharing()).toBe(true);
+  vi.stubGlobal('navigator', {});
+  writeSharing(false);
+  expect(readSharing()).toBe(false);
 });

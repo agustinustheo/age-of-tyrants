@@ -26,8 +26,11 @@ All of them are environment variables, and all have a default.
 | `LIST_ROOMS`      | `yes` shows every open battle to everyone who opens the game. With `no` only those with the link or the code can join                                                                                            | `yes`, in the image `no`               |
 | `MAX_ROOMS`       | Most rooms at once                                                                                                                                                                                               | 300                                    |
 | `WEB_DIR`         | Folder with the built game                                                                                                                                                                                       | `apps/web/dist`                        |
+| `SENTRY_DSN`      | Sends crashes of the server to this Sentry project. `SENTRY_ENVIRONMENT` labels them                                                                                                                             | unset: nothing is sent                 |
 
 Make a secret with `openssl rand -hex 32`.
+
+Error reports and play statistics of the game itself are settings of the build: `VITE_SENTRY_DSN`, `VITE_POSTHOG_KEY` and the others in [telemetry.md](telemetry.md). On Railway add them as variables of the service. With Docker pass them as `--build-arg`. Without them the game sends nothing.
 
 ## Railway
 

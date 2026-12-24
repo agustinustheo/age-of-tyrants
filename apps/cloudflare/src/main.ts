@@ -1,7 +1,7 @@
 // The Worker: it stands at the door of /play and sends each connection to the object of its room. It keeps nothing.
 // Everything else at this address is a file, which Cloudflare hands out without it: see wrangler.jsonc.
 import { newCode, readAddress, RELAY_PATH } from '@tyrants/net/relay';
-import { home, sameSite } from '@tyrants/rooms';
+import { BadSetting, home, sameSite } from '@tyrants/rooms';
 import { ASKER, type Env, lobbyOf, OPENING, readSettings } from './env.ts';
 import { newSocket, refusalFor, refuse, tell } from './say.ts';
 import { sign } from './sign.ts';
@@ -16,7 +16,7 @@ export default {
   async fetch(q, env): Promise<Response> {
     const { pathname, search } = new URL(q.url);
     if (pathname === '/healthz') {
-      return Response.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+      return health(env);
     }
     const to = pathname === RELAY_PATH ? readAddress(search) : null;
     if (!to || q.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
@@ -58,6 +58,18 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+/** Says that the server runs, or which of its settings is wrong. */
+function health(env: Env): Response {
+  const headers = { 'Cache-Control': 'no-store' };
+  try {
+    readSettings(env);
+    return Response.json({ ok: true }, { headers });
+  } catch (e) {
+    const why = e instanceof BadSetting ? e.message : 'Something is wrong';
+    return Response.json({ ok: false, why }, { status: 500, headers });
+  }
+}
 
 /** This server does not show its rooms. The page keeps the connection to see whether the server can be reached. */
 function noList(): Response {

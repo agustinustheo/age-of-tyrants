@@ -27,11 +27,14 @@ export interface Config {
   maxRooms: number;
   /** Show every open battle to everyone on the server. */
   listRooms: boolean;
+  /** The Sentry project that gets the crashes of this server. null: nothing is sent. */
+  reports: { dsn: string; environment: string } | null;
 }
 
 export function readConfig(env: Settings, args: readonly string[]): Config {
   const network = args.includes('--host');
   const relayOnly = args.includes('--relay-only');
+  const dsn = env.SENTRY_DSN?.trim();
   return {
     port: whole(env, 'PORT', 5173, 1, 65535) + (relayOnly ? 1 : 0),
     bind: env.HOST?.trim() || (network ? '0.0.0.0' : '127.0.0.1'),
@@ -48,6 +51,7 @@ export function readConfig(env: Settings, args: readonly string[]): Config {
     secret: env.ROOM_SECRET?.trim() || null,
     maxRooms: whole(env, 'MAX_ROOMS', 300, 1, 100_000),
     listRooms: yes(env, 'LIST_ROOMS', true),
+    reports: dsn ? { dsn, environment: env.SENTRY_ENVIRONMENT?.trim() || 'production' } : null,
   };
 }
 

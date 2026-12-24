@@ -95,6 +95,8 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
   m.snap = null;
   m.spoilt = 0;
   const { pos } = m;
+  // here and not in reloadAll: the state may be here before this player has come to its turn
+  m.on.drift?.({ what: 'repaired', turn: s.n, behind: s.n - pos });
   m.pos = s.n + 1;
   m.top = Math.max(m.top, m.pos);
   m.left = 0;

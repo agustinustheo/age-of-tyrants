@@ -11,7 +11,8 @@
   },
   "dependencies": {
     "@tyrants/net": "workspace:*",
-    "@tyrants/rooms": "workspace:*"
+    "@tyrants/rooms": "workspace:*",
+    "@tyrants/telemetry": "workspace:*"
   },
   "devDependencies": {
     "@tyrants/sim": "workspace:*",

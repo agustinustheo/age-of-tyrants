@@ -7,6 +7,9 @@ import type { Game } from '../game/game.ts';
 import { $, find } from '../page/dom.ts';
 import type { HeldSeat } from '../page/storage.ts';
 import { readName, readSeat, setSeatAside, writeSeat } from '../page/storage.ts';
+import { joinFailed, reportDrift, watchRoom } from '../telemetry/online.ts';
+import { telemetry } from '../telemetry/telemetry.ts';
+import { guard } from '../telemetry/trouble.ts';
 import { startBeat } from './beat.ts';
 import { drawFinder } from './finder.ts';
 import { drawRoom, PATIENCE } from './room.ts';
@@ -62,7 +65,7 @@ export class Friends {
 
   constructor(g: Game) {
     this.g = g;
-    startBeat(() => this.beat());
+    startBeat(() => guard(g, 'the online beat', () => this.beat()));
   }
 
   private beat(): void {
@@ -180,6 +183,7 @@ export class Friends {
   async enter(typed: string): Promise<void> {
     const code = readCode(typed);
     if (!code) {
+      joinFailed('bad_code');
       this.find(BAD_CODE);
       return;
     }
@@ -240,12 +244,14 @@ export class Friends {
       return;
     }
     if (!hub || !entry) {
+      joinFailed('no_server');
       this.failed = true;
       g.go({ at: 'friends' });
       return;
     }
     hub.watch(false);
     if ('no' in entry) {
+      joinFailed(entry.no);
       if (held && (entry.no === 'missing' || entry.no === 'over')) {
         this.forget();
       }
@@ -260,6 +266,7 @@ export class Friends {
       return;
     }
     if (alone && !held.waiting) {
+      joinFailed('over');
       link.close();
       this.forget();
       this.find(ENDED);
@@ -300,9 +307,11 @@ export class Friends {
         return;
       }
       if (link.up() && link.peers().length < 2) {
+        joinFailed('away');
         this.leave();
         this.find(ended ?? whyNot('away', showCode(link.code)));
       } else {
+        joinFailed('no_answer');
         this.drawRoom();
       }
     }, PATIENCE + 100);
@@ -396,14 +405,18 @@ export class Friends {
         }
       },
       state: () => this.banner(),
+      fault: (e, where) => telemetry.report(e, { where, level: 'warning' }),
+      drift: reportDrift,
     };
   }
 
   /** The battle has begun, but not here. A host stays in the room, and a computer minds the town of anyone else. */
   private failedToBegin(why: unknown): void {
-    console.error(why);
     const { g, match } = this;
     const text = g.v ? NO_WORLD : NO_3D;
+    const where = g.v ? 'opening a battle' : '3D graphics';
+    telemetry.report(why, { where });
+    telemetry.track('error_shown', { where });
     g.net = null;
     clearTimeout(this.fade);
     if (match?.host) {
@@ -418,6 +431,7 @@ export class Friends {
   }
 
   private changed(m: Match): void {
+    watchRoom(m);
     if (m.refused && !m.playing) {
       const text = m.refused;
       // a seat that is taken by another tab stays theirs

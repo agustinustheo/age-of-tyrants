@@ -11,6 +11,7 @@ const VOLUME = 'tyrants.vol';
 const WHEEL = 'tyrants.wheel';
 const SEAT = 'tyrants.seat';
 const NAME = 'tyrants.name';
+const SHARE = 'tyrants.share';
 
 function read(k: string, from: () => Storage = () => localStorage): unknown {
   try {
@@ -131,6 +132,20 @@ export function readVolume(): Volume {
 export const writeVolume = (v: Volume): boolean => write(VOLUME, v);
 export const readWheel = (): boolean => !!read(WHEEL);
 export const writeWheel = (reversed: boolean): boolean => write(WHEEL, reversed);
+
+// ---- errors and statistics
+/** Whether to send them. Without a choice, a browser that asks not to be followed is not. */
+export function readSharing(): boolean {
+  const choice = read(SHARE);
+  if (typeof choice === 'boolean') {
+    return choice;
+  }
+  const { doNotTrack, globalPrivacyControl } = navigator as Navigator & {
+    globalPrivacyControl?: boolean;
+  };
+  return doNotTrack !== '1' && !globalPrivacyControl;
+}
+export const writeSharing = (on: boolean): boolean => write(SHARE, on);
 
 // ---- playing with friends
 export const readName = (): string => clean(read(NAME) || '');

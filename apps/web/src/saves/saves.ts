@@ -5,6 +5,7 @@ import type { SaveFault } from '@tyrants/sim';
 import { readSave, SAVE_FORMAT, World } from '@tyrants/sim';
 import type { Note } from '../page/storage.ts';
 import { GAME_VERSION } from '../page/version.ts';
+import { savesFailed } from '../telemetry/saves.ts';
 import type { About, SaveInfo, StoredBattle, Trouble } from './record.ts';
 import { describe, freshName, newId, SaveError, troubleOf } from './record.ts';
 import type { Shelf } from './shelf.ts';
@@ -288,7 +289,7 @@ export class Saves {
       await this.shelf.put({ ...info, fault }, null);
       await this.refill();
     } catch (e) {
-      console.error(e);
+      savesFailed(e);
       this.list = this.list.map((s) => (s.id === info.id ? { ...s, fault } : s));
       this.onChange();
     }
@@ -319,6 +320,7 @@ export class Saves {
           }
         }
       } catch (e) {
+        savesFailed(e);
         this.waiting = troubleOf(e);
       }
     }
@@ -351,6 +353,7 @@ export class Saves {
         info.picture = twin?.picture || this.draw(world);
         when = stored.when;
       } catch (e) {
+        savesFailed(e);
         const why = troubleOf(e);
         info.fault = why === 'newer' ? why : 'damaged';
       }
@@ -363,6 +366,7 @@ export class Saves {
         note.write(null);
       }
     } catch (e) {
+      savesFailed(e);
       this.waiting = troubleOf(e);
     }
   }
