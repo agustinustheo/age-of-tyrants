@@ -111,3 +111,12 @@ The tests compare 12 whole battles, 30 maps and all 270 models with recordings o
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 
 [AGENTS.md](AGENTS.md) has the rules for changing the code.
+
+## Licence
+
+- **The code** is free software under the [GNU Affero General Public License, version 3](LICENSE). You may play it, change it, share it and host it. If you share a changed version, or let people play one over a network, you must offer them its source code under the same licence.
+- **The pictures** in `packages/assets/art`, `packages/assets/concept` and `docs` are under [Creative Commons Attribution-ShareAlike 4.0](packages/assets/LICENSE). Credit "Age of Tyrants" when you use them.
+- **The sounds** in `packages/assets/audio` are in the public domain (CC0).
+- **The name** "Age of Tyrants" is not part of these licences. Give a changed version another name.
+
+Three.js is under the MIT licence, and the fonts are under the SIL Open Font License.
