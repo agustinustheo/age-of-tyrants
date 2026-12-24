@@ -43,7 +43,8 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
-- Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, saving, touch controls.
+- Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
+- **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
 Press F1 in the game for the controls and F2 for the tech tree. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
@@ -82,7 +83,7 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 
 | Folder            | Contents                                                                                                                                                                     |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/web`        | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saving. Also the model viewer                                                                    |
+| `apps/web`        | The game in the browser: drawing, panels, mouse and keyboard, menus, sound, saved battles. Also the model viewer                                                             |
 | `apps/server`     | The server: hands out the built game and passes messages between players                                                                                                     |
 | `packages/sim`    | The rules: units, buildings, technologies, maps, pathfinding and computer players, 20 steps a second, with no drawing in it                                                  |
 | `packages/net`    | A battle between players: gathers everyone's orders into numbered turns that all of them play on the same tick, compares results and repairs faults                          |

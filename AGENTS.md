@@ -28,14 +28,15 @@ In `apps/web/src`:
 | `input/`          | Mouse, touch, wheel, keyboard                                                                                  |
 | `view/`           | Draws the battlefield. `view/sprites/` turns the 3D models into pictures                                       |
 | `audio/`          | Effects and music                                                                                              |
-| `page/storage.ts` | Everything kept in the browser                                                                                 |
+| `saves/`          | Saved battles: where they are kept, what replaces what, files, and saving the running one                      |
+| `page/storage.ts` | Everything else kept in the browser                                                                            |
 
 ## Rules
 
 - **The simulation is deterministic.** Players only send each other orders, so the same orders must give the same battle on every computer, to the last digit. In `packages/sim` use `world.R` for chance and `exact.ts` instead of `Math.sin`, `Math.hypot` and the like. Never use `Math.random`, dates, or anything from the page. The order of units in a list matters too.
 - **Recordings guard it.** Tests compare battles, maps and models with recordings. When one differs, find out why. Record again only when the change is meant to change play or looks: the first lines of `test/record.ts` in `packages/sim` and `packages/models` say how.
 - **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
-- **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts` and the format in `packages/sim/src/save.ts` readable.
+- **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts`, the `tyrants` database in `saves/shelf.ts` and the format in `packages/sim/src/save.ts` readable. When the format gains something, teach `check-save.ts` about it, and raise `SAVE_FORMAT` if an older game could not open it.
 - **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
 - **One place decides where the player is.** `Game.place` is the title, a room, a battle and so on. Only the methods of `Game` change it.
 - Types are strict. No `any`, no `@ts-ignore`. Files import each other with the `.ts` ending and without cycles.
