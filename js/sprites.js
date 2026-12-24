@@ -87,7 +87,7 @@ const FS = body => `uniform sampler2D uMap; varying vec2 vU,vF; varying vec3 vC;
 const FOG = 'float e=smoothstep(.2,.8,vF.r),v=smoothstep(.15,.85,vF.g); c=mix(mix(c,vec3(dot(c,vec3(.33))),.4)*.5,c,v)*e;';
 const BODY = FS(`if(t.a<.45) discard; float k=clamp((1.-t.a)*2.,0.,1.); float l=dot(t.rgb,vec3(.33)); vec3 c=mix(t.rgb,vC*(.18+l*1.02)+max(0.,l-.72)*.6,smoothstep(.15,.6,k)); c=mix(c,vec3(1.,.42,.3),vH); ${FOG} gl_FragColor=vec4(c,vA);`);
 const SHADOW = FS(`if(t.a<.15||t.a>.45) discard; gl_FragColor=vec4(.02,.03,.06,.42*vA*smoothstep(.2,.8,vF.r));`);
-const GHOST = FS('if(t.a<.45||mod(gl_FragCoord.x+gl_FragCoord.y,2.)<1.) discard; gl_FragColor=vec4(mix(vC,vec3(1.),.25),.8);');
+const GHOST = 'uniform vec2 uAt; ' + FS('if(t.a<.45) discard; vec2 e=1./uAt; float n=min(min(texture2D(uMap,vU+vec2(e.x,0.)).a,texture2D(uMap,vU-vec2(e.x,0.)).a),min(texture2D(uMap,vU+vec2(0.,e.y)).a,texture2D(uMap,vU-vec2(0.,e.y)).a)); gl_FragColor=n<.45?vec4(mix(vC,vec3(1.),.75),.95):vec4(mix(vC,t.rgb,.45),.62);');
 const srgb = {}; export const teamS = c => srgb[c] ||= (() => { const n = parseInt(c.slice(1), 16); return [(n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255]; })();
 
 export class Sprites {
@@ -108,8 +108,9 @@ export class Sprites {
 let ir = null; const icons = {};
 export function icon(kind, type, color = '#c62f1f', style = 'iron') {
   const key = kind + type + color + style; if (icons[key]) return icons[key];
-  if (!ir) { const r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); r.setSize(128, 128); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25; const sc = new THREE.Scene(), sun = new THREE.DirectionalLight('#ffeccc', 3.4); sun.position.set(2.5, 4, 3.5); sc.add(sun, new THREE.HemisphereLight('#c4dcf2', '#7a6440', 1.7)); ir = { r, sc, cam: new THREE.PerspectiveCamera(24, 1, .1, 60), mat: unitMaterial({}), dep: depthMaterial() }; }
+  if (!ir) { let r; try { r = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true }); } catch { return icons[key] = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='; } // no 3D graphics here: starting a battle says so
+    r.setSize(128, 128); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.25; const sc = new THREE.Scene(), sun = new THREE.DirectionalLight('#ffeccc', 3.4); sun.position.set(2.5, 4, 3.5); sc.add(sun, new THREE.HemisphereLight('#c4dcf2', '#7a6440', 1.7)); ir = { r, sc, cam: new THREE.PerspectiveCamera(24, 1, .1, 60), mat: unitMaterial({}), dep: depthMaterial() }; }
   const g = kind === 'u' ? unitGeo(type) : kind === 'b' ? buildingGeo(type, style) : natureGeo(type, 0), b = new Batch(g, ir.mat, ir.dep, ir.sc, 1, false), air = UNITS[type]?.domain === 'air'; b.begin(); b.add(0, 0, 0, kind === 'u' ? .75 : .7, 1, air ? 1.2 : .9, kind === 'u' ? .55 : 0, 0, type === 'villager' ? 3 : 0, col(color), 1e3, 1.5); b.end();
   const B = g.boundingBox, lo = Math.max(-.2, B.min.y), h = B.max.y - lo, foot = kind === 'u' && !air && UNITS[type]?.domain !== 'water' && B.max.z - B.min.z > 1.4, cy = foot ? B.max.y * .6 : (B.max.y + lo) / 2, rad = kind === 'b' ? Math.max(h * .62, (B.max.x - B.min.x) * .66) : foot ? Math.max(.7, B.max.y * .62) : Math.max(h * .56, (B.max.z - B.min.z) * .4), cx = foot ? .18 * B.max.z : 0, d = rad / Math.tan(12 * Math.PI / 180);
-  ir.cam.position.set(cx, cy + d * (kind === 'b' ? .55 : air ? .5 : .2), d); ir.cam.lookAt(cx, cy, cx * .5); const t = UNI.uTime.value; UNI.uTime.value = 1; ir.r.render(ir.sc, ir.cam); UNI.uTime.value = t; ir.sc.remove(b.mesh); b.mesh.dispose(); return icons[key] = ir.r.domElement.toDataURL('image/png');
+  ir.cam.position.set(cx, cy + d * (kind === 'b' ? .55 : air ? .5 : .2), d); ir.cam.lookAt(cx, cy, cx * .5); const t = UNI.uTime.value; UNI.uTime.value = 1; ir.r.render(ir.sc, ir.cam); UNI.uTime.value = t; ir.sc.remove(b.mesh); b.mesh.dispose(); const url = ir.r.domElement.toDataURL('image/png'); if (!ir.r.getContext().isContextLost()) icons[key] = url; return url;
 }

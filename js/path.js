@@ -4,6 +4,7 @@ import { hypot } from './exact.js';
 export const DOM = { land: 0, water: 1, amph: 2 };
 const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
 
+const POCKET = 40; // tiles
 export const rectDist = (x, z, r) => hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
 
 export class Nav {
@@ -15,7 +16,7 @@ export class Nav {
     this.g = new Float32Array(S); this.f = new Float32Array(S); this.from = new Int32Array(S);
     this.seen = new Uint32Array(S); this.done = new Uint32Array(S); this.gen = 0;
     this.heap = new Int32Array(S * 4); this.stack = new Int32Array(S);
-    this.dirty = true; this.exp = 0;
+    this.dirty = true; this.exp = 0; this.size = [[0], [0], [0]];
   }
   // team: -1 ignores gate ownership
   pass(x, z, dom, team) {
@@ -31,16 +32,16 @@ export class Nav {
   regions() {
     this.dirty = false; const { N, stack } = this, S = N * N;
     for (let d = 0; d < 3; d++) {
-      const c = this.comp[d].fill(0); let n = 0;
+      const c = this.comp[d].fill(0), size = this.size[d] = [0]; let n = 0;
       for (let s = 0; s < S; s++) {
         if (c[s] || !this.passI(s, d, -1)) continue;
-        n++; let sp = 0; stack[sp++] = s; c[s] = n;
-        while (sp) { const i = stack[--sp], x = i % N;
+        n++; let sp = 0, k = 0; stack[sp++] = s; c[s] = n;
+        while (sp) { const i = stack[--sp], x = i % N; k++;
           if (x > 0 && !c[i - 1] && this.passI(i - 1, d, -1)) { c[i - 1] = n; stack[sp++] = i - 1; }
           if (x < N - 1 && !c[i + 1] && this.passI(i + 1, d, -1)) { c[i + 1] = n; stack[sp++] = i + 1; }
           if (i >= N && !c[i - N] && this.passI(i - N, d, -1)) { c[i - N] = n; stack[sp++] = i - N; }
           if (i < S - N && !c[i + N] && this.passI(i + N, d, -1)) { c[i + N] = n; stack[sp++] = i + N; }
-        }
+        } size.push(k);
       }
     }
   }
@@ -50,6 +51,13 @@ export class Nav {
     if (!c) return false;
     for (let z = Math.floor(rect.z0) - m; z < Math.ceil(rect.z1) + m; z++) for (let x = Math.floor(rect.x0) - m; x < Math.ceil(rect.x1) + m; x++) if (this.compAt(x, z, dom) === c && x >= 0 && z >= 0) return true;
     return false;
+  }
+  // a pocket is a scrap of ground shut in by buildings, trees or rock
+  pocket(x, z, dom) { const c = this.compAt(x, z, dom); return !c || this.size[dom][c] < POCKET; }
+  roomy(x, z, dom, team, max = 12) { // closest standable tile centre outside any pocket
+    const X = x | 0, Z = z | 0; let best = null, bd = 1e9;
+    for (let v = Z - max; v <= Z + max; v++) for (let u = X - max; u <= X + max; u++) { if (!this.pass(u, v, dom, team) || this.pocket(u, v, dom)) continue; const d = hypot(u + .5 - x, v + .5 - z); if (d < bd) { bd = d; best = [u + .5, v + .5]; } }
+    return best;
   }
   nearest(x, z, dom, c = 0, team = -1, max = 60) { // closest standable tile centre, optionally in region c
     const X = x | 0, Z = z | 0;

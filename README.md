@@ -42,7 +42,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, saving, touch controls.
 
-Press F1 in the game for the controls and F2 for the tech tree.
+Press F1 in the game for the controls and F2 for the tech tree. The keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 
@@ -90,7 +90,8 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 | `js/sprites.js` | Renders the models to 8-direction sprite sheets when they are first needed |
 | `js/render.js` | Terrain, water, fog, sprite drawing, effects |
 | `js/ui.js`, `js/main.js` | Panels, minimap, menus, input, saving |
-| `js/audio.js` | Synthesised sound and music |
+| `js/audio.js` | Sound effects, and music that follows the battle |
+| `audio/` | Public-domain recordings; sources in [audio/CREDITS.md](audio/CREDITS.md) |
 | `art/` | Paintings for the title and faction screens, made from `concept/` |
 | `concept/` | The original full-size concept art, painted from the game's own units |
 | `vendor/` | Three.js 0.187.0 |

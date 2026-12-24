@@ -96,7 +96,7 @@ export class World {
     const b = { id: this.nid++, k: 'b', type, owner, tx, tz, w, d: h, rot, x: tx + w / 2, z: tz + h / 2, r: Math.max(w, h) / 2, max: d.hp, hp: done ? d.hp : Math.max(1, d.hp * .03), done: !!done, prog: done ? 1 : 0, q: [], rally: null, gar: [], cd: 0, food: 0, wk: 0, relics: 0, born: this.tick, fire: 0 };
     if (type === 'farm') b.food = d.food + this.players[owner].m.farmFood;
     this.ents.set(b.id, b); this.blds.push(b); this.mark(b, true);
-    if (!d.walk) { const r = this.rectOf(b); for (const u of this.units) if (!u.inside && UNITS[u.type].domain !== 'air' && u.x > r.x0 && u.x < r.x1 && u.z > r.z0 && u.z < r.z1) { const q = this.nav.nearest(u.x, u.z, DOM[UNITS[u.type].domain], 0, this.players[u.owner].team, 12); if (q) { [u.x, u.z] = q; u.path = null; } } }
+    if (!d.walk) { const r = this.rectOf(b); for (const u of this.units) if (!u.inside && UNITS[u.type].domain !== 'air' && u.x > r.x0 && u.x < r.x1 && u.z > r.z0 && u.z < r.z1) { const D = DOM[UNITS[u.type].domain], T = this.players[u.owner].team, q = this.nav.roomy(u.x, u.z, D, T, 6) || this.nav.nearest(u.x, u.z, D, 0, T, 12); if (q) { [u.x, u.z] = q; u.path = null; } } }
     return b;
   }
   addRes(type, tx, tz, amt, x, z) {
@@ -164,11 +164,11 @@ export class World {
   // play it on the same tick for everyone. With dry set nothing changes and the answer says what the order would do.
   // Orders from the network are untrusted: anything malformed or about someone else's units is ignored.
   exec(pid, c, dry) {
-    const p = this.players[pid], own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k), [op, a, b, d, e, f, g] = c; if (!pid) return this.system(c, dry); if (!p || p.dead) return 'Unavailable';
+    const p = this.players[pid], own = (o, k) => typeof k === 'string' && Object.hasOwn(o, k), [op, a, b, d, e, f, g, h] = c; if (!pid) return this.system(c, dry); if (!p || p.dead) return 'Unavailable';
     const ids = L => Array.isArray(L) ? [...new Set(L)].filter(Number.isInteger).slice(0, 400) : [], pt = v => Math.max(0, Math.min(this.N, Number.isFinite(v) ? v : this.N / 2)), form = k => own(FORMATIONS, k) ? k : 'line', B = i => { const t = this.get(i); return t && t.k === 'b' && t.owner === pid ? t : null; };
     switch (op) {
-      case 'smart': return this.smart(pid, ids(a), pt(b), pt(d), Number.isInteger(e) ? e : 0, form(f), !!g, dry);                    // ids, x, z, target, formation, queue
-      case 'move': if (!dry && ['move', 'amove', 'patrol'].includes(e)) this.moveGroup(this.mine(pid, ids(a)), pt(b), pt(d), e, form(f), !!g); return null; // ids, x, z, kind, formation, queue
+      case 'smart': if (!dry) this.unpen(pid, ids(a)); return this.smart(pid, ids(a), pt(b), pt(d), Number.isInteger(e) ? e : 0, form(f), !!g, dry, !!h);               // ids, x, z, target, formation, queue, go inside
+      case 'move': if (!dry && ['move', 'amove', 'patrol'].includes(e)) this.unpen(pid, ids(a)), this.moveGroup(this.mine(pid, ids(a)), pt(b), pt(d), e, form(f), !!g); return null; // ids, x, z, kind, formation, queue
       case 'rally': if (!dry) for (const i of ids(a)) if (B(i)) this.setRally(pid, i, pt(b), pt(d), Number.isInteger(e) ? e : 0); return null;   // buildings, x, z, target
       case 'stop': if (!dry) this.stop(pid, ids(a)); return null;
       case 'stance': if (!dry && own(STANCES, b)) for (const u of this.mine(pid, ids(a))) u.stance = b; return null;
@@ -236,7 +236,8 @@ export class World {
   }
   canHit(u, t) { const d = UNITS[u.type]; if (!d.atk || t.dead || t.inside) return false; return !(t.k === 'u' && UNITS[t.type].domain === 'air') || !!d.aa; }
   // Context command, like a right-click.
-  smart(pid, ids, x, z, tid, form, queue, dry) {
+  // Entering a town center, tower or castle needs `into`: a plain click beside one must not make people vanish inside.
+  smart(pid, ids, x, z, tid, form, queue, dry, into) {
     const us = this.mine(pid, ids), t = tid && this.get(tid); if (!us.length) return null;
     const movers = []; let kind = 'move';
     for (const u of us) {
@@ -255,7 +256,7 @@ export class World {
           else if (u.type === 'fishingShip' && t.type === 'dock' && u.carry?.n) o = { t: 'deposit', id: t.id };
           else if (u.relic && t.type === 'shrine') o = { t: 'garrison', id: t.id };
           else if (v && t.hp < t.max) o = { t: 'repair', id: t.id };
-          else if (bd.garrison && d.cat !== 'siege' && d.domain !== 'air' && d.domain !== 'water') o = { t: 'garrison', id: t.id };
+          else if (into && bd.garrison && d.cat !== 'siege' && d.domain !== 'air' && d.domain !== 'water') o = { t: 'garrison', id: t.id };
         } else if (t.k === 'u') {
           if (UNITS[t.type].cap && t !== u && d.domain !== 'water' && d.domain !== 'air') o = { t: 'garrison', id: t.id };
           else if (d.cat === 'monk' && t.hp < t.max) o = { t: 'heal', id: t.id };
@@ -264,10 +265,21 @@ export class World {
       }
       if (o) { kind = o.t; if (!dry) this.give(u, o, queue); } else movers.push(u);
     }
-    if (dry) return kind; if (movers.length) this.moveGroup(movers, x, z, 'move', form, queue);
+    if (dry) return kind; if (movers.length && t && t.k === 'b' && !t.dead && !BUILDINGS[t.type].walk) { // nothing to do at this building: walk up to its near side, unless the ground clicked on is on this side of it already
+      let cx = 0, cz = 0, cross = false; for (const u of movers) { cx += u.x / movers.length; cz += u.z / movers.length; } for (let i = 0; i <= 32 && !cross; i++) { const X = cx + (x - cx) * i / 32, Z = cz + (z - cz) * i / 32; cross = X > t.tx - .3 && X < t.tx + t.w + .3 && Z > t.tz - .3 && Z < t.tz + t.d + .3; }
+      if (cross) { x = Math.max(t.tx - .7, Math.min(t.tx + t.w + .7, cx)); z = Math.max(t.tz - .7, Math.min(t.tz + t.d + .7, cz)); } }
+    if (movers.length) this.moveGroup(movers, x, z, 'move', form, queue);
     // landing: a loaded transport ordered onto land unloads there
     for (const u of movers) if (UNITS[u.type].cap && this.cargo(u).length && this.nav.pass(x, z, 0, -1) && !this.nav.pass(x, z, 1, -1)) this.give(u, { t: 'unload', x, z }, queue);
     return kind;
+  }
+  // Someone shut in between houses and trees squeezes out when given an order. Walls, gates, water and other people's buildings still hold.
+  unpen(pid, ids) {
+    const n = this.nav, team = this.players[pid].team; for (const u of this.mine(pid, ids)) {
+      const D = DOM[UNITS[u.type].domain]; if (D === undefined || !n.pocket(u.x, u.z, D)) continue; const q = n.roomy(u.x, u.z, D, team, 5); if (!q) continue;
+      let ok = true; for (let i = 0; i <= 24 && ok; i++) { const x = u.x + (q[0] - u.x) * i / 24, z = u.z + (q[1] - u.z) * i / 24; if (n.pass(x, z, D, team)) continue; const o = this.get(this.occ[(z | 0) * this.N + (x | 0)]); ok = !!o && (o.k === 'r' || o.owner === pid && !BUILDINGS[o.type].wall && !BUILDINGS[o.type].gate); }
+      if (ok) { [u.x, u.z] = q; u.path = null; }
+    }
   }
   cargo(e) { return e.k === 'b' ? e.gar.map(i => this.get(i)).filter(Boolean) : (e.gar || []).map(i => this.get(i)).filter(Boolean); }
   stop(pid, ids) { for (const u of this.mine(pid, ids)) { this.give(u, null); u.ord = null; } }
@@ -303,6 +315,7 @@ export class World {
   exitSpot(e, D, to) {
     const r = this.rectOf(e), c = []; const m = e.k === 'u' ? 2 : 1;
     for (let z = Math.floor(r.z0) - m; z < Math.ceil(r.z1) + m; z++) for (let x = Math.floor(r.x0) - m; x < Math.ceil(r.x1) + m; x++) if (D === undefined || this.nav.pass(x, z, D, this.players[e.owner].team)) c.push([x + .3 + this.R() * .4, z + .3 + this.R() * .4]);
+    if (D !== undefined) { const open = c.filter(q => !this.nav.pocket(q[0], q[1], D)); if (open.length) c.splice(0, c.length, ...open); }
     if (!c.length) return this.nav.nearest(e.x, e.z, D ?? 0, 0, -1, 14); const g = to || { x: e.x + 1, z: e.z + 9 };
     c.sort((a, b) => hypot(a[0] - g.x, a[1] - g.z) - hypot(b[0] - g.x, b[1] - g.z)); return c[Math.floor(this.R() * Math.min(3, c.length))];
   }

@@ -22,6 +22,7 @@ const WHITE = [1, 1, 1], LOAD = { berry: 'haulBerries', farm: 'haulGrain', carca
 export class View {
   constructor(canvas) {
     const r = this.r = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); r.setClearColor('#000'); r.sortObjects = true; initSprites(r);
+    canvas.addEventListener('webglcontextrestored', () => this.repaint()); // phones drop the graphics of a tab in the background
     this.scene = new THREE.Scene(); this.cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 700); this.zoom = 1; this.tx = this.tz = 48; this.shake = 0; this.sp = {}; this.world = null; this.vis = []; this.rs = new Map(); this.corpses = []; this.fellers = []; this.ruins = []; this.v = new THREE.Vector3(); this.parts(); this.rings(); this.resize();
   }
   // one canvas pixel per CSS pixel: sprites stay pixel-exact on every display
@@ -33,6 +34,7 @@ export class View {
     this.terrain(world, B); this.water(world, B); this.scatter(world, B); const s = world.map.starts[me - 1] || world.map.starts[0]; this.tx = s.x; this.tz = s.z + 1;
   }
   stopWorld() { if (this.group) { this.group.traverse(o => { if (o.geometry) { o.geometry.dispose(); o.material.dispose(); } }); this.scene.remove(this.group); this.group = null; } for (const k in this.sp) this.sp[k].dispose(); this.sp = {}; this.rs.clear(); this.corpses = []; this.fellers = []; this.ruins = []; this.P.length = 0; this.world = null; const L = Object.values(View.sheets); if (L.reduce((t, a) => t + a.W * a.H * 4, 0) > 2.5e8) { for (const a of L) { a.rt.dispose(); a.tab.dispose(); } View.sheets = {}; } }
+  repaint() { for (const k in this.sp) this.sp[k].dispose(); this.sp = {}; for (const a of Object.values(View.sheets)) { a.rt.dispose(); a.tab.dispose(); } View.sheets = {}; }
   // Sprite sheets are baked on first use and kept for the session.
   static sheets = {};
   sheet(key, make, layer, o) { return this.sp[key] ||= (() => { const s = new Sprites(this.scene, View.sheets[key] ||= make(), layer, o); return s; })(); }
@@ -83,8 +85,14 @@ export class View {
   ground(mx, my) { let g = this.flat(mx, my, 0); for (let i = 0; i < 6; i++) g = this.flat(mx, my, Math.max(WATER_Y, this.world.height(g.x, g.z))); return g; }
   screen(x, y, z) { const k = PPU * this.zoom; return [this.w / 2 + (x * RIGHT[0] + z * RIGHT[2] - this.ca) * k, this.h / 2 - (x * UP[0] + y * UP[1] + z * UP[2] - this.cb) * k]; }
   inView(x, z, m = 2) { const u = x - z, v = x + z; return u > this.u0 - m && u < this.u1 + m && v > this.v0 - m && v < this.v1 + m * 2; }
-  pick(mx, my, grow = 0) {
-    const o = this.ray(mx, my).map((v, i) => v - FWD[i] * 300); let best = null, bs = 1e9; for (const q of this.vis) { const g = q.k === 0 ? grow : 0; let a = 0, b = 1e9; for (const [p, v, l, h] of [[o[0], FWD[0], q.x - q.r - g, q.x + q.r + g], [o[1], FWD[1], q.y, q.y + q.h + g], [o[2], FWD[2], q.z - q.d - g, q.z + q.d + g]]) { let t0 = (l - p) / v, t1 = (h - p) / v; if (t0 > t1) [t0, t1] = [t1, t0]; a = Math.max(a, t0); b = Math.min(b, t1); } if (a > b) continue; const s = a + q.k * 40; if (s < bs) { bs = s; best = q.e; } } return best;
+  // Is this building's own picture under the pointer? The first question about a frame copies its outline from the sprite sheet.
+  drawn(q, mx, my) {
+    const at = q.s.at, T = at.tab.image.data, i = q.f * 4, w = T[i + 2], h = T[i + 3], [sx, sy] = this.screen(q.x, q.y, q.z), u = Math.floor((mx - Math.floor(sx + .5)) / this.zoom + T[(at.n + q.f) * 4]), v = Math.floor((this.h - my - Math.floor(this.h - sy + .5)) / this.zoom + T[(at.n + q.f) * 4 + 1]); if (u < 0 || v < 0 || u >= w || v >= h) return false;
+    const M = at.solid ||= {}; if (!M[q.f]) { const b = new Uint8Array(w * h * 4), m = M[q.f] = new Uint8Array(w * h); this.r.readRenderTargetPixels(at.rt, T[i], T[i + 1], w, h, b); for (let k = 0; k < m.length; k++) m[k] = b[k * 4 + 3] >= 115 ? 1 : 0; } return !!M[q.f][v * w + u];
+  }
+  // what is under the pointer; units come first, also when something hides them. skip(e) leaves things out.
+  pick(mx, my, grow = 0, skip = null) {
+    const o = this.ray(mx, my).map((v, i) => v - FWD[i] * 300); let best = null, bs = 1e9, gr = null; for (const q of this.vis) { if (skip && skip(q.e)) continue; if (q.s) { const s = (q.x - o[0]) * FWD[0] + (q.y - o[1]) * FWD[1] + (q.z - o[2]) * FWD[2] + q.k * 40; if (s >= bs) continue; if (!this.drawn(q, mx, my)) { gr ||= this.ground(mx, my); if (Math.abs(gr.x - q.x) > q.r || Math.abs(gr.z - q.z) > q.d) continue; } bs = s; best = q.e; continue; } const g = q.k === 0 ? grow : 0; let a = 0, b = 1e9; for (const [p, v, l, h] of [[o[0], FWD[0], q.x - q.r - g, q.x + q.r + g], [o[1], FWD[1], q.y, q.y + q.h + g], [o[2], FWD[2], q.z - q.d - g, q.z + q.d + g]]) { let t0 = (l - p) / v, t1 = (h - p) / v; if (t0 > t1) [t0, t1] = [t1, t0]; a = Math.max(a, t0); b = Math.min(b, t1); } if (a > b) continue; const s = a + q.k * 40; if (s < bs) { bs = s; best = q.e; } } return best;
   }
   unitY(u, x, z) { const d = UNITS[u.type], h = this.world.height(x, z); return d.domain === 'air' ? Math.max(h, 0) + FLY : d.domain === 'water' ? WATER_Y : d.domain === 'amph' && h < -.45 ? WATER_Y - .22 * (d.r / .7) : h; }
   center(x, z) { const N = this.world.N; this.tx = Math.max(1, Math.min(N - 1, x)); this.tz = Math.max(1, Math.min(N - 1, z)); }
@@ -104,7 +112,7 @@ export class View {
     for (const b of this.ruins = this.ruins.filter(b => (b.t += dt) < 14)) if (this.inView(b.x, b.z, 5)) this.bldS(b.type, b.st, b.rot).add(b.x, b.y, b.z, BF.rubble, [.35, .3, .27], -b.w / 2, Math.min(1, (14 - b.t) / 4));
     for (const b of w.blds) {
       if (!this.inView(b.x, b.z, 5 + b.w)) continue; const seen = this.reveal || w.sees(me, b); if (!seen && !(b.known & 1 << me)) continue; const d = BUILDINGS[b.type], p = P[b.owner], st = FACTIONS[p.faction].style, y = d.water ? 0 : w.height(b.x, b.z), hurt = w.tick - (b.lastHit ?? -99) < 3 ? .3 : 0, fr = b.done ? b.type === 'mill' ? BF.spin + (t * 5 + b.id | 0) % 8 : BF.full : b.prog < .25 ? BF.s1 : b.prog < .6 ? BF.s2 : BF.s3;
-      this.bldS(b.type, st, b.rot).add(b.x, y, b.z, fr, teamS(p.color), b.id % 32 * .001, 1, hurt, b.w > b.d ? 1 : b.d > b.w ? -1 : 0); this.vis.push({ e: b, k: d.walk ? 1.2 : 1, x: b.x, y, z: b.z, r: b.w / 2, d: b.d / 2, h: b.done ? d.h * .85 : .6 }); if (sel.has(b.id)) this.sq.add(b.x, y, b.z, b.w + .1, b.owner === me ? '#ffffff' : w.foe(me, b.owner) ? '#ff5a43' : '#ffe27a', b.d + .1);
+      const S = this.bldS(b.type, st, b.rot); S.add(b.x, y, b.z, fr, teamS(p.color), b.id % 32 * .001, 1, hurt, b.w > b.d ? 1 : b.d > b.w ? -1 : 0); this.vis.push({ e: b, s: S, f: fr, k: d.walk ? 1.2 : 1, x: b.x, y, z: b.z, r: b.w / 2, d: b.d / 2, h: b.done ? d.h * .85 : .6 }); if (sel.has(b.id)) this.sq.add(b.x, y, b.z, b.w + .1, b.owner === me ? '#ffffff' : w.foe(me, b.owner) ? '#ff5a43' : '#ffe27a', b.d + .1);
       if (b.done && seen && !d.walk && b.hp < b.max * .7) { const f = 1 - b.hp / b.max; if (Math.random() < dt * 16 * f) { const X = b.x + (Math.random() - .3) * b.w * .6, Z = b.z + (Math.random() - .3) * b.d * .6, Y = y + d.h * (.25 + Math.random() * .4); this.puff(X, Y, Z, 'fire'); if (Math.random() < .6) this.puff(X, Y + .3, Z, 'smoke'); } } else if (b.done && seen && b.type === 'blacksmith' && Math.random() < dt * 3) this.puff(b.x - .6, y + 1.7, b.z - .55, 'smoke'); else if (b.done && seen && st === 'pale' && ['castle', 'shrine', 'tc'].includes(b.type) && Math.random() < dt * 4) this.puff(b.x + (Math.random() - .5) * b.w, y + .3, b.z + b.d * .5, 'ghost');
     }
     const live = this.rs; for (const u of w.units) {
