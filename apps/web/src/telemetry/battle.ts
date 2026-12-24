@@ -1,5 +1,5 @@
 // Counts battles: when one starts, how it ends, and how smooth it ran.
-import type { BattleConfig, DifficultyId, SavedWorld, World } from '@tyrants/sim';
+import type { BattleConfig, DifficultyId, World } from '@tyrants/sim';
 import { DIFFICULTY } from '@tyrants/sim';
 import type { BattleFacts } from '@tyrants/telemetry';
 import type { Game } from '../game/game.ts';
@@ -28,28 +28,29 @@ function factsOf(cfg: BattleConfig, me: number, friends: boolean): BattleFacts {
   };
 }
 
-export function battleBegan(g: Game, cfg: BattleConfig, load: SavedWorld | null, ms: number): void {
+export function battleBegan(g: Game, cfg: BattleConfig, saved: World | null, ms: number): void {
   if (!g.w) {
     return;
   }
+  battleLeft(); // a saved battle can take the place of the running one
   const facts = factsOf(cfg, g.me, !!g.net);
   const seconds_to_open = Math.round(ms / 100) / 10;
   open = { w: g.w, facts };
   frames.clear();
-  if (load) {
-    telemetry.track('battle_loaded', { ...facts, seconds_to_open, minutes_in: minutes(load.time) });
+  if (saved) {
+    telemetry.track('battle_loaded', {
+      ...facts,
+      seconds_to_open,
+      minutes_in: minutes(saved.time),
+    });
   } else {
     telemetry.track('battle_started', { ...facts, seconds_to_open });
   }
 }
 
-export function battleSaved(ok: boolean, quiet: boolean): void {
-  if (!ok) {
-    telemetry.report(new Error('The browser did not keep the battle'), {
-      where: 'saving',
-      level: 'warning',
-    });
-  } else if (!quiet && open) {
+/** The player saved by hand. */
+export function battleSaved(): void {
+  if (open) {
     telemetry.track('battle_saved', { ...open.facts, minutes_in: minutes(open.w.time) });
   }
 }

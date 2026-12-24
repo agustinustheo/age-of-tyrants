@@ -22,7 +22,7 @@ function leaving(g: Game): string {
   }
   return g.ended
     ? btn('quit', 'Main menu')
-    : btn('save', 'Save game') + btn('quit', 'Save and leave');
+    : btn('save', 'Save game') + btn('saves', 'Saved battles') + btn('quit', 'Save and leave');
 }
 
 const slider = (k: keyof Volume, name: string): string =>

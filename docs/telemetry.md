@@ -38,9 +38,9 @@ Every report names its build, like `age-of-tyrants@1.1.0+acd82ca`: the version i
 These are sent:
 
 - errors and rejected promises that nothing catches;
-- errors in the frame loop and in the beat of an online battle. The player sees a box, and the battle is saved if it still works;
+- errors in the frame loop and in the beat of an online battle. The player sees a box, and the battle is saved beside the older saves if it still works;
 - a battle that does not open, or a browser without 3D graphics;
-- and, as warnings, things the game lives with: graphics taken away by the browser, workers that do not run, music or sounds that do not load, a battle the browser did not keep, messages from other players that cannot be read, and battles between friends that drift apart (by the host who noticed, and by the player who was repaired).
+- and, as warnings, things the game lives with: graphics taken away by the browser, workers that do not run, music or sounds that do not load, a battle the browser did not keep or that is damaged, messages from other players that cannot be read, and battles between friends that drift apart (by the host who noticed, and by the player who was repaired).
 
 The same error is sent at most three times in a visit, at least a minute apart, with the number of times it came (`times`). One visit sends at most 25. Errors of browser extensions are left out.
 
@@ -85,7 +85,7 @@ The game loads Sentry's code 15 seconds after the start, or when it is first nee
 
 - **Bug reports**: in Sentry, **User Feedback**, project `age-of-tyrants`. The picture and `battle.json` are attached. A report written after an error links to that error. Look in its **Spam** folder too: Sentry sorts reports by itself, and the test report was archived on arrival. **Enable Spam Detection** in the project's Feedback settings turns that off.
 - **Errors**: **Issues** in the same project. Search with tags, like `where:"the frame loop"`, `map:fjord` or `mode:friends`.
-- **To open a battle from a report**: download `battle.json`, start the same build, and in the console of the browser run `game.begin(s.cfg, s)`, where `s` is what is in the file.
+- **To open a battle from a report**: download `battle.json`, start the same build, and choose **Saved battles**, **Open a battle from a file**.
 - **Statistics**: in PostHog, the project "Age of Tyrants". Filter on `environment = production` to leave tests out.
 
 ## In the code

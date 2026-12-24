@@ -208,6 +208,9 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
     seats()[1].p === 'p99' && !world(a).players[2].aiLevel && agree(P) > 0 && behind < 60,
     `${lags()} ticks behind, resynced ${b.m.resynced}`,
   );
+  // also of one whose state arrived before they had come to its turn
+  const heard = told.filter((x) => x.startsWith('repaired')).length;
+  check('every repair is told', heard === b.m.resynced, `${heard} of ${b.m.resynced}`);
   {
     // the battle may have cost them every villager by now, so any unit or building of theirs will do
     const id = unitsOf(b)[0] ?? townOf(b)?.id;

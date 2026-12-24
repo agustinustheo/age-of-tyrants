@@ -64,8 +64,8 @@ function keydown(game: Game, e: KeyboardEvent): void {
   ) {
     return;
   }
-  if (OURS.test(c)) {
-    e.preventDefault();
+  if (OURS.test(c) && (!g.dialog || c.startsWith('F'))) {
+    e.preventDefault(); // but a dialog needs Tab, Space and the arrows
   }
   if (c === 'Escape') {
     escape(g);

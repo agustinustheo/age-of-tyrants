@@ -2,7 +2,7 @@
 import type { WinReason } from '@tyrants/sim';
 
 /** The screens in front of the battlefield. */
-export type Menu = 'title' | 'setup' | 'friends' | 'room';
+export type Menu = 'title' | 'setup' | 'saves' | 'friends' | 'room';
 
 export interface Result {
   won: boolean;

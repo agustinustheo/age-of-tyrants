@@ -27,7 +27,6 @@ export function reloadAll(m: Match, w: World, n: number, to: unknown[]): void {
   if (!m.host && to.includes(m.slot)) {
     m.halt = true;
     m.t.snap = m.now;
-    m.on.drift?.({ what: 'repaired', turn: n, behind: Math.max(m.top, m.max) - n });
     return;
   }
   const text = JSON.stringify(w.save());
@@ -83,6 +82,8 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
     return;
   }
   m.snap = null;
+  // here and not in reloadAll: the state may be here before this player has come to its turn
+  m.on.drift?.({ what: 'repaired', turn: s.n, behind: Math.max(m.top, m.max) - m.pos });
   m.w.reload(state);
   m.pos = s.n + 1;
   m.top = Math.max(m.top, m.pos);

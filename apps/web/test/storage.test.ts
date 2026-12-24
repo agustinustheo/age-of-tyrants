@@ -1,16 +1,13 @@
-import { readFileSync } from 'node:fs';
-import { World } from '@tyrants/sim';
 import { beforeEach, expect, test, vi } from 'vitest';
 import {
-  readBattle,
+  leavingBattle,
+  oldBattle,
   readName,
   readOptions,
   readSeat,
   readSharing,
   readVolume,
   readWheel,
-  removeBattle,
-  writeBattle,
   writeName,
   writeOptions,
   writeSeat,
@@ -58,14 +55,24 @@ test('without settings, or with broken ones, the usual choices stand', () => {
   expect(readVolume()).toEqual({ fx: 0.7, music: 0.45 });
 });
 
-test('a battle saved by the JavaScript game is found and opens', () => {
-  const fixture = '../../../packages/sim/test/fixtures/old-save.json';
-  local.setItem('tyrants.save', readFileSync(new URL(fixture, import.meta.url), 'utf8'));
-  const s = readBattle();
-  expect(s).not.toBeNull();
-  const w = s && new World(s.cfg, s);
-  expect(w?.time).toBeCloseTo(450, 0);
-  expect(w?.units.length).toBeGreaterThan(50);
+test('a setting this version does not know falls back, and the others stay', () => {
+  local.setItem(
+    'tyrants.opt',
+    '{"faction":"rust","map":"moon","foes":40,"diff":"constructor","start":"late","teams":"two","speed":9}',
+  );
+  expect(readOptions()).toMatchObject({
+    faction: 'iron',
+    map: 'plains',
+    foes: 1,
+    diff: 'easy',
+    start: 'standard',
+    teams: 'ffa',
+    speed: 1.5,
+  });
+  local.setItem('tyrants.opt', '{"faction":"jade","map":"moon"}');
+  expect(readOptions()).toMatchObject({ faction: 'jade', map: 'plains' });
+  local.setItem('tyrants.vol', '{"fx":"loud","music":0.2}');
+  expect(readVolume()).toEqual({ fx: 0.7, music: 0.2 });
 });
 
 test('everything keeps the name it has always had', () => {
@@ -76,9 +83,10 @@ test('everything keeps the name it has always had', () => {
   writeName('  Ada  ');
   const seat = { code: 'k7mpq', key: 'secret', t: Date.now() };
   writeSeat(seat);
-  const w = new World({ map: 'plains', size: 80, seed: 1, players: [] });
-  writeBattle({ ...w.save(), cam: [3, 4] });
+  oldBattle.write('{"v":2}');
+  leavingBattle.write('{}');
   expect([...local.kept.keys()].toSorted()).toEqual([
+    'tyrants.leaving',
     'tyrants.name',
     'tyrants.opt',
     'tyrants.save',
@@ -91,9 +99,9 @@ test('everything keeps the name it has always had', () => {
   expect(readWheel()).toBe(true);
   expect(readName()).toBe('Ada');
   expect(readSeat()).toEqual(seat);
-  expect(readBattle()?.cam).toEqual([3, 4]);
-  removeBattle();
-  expect(readBattle()).toBeNull();
+  expect(oldBattle.read()).toBe('{"v":2}');
+  oldBattle.write(null);
+  expect(oldBattle.read()).toBeNull();
 });
 
 test('a seat is offered for three hours', () => {
@@ -104,7 +112,8 @@ test('a seat is offered for three hours', () => {
 test('a browser that blocks storage does not stop the game', () => {
   vi.stubGlobal('localStorage', undefined);
   expect(readOptions().faction).toBe('iron');
-  expect(readBattle()).toBeNull();
+  expect(oldBattle.read()).toBeNull();
+  expect(oldBattle.write('{}')).toBe(false);
   expect(writeWheel(true)).toBe(false);
 });
 

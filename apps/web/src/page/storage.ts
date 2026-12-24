@@ -1,13 +1,11 @@
 // Everything the game keeps in this browser. All names start with "tyrants.", and old ones must stay readable.
-//
-// Known weaknesses, for whoever works on saves:
-// - Settings are not checked. An unknown faction or map in them makes "New battle" do nothing.
-// - A saved battle is only checked to be JSON. One that does not open keeps its button on the title screen.
-// - There is one saved battle, and Game.finish removes it at the end of every battle.
-import { clean, isCode, isRecord } from '@tyrants/net';
-import type { DifficultyId, FactionId, MapId, SavedWorld, StartId } from '@tyrants/sim';
+// Saved battles are too large for this and live in IndexedDB: see ../saves.
+import { clean, isCode, isRecord, isSpeed, isStart, pick, whole } from '@tyrants/net';
+import type { DifficultyId, FactionId, MapId, StartId } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAPS } from '@tyrants/sim';
 
-const SAVE = 'tyrants.save';
+const OLD_SAVE = 'tyrants.save';
+const LEAVING = 'tyrants.leaving';
 const OPTIONS = 'tyrants.opt';
 const VOLUME = 'tyrants.vol';
 const WHEEL = 'tyrants.wheel';
@@ -63,28 +61,74 @@ const DEFAULTS: Options = {
 };
 export const newSeed = (): number => (1 + Math.random() * 99999) | 0;
 
+const TEAMS: Record<Options['teams'], 1> = { ffa: 1, ally: 1, one: 1 };
+
+/** Anything this version does not know falls back to the usual choice. */
 export function readOptions(): Options {
-  const o = { ...DEFAULTS, ...record(read(OPTIONS)) } as Options;
-  return { ...o, foes: Number(o.foes), speed: Number(o.speed), seed: newSeed() };
+  const o = record(read(OPTIONS));
+  const speed = Number(o.speed);
+  return {
+    faction: pick(FACTIONS, o.faction, DEFAULTS.faction),
+    map: pick(MAPS, o.map, DEFAULTS.map),
+    foes: whole(Number(o.foes), 1, 5, DEFAULTS.foes),
+    diff: pick(DIFFICULTY, o.diff, DEFAULTS.diff),
+    start: isStart(o.start) ? o.start : DEFAULTS.start,
+    teams: pick(TEAMS, o.teams, DEFAULTS.teams),
+    speed: isSpeed(speed) ? speed : DEFAULTS.speed,
+    seed: newSeed(),
+  };
 }
 export const writeOptions = (o: Options): boolean => write(OPTIONS, o);
 
-// ---- the saved battle
-export interface StoredBattle extends SavedWorld {
-  /** When it was saved, and where the camera was. */
-  when?: number;
-  cam?: [x: number, z: number];
+// ---- battles on their way to the saves
+/** The one battle the game used to keep here, as text. It is moved to the saves once. */
+export const oldBattle = noteAt(OLD_SAVE);
+/**
+ * The battle as it was when the page went out of sight, as text. Saving takes a moment that a closing page may not
+ * have, and this does not. The next visit moves it to the saves.
+ */
+export const leavingBattle = noteAt(LEAVING);
+
+export interface Note {
+  read(): string | null;
+  /** False when there is no room. null removes it. */
+  write(text: string | null): boolean;
 }
-export const readBattle = (): StoredBattle | null => read(SAVE) as StoredBattle | null;
-export const writeBattle = (s: StoredBattle): boolean => write(SAVE, s);
-export const removeBattle = (): boolean => write(SAVE, null);
+function noteAt(k: string): Note {
+  return {
+    read() {
+      try {
+        return localStorage.getItem(k);
+      } catch {
+        return null;
+      }
+    },
+    write(text) {
+      try {
+        if (text === null) {
+          localStorage.removeItem(k);
+        } else {
+          localStorage.setItem(k, text);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
 
 // ---- sound and mouse
 export interface Volume {
   fx: number;
   music: number;
 }
-export const readVolume = (): Volume => ({ fx: 0.7, music: 0.45, ...record(read(VOLUME)) });
+const loudness = (v: unknown, usual: number): number =>
+  typeof v === 'number' && v >= 0 && v <= 1 ? v : usual;
+export function readVolume(): Volume {
+  const v = record(read(VOLUME));
+  return { fx: loudness(v.fx, 0.7), music: loudness(v.music, 0.45) };
+}
 export const writeVolume = (v: Volume): boolean => write(VOLUME, v);
 export const readWheel = (): boolean => !!read(WHEEL);
 export const writeWheel = (reversed: boolean): boolean => write(WHEEL, reversed);

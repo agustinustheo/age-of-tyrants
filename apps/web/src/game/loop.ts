@@ -5,6 +5,7 @@ import { updateCursor } from '../input/aim.ts';
 import { scroll } from '../input/camera.ts';
 import { frames } from '../telemetry/battle.ts';
 import { guard } from '../telemetry/trouble.ts';
+import { autosave } from '../saves/saving.ts';
 import type { Reach } from '../view/marks.ts';
 import { MARK_TIME } from '../view/marks.ts';
 import type { Battle, Game } from './game.ts';
@@ -54,8 +55,7 @@ export function runLoop(g: Game): void {
       updateCursor(b);
     }
     if (!b.held && !b.ended && !b.net && (b.saveT += dt) > AUTOSAVE) {
-      b.saveT = 0;
-      b.save(true);
+      void autosave(b);
     }
   };
   requestAnimationFrame(frame);
