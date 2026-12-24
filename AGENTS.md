@@ -36,6 +36,8 @@ In `apps/web/src`:
 - **Recordings guard it.** Tests compare battles, maps and models with recordings. When one differs, find out why. Record again only when the change is meant to change play or looks: the first lines of `test/record.ts` in `packages/sim` and `packages/models` say how.
 - **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
 - **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts` and the format in `packages/sim/src/save.ts` readable.
+- **A code never opens a room by itself.** Only `Rooms.open` on the server does, and it asks `mayOpen`. Who cannot come in hears why: the reasons are in `packages/net/src/messages/relay.ts` and their words in `online/words.ts`.
+- **Secrets stay at home.** Everyone in a room hears every message. A player shows whose seat it is with `packages/net/src/match/proof.ts`, never by sending the key.
 - **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
 - **One place decides where the player is.** `Game.place` is the title, a room, a battle and so on. Only the methods of `Game` change it.
 - Types are strict. No `any`, no `@ts-ignore`. Files import each other with the `.ts` ending and without cycles.
