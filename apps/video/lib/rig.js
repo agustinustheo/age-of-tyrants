@@ -77,9 +77,16 @@
     const shot = window.SHOTS[name]; if (!shot) throw new Error('no shot ' + name); const fps = 60, W = 1920, H = 1080, ss = scale || shot.ss || 2, frames = Math.round(shot.T * fps), v = R.v, gl = R.gl, DT = R.DT;
     window.__seed(shot.seed || 7); const w = R.w = new R.World(shot.cfg); v.resize(W * ss, H * ss); v.start(w, 1); v.reveal = true; v.shake = 0; const S = context(w); w.ev.length = 0; shot.setup?.(S); w.ev.length = 0;
     const speed = t => typeof shot.speed === 'function' ? shot.speed(t) : shot.speed ?? 1.5, acts = (shot.at || []).map(a => ({ t: a[0], f: a[1] })), sounds = [], buf = new Uint8Array(W * ss * H * ss * 4), track = []; let acc = 0, sent = 0;
+    // how far a large beast's body reaches into a wall, gate or building, to catch staging where one stands in stone:
+    // the worst case for each kind of unit, as [tiles of overlap, the second it happened, what it touched]
+    const near = S.note.near = {}, crowd = t => { for (const u of w.units) { const d = R.UNITS[u.type]; if (u.dead || u.inside || d.domain === 'air' || d.cat === 'ship' || u.r < .4) continue; for (const b of w.blds) { if (R.BUILDINGS[b.type].walk || b.type === 'farm') continue; const dx = Math.max(b.tx - u.x, 0, u.x - b.tx - b.w), dz = Math.max(b.tz - u.z, 0, u.z - b.tz - b.d), over = +(u.r - Math.hypot(dx, dz)).toFixed(2); if (over > (near[u.type]?.[0] ?? .3)) near[u.type] = [over, +t.toFixed(2), b.type]; } } };
     const frame = (t, f, draw) => {
       for (const a of acts) if (!a.done && t >= a.t) { a.done = 1; a.f(S); }
       const sp = speed(t); acc += sp / fps; while (acc >= DT) { w.step(); acc -= DT; for (const e of w.ev) { v.event(e); if (f >= 0) sound(e, f, sounds); } w.ev.length = 0; }
+      // The game tints whatever was just struck pink for a moment. In a video that reads as a fault, so the recording forgets
+      // the blow before it draws (only the renderer and the health bars read lastHit). A shot may ask for it back with flash: true.
+      if (!shot.flash) { for (const u of w.units) u.lastHit = -99; for (const b of w.blds) b.lastHit = -99; }
+      if (f >= 0 && f % 6 === 0) crowd(t);
       S.alpha = Math.min(1, acc / DT); const c = camAt(shot.cam, t, shot.T, S); v.tx = c[0]; v.tz = c[1]; v.zoom = c[2] * ss; if (f >= 0) track.push(c); if (draw) v.frame(Math.min(1, acc / DT), 1 / fps, { speed: sp });
     };
     // the time before the shot: the world runs unseen, and the last three seconds are drawn so dust, smoke and fog have settled

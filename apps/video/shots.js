@@ -45,11 +45,12 @@
   const march = (S, L, pts, form = 'line') => pts.forEach((p, i) => S.go(L, HOME.x + p[0], HOME.z + p[1], form, 'move', i > 0));
   const patrol = (S, L, x, z) => S.go(L, HOME.x + x, HOME.z + z, 'line', 'patrol');
   const TOWNCAM = { from: [HOME.x - 1, HOME.z - 1, .68], to: [HOME.x - 1, HOME.z - 1, .74] };
+  const near = (z0, z1, dx = -1, dz = -1) => ({ from: [HOME.x + dx, HOME.z + dz, z0], to: [HOME.x + dx, HOME.z + dz, z1] }); // the same town from nearer, while it is small
 
   // ---------------------------------------------------------------- one faction's own unit, close and side on
   const ROW = { 2: [[2.6, -1], [-2.6, 1]], 3: [[3.4, -1.1], [0, 1], [-3.6, -.5]], 4: [[3.3, .9], [1.2, -1.2], [-1.2, 1.1], [-3.4, -.9]], 5: [[3.2, 0], [1.5, -1.4], [.7, 1.3], [-1.5, -.2], [-3.2, 1.1]] };
   const mini = (faction, unit, n, map, size, seed, x, z, { color, zoom = 2, gap = 1, up = 1.2, back = 8 } = {}) => ({
-    T: BEAT + H, pre: 1.6, speed: 1.2, cfg: cfg(map, size, seed, [P(faction, 1, color), P('iron', 2, RED)]),
+    T: 2 * BEAT + H, pre: 1.6, speed: 1.2, cfg: cfg(map, size, seed, [P(faction, 1, color), P('iron', 2, RED)]),
     setup(S) {
       raze(S); S.clear(x - 16, z - 22, x + 22, z + 16, r => r.type === 'tree' && (r.x - x) + (r.z - z) < -back);
       const L = S.g.L = ROW[n].map(([a, b]) => S.unit(unit, 1, x + (a + b) * gap * .707, z + (b - a) * gap * .707, face(1, -1))); S.each(L, 40, -40);
@@ -60,41 +61,38 @@
 
   window.SHOTS = {
     // ============================================================ Nesting Age
-    // The town at the start: a hall, three houses, two fields. People at work, a tame herd, one scout.
+    // A scout rides for home with a pack of wild raptors behind, and the village guard comes out to meet them.
     n1: {
-      T: 6 * BEAT + H, pre: 22, cfg: home(), cam: TOWNCAM,
+      T: 4 * BEAT + H, pre: 3, cfg: home(),
+      setup(S) {
+        const o = HOME, q = .707, at = S.g.at = (a, b) => [o.x + 10 + (a + b) * q, o.z + 10 + (b - a) * q]; // a: along the ride (screen right), b: towards the viewer
+        raze(S); const B = town(S, 0); land(S); S.clear(o.x - 10, o.z + 12, o.x + 24, o.z + 32); people(S, B, 0); const G = S.g;
+        G.scout = [S.unit('flanker', 1, ...at(-9.4, 0), face(1, -1))]; G.pack = [[-12.2, -.4], [-12.9, .9], [-13.7, -1], [-14.4, .2], [-15, 1.3], [-15.6, -.5], [-16.4, .7], [-17, -1.2]].map(([a, b]) => S.unit('wildRaptor', 0, ...at(a, b), face(1, -1)));
+        for (const r of G.pack) r.foe = G.scout[0].id; // they have his scent already
+        G.guard = [[-1, -1.1], [-.4, 1], [.2, 1.8], [-.9, 2.5], [.4, -1.6], [.1, 3.2]].map(([a, b]) => S.unit('militia', 1, ...at(a, b), face(-1, 1)));
+        G.herd = [[4.6, -2], [5.7, -2.7], [6.8, -1.9], [7.7, -2.8], [8.8, -2.1]].map(([a, b]) => S.unit('proto', 1, ...at(a, b), face(1, -1))); G.herder = [S.unit('villager', 1, ...at(3.4, -2.3), face(1, -1))];
+        S.each(G.scout, 40, -40); G.scout[0].vcap = 1.32; S.each([...G.herd, ...G.herder], 4, -4);
+      },
+      at: [[-1.2, S => S.each(S.g.guard, -6, 6, 'amove')]],
+      // beside the scout at first, then it lets him go and stays with the fight
+      cam: (t, S) => { const v = 1.32 * 1.5, hold = 1, tau = .6, a = -9.4 + v * (3 + Math.min(t, hold)) + (t > hold ? v * tau * (1 - Math.exp(-(t - hold) / tau)) : 0), [x, z] = S.g.at(a, 0); return [x - 3.7, z - 1.5, 2.1]; },
+    },
+    // The town at the start: a hall, three houses, two fields, and a fourth house going up.
+    n2: {
+      T: 2 * BEAT + H, pre: 22, cfg: home(), cam: near(1.28, 1.32, 1.4, 1.3),
       setup(S) {
         raze(S); const B = town(S, 0); land(S); people(S, B, 0); const o = HOME;
-        for (const [x, z] of [[1, 12], [2, 13], [3, 12], [0, 14], [2, 15]]) S.unit('proto', 0, o.x + x, o.z + z);
-        S.g.crew = [S.unit('villager', 1, o.x - 11, o.z + 7), S.unit('villager', 1, o.x - 10, o.z + 7)];
+        const herd = [[1, 12], [2, 13], [3, 12], [0, 14], [2, 15]].map(([x, z]) => S.unit('proto', 1, o.x + x, o.z + z)); S.g.herd = herd;
+        S.g.crew = [S.unit('villager', 1, o.x - 11, o.z + 7), S.unit('villager', 1, o.x - 10, o.z + 7), S.unit('villager', 1, o.x - 10, o.z + 8)];
         patrol(S, [S.unit('flanker', 1, o.x + 12, o.z + 8)], -8, 13);
       },
-      at: [[-5, S => { const b = S.build(S.g.crew, 'house', HOME.x - 12, HOME.z + 4); if (b) b.prog = .12; }]],
-    },
-    // People beside the first animals they keep: berry pickers, and a herd brought home.
-    n2: {
-      T: 5 * BEAT + H, pre: 9, cfg: home(), cam: { from: [HOME.x - 4.6, HOME.z + 4.4, 1.7], to: [HOME.x - 3.6, HOME.z + 5.4, 1.7] },
-      setup(S) {
-        raze(S); const B = town(S, 0); land(S); people(S, B, 0); const o = HOME;
-        const herd = [[-9, 10], [-8, 11], [-10, 12], [-9, 13], [-7, 13]].map(([x, z]) => S.unit('proto', 1, o.x + x, o.z + z)); S.go(herd, o.x - 1, o.z + 6, 'stagger');
-        S.go([S.unit('villager', 1, o.x - 10, o.z + 14)], o.x - 2, o.z + 7);
-      },
-    },
-    // Wood falls and a house goes up.
-    n3: {
-      T: 5 * BEAT + H, pre: 12, cfg: home(), cam: { from: [HOME.x - 21.8, HOME.z + 9.2, 1.6], to: [HOME.x - 21, HOME.z + 10, 1.6] },
-      setup(S) {
-        raze(S); const B = town(S, 0); land(S); people(S, B, 0); const o = HOME;
-        S.g.more = [0, 1, 2, 3].map(i => S.unit('villager', 1, o.x - 22.5 + i % 2, o.z + 6 + (i >> 1) * .8)); S.g.tree = S.g.more.map((v, i) => { const r = S.nearest('tree', o.x - 24, o.z + 5 + i * 1.6, r => S.g.tree?.includes(r)); (S.g.tree ||= []).push(r); S.on([v], r); return r; });
-        S.g.crew = [0, 1, 2, 3, 4, 5, 6, 7].map(i => S.unit('villager', 1, o.x - 19.5 + i % 4 * .7, o.z + 12.6 + (i >> 2) * .7));
-      },
-      at: [[-.45, S => { const b = S.build(S.g.crew, 'house', HOME.x - 20, HOME.z + 11); if (b) b.prog = .04; }], [.5, S => { S.g.tree[0].amt = .01; }], [1.5, S => { S.g.tree[2].amt = .01; }], [2.4, S => { S.g.tree[1].amt = .01; }]],
+      at: [[-6, S => { const b = S.build(S.g.crew, 'house', HOME.x - 12, HOME.z + 4); if (b) b.prog = .1; }], [-2.5, S => S.go(S.g.herd, HOME.x - 3, HOME.z + 9, 'stagger')]],
     },
 
     // ============================================================ Feather Age
     // The same town, larger: pens, an aerie, a range, towers. Raptor riders leave and scouts circle.
     f1: {
-      T: 4 * BEAT + H, pre: 20, cfg: home(), cam: TOWNCAM,
+      T: 2 * BEAT + H, pre: 20, cfg: home(), cam: near(.9, .93, .7, .7),
       setup(S) {
         raze(S); const B = town(S, 1); land(S); people(S, B, 1); const o = HOME, G = S.g;
         G.rap = S.squad('flanker', 1, 6, o.x + 12, o.z - 3, { cols: 2, gap: 1.3, face: face(1, 1) }); G.air = [0, 1, 2].map(i => S.unit('skyback', 1, o.x - 8 + i * 2, o.z - 12 + i)); patrol(S, G.air, 6, 6);
@@ -136,16 +134,17 @@
     },
 
     // ============================================================ Fang Age
-    // Stone walls, a castle, siege pens. The Royal Guard rides out of the gate.
+    // Stone walls, a castle, siege pens. The Royal Guard and the spears set out from before the gates: nobody is in a
+    // gateway while the shot runs.
     g1: {
-      T: 4 * BEAT + H, pre: 20, cfg: home(), cam: TOWNCAM,
+      T: 2 * BEAT + H, pre: 20, cfg: home(), cam: TOWNCAM,
       setup(S) {
-        raze(S); const B = town(S, 2); land(S); people(S, B, 1); const o = HOME, G = S.g;
-        G.guard = S.squad('royalGuard', 1, 8, o.x + 9, o.z - 1, { cols: 2, gap: 1.6, face: face(1, 0) }); G.ram = S.squad('breacher', 1, 2, o.x + 3, o.z - 1.5, { cols: 1, gap: 2.4, face: face(1, 0) });
+        raze(S); const B = town(S, 2); land(S); const o = HOME, G = S.g; S.clear(o.x - 8, o.z + 19, o.x + 20, o.z + 36); people(S, B, 1);
+        G.guard = [0, 1, 2, 3].flatMap(i => [-.8, .9].map(z => S.unit('royalGuard', 1, o.x + 20.2 + i * 1.8, o.z + z, face(1, 0))));
         G.air = [0, 1, 2].map(i => S.unit('skylancer', 1, o.x - 8 + i * 2, o.z - 12 + i)); patrol(S, G.air, 8, 8);
-        G.pike = S.squad('spearman', 1, 12, o.x - 2, o.z + 9, { cols: 4, gap: .8, face: face(0, 1) }); G.sham = [S.unit('shaman', 1, o.x - 13, o.z - 4), S.unit('shaman', 1, o.x - 12, o.z - 3)]; patrol(S, G.sham, -6, 0);
+        G.pike = S.squad('spearman', 1, 12, o.x, o.z + 21, { cols: 4, gap: .8, face: face(0, 1) }); G.sham = [S.unit('shaman', 1, o.x - 13, o.z - 4), S.unit('shaman', 1, o.x - 12, o.z - 3)]; patrol(S, G.sham, -6, 0);
       },
-      at: [[-6, S => { march(S, S.g.guard, [[24, -1], [34, 14]], 'box'); march(S, S.g.pike, [[-1, 24], [10, 34]], 'box'); }], [-1, S => march(S, S.g.ram, [[24, -1], [34, 14]])]],
+      at: [[-.6, S => { S.each(S.g.guard, 14, -6); S.each(S.g.pike, 14, 6); }]],
     },
     // Allosaurus lancers meet a line of spears.
     g2: {
@@ -159,18 +158,20 @@
         S.stance(G.bow, 'stand'); S.each(G.red, 40, -40, 'amove');
       },
     },
-    // Triceratops at the gate, stone throwers behind them.
+    // Triceratops at the gate, stone throwers behind them. Two rams, one to each side of the gateway, so neither stands in the wall.
     g3: {
-      T: 4 * BEAT + H, pre: 12, cfg: home(), cam: { from: [HOME.x + 20.5, HOME.z + 1, 1.2], to: [HOME.x + 19.5, HOME.z, 1.2] },
+      T: 4 * BEAT + H, pre: 13.35, cfg: home(), cam: { from: [HOME.x + 21.8, HOME.z + 2.8, 1.45], to: [HOME.x + 21, HOME.z + 2, 1.5] },
       setup(S) {
         raze(S); const o = HOME, G = S.g, B = town(S, 2, { pid: 2, camp: false }); G.gate = B.gate[1]; S.clear(o.x + 18, o.z - 16, o.x + 38, o.z + 18);
-        G.ram = S.squad('breacher', 1, 4, o.x + 26, o.z - 1, { cols: 2, gap: 2.2, face: face(-1, 0) }); S.on(G.ram, G.gate);
-        G.rock = S.squad('spinethrower', 1, 3, o.x + 25.5, o.z + 6, { cols: 3, gap: 2.4, face: face(-1, 0) }); S.on(G.rock, B.tower.find(t => t.tx === o.x + 16 && t.tz === o.z + 3) || B.wall.find(b => b.tx === o.x + 17 && b.tz === o.z + 4));
-        G.foot = S.squad('militia', 1, 24, o.x + 29, o.z - 1, { cols: 4, gap: .85, face: face(-1, 0) }); S.each(G.foot, -6.5, 0);
+        G.ram = [-.35, 1.35].map(z => S.unit('breacher', 1, o.x + 19.2, o.z + z, face(-1, 0))); S.on(G.ram, G.gate);
+        G.rock = S.squad('spinethrower', 1, 3, o.x + 25.5, o.z + 6.5, { cols: 3, gap: 2.4, face: face(-1, 0) }); S.on(G.rock, B.tower.find(t => t.tx === o.x + 16 && t.tz === o.z + 3) || B.wall.find(b => b.tx === o.x + 17 && b.tz === o.z + 4));
+        G.foot = S.squad('militia', 1, 24, o.x + 22.6, o.z + .5, { cols: 4, gap: .85, face: face(-1, 0) }); S.stance(G.foot, 'stand');
         G.def = S.squad('archer', 2, 10, o.x + 13, o.z + 1, { cols: 2, gap: .9, face: face(1, 0) }); S.stance(G.def, 'stand');
-        hurt(G.gate, .22); for (const b of B.wall) if (b.tx === o.x + 17 && b.tz > o.z + 1 && b.tz < o.z + 8) hurt(b, .12);
+        hurt(G.gate, .5); for (const b of B.wall) if (b.tx === o.x + 17 && b.tz > o.z + 2 && b.tz < o.z + 8) hurt(b, .12);
       },
-      at: [[1.3, S => { hurt(S.g.gate, .004); }], ...[1.35, 1.4, 1.45, 1.5, 1.6, 1.7, 1.8, 2, 2.2, 2.4, 2.6].map(t => [t, S => { if (S.g.gate.dead || !S.w.blds.includes(S.g.gate)) { S.note.gate ??= t; if (!S.g.in) { S.g.in = 1; S.go(S.g.foot, HOME.x + 10, HOME.z - 1, 'stagger'); } } }])],
+      // the gate holds until the second beat of the shot, then the next blow fells it and the foot go in
+      at: [...[...Array(60)].map((_, i) => [-13.35 + i * .25, S => { S.g.gate.hp = Math.max(S.g.gate.hp, S.g.gate.max * .2); }]), [1.3, S => { S.g.gate.hp = 1; }],
+        ...[...Array(110)].map((_, i) => [-2.7 + i * .05, S => { const g = S.g.gate, h = S.w.blds.includes(g) ? g.hp : 0; if (S.g.hp0 !== undefined && h < S.g.hp0 - 1) (S.note.blows ||= []).push(+(-2.7 + i * .05).toFixed(2)); S.g.hp0 = h; if (!h && !S.g.in) { S.g.in = 1; S.note.gate = +(-2.7 + i * .05).toFixed(2); S.go(S.g.foot, HOME.x + 10, HOME.z + .5, 'stagger'); } }])],
     },
     // The sea: galleys, fire ships and plesiosaur riders.
     g4: {
@@ -186,13 +187,14 @@
     // ============================================================ Tyrant Age
     // The finished city, with its Wonder. The host gathers before the gates.
     t1: {
-      T: 4 * BEAT + H, pre: 20, cfg: home(), cam: TOWNCAM,
+      T: 2 * BEAT + H, pre: 20, cfg: home(), cam: TOWNCAM,
+      // everyone on foot is outside the walls already and walks away from them: nobody is in a gateway while the shot runs
       setup(S) {
-        raze(S); const B = town(S, 3); land(S); people(S, B, 1); const o = HOME, G = S.g;
-        G.rex = S.squad('tyrantRider', 1, 4, o.x + 9, o.z - 1, { cols: 1, gap: 3, face: face(1, 0) }); G.gun = S.squad('powderback', 1, 3, o.x - 1, o.z + 10, { cols: 1, gap: 2.4, face: face(0, 1) });
-        G.air = S.squad('skybomber', 1, 4, o.x - 10, o.z - 14, { cols: 2, gap: 3, face: face(1, 1) }); G.foot = S.squad('militia', 1, 20, o.x + 24, o.z + 4, { cols: 5, gap: .85, face: face(1, 1) }); G.bow = S.squad('archer', 1, 15, o.x + 4, o.z + 24, { cols: 5, gap: .85, face: face(1, 1) });
+        raze(S); const B = town(S, 3); land(S); const o = HOME, G = S.g; S.clear(o.x - 8, o.z + 19, o.x + 20, o.z + 36); people(S, B, 1);
+        G.rex = [[20.6, .6], [23.4, -1.6], [22.8, 2.9], [26, .4]].map(([x, z]) => S.unit('tyrantRider', 1, o.x + x, o.z + z, face(1, 0))); G.gun = [-4, -1.2, 1.6].map(x => S.unit('powderback', 1, o.x + x, o.z + 22.6, face(1, 0)));
+        G.air = S.squad('skybomber', 1, 4, o.x - 10, o.z - 14, { cols: 2, gap: 3, face: face(1, 1) }); G.foot = S.squad('militia', 1, 20, o.x + 21.8, o.z + 7.6, { cols: 5, gap: .85, face: face(1, 0) }); G.bow = S.squad('archer', 1, 15, o.x + 8, o.z + 22.6, { cols: 5, gap: .85, face: face(1, 0) });
       },
-      at: [[-7, S => { march(S, S.g.rex, [[24, -1], [32, 12]]); march(S, S.g.gun, [[-1, 24], [10, 32]]); march(S, S.g.foot, [[34, 16]], 'box'); march(S, S.g.bow, [[16, 34]], 'box'); }], [-2.5, S => march(S, S.g.air, [[30, 30]], 'stagger')]],
+      at: [[-.6, S => { S.each(S.g.rex, 14, -6); S.each(S.g.gun, 14, 6); S.each(S.g.foot, 14, -6); S.each(S.g.bow, 14, 6); }], [-2.5, S => march(S, S.g.air, [[30, 30]], 'stagger')]],
     },
     // The size of them: people, raptors, Allosaurus, Tyrannosaurus and a Brachiosaurus, walking together.
     t2: {
@@ -205,23 +207,31 @@
       },
       cam: (t, S) => { const [a, b] = S.mid(S.g.rex); return [a - 1.9, b - 7.5, 1.3]; },
     },
-    // The siege, wide: cannon beasts, rams and tyrants against a walled city.
+    // The siege, wide. Cannon beasts fire from where they stand, well back from the stone; rams open the east gate and
+    // the foot go in through the gap; archers trade arrows over the south wall; flyers cross it.
     t3: {
-      T: 4 * BEAT + H, pre: 16, cfg: home(), cam: { from: [HOME.x + 9, HOME.z + 9, .72], to: [HOME.x + 6, HOME.z + 6, .78] },
+      T: 4 * BEAT + H, pre: 13.5, cfg: home(), cam: { from: [HOME.x + 10.6, HOME.z + 4.6, .84], to: [HOME.x + 9.4, HOME.z + 3.4, .9] },
       setup(S) {
-        raze(S); const o = HOME, G = S.g, B = G.B = town(S, 3, { pid: 2, camp: false }), w = S.w, up = face(-1, -1);
-        S.clear(o.x + 18, o.z - 12, o.x + 40, o.z + 40); S.clear(o.x - 12, o.z + 18, o.x + 40, o.z + 40);
-        G.gun = [...S.squad('powderback', 1, 4, o.x + 25, o.z + 10, { cols: 4, gap: 3, face: face(-1, 0) }), ...S.squad('powderback', 1, 4, o.x + 10, o.z + 25, { cols: 4, gap: 3, face: face(0, -1) })];
-        const T = B.tower.filter(b => b.tx > o.x || b.tz > o.z); G.gun.forEach((u, i) => S.on([u], T[i % T.length]));
-        G.ram = [...S.squad('breacher', 1, 3, o.x + 26, o.z - 1, { cols: 1, gap: 2.4, face: face(-1, 0) }), ...S.squad('breacher', 1, 3, o.x - 1, o.z + 26, { cols: 1, gap: 2.4, face: face(0, -1) })]; S.on(G.ram.slice(0, 3), B.gate[1]); S.on(G.ram.slice(3), B.gate[0]);
-        G.rex = [...S.squad('tyrantRider', 1, 3, o.x + 30, o.z + 2, { cols: 1, gap: 3, face: face(-1, 0) }), ...S.squad('tyrantRider', 1, 3, o.x + 2, o.z + 30, { cols: 1, gap: 3, face: face(0, -1) })];
-        G.foot = [...S.squad('militia', 1, 24, o.x + 30, o.z - 6, { cols: 4, gap: .9, face: face(-1, 0) }), ...S.squad('militia', 1, 24, o.x - 6, o.z + 30, { cols: 4, gap: .9, face: face(0, -1) })]; G.bow = S.squad('archer', 1, 24, o.x + 23, o.z + 23, { cols: 12, gap: .9, face: up });
-        G.air = S.squad('skybomber', 1, 5, o.x + 34, o.z + 34, { cols: 5, gap: 3, face: up });
-        G.def = [...S.squad('archer', 2, 12, o.x + 14, o.z + 2, { cols: 2, gap: .9, face: face(1, 0) }), ...S.squad('archer', 2, 12, o.x + 2, o.z + 14, { cols: 6, gap: .9, face: face(0, 1) }), ...S.squad('spearman', 2, 12, o.x + 13, o.z - 4, { cols: 2, gap: .9, face: face(1, 0) }), ...S.squad('spearman', 2, 12, o.x - 4, o.z + 13, { cols: 6, gap: .9, face: face(0, 1) })]; S.stance(G.def, 'defensive');
-        for (const g of B.gate) hurt(g, .35); for (const b of [...B.tower, ...B.house, B.mill[0], B.stable[0]]) if (b.tx + b.tz > o.x + o.z + 6) hurt(b, .3 + (b.id % 4) * .1);
+        raze(S); const o = HOME, G = S.g, B = G.B = town(S, 3, { pid: 2, camp: false }), tw = (x, z) => B.tower.find(b => b.tx === o.x + x && b.tz === o.z + z), wl = (x, z) => B.wall.find(b => b.tx === o.x + x && b.tz === o.z + z);
+        S.clear(o.x + 18, o.z - 14, o.x + 42, o.z + 42); S.clear(o.x - 14, o.z + 18, o.x + 42, o.z + 42); G.gate = B.gate[1];
+        // [cannon beast, what it fires at, the second it fires]: every target is in reach from where the beast stands
+        G.gun = [[25.5, 6, tw(16, 3), .2], [25.5, 9.5, wl(17, 9), 1.5], [25.5, 13, wl(17, 13), 2.25], [5, 25.5, tw(5, 16), .85], [8.5, 25.5, wl(8, 17), 1.9], [12, 25.5, wl(12, 17), 1.15]].map(([x, z, b, t]) => { const u = S.unit('powderback', 1, o.x + x, o.z + z, x > z ? face(-1, 0) : face(0, -1)); u.aim = b; u.fire = t; u.home = [u.x, u.z]; return u; }); S.stance(G.gun, 'passive');
+        G.ram = [-.35, 1.35].map(z => S.unit('breacher', 1, o.x + 19.2, o.z + z, face(-1, 0))); G.ram2 = [-.35, 1.35].map(x => S.unit('breacher', 1, o.x + x, o.z + 24.4, face(0, -1)));
+        G.foot = S.squad('militia', 1, 24, o.x + 23, o.z + .5, { cols: 4, gap: .85, face: face(-1, 0) }); S.stance(G.foot, 'stand'); G.foot2 = S.squad('militia', 1, 20, o.x + .5, o.z + 27.5, { cols: 5, gap: .85, face: face(0, -1) });
+        G.rex = [-3, .5, 4].map(z => S.unit('tyrantRider', 1, o.x + 34.5, o.z + z, face(-1, 0)));
+        G.bow = S.squad('archer', 1, 24, o.x + 10.5, o.z + 20.3, { cols: 12, gap: .8, face: face(0, -1) }); S.stance(G.bow, 'stand');
+        G.def = [...S.squad('archer', 2, 12, o.x + 10.5, o.z + 16.3, { cols: 12, gap: .8, face: face(0, 1) }), ...S.squad('archer', 2, 10, o.x + 13.6, o.z + .5, { cols: 2, gap: .9, face: face(1, 0) })]; S.stance(G.def, 'stand'); G.pike = S.squad('spearman', 2, 12, o.x + 11, o.z + .5, { cols: 2, gap: .9, face: face(1, 0) }); S.stance(G.pike, 'stand');
+        // flyers, each with a building of its own: [building, the second its keg lands]
+        const V = 2.3 * 1.414; G.air = [[tw(12, 12), .7], [B.mill[0], 1.55], [tw(-3, 13), 2.3], [B.stable[0], 1.1], [B.house.find(h => h.tx === o.x + 14 && h.tz === o.z - 9), 2]].map(([b, t]) => { const d = (4 + t) * V / 2 + b.r * .7, u = S.unit('skybomber', 1, b.x + d, b.z + d, face(-1, -1)); u.aim = b; return u; }); S.stance(G.air, 'passive');
+        hurt(G.gate, .5); for (const b of [...B.tower, ...B.house, B.mill[0], B.stable[0]]) if (b.tx + b.tz > o.x + o.z + 6) hurt(b, .35 + (b.id % 4) * .1);
       },
-      at: [[-9, S => { const o = HOME, G = S.g; S.charge(G.foot.slice(0, 24), o.x + 14, o.z - 1); S.charge(G.foot.slice(24), o.x - 1, o.z + 14); S.charge(G.rex.slice(0, 3), o.x + 12, o.z - 1); S.charge(G.rex.slice(3), o.x - 1, o.z + 12); S.charge(G.bow, o.x + 19, o.z + 19); }],
-        [-4, S => { const o = HOME, G = S.g; S.on(G.air, G.B.castle[0]); for (const g of G.B.gate) hurt(g, .01); }]],
+      at: [[-8.5, S => S.on(S.g.ram, S.g.gate)], [-4, S => { for (const u of S.g.air) S.on([u], u.aim); }], [-4.6, S => { S.on(S.g.ram2, S.g.B.gate[0]); S.each(S.g.foot2, 0, -5.2); }], [-1, S => S.each(S.g.rex, -8, 0)],
+        ...[.2, .85, 1.15, 1.5, 1.9, 2.25].map(t => [t - .05, S => { for (const u of S.g.gun) if (u.fire === t) S.on([u], u.aim); }]),
+        // the gate holds until the second beat of the shot
+        ...[...Array(41)].map((_, i) => [-9 + i * .25, S => { S.g.gate.hp = Math.max(S.g.gate.hp, S.g.gate.max * .2); }]), [1.3, S => { S.g.gate.hp = 1; }],
+        ...[1.3, 1.35, 1.4, 1.45, 1.5, 1.6, 1.7, 1.8, 2, 2.2].map(t => [t, S => { if (!S.w.blds.includes(S.g.gate) && !S.g.in) { S.g.in = 1; S.note.gate = t; S.go(S.g.foot, HOME.x + 9, HOME.z + .5, 'stagger'); } }]),
+        ...[...Array(110)].map((_, i) => [-2.7 + i * .05, S => { const g = S.g.gate, h = S.w.blds.includes(g) ? g.hp : 0; if (S.g.hp0 !== undefined && h < S.g.hp0 - 1) (S.note.blows ||= []).push(+(-2.7 + i * .05).toFixed(2)); S.g.hp0 = h; }]),
+        [2.7, S => { S.note.gunsMoved = +Math.max(...S.g.gun.map(u => Math.hypot(u.x - u.home[0], u.z - u.home[1]))).toFixed(2); }]],
     },
     // Powder from the sky: each flyer has a building of its own.
     t4: {
@@ -235,17 +245,17 @@
     },
     // Cannon galleons open a harbour fort from the water.
     t5: {
-      T: 4 * BEAT + H, pre: 4, cfg: duel('isles', 108, 3), cam: { from: [46.2, 49.8, 1.2], to: [45.2, 50.8, 1.2] },
+      T: 2 * BEAT + H, pre: 4, cfg: duel('isles', 108, 3), cam: { from: [46.2, 49.8, 1.2], to: [45.7, 50.3, 1.2] },
       setup(S) {
         raze(S); const G = S.g, at = (u, v) => [(u + v) / 2, (v - u) / 2]; S.clear(44, 43, 62, 62); G.fort = [S.bld('castle', 2, 50, 48), S.bld('tower', 2, 48, 46), S.bld('tower', 2, 48, 54), S.bld('house', 2, 55, 46), S.bld('house', 2, 55, 52), S.bld('barracks', 2, 54, 55)]; const d = S.shore(2, 45, 57, 5, 0); if (d) G.fort.push(S.bld('dock', 2, d[0], d[1]));
         const sea = (type, L, dir) => L.map(([u, v]) => { const [x, z] = at(u, v); if (S.ter(x, z) !== 4) rig.log('t5: not deep water', type, u, v); return S.unit(type, 1, x, z, dir ?? face(52 - x, 50 - z)); });
         G.ship = sea('cannonGalleon', [[-13, 96], [-5, 88], [4, 86]]); S.stance(G.ship, 'passive'); G.gal = sea('galley', [[-27, 95], [-25.5, 100.5]], face(1, -1)); S.each(G.gal, 5, -5, 'amove'); hurt(G.fort[0], .5); G.fort[1].hp = 150; hurt(G.fort[3], .4);
       },
-      at: [[.25, S => S.on([S.g.ship[0]], S.g.fort[0])], [1, S => S.on([S.g.ship[2]], S.g.fort[1])], [1.75, S => S.on([S.g.ship[1]], S.g.fort[0])]],
+      at: [[.08, S => S.on([S.g.ship[0]], S.g.fort[0])], [.5, S => S.on([S.g.ship[2]], S.g.fort[1])], [.92, S => S.on([S.g.ship[1]], S.g.fort[0])]],
     },
     // The castle comes down.
     t6: {
-      T: 4 * BEAT + 1.2, pre: 5, cfg: home(), cam: { from: [HOME.x - 8.6, HOME.z - 8.6, 1.25], to: [HOME.x - 9.6, HOME.z - 9.6, 1.32] },
+      T: 6 * BEAT + .8, pre: 5, cfg: home(), cam: { from: [HOME.x - 8.4, HOME.z - 8.4, 1.25], to: [HOME.x - 9.8, HOME.z - 9.8, 1.34] },
       setup(S) {
         raze(S); const o = HOME, G = S.g, B = G.B = town(S, 3, { pid: 2, camp: false }), c = G.c = B.castle[0]; for (const t of ['aerie', 'blacksmith', 'shrine']) S.w.removeB(B[t][0], true);
         for (const b of [B.university[0], B.market[0], ...B.house.filter(h => h.tx < o.x - 8)]) hurt(b, .2 + (b.id % 3) * .12);
@@ -253,13 +263,14 @@
         G.gun = [[-2.5, -7], [-4.5, -4.5], [-7, -2.5]].map(([x, z]) => S.unit('powderback', 1, o.x + x, o.z + z, face(-1, -1))); S.on(G.gun, c);
         G.foot = S.squad('militia', 1, 18, o.x - 4, o.z - 4, { cols: 9, gap: .9, face: face(-1, -1) }); S.on(G.foot, c); G.def = S.squad('militia', 2, 10, o.x - 8.5, o.z - 8.5, { cols: 5, gap: .9, face: face(1, 1) });
       },
-      // the castle holds until the second beat of the shot, then the next blow fells it
-      at: [...[...Array(26)].map((_, i) => [-5 + i * .25, S => { S.g.c.hp = S.g.c.max * .16; if (i < 20) for (const u of S.g.rex) u.hp = u.max; }]), [1.27, S => { S.g.c.hp = 1; }]],
+      // the castle holds until the fourth beat of the shot, then the next blow fells it; the beasts are told to leave it at
+      // that, so none of them walks on into the next building
+      at: [...[...Array(31)].map((_, i) => [-5 + i * .25, S => { S.g.c.hp = S.g.c.max * .16; for (const u of S.g.rex) u.hp = u.max; }]), [2.5, S => S.stance([...S.g.rex, ...S.g.gun], 'passive')], [2.6, S => { S.g.c.hp = 1; }], ...[2.62, 2.66, 2.7, 2.74, 2.8, 2.9, 3, 3.2].map(t => [t, S => { if (!S.w.blds.includes(S.g.c)) S.note.fell ??= t; }])],
     },
 
     // ============================================================ eight factions, each with a unit of its own
-    uEmerald: mini('emerald', 'shadeAgent', 5, 'plains', 96, 7, 40, 38, { gap: .6, zoom: 2.3, up: 1.4, back: 4.5 }),
-    uJade: mini('jade', 'jadeCrest', 4, 'plains', 96, 7, 44, 52, { gap: 1, zoom: 2.1 }),
+    uEmerald: mini('emerald', 'shadeAgent', 5, 'plains', 96, 7, 40, 38, { gap: .62, zoom: 3.3, up: 1.9, back: 4.5 }),
+    uJade: mini('jade', 'jadeCrest', 4, 'plains', 96, 7, 44, 52, { gap: .9, zoom: 2.6, up: 1 }),
     uFrost: mini('frost', 'frostclaw', 4, 'fjord', 108, 3, 72, 42, { gap: 1, zoom: 2.1 }),
     uSky: mini('sky', 'stormQuetzal', 3, 'dunes', 108, 3, 50, 58, { gap: 1.5, zoom: 1.5, up: 3 }),
     uSapphire: mini('sapphire', 'riverReaper', 3, 'river', 108, 3, 54, 44, { gap: 1.1, zoom: 1.9, color: BLUE }),
