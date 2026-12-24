@@ -1,0 +1,105 @@
+// Grid A* with line-of-sight smoothing, plus connected regions per movement domain.
+// Domains: 0 land, 1 water, 2 amphibious. Flyers do not path.
+export const DOM = { land: 0, water: 1, amph: 2 };
+const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
+
+export const rectDist = (x, z, r) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+
+export class Nav {
+  constructor(N, ter) {
+    this.N = N; this.ter = ter; const S = N * N;
+    this.block = new Uint8Array(S);   // solid thing on tile
+    this.gate = new Uint8Array(S);    // team + 1 of a gate on this tile
+    this.comp = [new Int32Array(S), new Int32Array(S), new Int32Array(S)];
+    this.g = new Float32Array(S); this.f = new Float32Array(S); this.from = new Int32Array(S);
+    this.seen = new Uint32Array(S); this.done = new Uint32Array(S); this.gen = 0;
+    this.heap = new Int32Array(S * 4); this.stack = new Int32Array(S);
+    this.dirty = true; this.exp = 0;
+  }
+  // team: -1 ignores gate ownership
+  pass(x, z, dom, team) {
+    x |= 0; z |= 0; if (x < 0 || z < 0 || x >= this.N || z >= this.N) return false;
+    return this.passI(z * this.N + x, dom, team);
+  }
+  passI(i, dom, team) {
+    const t = this.ter[i];
+    if (dom === 0 ? t === 4 : dom === 1 ? (t !== 4 && t !== 3) : false) return false;
+    if (!this.block[i]) return true;
+    return this.gate[i] > 0 && (team === -1 || this.gate[i] === team + 1);
+  }
+  regions() {
+    this.dirty = false; const { N, stack } = this, S = N * N;
+    for (let d = 0; d < 3; d++) {
+      const c = this.comp[d].fill(0); let n = 0;
+      for (let s = 0; s < S; s++) {
+        if (c[s] || !this.passI(s, d, -1)) continue;
+        n++; let sp = 0; stack[sp++] = s; c[s] = n;
+        while (sp) { const i = stack[--sp], x = i % N;
+          if (x > 0 && !c[i - 1] && this.passI(i - 1, d, -1)) { c[i - 1] = n; stack[sp++] = i - 1; }
+          if (x < N - 1 && !c[i + 1] && this.passI(i + 1, d, -1)) { c[i + 1] = n; stack[sp++] = i + 1; }
+          if (i >= N && !c[i - N] && this.passI(i - N, d, -1)) { c[i - N] = n; stack[sp++] = i - N; }
+          if (i < S - N && !c[i + N] && this.passI(i + N, d, -1)) { c[i + N] = n; stack[sp++] = i + N; }
+        }
+      }
+    }
+  }
+  compAt(x, z, dom) { x |= 0; z |= 0; return x < 0 || z < 0 || x >= this.N || z >= this.N ? 0 : this.comp[dom][z * this.N + x]; }
+  // can something in region c stand within one tile of rect?
+  touches(rect, dom, c, m = 1) {
+    if (!c) return false;
+    for (let z = Math.floor(rect.z0) - m; z < Math.ceil(rect.z1) + m; z++) for (let x = Math.floor(rect.x0) - m; x < Math.ceil(rect.x1) + m; x++) if (this.compAt(x, z, dom) === c && x >= 0 && z >= 0) return true;
+    return false;
+  }
+  nearest(x, z, dom, c = 0, team = -1, max = 60) { // closest standable tile centre, optionally in region c
+    const X = x | 0, Z = z | 0;
+    if (this.pass(X, Z, dom, team) && (!c || this.compAt(X, Z, dom) === c)) return [x, z];
+    let best = null, bd = 1e9;
+    for (let r = 1; r < max; r++) {
+      if (best && r > bd + 1) break;
+      for (let a = -r; a <= r; a++) for (const [p, q] of [[a, -r], [a, r], [-r, a], [r, a]]) {
+        const u = X + p, v = Z + q; if (!this.pass(u, v, dom, team) || (c && this.compAt(u, v, dom) !== c)) continue;
+        const d = Math.hypot(u + .5 - x, v + .5 - z); if (d < bd) { bd = d; best = [u + .5, v + .5]; }
+      }
+    }
+    return best;
+  }
+  clear(x0, z0, x1, z1, dom, team, w = .28) { // corridor of half-width w is free
+    const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz); if (L < 1e-4) return true;
+    const n = Math.ceil(L / .3), ox = -dz / L * w, oz = dx / L * w;
+    for (let i = 0; i <= n; i++) { const t = i / n, x = x0 + dx * t, z = z0 + dz * t; if (!this.pass(x + ox, z + oz, dom, team) || !this.pass(x - ox, z - oz, dom, team)) return false; }
+    return true;
+  }
+  // Path from a point until within `reach` of rect. Returns [[x,z],...] or null when already there.
+  find(sx, sz, rect, reach, dom, team, limit = 9000) {
+    const { N, g, f, from, seen, done, heap } = this, G = ++this.gen; this.exp = 0; this.partial = false;
+    let s = (sz | 0) * N + (sx | 0);
+    if (!this.passI(s, dom, team)) { const q = this.nearest(sx, sz, dom, 0, team, 8); if (!q) return null; s = (q[1] | 0) * N + (q[0] | 0); }
+    const H = i => { const x = i % N + .5, z = (i / N | 0) + .5, a = Math.max(rect.x0 - x, 0, x - rect.x1), b = Math.max(rect.z0 - z, 0, z - rect.z1); return Math.max(a, b) + .4142 * Math.min(a, b); };
+    const D = i => rectDist(i % N + .5, (i / N | 0) + .5, rect);
+    let n = 0; const cap = heap.length - 8;
+    const push = i => { let k = n++; while (k > 0) { const p = k - 1 >> 1; if (f[heap[p]] <= f[i]) break; heap[k] = heap[p]; k = p; } heap[k] = i; };
+    const pop = () => { const r = heap[0], l = heap[--n]; let k = 0; for (;;) { let c = 2 * k + 1; if (c >= n) break; if (c + 1 < n && f[heap[c + 1]] < f[heap[c]]) c++; if (f[heap[c]] >= f[l]) break; heap[k] = heap[c]; k = c; } heap[k] = l; return r; };
+    g[s] = 0; f[s] = H(s); seen[s] = G; from[s] = -1; push(s);
+    let best = s, bh = f[s], end = -1;
+    while (n && n < cap) {
+      const i = pop(); if (done[i] === G) continue; done[i] = G;
+      const h = H(i); if (h < bh) { bh = h; best = i; }
+      if (D(i) <= reach) { end = i; break; }
+      if (++this.exp > limit) break;
+      const x = i % N, z = i / N | 0;
+      for (let k = 0; k < 8; k++) {
+        const [a, b, c] = D8[k], u = x + a, v = z + b; if (u < 0 || v < 0 || u >= N || v >= N) continue;
+        const j = v * N + u; if (done[j] === G || !this.passI(j, dom, team)) continue;
+        if (k > 3 && (!this.passI(z * N + u, dom, team) || !this.passI(v * N + x, dom, team))) continue;
+        const ng = g[i] + c; if (seen[j] === G && ng >= g[j]) continue;
+        seen[j] = G; g[j] = ng; f[j] = ng + H(j) * 1.02; from[j] = i; push(j);
+      }
+    }
+    if (end < 0) { end = best; this.partial = true; }
+    const pts = []; for (let i = end; i >= 0 && i !== s; i = from[i]) pts.push([i % N + .5, (i / N | 0) + .5]);
+    pts.reverse(); if (!pts.length) return [];
+    const out = []; let cx = sx, cz = sz, i = 0; // string pulling
+    while (i < pts.length) { let j = Math.min(pts.length - 1, i + 24); while (j > i && !this.clear(cx, cz, pts[j][0], pts[j][1], dom, team)) j--; out.push(pts[j]); [cx, cz] = pts[j]; i = j + 1; }
+    return out;
+  }
+}

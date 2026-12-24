@@ -1,0 +1,11 @@
+{
+  "name": "age-of-tyrants",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dev/serve.mjs",
+    "test": "node test/features.mjs && node test/geo.mjs && node test/models.mjs && node test/gear.mjs && sh test/all.sh 20",
+    "pace": "node test/pace.mjs"
+  }
+}
