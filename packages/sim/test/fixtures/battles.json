@@ -612,5 +612,404 @@
    "f6dlmt.1p5a0pv.sjb7h8",
    "a4c1zq.nbtl4m.aks5jl"
   ]
+ },
+ {
+  "name": "plains-2-standard",
+  "map": "plains",
+  "size": 98,
+  "land": 2,
+  "seed": 21,
+  "start": "standard",
+  "ticks": 12000,
+  "players": [
+   [
+    "frost",
+    "normal",
+    1
+   ],
+   [
+    "iron",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "1v2tkpf.1be13zi",
+   "15lluny.ta1xhg.17ia0k4",
+   "dj42b6.849dyj.1x2a1el",
+   "18t160p.10dtrr9.1raipeg",
+   "18c6h7w.biblg3.1cpc93q",
+   "1w53scb.wfbpki.1a54x9w",
+   "yzo86d.udunxl.11u59tn",
+   "1f9i3q6.1agyug4.hn1ees",
+   "1pqw50c.s3mvgh.10idss3",
+   "i5a6bd.c1b8di.1jqxhsf",
+   "12rjklh.hcrsaw.1w5kvpx",
+   "1om4h5g.ynmmh9.dcwlv5",
+   "iifm0d.u25lv5.fluu2f",
+   "10vf8ir.1gdqueq.1vvr42x",
+   "4mn0f5.1av08p1.1a5etok",
+   "1to0zez.1rweukd.axr8n5",
+   "15xbn4w.mpl7dv.118tvog",
+   "1cfilgd.321s66.1jfamv2",
+   "1rpkljy.1cn378m.1wl47sl",
+   "1oze18f.1jsaht4.15an7d9",
+   "1qxui1n.10yr67h.1do1ci1",
+   "b562so.z8f0g4.1ropz5u",
+   "18octo1.1whengu.18zv3pn",
+   "s6j7vp.138karo.1sl88l4",
+   "1gxpmdn.tnznma.sx5thg",
+   "g78y40.13zahgn.13egjax",
+   "ylmzax.sgbkkf.1x1xos6",
+   "g07ac9.gqjw6t.f49jdr",
+   "akzrz4.jjufi0.lvx9ps",
+   "1tf0a6.1on0dvn.1v9f79h",
+   "coi2g6.1yd0v4i.usbef2"
+  ]
+ },
+ {
+  "name": "river-4-standard",
+  "map": "river",
+  "size": 132,
+  "land": 2,
+  "seed": 22,
+  "start": "standard",
+  "ticks": 7200,
+  "players": [
+   [
+    "sapphire",
+    "hard",
+    1
+   ],
+   [
+    "jade",
+    "hard",
+    2
+   ],
+   [
+    "pale",
+    "easy",
+    3
+   ],
+   [
+    "sky",
+    "brutal",
+    4
+   ]
+  ],
+  "trace": [
+   "puci22.wwg7de",
+   "sl2k50.1eb7a6z.typ5wt",
+   "au3l22.10cjps0.1vxmoml",
+   "1aekf98.kzsxzt.1bqyejo",
+   "1dflxfp.7kw4a2.xy7rcr",
+   "4jas34.xbll1g.d1m1a6",
+   "1mhttnw.ebnmv4.97m6j1",
+   "1k86i5f.1klffa8.s5uziv",
+   "1me3vpe.1cke8j2.16s8tr0",
+   "rkyv5r.39gtt9.5fryek",
+   "c7m61f.qgvc1o.1tbxo7q",
+   "102mxbx.p0s188.3ukj6x",
+   "1l82rnm.1g6rlc4.bbbf82",
+   "1efclr6.1dflfsl.1ne9ste",
+   "i54c1e.kmvo9k.ffxp4",
+   "1y22eme.7zekl7.1ru32xe",
+   "xxyrgb.1p0e46s.p8ixuj",
+   "1v405v7.1501cc.mi3kym",
+   "m9f906.1p8q8hc.n650o2"
+  ]
+ },
+ {
+  "name": "isles-2-standard",
+  "map": "isles",
+  "size": 98,
+  "land": 2,
+  "seed": 23,
+  "start": "standard",
+  "ticks": 26000,
+  "players": [
+   [
+    "ivory",
+    "hard",
+    1
+   ],
+   [
+    "sapphire",
+    "brutal",
+    2
+   ]
+  ],
+  "trace": [
+   "l8w7tt.1pdj22d",
+   "1mr1rbj.mpgzgl.1ds1b48",
+   "bztk0w.1v2spnk.1nvj491",
+   "1kbfhh2.1oz4197.13p9qg2",
+   "16d4teq.1ghl0vk.172huxe",
+   "19xay0g.dx6tkw.zey123",
+   "j241b3.ndqwvv.yl7r83",
+   "6m0k04.10rcf9i.1qqd92b",
+   "19v471g.4paq1l.2wi25e",
+   "tz0jen.8pe7c1.yqp3iv",
+   "19arjkb.9xd7t4.1uoc9ub",
+   "16lcoi7.wlsliy.mtl19p",
+   "btfzmz.1eu3k8u.l94g4o",
+   "1qc7s1x.ecjyu8.bwcxhn",
+   "1f9cnna.1v6cwo8.1bc8363",
+   "id9w1d.1ba8hw1.a4djdl",
+   "14ufzyd.1rns4dl.g3pjnu",
+   "1d2vp12.1e4yn1l.1n8138z",
+   "1r4az5u.19d8dd5.kt2fpx",
+   "tfa4ot.1kvai4v.urscy7",
+   "1kx5q4w.ol0oha.1l3zz2n",
+   "mpv98d.2yavfk.1e50ave",
+   "173h6c9.1mzgedb.16oi1oc",
+   "bqlz06.1cxubyi.tcgxql",
+   "1m7iqsl.ww2voc.1m0gmxr",
+   "kcy7iu.1vyj1sj.wbb02d",
+   "116vshb.19jamwd.ctyely",
+   "19mm77t.15rq7s2.2qd34y",
+   "v27mql.1b5gy02.1g6xtwc",
+   "iq5gjf.kqotlz.f3rshw",
+   "1xx22ye.tesqwu.1eim4zn",
+   "s664z9.1lw0h0.14f67gg",
+   "1qe5xyu.1la6nva.1lqke65",
+   "1kzr38k.ltdus6.i0pcgv",
+   "1ovc3mg.mv1w1h.10nhwfl",
+   "145d7v.11rzahe.tin2ob",
+   "1kha7tz.hinra9.1otdfs3",
+   "neljy0.1d0y5xw.kkilf2",
+   "yc12zc.8mbybk.11zdh9a",
+   "6dhx0b.hzl3ux.1y17koy",
+   "162qz1o.rj1rbd.hehhij",
+   "718071.19b4hh3.e6kzh8",
+   "1d90ujr.e4ted7.1gnjqya",
+   "1bw6ngo.13te85i.19uzvcj",
+   "y5mqs.g9hllk.1lmvdq",
+   "1kfw59h.1e53q1a.1agohoc",
+   "38u8w6.1mz3nhd.85qxc5",
+   "ut37up.b5c0wy.sp5zx5",
+   "1x184qm.gvv522.1eynpzl",
+   "1rmt0f5.9r4phk.inxurm",
+   "bmkslk.r4p743.coxful",
+   "1i7jgqg.1fxsjtd.1w20cns",
+   "1rh8cqk.124w3b5.cg61i3",
+   "1phil86.eeqflt.mginah",
+   "j5ufzf.vrksrj.1xxetmg",
+   "11xcpvj.nvme6w.hefbfw",
+   "1ckkvbz.1x5sjpg.cjijm5",
+   "9lw3cc.8pllao.z066nw",
+   "1ey8o0j.vtv40t.1xyy245",
+   "u00v2t.oi34sb.9736ku",
+   "99410a.1d9pl60.11tckdu",
+   "1mznkaj.ojprq3.16147c1",
+   "e6ynmj.1asyfg2.1xntu3v",
+   "12r5tdp.10p0dvi.to1ine",
+   "1kw3a7s.xov5mm.1rx8xpz",
+   "xbkxs9.17jqi09.4i6wdm"
+  ]
+ },
+ {
+  "name": "isles-person-standard",
+  "map": "isles",
+  "size": 98,
+  "land": 2,
+  "seed": 24,
+  "start": "standard",
+  "ticks": 8000,
+  "people": [
+   1
+  ],
+  "players": [
+   [
+    "emerald",
+    null,
+    1
+   ],
+   [
+    "frost",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "1eoru52.tvfee4",
+   "n2wlwo.r2tj5y.16s4fjy",
+   "ky11ix.1045db4.54ew31",
+   "117i4cv.fcblxp.10mwrwc",
+   "1c8ruw0.1vp1nmg.olex7z",
+   "16v55kh.139kjx.64bq2y",
+   "b0vqmu.17czx9.7di0lg",
+   "1t78741.1vealu8.j0nrkh",
+   "187g574.19bmx1q.1fwurc3",
+   "1yljlmy.ezoour.g4unye",
+   "82tarr.5nsnw9.e52xt1",
+   "mm2tca.9jznfm.1iru7dg",
+   "oxdh5i.xywgh8.x93myu",
+   "cf5w5b.1uc4msf.g7mmm0",
+   "lutjf6.1pqr9c9.3wbha4",
+   "6hbzw6.a3nkr5.bbws9j",
+   "15pfru7.1unzv1o.ask533",
+   "uqvy9l.dr3xnl.1vsaz12",
+   "e8vum2.kpwwpd.605jlg",
+   "x59dmk.1oduuml.1ld81z4",
+   "1m6dd57.4x9am5.17t01mt"
+  ]
+ },
+ {
+  "name": "dunes-6-standard",
+  "map": "dunes",
+  "size": 162,
+  "land": 2,
+  "seed": 25,
+  "start": "standard",
+  "ticks": 4800,
+  "players": [
+   [
+    "iron",
+    "hard",
+    1
+   ],
+   [
+    "emerald",
+    "hard",
+    1
+   ],
+   [
+    "ivory",
+    "brutal",
+    2
+   ],
+   [
+    "pale",
+    "hard",
+    2
+   ],
+   [
+    "frost",
+    "normal",
+    3
+   ],
+   [
+    "jade",
+    "brutal",
+    3
+   ]
+  ],
+  "trace": [
+   "1kqrwl9.1pvjy85",
+   "dg4xth.2xikme.15uec7z",
+   "1ybw1ux.5ewo3z.3i0gjw",
+   "1k40erh.1ggz2i2.f987zx",
+   "j4b9u7.1467ztz.1lscxc0",
+   "f4b6w4.1b7p9so.10esnh5",
+   "1mv8dxo.13j8uxz.s34kvk",
+   "1f5kxdl.wfoyt7.3q2s1e",
+   "bcvnby.1dp3ffa.18z3vso",
+   "u5gwd8.1xrncqd.1jda69p",
+   "1s8h7h2.1rh1mym.uw7kl2",
+   "iz4a9r.17lfnwo.1k6y3to",
+   "s92uv0.1lriifs.1c1izya"
+  ]
+ },
+ {
+  "name": "fjord-person-large",
+  "map": "fjord",
+  "size": 113,
+  "land": 2,
+  "seed": 26,
+  "start": "standard",
+  "ticks": 8000,
+  "people": [
+   1
+  ],
+  "players": [
+   [
+    "jade",
+    null,
+    1
+   ],
+   [
+    "iron",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "1a1c8zn.1sr3jo6",
+   "kt8k5y.17vjmoh.1hr5ebb",
+   "12536tx.9hqw6q.1w3mzwn",
+   "8jexvm.kolxd.10u6uwq",
+   "gdsmrb.6yb5p1.lmiqfi",
+   "109vmrz.17lcit7.1v48reg",
+   "myytq2.1bwhsc5.1stv9dj",
+   "bzm1p5.1966438.uz9q7v",
+   "1yyjplf.zwi7a5.141khgm",
+   "11rw22v.5668fg.bpr6gv",
+   "wlwoor.k1i466.1w3gf3r",
+   "193bvgq.1hf4a30.11jkpab",
+   "uhvz1q.9dlsax.9sql2",
+   "1or8fn4.afs1zn.m1zgiq",
+   "entkgo.ngxhal.1mf9knw",
+   "ai1d1q.1cqcf94.gik2j1",
+   "1awvau4.1uob0h.93bi8u",
+   "1tq9zw8.1wh63yx.1i1y3y2",
+   "1h3ha2y.16f0k31.k2ys47",
+   "qxu0u9.17or1dv.193r4ta",
+   "tf6aip.1lpwl1b.18kllrg"
+  ]
+ },
+ {
+  "name": "plains-6-large",
+  "map": "plains",
+  "size": 187,
+  "land": 2,
+  "seed": 27,
+  "start": "standard",
+  "ticks": 4000,
+  "players": [
+   [
+    "sky",
+    "hard",
+    1
+   ],
+   [
+    "pale",
+    "hard",
+    2
+   ],
+   [
+    "ivory",
+    "hard",
+    3
+   ],
+   [
+    "sapphire",
+    "hard",
+    4
+   ],
+   [
+    "emerald",
+    "hard",
+    5
+   ],
+   [
+    "frost",
+    "brutal",
+    6
+   ]
+  ],
+  "trace": [
+   "8nvoo3.1vkgzk9",
+   "14y7im5.8ezg24.1acob9x",
+   "11uiyea.112akv7.11nqdcf",
+   "ub7lyv.11sy7oz.mewgcv",
+   "197rmeo.oiiulk.urji9z",
+   "1bxkl3u.kg1msu.1194pso",
+   "1diheop.1y432l4.1ibkmoz",
+   "al0g2x.1w3wut9.wurbnd",
+   "cz5qwx.10ijm94.3ox9z3",
+   "1rxpgbc.14rj6f.8wlakj",
+   "7p52dl.lkc7w4.1wammcl"
+  ]
  }
 ]

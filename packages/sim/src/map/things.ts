@@ -137,8 +137,8 @@ export function placeIslands(m: Draft): void {
     const wanted: readonly (readonly [ResourceThing['t'], number, number])[] = [
       ['gold', 9, 4],
       ['gold', 8, 5],
-      ['stone', 5, 5],
-      ['berry', 5, 5],
+      ['stone', 8, 5],
+      ['berry', 6, 5],
       ['tree', 20, 6],
     ];
     if (m.kind === 'isles') {
@@ -231,7 +231,9 @@ export function placeNeutral(m: Draft): void {
 
 /** Forests from noise, keeping bases and centre lanes open. */
 export function placeForests(m: Draft): void {
-  const T0 = { plains: 0.625, river: 0.585, isles: 0.56, dunes: 0.7, fjord: 0.565 }[m.kind];
+  // islands of a wide map are apart from each other, so there is less ground for the trees
+  const isles = m.wide ? 0.5 : 0.56;
+  const T0 = { plains: 0.625, river: 0.585, isles, dunes: 0.7, fjord: 0.565 }[m.kind];
   for (let z = 1; z < m.N - 1; z++) {
     for (let x = 1; x < m.N - 1; x++) {
       const i = z * m.N + x;

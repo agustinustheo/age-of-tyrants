@@ -41,7 +41,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Water**: fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
 - **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
-- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout.
+- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
@@ -103,12 +103,13 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | `pnpm lint`      | Looks for mistakes                                                                                         |
 | `pnpm format`    | Formats every file                                                                                         |
 | `pnpm pace`      | Shows how fast computer players grow                                                                       |
+| `pnpm battles`   | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels     |
 
 `apps/web/dist` works on any plain file server, at any path. Only playing with friends needs the server in `apps/server`. It is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 12 whole battles, 30 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, the server, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 19 whole battles, 65 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, the server, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 

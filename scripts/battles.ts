@@ -216,7 +216,7 @@ function jobs(): { list: Job[]; workers: number } {
   const o: Record<string, string> = {
     map: Object.keys(MAPS).join(),
     foes: '1,3,5',
-    size: 'small',
+    size: 'standard',
     level: 'hard',
     seed: '1-3',
     start: 'standard',

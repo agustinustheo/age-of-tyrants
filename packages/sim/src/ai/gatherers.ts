@@ -170,8 +170,10 @@ function findFood(t: Turn, v: Unit): boolean {
   if (!B.some((b) => b.type === 'mill') && can(p, bCost(p, 'mill'))) {
     return !!startBuilding(t, 'mill', home, 5, 13, [v]);
   }
+  // the herds and berries of an island do not last, so its fields go further out
+  const far = world.limits.wide && t.noLand ? 16 : 9;
   return (
-    !!startBuilding(t, 'farm', home, 3, 9, [v]) ||
+    !!startBuilding(t, 'farm', home, 3, far, [v]) ||
     B.filter((b) => b.type === 'mill' && b.done).some((b) => startBuilding(t, 'farm', b, 2, 7, [v]))
   );
 }
