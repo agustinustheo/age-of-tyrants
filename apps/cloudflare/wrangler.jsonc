@@ -1,0 +1,42 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // The first part of the address: https://age-of-tyrants.<your name>.workers.dev
+  "name": "age-of-tyrants",
+  "main": "src/main.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+
+  // The game itself. Cloudflare hands these files out without starting the Worker, and does not count them.
+  "assets": {
+    "directory": "../web/dist",
+    // Only /play and /healthz start the Worker. The others are for all who look for holes: they get "not found" from
+    // the files, so that they do not use up the requests of the day.
+    "run_worker_first": ["/play", "/healthz", "!/*.*", "!/*/*"],
+  },
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOMS", "class_name": "BattleRoom" },
+      { "name": "LOBBY", "class_name": "Lobby" },
+    ],
+  },
+  // The free plan has only this kind
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BattleRoom", "Lobby"] }],
+
+  // Connections from one address a minute, in each of Cloudflare's places
+  "ratelimits": [
+    { "name": "CONNECTS", "namespace_id": "7301", "simple": { "limit": 120, "period": 60 } },
+  ],
+
+  // The settings: see docs/hosting.md. ROOM_SECRET is not here, because it is a secret. deploy.ts makes it.
+  "vars": {
+    "PUBLIC_URL": "",
+    "ALLOWED_ORIGINS": "",
+    "LIST_ROOMS": "no",
+    "MAX_ROOMS": "300",
+  },
+
+  // What Cloudflare writes down would hold addresses and room codes
+  "observability": { "enabled": false },
+}

@@ -1,40 +1,13 @@
-// The rooms: which there are, who may open one, and who may go in. It does not know the game. The host of a room tells
-// it whether there is still a place.
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import type { Ad, OpenRoom, Refusal } from '@tyrants/net/relay';
+// The rooms of this server: which there are, and which there were. The rules are in @tyrants/rooms.
+import { createHmac } from 'node:crypto';
+import type { OpenRoom, Refusal } from '@tyrants/net/relay';
 import { newCode } from '@tyrants/net/relay';
+import { entry, type Guest, mayOpen, REMEMBER, Room, samePass } from '@tyrants/rooms';
 
-/** Most connections in a room: six seats, and some to spare for those who are coming back. */
-const PLACES = 12;
-/** Milliseconds a room waits for someone to come back when everybody has dropped out. */
-const EMPTY = 90_000;
-/** Milliseconds a code is remembered after its room has closed, and how many of them. */
-const REMEMBER = 3_600_000;
+export type { Guest, Room } from '@tyrants/rooms';
+
+/** Most codes to remember. */
 const MOST_OVER = 5000;
-
-export interface Guest {
-  /** Others see this one. */
-  id: string;
-  /** Only this one and the server know it. With it they replace their old connection. */
-  secret: string;
-}
-
-export interface Room<G extends Guest> {
-  code: string;
-  guests: Set<G>;
-  /** How it is, as its host says, and who said so. Nobody else may, as long as that one is here. */
-  ad: Ad | null;
-  keeper: G | null;
-  /** When the last one dropped out. */
-  empty: number;
-}
-
-export interface Opening {
-  /** Rooms there are now. */
-  rooms: number;
-  /** The room was open before the server started again. */
-  again: boolean;
-}
 
 export class Rooms<G extends Guest> {
   readonly all = new Map<string, Room<G>>();
@@ -47,17 +20,13 @@ export class Rooms<G extends Guest> {
     this.secret = secret;
   }
 
-  /**
-   * The only place that decides whether a room may be opened, or be brought back after a restart. A check of who has
-   * paid would go here. Those who join a room never pass through it.
-   */
-  private mayOpen({ rooms }: Opening): Refusal | null {
-    return rooms < this.most ? null : 'busy';
+  private mayOpen(again: boolean): Refusal | null {
+    return mayOpen({ rooms: this.all.size, most: this.most, again });
   }
 
   /** Opens a room and gives it a code that nobody has used lately. */
   open(): Room<G> | Refusal {
-    const no = this.mayOpen({ rooms: this.all.size, again: false });
+    const no = this.mayOpen(false);
     if (no) {
       return no;
     }
@@ -69,7 +38,7 @@ export class Rooms<G extends Guest> {
   }
 
   private add(code: string): Room<G> {
-    const r: Room<G> = { code, guests: new Set(), ad: null, keeper: null, empty: Date.now() };
+    const r = new Room<G>(code);
     this.all.set(code, r);
     this.over.delete(code);
     return r;
@@ -85,46 +54,34 @@ export class Rooms<G extends Guest> {
 
   /** Without a secret there is nothing to tell a real pass by, so that every pass will do. */
   private isPass(code: string, pass: string): boolean {
-    const real = Buffer.from(this.passTo(code));
-    const shown = Buffer.from(pass);
-    return !this.secret || (real.length === shown.length && timingSafeEqual(real, shown));
+    return !!pass && (!this.secret || samePass(this.passTo(code), pass));
   }
 
   /** How a room is for someone who wants to go in. `back`: they say that they have a seat. */
   how(code: string, back = false): 'open' | Refusal {
-    const r = this.all.get(code);
-    if (!r) {
-      return this.over.has(code) ? 'over' : 'missing';
-    }
-    if (r.guests.size >= PLACES) {
-      return 'full';
-    }
-    if (back) {
-      return 'open';
-    }
-    return r.guests.size ? (r.ad?.now ?? 'open') : 'away';
+    const how = entry(this.all.get(code), { over: this.over.has(code), back, pass: false });
+    return how === 'again' ? 'missing' : how;
   }
 
   /** The room for someone who wants to go in, or why not. It never makes a new one for a code nobody has opened. */
   join(code: string, { back = false, pass = '' } = {}): Room<G> | Refusal {
-    if (!this.all.has(code) && pass && this.isPass(code, pass)) {
-      return this.mayOpen({ rooms: this.all.size, again: true }) ?? this.add(code);
+    const r = this.all.get(code);
+    const how = entry(r, {
+      over: this.over.has(code),
+      back,
+      pass: !r && this.isPass(code, pass),
+    });
+    if (how === 'again') {
+      return this.mayOpen(true) ?? this.add(code);
     }
-    const how = this.how(code, back);
-    return how === 'open' ? (this.all.get(code) ?? 'missing') : how;
+    return how === 'open' ? (r ?? 'missing') : how;
   }
 
   /** Someone has gone. `left`: for good, not because their connection broke. */
   leave(r: Room<G>, g: G, left: boolean): void {
-    r.guests.delete(g);
-    if (r.keeper === g) {
-      r.keeper = null;
-    }
-    if (!r.guests.size) {
-      r.empty = Date.now();
-      if (left) {
-        this.end(r);
-      }
+    r.leave(g);
+    if (left && !r.guests.size) {
+      this.end(r);
     }
   }
 
@@ -133,20 +90,10 @@ export class Rooms<G extends Guest> {
     this.over.set(r.code, Date.now());
   }
 
-  /** What a guest says about the room. False when it is not theirs to say. */
-  tell(r: Room<G>, g: G, ad: Ad | null): boolean {
-    if (r.keeper && r.keeper !== g) {
-      return false;
-    }
-    r.keeper = g;
-    r.ad = ad;
-    return true;
-  }
-
   listing(): OpenRoom[] {
     const open: OpenRoom[] = [];
-    for (const r of this.all.values()) {
-      if (r.keeper && r.ad?.now === 'open' && open.push({ code: r.code, ...r.ad }) >= 40) {
+    for (const { listed } of this.all.values()) {
+      if (listed && open.push(listed) >= 40) {
         break;
       }
     }
@@ -156,7 +103,7 @@ export class Rooms<G extends Guest> {
   /** Closes the rooms nobody has come back to. */
   sweep(now = Date.now()): void {
     for (const r of this.all.values()) {
-      if (!r.guests.size && now - r.empty > EMPTY) {
+      if (r.deserted(now)) {
         this.end(r);
       }
     }

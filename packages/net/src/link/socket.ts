@@ -1,8 +1,8 @@
-// The way in through the game's own server: apps/server passes the messages on.
+// The way in through the game's own server: apps/server or apps/cloudflare passes the messages on.
 // A connection that breaks is made again. The room and the seat stay, also when the server itself has started again.
 import type { Message } from '../messages/match.ts';
 import type { Ad, FromRelay, Arrival, OpenRoom, Refusal, ToRelay } from '../messages/relay.ts';
-import { BEAT, LEFT, readFromRelay, RELAY_PATH } from '../messages/relay.ts';
+import { addressFor, BEAT, LEFT, readFromRelay, SIGN } from '../messages/relay.ts';
 import type { Entry, Failure, Hub, Link, RoomConnection } from './types.ts';
 
 /** Milliseconds without a word from the server after which the connection counts as broken. */
@@ -14,12 +14,27 @@ const TRIES = [250, 600, 1200, 2000, 3000];
 /** Reasons that pass by themselves. */
 const PASSING: readonly Refusal[] = ['stopping', 'many', 'busy', 'full'];
 
+/** After so many failed tries, and again after as many more, the page asks whether the server is full for today. */
+const ENOUGH = 4;
+
 /** ws: or wss: as the server is http: or https:. */
-const socketAt = (server: string): string => {
-  const url = new URL(RELAY_PATH, server);
+const socketAt = (server: string, hello: Arrival): string => {
+  const url = new URL(addressFor(hello), server);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.href;
 };
+
+/**
+ * Has the server used up what it may do in a day? Cloudflare then refuses every connection, and a page cannot see why a
+ * socket was refused, but it can see the answer to a plain question.
+ */
+export async function fullToday(server: string): Promise<boolean> {
+  try {
+    return (await fetch(new URL('/healthz', server), { cache: 'no-store' })).status === 429;
+  } catch {
+    return false;
+  }
+}
 
 /** A socket that says hello and reads the answers. Null when this page may not connect there at all. */
 function connect(
@@ -29,7 +44,7 @@ function connect(
   closed: () => void,
 ): WebSocket | null {
   try {
-    const w = new WebSocket(socketAt(server));
+    const w = new WebSocket(socketAt(server, hello));
     w.onopen = () => w.send(JSON.stringify(hello));
     w.onmessage = (e) => {
       const m = readFromRelay(e.data);
@@ -64,6 +79,9 @@ class SocketLink implements RoomConnection {
   private socket: WebSocket | null = null;
   /** performance.now() of the last word from the server, and of the next try. */
   private heard = 0;
+  /** The same of the last word to the server, and of the last sign of life among them. */
+  private spoke = 0;
+  private signed = 0;
   private retryAt = 0;
   private tries = 0;
 
@@ -90,7 +108,7 @@ class SocketLink implements RoomConnection {
   }
 
   private join(hello: Arrival): void {
-    this.heard = performance.now();
+    this.heard = this.spoke = performance.now();
     const w = connect(
       this.server,
       hello,
@@ -122,6 +140,14 @@ class SocketLink implements RoomConnection {
     } else if (!this.gone) {
       const after = TRIES[Math.min(this.tries++, TRIES.length - 1)];
       this.retryAt = performance.now() + after * (0.8 + Math.random() * 0.4);
+      if (this.tries % ENOUGH === 0) {
+        void fullToday(this.server).then((full) => {
+          if (full && !this.gone && !this.up()) {
+            this.gone = 'today';
+            this.end();
+          }
+        });
+      }
     }
   }
 
@@ -161,9 +187,19 @@ class SocketLink implements RoomConnection {
       // a dead network does not close a socket by itself
       if (this.id && now - this.heard > SILENCE) {
         this.broken();
+      } else if (this.id && now - Math.min(this.heard, this.spoke) > BEAT) {
+        this.sign(now);
       }
     } else if (this.id && !this.gone && now >= this.retryAt) {
       this.join({ join: this.code, back: true, was: this.secret, pass: this.pass });
+    }
+  }
+
+  /** Shows that this page is still here, and has the server do the same. */
+  private sign(now: number): void {
+    if (now - this.signed > BEAT && this.socket?.readyState === WebSocket.OPEN) {
+      this.signed = now;
+      this.socket.send(SIGN);
     }
   }
 
@@ -175,8 +211,11 @@ class SocketLink implements RoomConnection {
     return this.inRoom;
   }
 
+  /** With nobody else in the room it stays unsaid. The match repeats what a newcomer needs. */
   send(d: Message): void {
-    this.tell({ d });
+    if (this.inRoom.length > 1) {
+      this.tell({ d });
+    }
   }
 
   report(ad: Ad | null): void {
@@ -188,6 +227,7 @@ class SocketLink implements RoomConnection {
 
   private tell(m: ToRelay): void {
     if (this.socket?.readyState === WebSocket.OPEN) {
+      this.spoke = performance.now();
       this.socket.send(JSON.stringify(m));
     }
   }
@@ -273,7 +313,9 @@ class ServerHub implements Hub {
   private go(hello: Arrival): Promise<Entry> {
     return new Promise((done) => {
       const link = new SocketLink(this.server, this, hello, (no) => {
-        if (no) {
+        if (no === 'lost') {
+          void fullToday(this.server).then((full) => done({ no: full ? 'today' : no }));
+        } else if (no) {
           done({ no });
         } else {
           this.links.add(link);

@@ -6,26 +6,22 @@ import type { IncomingMessage, Server } from 'node:http';
 import type { Duplex } from 'node:stream';
 import type { FromRelay, Refusal, ToRelay } from '@tyrants/net/relay';
 import { BEAT, LEFT, readToRelay, RELAY_PATH } from '@tyrants/net/relay';
+import {
+  Allowance,
+  AT_ONCE,
+  Buckets,
+  CONNECTS,
+  HELLO,
+  LONGEST,
+  OPENINGS,
+  SILENCE,
+  WRONG,
+} from '@tyrants/rooms';
 import { addressOf, mayUse } from './asker.ts';
 import { acceptKey, CLOSE, frame, frameReader, PING, PONG, TEXT } from './frames.ts';
-import { Bucket, Buckets } from './limits.ts';
 import { log } from './log.ts';
 import { Rooms, type Guest, type Room } from './rooms.ts';
 
-/** Most bytes in one message. */
-const MOST = 64 * 1024;
-/** Messages a second each connection may send, and how many at once. The same in bytes. */
-const RATE = 90;
-const BURST = 400;
-const BYTES = 256 * 1024;
-const BYTES_BURST = 4 * 1024 * 1024;
-/** Messages over the limit after which someone is sent away. */
-const FLOOD = 2000;
-/** Most connections at once from one address. A school or an office has one address for everybody. */
-const AT_ONCE = 100;
-/** Milliseconds of silence after which someone is gone, and to say why they have come. */
-const SILENCE = 13_000;
-const HELLO = 10_000;
 /** Bytes waiting to be sent to someone who reads too slowly. */
 const BACKLOG = 4e6;
 
@@ -36,9 +32,7 @@ interface Client extends Guest {
   watching: boolean;
   /** They have said why they have come. */
   known: boolean;
-  messages: Bucket;
-  bytes: Bucket;
-  dropped: number;
+  allowance: Allowance;
   since: number;
   seen: number;
   gone: boolean;
@@ -79,10 +73,9 @@ export function relay(server: Server, o: RelayOptions): Relay {
   const rooms = new Rooms<Client>(o.maxRooms, o.secret);
   const clients = new Set<Client>();
   const perAddress = new Map<string, number>();
-  // a burst, and then so many a second
-  const connects = new Buckets(150, 2);
-  const openings = new Buckets(12, 1 / 20);
-  const wrong = new Buckets(20, 1 / 6);
+  const connects = new Buckets(...CONNECTS);
+  const openings = new Buckets(...OPENINGS);
+  const wrong = new Buckets(...WRONG);
   let stopping = false;
   let warned = false;
   let listDue: ReturnType<typeof setTimeout> | null = null;
@@ -102,7 +95,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
     }
   };
   const peersChanged = (r: Room<Client>) => {
-    const bytes = pack({ p: [...r.guests].map((c) => c.id) });
+    const bytes = pack(r.present);
     for (const c of r.guests) {
       put(c, bytes);
     }
@@ -170,10 +163,8 @@ export function relay(server: Server, o: RelayOptions): Relay {
       r = openings.of(c.address).take() ? rooms.open() : 'many';
     } else if ('join' in m) {
       // their old connection may still seem to be here. It goes without a word, because they are not gone
-      for (const old of rooms.all.get(m.join)?.guests ?? []) {
-        if (m.was && old.secret === m.was) {
-          bye(old, { quiet: true });
-        }
+      for (const old of rooms.all.get(m.join)?.before(m.was) ?? []) {
+        bye(old, { quiet: true });
       }
       r = rooms.join(m.join, m);
       if (r === 'missing') {
@@ -189,13 +180,14 @@ export function relay(server: Server, o: RelayOptions): Relay {
     }
     c.room = r;
     r.guests.add(c);
-    tell(c, { i: c.id, k: c.secret, c: r.code, s: rooms.passTo(r.code), u: o.urls });
+    tell(c, r.greeting(c, rooms.passTo(r.code), o.urls));
     peersChanged(r);
   };
 
   const hear = (c: Client, text: string) => {
-    if (!c.messages.take() || !c.bytes.take(text.length)) {
-      if (++c.dropped > FLOOD) {
+    const may = c.allowance.take(text.length);
+    if (may !== 'fine') {
+      if (may === 'flood') {
         log('sent away for flooding');
         bye(c, { code: 1008 });
       }
@@ -214,7 +206,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
       return;
     }
     if ('ad' in m) {
-      if (rooms.tell(r, c, m.ad)) {
+      if (r.tell(c, m.ad)) {
         listChanged();
       }
     } else if ('d' in m) {
@@ -244,9 +236,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
       room: null,
       watching: false,
       known: false,
-      messages: new Bucket(BURST, RATE),
-      bytes: new Bucket(BYTES_BURST, BYTES),
-      dropped: 0,
+      allowance: new Allowance(),
       since: now,
       seen: now,
       gone: false,
@@ -266,7 +256,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
       refuse(c, 'many');
       return;
     }
-    const read = frameReader(MOST, {
+    const read = frameReader(LONGEST, {
       message: (text) => hear(c, text),
       ping: (body) => put(c, frame(PONG, body)),
       close: (body) => {

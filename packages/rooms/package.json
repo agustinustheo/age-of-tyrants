@@ -1,0 +1,22 @@
+{
+  "name": "@tyrants/rooms",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./suite": "./test/suite.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc && tsc -p test"
+  },
+  "dependencies": {
+    "@tyrants/net": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -10,7 +10,8 @@
     "typecheck": "tsc && tsc -p test"
   },
   "dependencies": {
-    "@tyrants/net": "workspace:*"
+    "@tyrants/net": "workspace:*",
+    "@tyrants/rooms": "workspace:*"
   },
   "devDependencies": {
     "@tyrants/sim": "workspace:*",
