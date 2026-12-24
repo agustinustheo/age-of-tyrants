@@ -1,5 +1,5 @@
 import type { FactionId } from '@tyrants/sim';
-import { FACTIONS, MAP_SIZE, World } from '@tyrants/sim';
+import { FACTIONS, landFor, World } from '@tyrants/sim';
 import { expect, test } from 'vitest';
 import { newBattle } from '../src/game/new-battle.ts';
 import type { Options } from '../src/page/storage.ts';
@@ -7,6 +7,7 @@ import type { Options } from '../src/page/storage.ts';
 const choices: Options = {
   faction: 'iron',
   map: 'plains',
+  size: 'standard',
   foes: 3,
   diff: 'hard',
   start: 'standard',
@@ -29,7 +30,7 @@ test('every faction and colour appears once, and the battle can begin', () => {
     expect(new Set(cfg.players.map((p) => p.faction)).size).toBe(6);
     expect(new Set(cfg.players.map((p) => p.color)).size).toBe(6);
     expect(cfg.players.map((p) => p.ai)).toEqual([null, ...Array(5).fill('hard')]);
-    expect(cfg.size).toBe(MAP_SIZE[5]);
+    expect(cfg).toMatchObject(landFor('standard', 5));
   }
   const w = new World(newBattle(choices));
   w.step();

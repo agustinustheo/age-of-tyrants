@@ -1,5 +1,6 @@
 // Training an army, scouting, defending and attacking.
 import { BUILDINGS } from '../data/buildings.ts';
+import { amount } from '../data/cost.ts';
 import { FACTIONS } from '../data/factions.ts';
 import type { BuildingId, FormationId, UnitId } from '../data/ids.ts';
 import { UNITS } from '../data/units.ts';
@@ -11,27 +12,44 @@ import { train } from '../production.ts';
 import { unitOk } from '../rules.ts';
 import type { Building, Mind, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { wantsShips } from './overseas.ts';
 import type { Turn } from './turn.ts';
 import { afford, idsOf, isMilitary } from './turn.ts';
 
 const WAVE_FORMATIONS: readonly FormationId[] = ['line', 'box', 'stagger', 'flank'];
+
+/** Largest army a computer player waits for before it sets out across the sea. */
+const FLOCK = 34;
 
 export function commandArmy(t: Turn): void {
   const { world, p, ai, D, home } = t;
   const military = t.units.filter((u) => isMilitary(u) && !u.inside);
   const fleet = military.filter((u) => UNITS[u.type].domain === 'water');
   const army = military.filter((u) => UNITS[u.type].domain !== 'water');
+  if (ai.ferries?.length || t.abroad.length) {
+    // the price of a camp on the next island
+    t.reserved = { ...t.reserved, w: amount(t.reserved, 'w') + 120 };
+  }
   if (p.pop < p.cap && !t.saving) {
     trainArmy(t, military);
   }
   scout(t, army);
-  const force = army.filter((u) => u.id !== ai.scout || world.time > 900);
+  const overseas = world.limits.wide && t.noLand;
+  const force = army.filter(
+    (u) =>
+      (u.id !== ai.scout || world.time > world.limits.scouting) &&
+      // who cannot cross the water guards the town, or waits for a ship
+      (!overseas || !!t.threat || crosses(u)),
+  );
+  /** With no room for more it goes with those it has. */
+  const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? 0.3 : 1;
   if (t.threat) {
     defend(t, force, fleet, t.threat);
   } else if (ai.attack) {
     carryOnAttack(t, force, fleet);
   } else if (
-    force.length >= Math.min(ai.target, D.most || 70) &&
+    (force.length >= Math.min(ai.target, D.most || (overseas ? FLOCK : 70)) * eager ||
+      (overseas && ai.wave > 0 && outnumbers(world, ai, force))) &&
     world.time > (ai.rest || D.calm || 0) &&
     (p.age > 0 || p.aiLevel === 'brutal')
   ) {
@@ -47,13 +65,29 @@ export function commandArmy(t: Turn): void {
   }
 }
 
+/** Whether the enemy has too few left to stop these. */
+function outnumbers(world: World, ai: Mind, force: readonly Unit[]): boolean {
+  const guards = world.units.filter(
+    (u) => u.owner === ai.foe && isMilitary(u) && UNITS[u.type].domain !== 'water',
+  );
+  return force.length >= 8 && force.length > guards.length;
+}
+
+/** Gets to an island without a ship. */
+const crosses = (u: Unit): boolean => UNITS[u.type].domain !== 'land';
+
 function scout(t: Turn, army: readonly Unit[]): void {
   const { world, p, ai, home } = t;
   const u =
     t.units.find((u) => u.id === ai.scout) ||
     army.find((u) => UNITS[u.type].domain === 'air') ||
     army.find((u) => u.type === 'flanker');
-  if (!u || world.time >= 900) {
+  const flies = !!u && UNITS[u.type].domain === 'air';
+  // whoever lives on an island keeps looking for others from the sky
+  if (
+    !u ||
+    (world.time >= world.limits.scouting && !(t.naval && t.noLand && flies && world.limits.wide))
+  ) {
     return;
   }
   ai.scout = u.id;
@@ -93,11 +127,15 @@ function defend(t: Turn, force: readonly Unit[], fleet: readonly Unit[], threat:
   }
 }
 
+/** Whoever is trained later waits for the next attack. Across the sea nobody flies after the others alone. */
+const inBands = (t: Turn): boolean => !!t.D.bands || (t.world.limits.wide && t.noLand);
+
 function carryOnAttack(t: Turn, force: Unit[], fleet: readonly Unit[]): void {
   const { world, p, ai, D, home } = t;
   const ids = ai.band;
-  const band = D.bands && ids ? force.filter((u) => ids.includes(u.id)) : force;
-  const strong = band.length > (ai.start ?? 0) * (D.bands ? 0.45 : 0.3);
+  const bands = inBands(t);
+  const band = bands && ids ? force.filter((u) => ids.includes(u.id)) : force;
+  const strong = band.length > (ai.start ?? 0) * (bands ? 0.45 : 0.3);
   const at = foeSpot(world, p, ai, band);
   if (!strong || !at) {
     ai.attack = 0;
@@ -126,7 +164,7 @@ function startAttack(t: Turn, force: Unit[], fleet: Unit[]): void {
   ai.attack = 1;
   ai.wave++;
   ai.start = band.length;
-  if (D.bands) {
+  if (inBands(t)) {
     ai.band = idsOf(band);
   }
   ai.target = Math.min(D.most || 70, ai.target * (D.grow || 1.28) + 2);
@@ -144,7 +182,9 @@ export function pickFoe(world: World, p: Player, ai: Mind): void {
     if (q.id && !q.dead && q.team !== p.team) {
       const at =
         world.blds.find((b) => b.owner === q.id && b.type === 'tc') ||
-        world.blds.find((b) => b.owner === q.id);
+        world.blds.find((b) => b.owner === q.id) ||
+        // who lost every building but still has villagers is hunted down
+        (world.limits.wide ? world.units.find((u) => u.owner === q.id && !u.inside) : undefined);
       if (!at) {
         continue;
       }
@@ -211,6 +251,8 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
   if ((p.age === 0 && t.villagers.length < 14) || military.length > limit) {
     return;
   }
+  const ships = wantsShips(t);
+  const full = p.pop >= (world.cfg.popCap || 200) - 8;
   const minHome = noLand ? 6 : 0;
   const wishesAt = (type: BuildingId): Wish[] => {
     switch (type) {
@@ -249,7 +291,12 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
           ['skybomber', (taste.air + (noLand ? 3 : 0)) * 1.6],
         ];
       case 'castle':
-        return [[FACTIONS[p.faction].unique, 5]];
+        return world.limits.wide &&
+          noLand &&
+          UNITS[FACTIONS[p.faction].unique].domain === 'land' &&
+          military.length > 30
+          ? []
+          : [[FACTIONS[p.faction].unique, 5]];
       case 'shrine': {
         const shamans = world.units.filter((u) => u.owner === p.id && u.type === 'shaman');
         return [['shaman', shamans.length < 2 ? 1 : 0]];
@@ -260,6 +307,9 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
           world.ress.some((r) => r.type === 'fish')
         ) {
           return [['fishingShip', 5]];
+        }
+        if (ships) {
+          return [['transport', 5]];
         }
         return p.age
           ? [
@@ -275,6 +325,9 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
     }
   };
   for (const b of t.done) {
+    if (ships && full && b.type !== 'dock') {
+      continue; // the last places are for ships, or nobody could ever leave the island
+    }
     if (b.q.length > (p.age > 1 ? 1 : 0)) {
       continue;
     }

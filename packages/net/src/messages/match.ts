@@ -1,7 +1,15 @@
 // What the players of a match say to each other. Everything here came over the network: `readMessage` checks its shape,
 // and the match checks whether the sender may say it. Orders inside are checked by the simulation itself.
-import type { BattleConfig, Command, DifficultyId, FactionId, MapId, StartId } from '@tyrants/sim';
-import { DIFFICULTY, FACTIONS, MAPS } from '@tyrants/sim';
+import type {
+  BattleConfig,
+  Command,
+  DifficultyId,
+  FactionId,
+  MapId,
+  MapSizeId,
+  StartId,
+} from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, isRecord, pick, whole } from './check.ts';
 
 /** Most players. */
@@ -39,6 +47,7 @@ export interface Seat {
 
 export interface RoomSettings {
   map: MapId;
+  size: MapSizeId;
   seed: number;
   start: StartId;
   speed: Speed;
@@ -160,6 +169,8 @@ function readLobby(m: Record<string, unknown>): (Omit<Lobby, 'cfg'> & { begun: b
     e: m.e as number,
     h: String(m.h),
     map: pick(MAPS, m.map, 'plains'),
+    // a host from before there was a choice does not say, and plays on what is now called small
+    size: pick(MAP_SIZES, m.size, 'small'),
     seed: whole(m.seed, 1, 99999, 7),
     start: isStart(m.start) ? m.start : 'standard',
     speed: isSpeed(m.speed) ? m.speed : 1.5,

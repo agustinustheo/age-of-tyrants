@@ -1,11 +1,20 @@
 // Seeded random maps. Pure data, no rendering.
 import type { MapId } from '../data/ids.ts';
+import type { LandRules } from '../data/land.ts';
 import { layGround, placeLandmarks, placeStarts, raiseHills } from './land.ts';
 import { noise2, rng } from './random.ts';
-import { placeBases, placeFish, placeForests, placeNeutral } from './things.ts';
+import { openWays, placeSites } from './sites.ts';
+import { placeBases, placeFish, placeForests, placeIslands, placeNeutral } from './things.ts';
 import type { Draft, GameMap } from './types.ts';
 
-export function generateMap(kind: MapId, N: number, players: number, seed: number): GameMap {
+/** Without `land` the map is the one this seed has always given. */
+export function generateMap(
+  kind: MapId,
+  N: number,
+  players: number,
+  seed: number,
+  land?: LandRules,
+): GameMap {
   const R = rng(seed);
   const m: Draft = {
     kind,
@@ -22,14 +31,22 @@ export function generateMap(kind: MapId, N: number, players: number, seed: numbe
     things: [],
     extra: [],
     oases: [],
+    wide: !!land,
   };
   placeStarts(m);
   placeLandmarks(m);
   layGround(m);
   const hgt = raiseHills(m);
   placeBases(m);
-  placeNeutral(m);
-  placeForests(m);
+  if (m.wide) {
+    placeIslands(m);
+    const sites = placeSites(m);
+    placeForests(m);
+    openWays(m, [...sites, ...m.extra.map((e) => ({ x: Math.round(e.x), z: Math.round(e.z) }))]);
+  } else {
+    placeNeutral(m);
+    placeForests(m);
+  }
   placeFish(m);
   return { N, ter: m.ter, hgt, starts: m.starts, things: m.things, kind, seed };
 }

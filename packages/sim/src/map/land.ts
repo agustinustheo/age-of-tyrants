@@ -2,7 +2,7 @@
 import { cos, hypot, sin } from '../exact.ts';
 import type { Spot } from '../types.ts';
 import type { Draft } from './types.ts';
-import { inside, isLand, startDistance, TER } from './types.ts';
+import { inside, isLand, nearestStart, startDistance, TER } from './types.ts';
 
 const WAYS: readonly Spot[] = [
   [1, 0],
@@ -34,8 +34,104 @@ export function placeStarts(m: Draft): void {
   }
 }
 
+/** Tiles from one ford to the next on a map with room to explore. */
+const FORDS = 27;
+
+/** How far the island someone starts on reaches. With room to explore, water always lies between two of them. */
+function homeIsland(m: Draft): number {
+  const r = m.N * 0.185;
+  const half = m.N * 0.335 * sin(Math.PI / m.players);
+  return m.wide && m.players > 1 ? Math.min(r, half - 6, m.N * 0.25 - 9) : r;
+}
+
+/** Islands, lakes and oases for a map with room to explore, spread so that everyone has as many. */
+function placeWideLandmarks(m: Draft): void {
+  const c = m.N / 2;
+  const n = m.players;
+  if (m.kind === 'isles') {
+    m.extra.push({ x: c, z: c, r: m.N * 0.085 });
+    const r = m.N * 0.053;
+    /** An island in each of these directions, at the first of these distances where there is water for it. */
+    const ring = (count: number, turn: number, distances: readonly number[]) => {
+      for (let i = 0; i < count; i++) {
+        const a = turn + (i / count) * Math.PI * 2;
+        for (const d of distances) {
+          const x = c + cos(a) * m.N * d;
+          const z = c + sin(a) * m.N * d;
+          if (
+            Math.min(x, z, m.N - x, m.N - z) > r + 3 &&
+            startDistance(m, x, z) > homeIsland(m) + r + 8 &&
+            m.extra.every((e) => hypot(e.x - x, e.z - z) > e.r + r + 6)
+          ) {
+            m.extra.push({ x, z, r });
+            break;
+          }
+        }
+      }
+    };
+    ring(n, m.spin + Math.PI / n, [0.37, 0.4, 0.43]);
+    ring(4, Math.PI / 4, [0.57]);
+    return;
+  }
+  if (m.kind === 'fjord') {
+    m.extra.push({ x: c, z: c, r: m.N * 0.052 });
+  }
+  if (m.kind === 'river') {
+    return;
+  }
+  const dunes = m.kind === 'dunes';
+  if (dunes) {
+    m.oases.push({ x: c, z: c, r: 5.5 });
+  }
+  const rounds = dunes && n < 4 ? 2 : 1;
+  const ring = m.N * 0.345;
+  for (let i = 0; i < rounds; i++) {
+    const d = 24 + m.R() * Math.max(4, ring * 0.9 - 24);
+    const r = (dunes ? 3 : 2.6) + m.R() * 2.2;
+    for (let p = 0; p < n; p++) {
+      for (let k = 0; k < 160; k++) {
+        const a = m.R() * Math.PI * 2;
+        const e = Math.max(22, d + (m.R() - 0.5) * (3 + k * 0.1));
+        const x = m.starts[p].x + cos(a) * e;
+        const z = m.starts[p].z + sin(a) * e;
+        if (
+          Math.min(x, z, m.N - x, m.N - z) > 8 &&
+          nearestStart(m, x, z).p === p &&
+          m.oases.every((o) => hypot(o.x - x, o.z - z) > 17)
+        ) {
+          m.oases.push({ x, z, r });
+          break;
+        }
+      }
+    }
+  }
+  if (dunes) {
+    // and some on the borders
+    for (let i = 0; i < n; i++) {
+      for (let k = 0; k < 400; k++) {
+        const x = 9 + m.R() * (m.N - 18);
+        const z = 9 + m.R() * (m.N - 18);
+        const at = nearestStart(m, x, z);
+        if (
+          at.p === i &&
+          at.margin < 6 &&
+          at.d > 24 &&
+          m.oases.every((o) => hypot(o.x - x, o.z - z) > 18)
+        ) {
+          m.oases.push({ x, z, r: 3 + m.R() * 2.4 });
+          break;
+        }
+      }
+    }
+  }
+}
+
 /** Picks the places of islands and oases. */
 export function placeLandmarks(m: Draft): void {
+  if (m.wide) {
+    placeWideLandmarks(m);
+    return;
+  }
   const c = m.N / 2;
   if (m.kind === 'isles') {
     m.extra.push({ x: c, z: c, r: m.N * 0.1 });
@@ -62,6 +158,7 @@ export function placeLandmarks(m: Draft): void {
 /** Gives every tile its ground. */
 export function layGround(m: Draft): void {
   const c = m.N / 2;
+  const home = homeIsland(m);
   for (let z = 0; z < m.N; z++) {
     for (let x = 0; x < m.N; x++) {
       const i = z * m.N + x;
@@ -70,7 +167,7 @@ export function layGround(m: Draft): void {
       const edge = Math.min(x, z, m.N - 1 - x, m.N - 1 - z);
       let w = 1; // signed distance-ish to water, in tiles: <0 water
       if (m.kind === 'isles') {
-        w = m.N * 0.185 - sd + n * 11;
+        w = home - sd + n * (m.wide ? 8 : 11);
         for (const e of m.extra) {
           w = Math.max(w, e.r - hypot(x - e.x, z - e.z) + n * 8);
         }
@@ -83,7 +180,9 @@ export function layGround(m: Draft): void {
         const bend = sin(along * 0.075 + m.seed) * 6;
         w = Math.abs(across - bend) - 5.4 + n * 3;
         if (w < 0) {
-          const f = Math.abs(((along + m.N) % 34) - 17);
+          const f = m.wide
+            ? Math.abs(along - Math.round(along / FORDS) * FORDS)
+            : Math.abs(((along + m.N) % 34) - 17);
           if (f < 3.4) {
             m.ter[i] = TER.SHALLOW;
             continue;
@@ -91,6 +190,12 @@ export function layGround(m: Draft): void {
         }
       } else if (m.kind === 'fjord') {
         w = hypot(x - c, z - c) - m.N * 0.185 + n * 22;
+        for (const e of m.extra) {
+          w = Math.max(w, e.r - hypot(x - e.x, z - e.z) + n * 4);
+        }
+        for (const o of m.oases) {
+          w = Math.min(w, hypot(x - o.x, z - o.z) - o.r + n * 3);
+        }
         if (sd < 13) {
           w = Math.max(w, 3);
         }
@@ -105,6 +210,9 @@ export function layGround(m: Draft): void {
         const p = m.F(x * 0.045 + 90, z * 0.045 + 12, 2);
         if (sd > 20) {
           w = (0.79 - p) * 40;
+        }
+        for (const o of m.oases) {
+          w = Math.min(w, hypot(x - o.x, z - o.z) - o.r + n * 3);
         }
       }
       if (w < -1.2) {

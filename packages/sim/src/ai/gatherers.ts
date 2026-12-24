@@ -88,6 +88,26 @@ export function employVillagers(t: Turn): void {
   }
 }
 
+/** On another island they dig and cut what is there. */
+export function employSettlers(t: Turn): void {
+  const { world, p } = t;
+  const want = (['g', 'w', 's'] as const).toSorted((a, b) => p.res[a] - p.res[b]);
+  for (const v of t.abroad) {
+    if (v.ord) {
+      continue;
+    }
+    for (const k of want) {
+      const r = findRes(world, v, DUG[k], v.x, v.z, 40);
+      if (r) {
+        if (!startCamp(t, v, k === 'w' ? 'lumber' : 'mining', r)) {
+          send(t, v, r, DUG[k]);
+        }
+        break;
+      }
+    }
+  }
+}
+
 export function employFishers(t: Turn): void {
   for (const u of t.units) {
     if (u.type === 'fishingShip' && !u.ord) {
@@ -163,7 +183,7 @@ function findOther(t: Turn, v: Unit, k: keyof typeof DUG): boolean {
   let r =
     findRes(world, v, type, home.x, home.z, 26) ||
     findRes(world, v, type, v.x, v.z, 40) ||
-    findRes(world, v, type, home.x, home.z, 60);
+    findRes(world, v, type, home.x, home.z, world.limits.fetch);
   if (!r) {
     return false;
   }

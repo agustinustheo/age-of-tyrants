@@ -13,7 +13,8 @@
     "lint": "oxlint --deny-warnings",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "pace": "node scripts/pace.ts"
+    "pace": "node scripts/pace.ts",
+    "battles": "node scripts/battles.ts"
   },
   "devDependencies": {
     "@tyrants/sim": "workspace:*",

@@ -5,7 +5,7 @@ import type { Draft, ResourceThing } from './types.ts';
 import { inside, isLand, startDistance, TER } from './types.ts';
 
 /** Is there free land here, with this many free tiles around it? */
-function free(m: Draft, x: number, z: number, gap = 0): boolean {
+export function free(m: Draft, x: number, z: number, gap = 0): boolean {
   for (let b = -gap; b <= gap; b++) {
     for (let a = -gap; a <= gap; a++) {
       if (!inside(m, x + a, z + b)) {
@@ -26,7 +26,7 @@ function put(m: Draft, t: ResourceThing['t'], x: number, z: number): void {
 }
 
 /** A compact cluster of n, grown tile by tile. */
-function blob(m: Draft, t: ResourceThing['t'], at: Spot, n: number): void {
+export function blob(m: Draft, t: ResourceThing['t'], at: Spot, n: number): void {
   const open: Spot[] = [at];
   let k = 0;
   while (open.length && k < n) {
@@ -125,6 +125,37 @@ export function placeBases(m: Draft): void {
     for (let i = 0; i < 5; i++) {
       if ((q = near(m, s, 6.5, 8.5, 0))) {
         put(m, 'tree', q[0], q[1]);
+      }
+    }
+  });
+}
+
+/** What lies on the islands no one starts on, on a map with room to explore. */
+export function placeIslands(m: Draft): void {
+  m.extra.forEach((e, i) => {
+    const s = { x: Math.round(e.x), z: Math.round(e.z) };
+    const wanted: readonly (readonly [ResourceThing['t'], number, number])[] = [
+      ['gold', 9, 4],
+      ['gold', 8, 5],
+      ['stone', 5, 5],
+      ['berry', 5, 5],
+      ['tree', 14, 6],
+    ];
+    if (m.kind === 'isles') {
+      const q = near(m, s, 0, 3);
+      if (q) {
+        m.things.push({ t: 'relic', x: q[0], z: q[1] });
+        m.used[q[1] * m.N + q[0]] = 1;
+        // the big island in the middle is guarded
+        for (let k = 0; i === 0 && k < 3; k++) {
+          m.things.push({ t: 'wildRaptor', x: q[0] + 1 + (k % 2), z: q[1] + 1 + (k >> 1) });
+        }
+      }
+    }
+    for (const [t, n, r] of wanted) {
+      const q = near(m, s, 0, r);
+      if (q) {
+        blob(m, t, q, n);
       }
     }
   });

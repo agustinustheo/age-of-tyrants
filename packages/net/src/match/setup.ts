@@ -1,6 +1,6 @@
 // From a room to a battle.
 import type { BattleConfig, FactionId } from '@tyrants/sim';
-import { FACTIONS, LEADERS, MAP_SIZE, opponents, PLAYER_COLORS } from '@tyrants/sim';
+import { FACTIONS, landFor, LEADERS, PLAYER_COLORS } from '@tyrants/sim';
 import type { RoomSettings, Seat } from '../messages/match.ts';
 
 /** A short tag from a player's secret key. Others see this in place of the key itself. */
@@ -28,7 +28,7 @@ export function setupOf(room: RoomSettings & { seats: readonly Seat[] }): Battle
   };
   return {
     map: room.map,
-    size: MAP_SIZE[opponents(room.seats.length - 1)],
+    ...landFor(room.size, room.seats.length - 1),
     seed: room.seed,
     start: room.start,
     speed: room.speed,

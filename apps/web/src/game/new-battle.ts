@@ -1,6 +1,6 @@
 // Who plays in a new battle against computers, from the choices on the setup screen.
 import type { BattleConfig, FactionId } from '@tyrants/sim';
-import { FACTIONS, LEADERS, MAP_SIZE, opponents, PLAYER_COLORS } from '@tyrants/sim';
+import { FACTIONS, landFor, LEADERS, PLAYER_COLORS } from '@tyrants/sim';
 import type { Options } from '../page/storage.ts';
 
 export function newBattle(o: Options): BattleConfig {
@@ -26,7 +26,7 @@ export function newBattle(o: Options): BattleConfig {
   };
   return {
     map: o.map,
-    size: MAP_SIZE[opponents(o.foes)],
+    ...landFor(o.size, o.foes),
     seed: o.seed,
     players: [
       { name: 'You', faction: o.faction, color: color(o.faction), team: 1, ai: null },

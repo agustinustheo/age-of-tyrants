@@ -139,6 +139,8 @@ export type CommonTechId =
   | 'conscription';
 /** `ut_` is a faction's own technology, `elite_` the upgrade of its unique unit. */
 export type TechId = CommonTechId | `ut_${FactionId}` | `elite_${FactionId}`;
+/** How much land a battle gets. */
+export type MapSizeId = 'small' | 'standard' | 'large';
 export type MapId = 'plains' | 'river' | 'isles' | 'dunes' | 'fjord';
 export type Biome = 'steppe' | 'forest' | 'desert' | 'snow';
 export type DifficultyId = 'easy' | 'normal' | 'hard' | 'brutal';

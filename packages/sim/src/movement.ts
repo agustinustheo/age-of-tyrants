@@ -2,6 +2,7 @@
 import { UNITS } from './data/units.ts';
 import { domainIndex, rectOf } from './entities.ts';
 import { atan2, hypot } from './exact.ts';
+import type { DomainIndex } from './path.ts';
 import { rectDist } from './path.ts';
 import { shift } from './space.ts';
 import { DT } from './time.ts';
@@ -35,6 +36,32 @@ export function toward(world: World, u: Unit, x: number, z: number, sp: number):
   shift(world, u, (dx / L) * st, (dz / L) * st);
   u.want = st;
   u.mv = 1;
+}
+
+/** Where a unit has to stop on its way to a place it cannot get to, or null when it can get there. */
+function shoreTowards(
+  world: World,
+  u: Unit,
+  rect: Rect,
+  reach: number,
+  D: DomainIndex,
+): Rect | null {
+  const c = world.nav.compAt(u.x, u.z, D);
+  if (!c) {
+    return null;
+  }
+  for (let z = Math.floor(rect.z0 - reach); z <= rect.z1 + reach; z++) {
+    for (let x = Math.floor(rect.x0 - reach); x <= rect.x1 + reach; x++) {
+      if (world.nav.compAt(x, z, D) === c && rectDist(x + 0.5, z + 0.5, rect) <= reach) {
+        return null;
+      }
+    }
+  }
+  const x = (rect.x0 + rect.x1) / 2;
+  const z = (rect.z0 + rect.z1) / 2;
+  const team = world.players[u.owner].team;
+  const q = world.nav.nearest(x, z, D, c, team) ?? world.nav.closest(x, z, D, c, team);
+  return q && { x0: q[0], z0: q[1], x1: q[0], z1: q[1] };
 }
 
 export function go(world: World, u: Unit, rect: Rect, reach: number): Progress {
@@ -82,8 +109,20 @@ export function go(world: World, u: Unit, rect: Rect, reach: number): Progress {
         u.part = false;
         world.budget -= 20;
       } else {
-        u.path = world.nav.find(u.x, u.z, rect, Math.max(reach, 0.72), D, team) || [];
-        u.part = world.nav.partial;
+        const shore = world.limits.wide
+          ? shoreTowards(world, u, rect, Math.max(reach, 0.72), D)
+          : null;
+        u.path =
+          world.nav.find(
+            u.x,
+            u.z,
+            shore ?? rect,
+            shore ? 0.72 : Math.max(reach, 0.72),
+            D,
+            team,
+            world.limits.way,
+          ) || [];
+        u.part = world.nav.partial || !!shore;
         world.budget -= world.nav.exp + 40;
       }
       u.rp = world.tick + (u.part ? 30 : 7);

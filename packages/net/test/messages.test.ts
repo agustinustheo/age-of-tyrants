@@ -27,6 +27,7 @@ test('what is out of range falls back to something sensible', () => {
       e: 1,
       h: 'p1',
       map: '__proto__',
+      size: 'constructor',
       seed: -4,
       start: 'x',
       speed: 9,
@@ -34,6 +35,7 @@ test('what is out of range falls back to something sensible', () => {
     }),
   ).toMatchObject({
     map: 'plains',
+    size: 'small',
     seed: 7,
     start: 'standard',
     speed: 1.5,

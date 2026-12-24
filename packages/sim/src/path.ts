@@ -212,6 +212,27 @@ export class Nav {
     return best;
   }
 
+  /** The same for region c however far it is: looks at every tile of the map. */
+  closest(x: number, z: number, dom: DomainIndex, c: number, team: number): Spot | null {
+    const { N } = this;
+    const comp = this.comp[dom];
+    let best: Spot | null = null;
+    let bd = 1e9;
+    for (let i = 0; i < N * N; i++) {
+      if (comp[i] !== c || !this.passI(i, dom, team)) {
+        continue;
+      }
+      const u = (i % N) + 0.5;
+      const v = ((i / N) | 0) + 0.5;
+      const d = hypot(u - x, v - z);
+      if (d < bd) {
+        bd = d;
+        best = [u, v];
+      }
+    }
+    return best;
+  }
+
   clear(
     x0: number,
     z0: number,

@@ -5,7 +5,8 @@
 // - A saved battle is only checked to be JSON. One that does not open keeps its button on the title screen.
 // - There is one saved battle, and Game.finish removes it at the end of every battle.
 import { clean, isCode, isRecord } from '@tyrants/net';
-import type { DifficultyId, FactionId, MapId, SavedWorld, StartId } from '@tyrants/sim';
+import type { DifficultyId, FactionId, MapId, MapSizeId, SavedWorld, StartId } from '@tyrants/sim';
+import { MAP_SIZES } from '@tyrants/sim';
 
 const SAVE = 'tyrants.save';
 const OPTIONS = 'tyrants.opt';
@@ -42,6 +43,7 @@ const record = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
 export interface Options {
   faction: FactionId;
   map: MapId;
+  size: MapSizeId;
   foes: number;
   diff: DifficultyId;
   start: StartId;
@@ -53,6 +55,7 @@ export interface Options {
 const DEFAULTS: Options = {
   faction: 'iron',
   map: 'plains',
+  size: 'standard',
   foes: 1,
   diff: 'easy',
   start: 'standard',
@@ -64,7 +67,8 @@ export const newSeed = (): number => (1 + Math.random() * 99999) | 0;
 
 export function readOptions(): Options {
   const o = { ...DEFAULTS, ...record(read(OPTIONS)) } as Options;
-  return { ...o, foes: Number(o.foes), speed: Number(o.speed), seed: newSeed() };
+  const size = Object.hasOwn(MAP_SIZES, o.size) ? o.size : DEFAULTS.size;
+  return { ...o, size, foes: Number(o.foes), speed: Number(o.speed), seed: newSeed() };
 }
 export const writeOptions = (o: Options): boolean => write(OPTIONS, o);
 

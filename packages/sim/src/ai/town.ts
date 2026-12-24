@@ -3,6 +3,7 @@ import { BUILDINGS } from '../data/buildings.ts';
 import { FACTIONS } from '../data/factions.ts';
 import type { BuildingId } from '../data/ids.ts';
 import { hypot } from '../exact.ts';
+import { reachable } from '../movement.ts';
 import { sendBuilders } from '../orders.ts';
 import { canPlace, place } from '../placement.ts';
 import { bCost, bldOk, can } from '../rules.ts';
@@ -139,16 +140,15 @@ export function buildTown(t: Turn): void {
 /** Sites nobody works on get builders again. */
 export function sendBuildersToSites(t: Turn): void {
   for (const b of t.building) {
-    const taken = t.villagers.some(
+    const near = t.abroad.length
+      ? [...t.villagers, ...t.abroad].filter((v) => reachable(t.world, v, b))
+      : t.villagers;
+    const taken = near.some(
       (v) =>
         v.ord?.t === 'build' && (v.ord.id === b.id || v.q.some((q) => 'id' in q && q.id === b.id)),
     );
     if (!taken) {
-      const v = nearestVillagers(
-        t.villagers,
-        b,
-        b.type === 'castle' || b.type === 'wonder' ? 6 : 2,
-      );
+      const v = nearestVillagers(near, b, b.type === 'castle' || b.type === 'wonder' ? 6 : 2);
       if (v.length) {
         sendBuilders(t.world, t.p.id, idsOf(v), b.id);
       }
@@ -170,7 +170,11 @@ export function startBuilding(
   if (bldOk(world, p, type) || !can(p, bCost(p, type)) || (ai.cd[k] || 0) > world.time) {
     return null;
   }
-  const q = findPlace(world, p, type, near, r0, r1, type === 'farm' ? 0 : 1);
+  const from = world.limits.wide && crew?.length ? crew[0] : undefined;
+  let q = findPlace(world, p, type, near, r0, r1, type === 'farm' ? 0 : 1, from);
+  if (!q && world.limits.wide && !from && t.noLand) {
+    q = findPlace(world, p, type, near, r0, r1, 0); // a full island: walls may touch
+  }
   if (!q) {
     ai.cd[k] = world.time + 12;
     return null;
@@ -193,6 +197,8 @@ export function findPlace(
   r0: number,
   r1: number,
   pad = 1,
+  /** A builder on another island. */
+  crew?: Unit,
 ): Spot | null {
   const d = BUILDINGS[type];
   const S = d.w;
@@ -201,7 +207,8 @@ export function findPlace(
   let bs = 1e9;
   const from = p.ai ? p.ai.home : near;
   const c = world.nav.nearest(from.x, from.z + 3, 0, 0, -1, 10);
-  const comp = c ? world.nav.compAt(c[0], c[1], 0) : 0;
+  const comp =
+    (crew && world.nav.compAt(crew.x, crew.z, 0)) || (c ? world.nav.compAt(c[0], c[1], 0) : 0);
   const crowded = (x: number, z: number) => {
     for (let b = z - pad; b < z + S + pad; b++) {
       for (let a = x - pad; a < x + S + pad; a++) {

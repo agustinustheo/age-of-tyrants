@@ -18,8 +18,10 @@ export interface Turn {
   blds: Building[];
   done: Building[];
   building: Building[];
-  /** Outdoors. */
+  /** Outdoors, and at home. */
   villagers: Unit[];
+  /** Outdoors, on another island. */
+  abroad: Unit[];
   fishers: Unit[];
   /** The middle of its town. */
   home: Point;

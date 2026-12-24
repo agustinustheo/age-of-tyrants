@@ -1,6 +1,6 @@
 // The room before the battle: who sits where, and what the host has chosen.
 import type { BattleConfig, FactionId } from '@tyrants/sim';
-import { DIFFICULTY, FACTIONS, MAPS } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, pick, whole } from '../messages/check.ts';
 import type { HeardLobby, Hello, Lobby, RoomSettings, Seat } from '../messages/match.ts';
 import { isSpeed, isStart, SEATS } from '../messages/match.ts';
@@ -16,6 +16,7 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
     e: 1,
     h: id,
     map: pick(MAPS, o.map, 'plains'),
+    size: pick(MAP_SIZES, o.size, 'standard'),
     seed: whole(o.seed, 1, 99999, 7),
     start: isStart(o.start) ? o.start : 'standard',
     speed: isSpeed(speed) ? speed : 1.5,
@@ -65,6 +66,7 @@ export function changeSettings(m: Match, o: Partial<Record<keyof RoomSettings, u
     return;
   }
   l.map = pick(MAPS, o.map, l.map);
+  l.size = pick(MAP_SIZES, o.size, l.size);
   if (isStart(o.start)) {
     l.start = o.start;
   }

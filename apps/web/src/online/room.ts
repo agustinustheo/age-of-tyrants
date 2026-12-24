@@ -15,6 +15,7 @@ import {
   lore,
   MAP_CHOICES,
   nameOf,
+  SIZE_CHOICES,
   SPEED_CHOICES,
   START_CHOICES,
 } from '../screens/parts.ts';
@@ -67,12 +68,13 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
   part('link', address(hub, link, f.code));
   part('set', settings(lob, m.host));
   part('go', m.host ? march(m.why()) : ready(me.r));
-  const view = JSON.stringify([lob.map, lob.seed, lob.seats.map((s) => s.f)]);
+  const view = JSON.stringify([lob.map, lob.size, lob.seed, lob.seats.map((s) => s.f)]);
   if (view !== drawn.view) {
     drawn.view = view;
     drawPreview(
       $('.opts canvas', menu),
       lob.map,
+      lob.size,
       Math.max(2, lob.seats.length),
       lob.seed,
       lob.seats.map((s) => FACTIONS[s.f].color),
@@ -135,6 +137,7 @@ function settings(l: Lobby, host: boolean): string {
     `<label>${name}${host ? dropdown('n', id, l[id], choices) : `<span>${nameOf(choices, l[id])}</span>`}</label>`;
   return (
     line('Map', 'map', MAP_CHOICES) +
+    line('Map size', 'size', SIZE_CHOICES) +
     line('Start', 'start', START_CHOICES) +
     line('Speed', 'speed', SPEED_CHOICES)
   );

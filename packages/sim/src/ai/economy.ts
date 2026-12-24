@@ -84,7 +84,7 @@ export function trainVillagers(t: Turn): void {
     if (
       b.type === 'tc' &&
       b.q.length < 2 &&
-      V.length + queued() < t.D.vills &&
+      V.length + t.abroad.length + queued() < t.D.vills &&
       !(
         next &&
         V.length >= villagersForAge(t) + 3 &&
@@ -137,11 +137,25 @@ export function balanceMarket(t: Turn): void {
   if (!t.done.some((b) => b.type === 'market') || t.ai.n % 4 !== 0) {
     return;
   }
+  /** Too poor for a camp where there is still wood and gold: it sells what lies around. */
+  const broke = world.limits.wide && !t.saving && (p.res.w < 120 || p.res.g < 60);
+  if (broke) {
+    for (const k of ['s', 'f'] as const) {
+      if (p.res[k] > 300 && p.res.g < 300) {
+        trade(world, p.id, k, false);
+      }
+    }
+    if (p.res.w < 120) {
+      trade(world, p.id, 'w', true);
+    }
+  }
   for (const k of ['f', 'w', 's'] as const) {
     if (p.res[k] > 1100 + amount(reserved, k) && p.res.g < 900) {
       trade(world, p.id, k, false);
     }
-    if (p.res[k] < 100 + amount(reserved, k) && p.res.g > 420 + amount(reserved, 'g')) {
+    // with much gold and nothing left to cut or dig nearby, it lives off the market
+    const low = world.limits.wide && k !== 's' && p.res.g > 1500 ? 500 : 100;
+    if (p.res[k] < low + amount(reserved, k) && p.res.g > 420 + amount(reserved, 'g')) {
       trade(world, p.id, k, true);
     }
   }

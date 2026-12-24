@@ -40,6 +40,7 @@ test('settings of the JavaScript game load: it kept numbers as text', () => {
   expect(readOptions()).toMatchObject({
     faction: 'jade',
     map: 'river',
+    size: 'standard',
     foes: 3,
     diff: 'hard',
     start: 'tyrant',
@@ -49,7 +50,14 @@ test('settings of the JavaScript game load: it kept numbers as text', () => {
 });
 
 test('without settings, or with broken ones, the usual choices stand', () => {
-  const usual = { faction: 'iron', map: 'plains', foes: 1, diff: 'easy', speed: 1.5 };
+  const usual = {
+    faction: 'iron',
+    map: 'plains',
+    size: 'standard',
+    foes: 1,
+    diff: 'easy',
+    speed: 1.5,
+  };
   expect(readOptions()).toMatchObject(usual);
   local.setItem('tyrants.opt', '{broken');
   expect(readOptions()).toMatchObject(usual);

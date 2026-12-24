@@ -1,13 +1,13 @@
-// How fast computer players grow: pnpm pace [difficulty] [map] [seed]
-import type { DifficultyId, FactionId, MapId, Player } from '@tyrants/sim';
-import { World } from '@tyrants/sim';
+// How fast computer players grow: pnpm pace [difficulty] [map] [seed] [size]
+import type { DifficultyId, FactionId, MapId, MapSizeId, Player } from '@tyrants/sim';
+import { landFor, World } from '@tyrants/sim';
 
-const [ai = 'hard', map = 'plains', seed = '11'] = process.argv.slice(2);
+const [ai = 'hard', map = 'plains', seed = '11', size = 'standard'] = process.argv.slice(2);
 const FACTIONS: FactionId[] = ['iron', 'emerald'];
 const MINUTES = 25;
 const w = new World({
   map: map as MapId,
-  size: 88,
+  ...landFor(size as MapSizeId, 1),
   seed: Number(seed),
   players: FACTIONS.map((f) => ({ name: f, faction: f, color: '#fff', ai: ai as DifficultyId })),
 });
@@ -31,4 +31,4 @@ for (let m = 1; m <= MINUTES && !w.over; m++) {
   }
 }
 const end = w.over ? ` winner team ${w.over.team}` : '';
-console.log(`${ai} ${map} ${seed}${end}\n${rows.join('\n')}`);
+console.log(`${ai} ${map} ${seed} ${size}${end}\n${rows.join('\n')}`);

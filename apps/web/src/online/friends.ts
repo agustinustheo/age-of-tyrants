@@ -142,12 +142,12 @@ export class Friends {
     }
     this.key = key || newKey();
     this.link = link;
-    const { map, seed, start, speed, faction } = g.options;
+    const { map, size, seed, start, speed, faction } = g.options;
     const m = new Match(
       link,
       { name: readName() || 'Player', key: this.key, faction },
       this.events(),
-      host ? { map, seed, start, speed: speed as Speed } : null,
+      host ? { map, size, seed, start, speed: speed as Speed } : null,
     );
     this.match = m;
     this.changed(m);

@@ -3,6 +3,7 @@ export * from './types.ts';
 export * from './buildings.ts';
 export * from './cost.ts';
 export * from './factions.ts';
+export * from './land.ts';
 export * from './rules.ts';
 export * from './select.ts';
 export * from './techs.ts';

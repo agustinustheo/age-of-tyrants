@@ -1,7 +1,7 @@
 // The choices for a battle against computers.
 import { painting } from '@tyrants/assets';
 import type { FactionDef, FactionId } from '@tyrants/sim';
-import { FACTIONS, MAPS } from '@tyrants/sim';
+import { FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
 import { $, find } from '../page/dom.ts';
@@ -14,6 +14,7 @@ import {
   LEVEL_CHOICES,
   lore,
   MAP_CHOICES,
+  SIZE_CHOICES,
   SPEED_CHOICES,
   START_CHOICES,
 } from './parts.ts';
@@ -39,11 +40,13 @@ export function drawSetup(g: Game): void {
     .map((f) => banner(f, f.id === o.faction))
     .join('')}</div>
   ${lore(o.faction)}
-  <div class="opts"><canvas width="600" height="300"></canvas>${pick('Map', 'map', MAP_CHOICES)}<small>${MAPS[o.map].desc}</small>${pick('Opponents', 'foes', FOES)}${pick('Difficulty', 'diff', LEVEL_CHOICES)}${
+  <div class="opts"><canvas width="600" height="300"></canvas>${pick('Map', 'map', MAP_CHOICES)}<small>${MAPS[o.map].desc}</small>${pick('Map size', 'size', SIZE_CHOICES)}<small>${MAP_SIZES[o.size].desc}</small>${pick('Opponents', 'foes', FOES)}${pick('Difficulty', 'diff', LEVEL_CHOICES)}${
     o.foes > 1 ? pick('Sides', 'teams', SIDES) : ''
   }${pick('Start', 'start', START_CHOICES)}${pick('Speed', 'speed', SPEED_CHOICES)}${btn('go', 'March', 'go')}</div></div>`;
   menu.scrollTop = keep;
-  drawPreview($('.opts canvas', menu), o.map, o.foes + 1, o.seed, [FACTIONS[o.faction].color]);
+  drawPreview($('.opts canvas', menu), o.map, o.size, o.foes + 1, o.seed, [
+    FACTIONS[o.faction].color,
+  ]);
 }
 
 const banner = (f: FactionDef, chosen: boolean): string =>

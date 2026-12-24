@@ -7,6 +7,8 @@ import type { BuildingStats, Cost, TechDef, UnitStats } from './data/types.ts';
 import { kill } from './death.ts';
 import { addBuilding, addRes, addUnit, removeRes } from './entities.ts';
 import { cargo } from './garrison.ts';
+import type { Limits } from './limits.ts';
+import { limitsOf } from './limits.ts';
 import { generateMap } from './map/generate.ts';
 import type { Random } from './map/random.ts';
 import { rng } from './map/random.ts';
@@ -46,6 +48,7 @@ export class World {
   readonly cfg: BattleConfig;
   /** Tiles along one side. Tile (x, z) has index z * N + x. */
   readonly N: number;
+  readonly limits: Limits;
   /** The only source of chance in a battle. */
   readonly R: Random;
   readonly map: GameMap;
@@ -83,8 +86,9 @@ export class World {
   constructor(cfg: BattleConfig, load?: SavedWorld | null) {
     this.cfg = cfg;
     this.N = cfg.size;
+    this.limits = limitsOf(cfg);
     this.R = rng(cfg.seed ^ 0x5bd1e995);
-    this.map = generateMap(cfg.map, cfg.size, cfg.players.length, cfg.seed);
+    this.map = generateMap(cfg.map, cfg.size, cfg.players.length, cfg.seed, cfg.land);
     this.nav = new Nav(this.N, this.map.ter);
     this.occ = new Int32Array(this.N * this.N);
     this.HC = Math.ceil(this.N / 2);

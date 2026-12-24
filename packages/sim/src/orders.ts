@@ -6,7 +6,7 @@ import { domainIndex } from './entities.ts';
 import { atan2, hypot } from './exact.ts';
 import type { Slot } from './formation.ts';
 import { formationSlots } from './formation.ts';
-import type { Entity, MoveKind, Order, Unit } from './types.ts';
+import type { Entity, MoveKind, Order, Spot, Unit } from './types.ts';
 import type { World } from './world.ts';
 
 export function ownUnits(world: World, pid: number, ids: readonly number[]): Unit[] {
@@ -86,13 +86,20 @@ export function moveGroup(
     const dir = hypot(x - cx, z - cz) > 0.5 ? atan2(x - cx, z - cz) : g[0].dir;
     const sp = Math.min(...g.map((u) => world.S(u).speed));
     const team = world.players[g[0].owner].team;
+    /** The end of the land towards a goal that is far across the water, by region. */
+    const ends = new Map<number, Spot | null>();
     const S: Slot[] = g.length > 1 ? formationSlots(g, x, z, form, dir) : [[g[0], x, z]];
     for (let [u, a, b] of S) {
       a = Math.max(0.5, Math.min(world.N - 0.5, a));
       b = Math.max(0.5, Math.min(world.N - 0.5, b));
       if (D !== undefined) {
         const c = world.nav.compAt(u.x, u.z, D);
-        const q = world.nav.nearest(a, b, D, c, team);
+        let q = ends.has(c) ? null : world.nav.nearest(a, b, D, c, team);
+        if (!q && world.limits.wide) {
+          const end = ends.get(c) ?? world.nav.closest(x, z, D, c, team);
+          ends.set(c, end);
+          q = end && (world.nav.nearest(end[0] + a - x, end[1] + b - z, D, c, team, 12) ?? end);
+        }
         if (!q) {
           continue;
         }

@@ -56,7 +56,10 @@ export interface Draft extends Omit<GameMap, 'hgt'> {
   used: Uint8Array;
   /** Islands no one starts on. */
   extra: Disc[];
+  /** Oases, ponds and tarns. */
   oases: Disc[];
+  /** Laid out by the rules for maps with room to explore. */
+  wide: boolean;
 }
 
 export const inside = (m: Draft, x: number, z: number): boolean =>
@@ -70,4 +73,26 @@ export function startDistance(m: Draft, x: number, z: number): number {
     d = Math.min(d, hypot(x - s.x, z - s.z));
   }
   return d;
+}
+
+/** The start closest to a point, how far it is, and how much further the next one is. */
+export function nearestStart(
+  m: Draft,
+  x: number,
+  z: number,
+): { p: number; d: number; margin: number } {
+  let p = 0;
+  let d = 1e9;
+  let next = 1e9;
+  m.starts.forEach((s, i) => {
+    const e = hypot(x - s.x, z - s.z);
+    if (e < d) {
+      next = d;
+      d = e;
+      p = i;
+    } else {
+      next = Math.min(next, e);
+    }
+  });
+  return { p, d, margin: next - d };
 }

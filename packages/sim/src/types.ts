@@ -13,6 +13,7 @@ import type {
   TechId,
   UnitId,
 } from './data/ids.ts';
+import type { LandRules } from './data/land.ts';
 import type { Bonus, BuildingStats, Cost, Economy, UnitStats } from './data/types.ts';
 
 export interface Point {
@@ -43,6 +44,8 @@ export interface BattleConfig {
   map: MapId;
   /** Tiles along one side. */
   size: number;
+  /** Which rules lay out the map. Without it, the first ones. landFor gives this and the size. */
+  land?: LandRules;
   seed: number;
   /** Seat 0 is player 1, and so on. */
   players: SeatConfig[];
@@ -320,6 +323,18 @@ export interface Stats {
 }
 
 /** What a computer player has in mind. Saved with the battle. */
+/** A trip across the sea. */
+export interface Ferry {
+  ship: number;
+  crew: number[];
+  /** Where they land. */
+  x: number;
+  z: number;
+  /** The ship comes to the crew, they get on board, and it sails. */
+  step: 'call' | 'board' | 'sail';
+  /** When this step began. */
+  t: number;
+}
 export interface Mind {
   home: Point;
   wave: number;
@@ -338,6 +353,7 @@ export interface Mind {
   start?: number;
   band?: number[];
   rest?: number;
+  ferries?: Ferry[];
 }
 
 export type Purse = Record<ResourceKey, number>;

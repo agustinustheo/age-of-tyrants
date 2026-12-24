@@ -3,7 +3,7 @@ import { painting } from '@tyrants/assets';
 import type { Speed } from '@tyrants/net';
 import { SPEEDS, STARTS } from '@tyrants/net';
 import type { FactionId, StartId } from '@tyrants/sim';
-import { DIFFICULTY, FACTIONS, MAPS, UNITS } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS, UNITS } from '@tyrants/sim';
 import type { FriendAction } from '../online/actions.ts';
 import { esc } from '../page/dom.ts';
 import { unitIcon } from '../view/sprites/icons.ts';
@@ -48,6 +48,7 @@ export const nameOf = (choices: readonly Choice[], value: string | number): stri
 const named = (table: Record<string, { name: string }>): Choice[] =>
   Object.entries(table).map(([id, { name }]) => [id, name]);
 export const MAP_CHOICES = named(MAPS);
+export const SIZE_CHOICES = named(MAP_SIZES);
 export const LEVEL_CHOICES = named(DIFFICULTY);
 export const FACTION_CHOICES = named(FACTIONS);
 const START_NAME: Record<StartId, string> = {
