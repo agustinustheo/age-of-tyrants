@@ -1,0 +1,17 @@
+// Trigonometry built only from + - * / and square root, which every browser rounds the same way. Math.sin and friends
+// may differ in the last digit from one browser to the next, and in a network match that is enough to drift apart.
+const PI = 3.141592653589793, TAU = 6.283185307179586, H = 1.5707963267948966;
+export const sq = x => x * x;
+export const hypot = (a, b) => Math.sqrt(a * a + b * b);
+export function sin(x) {
+  x -= Math.round(x / TAU) * TAU; if (x > H) x = PI - x; else if (x < -H) x = -PI - x; const y = x * x;
+  return x * (1 - y / 6 * (1 - y / 20 * (1 - y / 42 * (1 - y / 72 * (1 - y / 110 * (1 - y / 156 * (1 - y / 210 * (1 - y / 272 * (1 - y / 342)))))))));
+}
+export const cos = x => sin(x + H);
+function atan(x) { // 0 to 1
+  let k = 0; if (x > .2679491924311227) { x = (x * 1.7320508075688772 - 1) / (1.7320508075688772 + x); k = .5235987755982989; } const y = x * x; let s = 0;
+  for (let n = 21; n > 0; n -= 2) s = 1 / n - y * s; return k + x * s;
+}
+export function atan2(y, x) {
+  const a = Math.abs(x), b = Math.abs(y); if (!a && !b) return 0; let t = b > a ? H - atan(a / b) : atan(b / a); if (x < 0) t = PI - t; return y < 0 ? -t : t;
+}

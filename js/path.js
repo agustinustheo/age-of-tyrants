@@ -1,9 +1,10 @@
 // Grid A* with line-of-sight smoothing, plus connected regions per movement domain.
 // Domains: 0 land, 1 water, 2 amphibious. Flyers do not path.
+import { hypot } from './exact.js';
 export const DOM = { land: 0, water: 1, amph: 2 };
 const D8 = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, 1.4142], [1, -1, 1.4142], [-1, 1, 1.4142], [-1, -1, 1.4142]];
 
-export const rectDist = (x, z, r) => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
+export const rectDist = (x, z, r) => hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
 
 export class Nav {
   constructor(N, ter) {
@@ -58,13 +59,13 @@ export class Nav {
       if (best && r > bd + 1) break;
       for (let a = -r; a <= r; a++) for (const [p, q] of [[a, -r], [a, r], [-r, a], [r, a]]) {
         const u = X + p, v = Z + q; if (!this.pass(u, v, dom, team) || (c && this.compAt(u, v, dom) !== c)) continue;
-        const d = Math.hypot(u + .5 - x, v + .5 - z); if (d < bd) { bd = d; best = [u + .5, v + .5]; }
+        const d = hypot(u + .5 - x, v + .5 - z); if (d < bd) { bd = d; best = [u + .5, v + .5]; }
       }
     }
     return best;
   }
   clear(x0, z0, x1, z1, dom, team, w = .28) { // corridor of half-width w is free
-    const dx = x1 - x0, dz = z1 - z0, L = Math.hypot(dx, dz); if (L < 1e-4) return true;
+    const dx = x1 - x0, dz = z1 - z0, L = hypot(dx, dz); if (L < 1e-4) return true;
     const n = Math.ceil(L / .3), ox = -dz / L * w, oz = dx / L * w;
     for (let i = 0; i <= n; i++) { const t = i / n, x = x0 + dx * t, z = z0 + dz * t; if (!this.pass(x + ox, z + oz, dom, team) || !this.pass(x - ox, z - oz, dom, team)) return false; }
     return true;

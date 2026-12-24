@@ -17,7 +17,7 @@ const BIOME = {
 const FLY = 3.2, D4 = Math.PI / 4;
 // hip heights: how far one walk cycle carries each creature
 const HIP = { breacher: .7, spinethrower: .72, powderback: .6, siegeWarden: 1.9, marshRanger: .5 }, hip = t => HIP[t] || (SIZE[t] && UNITS[t].domain !== 'water' ? SIZE[t] : .38); // how long a unit's legs are, for the pace of its stride
-const WHITE = [1, 1, 1];
+const WHITE = [1, 1, 1], LOAD = { berry: 'haulBerries', farm: 'haulGrain', carcass: 'haulMeat', f: 'haulBerries', w: 'haulWood', g: 'haulGold', s: 'haulStone', tree: 'haulWood', gold: 'haulGold', stone: 'haulStone' };
 
 export class View {
   constructor(canvas) {
@@ -36,7 +36,7 @@ export class View {
   // Sprite sheets are baked on first use and kept for the session.
   static sheets = {};
   sheet(key, make, layer, o) { return this.sp[key] ||= (() => { const s = new Sprites(this.scene, View.sheets[key] ||= make(), layer, o); return s; })(); }
-  unitS(t, vr = 0) { const d = UNITS[t].domain; return this.sheet('u' + t + vr, () => bakeUnit(t, vr), d === 'air' ? 9 : 7, { unit: d !== 'air' && d !== 'water', shadow: d !== 'air' && d !== 'water' }); }
+  unitS(t, vr = 0) { const d = (UNITS[t] || UNITS.villager).domain; return this.sheet('u' + t + vr, () => bakeUnit(t, vr), d === 'air' ? 9 : 7, { unit: d !== 'air' && d !== 'water', shadow: d !== 'air' && d !== 'water' }); }
   bldS(t, st, rot) { return this.sheet('b' + t + st + (rot ? 1 : 0), () => bakeBuilding(t, st, rot), BUILDINGS[t].walk ? 2 : 5, { flat: BUILDINGS[t].walk }); }
   natS(k, v) { return this.sheet('n' + k + v, () => bakeNature(k, v), k === 'tuft' ? 3 : 5, { flat: k === 'tuft', shadow: k !== 'tuft' && k !== 'fish' }); }
 
@@ -103,7 +103,7 @@ export class View {
     }
     for (const b of this.ruins = this.ruins.filter(b => (b.t += dt) < 14)) if (this.inView(b.x, b.z, 5)) this.bldS(b.type, b.st, b.rot).add(b.x, b.y, b.z, BF.rubble, [.35, .3, .27], -b.w / 2, Math.min(1, (14 - b.t) / 4));
     for (const b of w.blds) {
-      if (!this.inView(b.x, b.z, 5 + b.w)) continue; const seen = this.reveal || w.sees(me, b); if (!seen && !b.known) continue; const d = BUILDINGS[b.type], p = P[b.owner], st = FACTIONS[p.faction].style, y = d.water ? 0 : w.height(b.x, b.z), hurt = w.tick - (b.lastHit ?? -99) < 3 ? .3 : 0, fr = b.done ? b.type === 'mill' ? BF.spin + (t * 5 + b.id | 0) % 8 : BF.full : b.prog < .25 ? BF.s1 : b.prog < .6 ? BF.s2 : BF.s3;
+      if (!this.inView(b.x, b.z, 5 + b.w)) continue; const seen = this.reveal || w.sees(me, b); if (!seen && !(b.known & 1 << me)) continue; const d = BUILDINGS[b.type], p = P[b.owner], st = FACTIONS[p.faction].style, y = d.water ? 0 : w.height(b.x, b.z), hurt = w.tick - (b.lastHit ?? -99) < 3 ? .3 : 0, fr = b.done ? b.type === 'mill' ? BF.spin + (t * 5 + b.id | 0) % 8 : BF.full : b.prog < .25 ? BF.s1 : b.prog < .6 ? BF.s2 : BF.s3;
       this.bldS(b.type, st, b.rot).add(b.x, y, b.z, fr, teamS(p.color), b.id % 32 * .001, 1, hurt, b.w > b.d ? 1 : b.d > b.w ? -1 : 0); this.vis.push({ e: b, k: d.walk ? 1.2 : 1, x: b.x, y, z: b.z, r: b.w / 2, d: b.d / 2, h: b.done ? d.h * .85 : .6 }); if (sel.has(b.id)) this.sq.add(b.x, y, b.z, b.w + .1, b.owner === me ? '#ffffff' : w.foe(me, b.owner) ? '#ff5a43' : '#ffe27a', b.d + .1);
       if (b.done && seen && !d.walk && b.hp < b.max * .7) { const f = 1 - b.hp / b.max; if (Math.random() < dt * 16 * f) { const X = b.x + (Math.random() - .3) * b.w * .6, Z = b.z + (Math.random() - .3) * b.d * .6, Y = y + d.h * (.25 + Math.random() * .4); this.puff(X, Y, Z, 'fire'); if (Math.random() < .6) this.puff(X, Y + .3, Z, 'smoke'); } } else if (b.done && seen && b.type === 'blacksmith' && Math.random() < dt * 3) this.puff(b.x - .6, y + 1.7, b.z - .55, 'smoke'); else if (b.done && seen && st === 'pale' && ['castle', 'shrine', 'tc'].includes(b.type) && Math.random() < dt * 4) this.puff(b.x + (Math.random() - .5) * b.w, y + .3, b.z + b.d * .5, 'ghost');
     }
@@ -111,9 +111,9 @@ export class View {
       if (u.inside || u.dead) continue; const x = u.px + (u.x - u.px) * alpha, z = u.pz + (u.z - u.pz) * alpha, d = UNITS[u.type], air = d.domain === 'air', sea = d.domain === 'water'; let s = live.get(u.id); if (!s) live.set(u.id, s = { ph: Math.random() * 6, k: -1, y: null, n: Math.random() * 10, mv: 0 }); s.seen = t; const sp = u.mv ? Math.hypot(u.x - u.px, u.z - u.pz) / .05 : 0; s.mv += (Math.min(1, sp / (d.speed * .5)) - s.mv) * Math.min(1, dt * 12);
       s.ph += air ? dt * (d.r > .8 ? 4 : 6.5) : sea ? dt * (.6 + sp * 2.4) : dt * (ui.speed || 1) * sp * 2.75 / hip(u.type); if (!this.inView(x, z, 4 + d.h)) continue; if (!this.reveal && u.owner !== me && !w.sees(me, u)) continue;
       const raw = u.dir / D4; let k = s.k; if (k < 0 || Math.abs((((raw - k) % 8) + 12) % 8 - 4) > .62) k = s.k = ((Math.round(raw) % 8) + 8) % 8; // hysteresis stops direction flicker
-      const Y = this.unitY(u, x, z); s.y = s.y === null ? Y : s.y + (Y - s.y) * Math.min(1, dt * 9); const y = s.y + (air ? Math.sin(t * 1.3 + s.n) * .1 : sea ? Math.sin(t * 1.4 + s.n) * .025 : 0), p = P[u.owner], o = u.ord; let vr = 0; if (u.type === 'villager' && o) vr = o.t === 'build' || o.t === 'repair' ? 3 : o.t === 'gather' ? { tree: 1, gold: 2, stone: 2, berry: 4, farm: 4, carcass: 5 }[o.res] || 0 : o.t === 'attack' ? 5 : 0; if (u.relic) vr = 6;
+      const Y = this.unitY(u, x, z); s.y = s.y === null ? Y : s.y + (Y - s.y) * Math.min(1, dt * 9); const y = s.y + (air ? Math.sin(t * 1.3 + s.n) * .1 : sea ? Math.sin(t * 1.4 + s.n) * .025 : 0), p = P[u.owner], o = u.ord; let vr = 0; if (u.type === 'villager' && o) vr = o.t === 'build' || o.t === 'repair' ? 3 : o.t === 'gather' ? { tree: 1, gold: 2, stone: 2, berry: 4, farm: 4, carcass: 5 }[o.res] || 0 : o.t === 'attack' ? 5 : 0; if (u.relic) vr = 6; let look = u.type; if (look === 'villager' && u.carry?.n >= 1 && u.sw < 0 && (!o || o.ph === 'drop' || o.t === 'move' || o.t === 'deposit' || o.t === 'garrison')) { look = LOAD[u.carry.r] || LOAD[u.carry.k]; vr = 0; } // on the way home with a load
       const wk = F.walk + ((s.ph / 6.2832 * WALK | 0) % WALK + WALK) % WALK, fr = k * PER + (u.sw >= 0 && s.mv < .5 ? F.atk + Math.min(ATK - 1, (u.sw + alpha * .05) / .75 * ATK | 0) : s.mv > .15 || air || u.type === 'tideRider' ? wk : F.idle), fl = w.tick - (u.lastHit ?? -99) < 3 ? .45 : 0, tc = d.cat === 'animal' && !u.owner ? [.6, .5, .4] : teamS(p.color);
-      this.unitS(u.type, vr).add(x, y, z, fr, tc, u.id % 64 * .0006, u.hid ? .5 : 1, fl); if (air) this.blob.add(x, Math.max(WATER_Y, w.height(x, z)), z, d.r * .9, '#000000');
+      this.unitS(look, vr).add(x, y, z, fr, tc, u.id % 64 * .0006, u.hid ? .5 : 1, fl); if (air) this.blob.add(x, Math.max(WATER_Y, w.height(x, z)), z, d.r * .9, '#000000');
       this.vis.push({ e: u, k: 0, x, y: y - (air ? .3 : 0), z, r: Math.max(.2, u.r * .8), d: Math.max(.2, u.r * .8), h: d.h }); if (sel.has(u.id)) this.ring.add(x, Math.max(WATER_Y, w.height(x, z)), z, u.r + .16, u.owner === me ? '#ffffff' : w.foe(me, u.owner) && u.owner ? '#ff5a43' : '#ffe27a');
       if (s.mv > .5 && sea && Math.random() < dt * 9) this.puff(x - Math.sin(u.dir) * d.r, WATER_Y + .05, z - Math.cos(u.dir) * d.r, 'foam'); else if (s.mv > .6 && d.r > .4 && !air && !sea && Math.random() < dt * 6 * d.r) this.puff(x - Math.sin(u.dir) * .3, y + .05, z - Math.cos(u.dir) * .3, y < WATER_Y ? 'foam' : 'dust');
     }

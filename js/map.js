@@ -1,7 +1,9 @@
 // Seeded random map generation. Pure data, no rendering.
+import { cos, hypot, sin, sq } from './exact.js';
 export function rng(seed) {
   let s = seed >>> 0 || 1;
-  return () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const next = () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  next.at = v => v === undefined ? s : s = v; return next; // read or set where the sequence has got to
 }
 export function noise2(seed) {
   const h = (x, y) => { let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1274126177); n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
@@ -28,38 +30,38 @@ export function generateMap(kind, N, nPlayers, seed) {
       const side = i % 2 ? 1 : -1, k = Math.floor(i / 2), n = Math.ceil(nPlayers / 2);
       a = spin + side * Math.PI / 2 + (n > 1 ? (k / (n - 1) - .5) * 1.5 : (R() - .5) * .5);
     }
-    starts.push({ x: Math.round(c + Math.cos(a) * ring), z: Math.round(c + Math.sin(a) * ring) });
+    starts.push({ x: Math.round(c + cos(a) * ring), z: Math.round(c + sin(a) * ring) });
   }
-  const startD = (x, z) => { let m = 1e9; for (const s of starts) m = Math.min(m, Math.hypot(x - s.x, z - s.z)); return m; };
+  const startD = (x, z) => { let m = 1e9; for (const s of starts) m = Math.min(m, hypot(x - s.x, z - s.z)); return m; };
 
   // land and water
   const extra = [];
   if (kind === 'isles') {
     extra.push({ x: c, z: c, r: N * .1 });
-    for (let i = 0; i < nPlayers; i++) { const a = spin + (i + .5) / nPlayers * Math.PI * 2; extra.push({ x: c + Math.cos(a) * N * .36, z: c + Math.sin(a) * N * .36, r: N * .06 }); }
+    for (let i = 0; i < nPlayers; i++) { const a = spin + (i + .5) / nPlayers * Math.PI * 2; extra.push({ x: c + cos(a) * N * .36, z: c + sin(a) * N * .36, r: N * .06 }); }
   }
   const oases = [];
   if (kind === 'dunes') for (let i = 0; i < 3 + nPlayers; i++) for (let k = 0; k < 30; k++) {
     const x = N * (.12 + R() * .76), z = N * (.12 + R() * .76);
-    if (startD(x, z) > 17 && oases.every(o => Math.hypot(o.x - x, o.z - z) > 18)) { oases.push({ x, z, r: 3 + R() * 2.4 }); break; }
+    if (startD(x, z) > 17 && oases.every(o => hypot(o.x - x, o.z - z) > 18)) { oases.push({ x, z, r: 3 + R() * 2.4 }); break; }
   }
   for (let z = 0; z < N; z++) for (let x = 0; x < N; x++) {
     const i = id(x, z), n = F(x * .07, z * .07, 3) - .5, sd = startD(x, z), edge = Math.min(x, z, N - 1 - x, N - 1 - z);
     let w = 1; // signed distance-ish to water, in tiles: <0 water
     if (kind === 'isles') {
       w = N * .185 - sd + n * 11;
-      for (const e of extra) w = Math.max(w, e.r - Math.hypot(x - e.x, z - e.z) + n * 8);
+      for (const e of extra) w = Math.max(w, e.r - hypot(x - e.x, z - e.z) + n * 8);
       w = Math.min(w, edge - 3 + n * 4);
     } else if (kind === 'river') {
-      const dx = x - c, dz = z - c, along = dx * Math.cos(spin) + dz * Math.sin(spin), across = -dx * Math.sin(spin) + dz * Math.cos(spin);
-      const bend = Math.sin(along * .075 + seed) * 6;
+      const dx = x - c, dz = z - c, along = dx * cos(spin) + dz * sin(spin), across = -dx * sin(spin) + dz * cos(spin);
+      const bend = sin(along * .075 + seed) * 6;
       w = Math.abs(across - bend) - 5.4 + n * 3;
       if (w < 0) { const f = Math.abs(((along + N) % 34) - 17); if (f < 3.4) { ter[i] = TER.SHALLOW; continue; } }
     } else if (kind === 'fjord') {
-      w = Math.hypot(x - c, z - c) - N * .185 + n * 22;
+      w = hypot(x - c, z - c) - N * .185 + n * 22;
       if (sd < 13) w = Math.max(w, 3);
     } else if (kind === 'dunes') {
-      w = 9; for (const o of oases) w = Math.min(w, Math.hypot(x - o.x, z - o.z) - o.r + n * 3);
+      w = 9; for (const o of oases) w = Math.min(w, hypot(x - o.x, z - o.z) - o.r + n * 3);
     } else { // plains: two ponds at most
       w = 9; const p = F(x * .045 + 90, z * .045 + 12, 2); if (sd > 20) w = (.79 - p) * 40;
     }
@@ -93,7 +95,7 @@ export function generateMap(kind, N, nPlayers, seed) {
     while (open.length && k < n) { const [a, b] = open.splice(Math.floor(R() * Math.min(open.length, 3)), 1)[0]; if (!inb(a, b) || !free(a, b)) continue; put(t, a, b); k++; open.push([a + 1, b], [a, b + 1], [a - 1, b], [a, b - 1]); }
     return k;
   };
-  const near = (s, r0, r1, m = 1) => { for (let k = 0; k < 220; k++) { const a = R() * Math.PI * 2, r = r0 + R() * (r1 - r0) + k * .012, x = Math.round(s.x + Math.cos(a) * r), z = Math.round(s.z + Math.sin(a) * r); if (free(x, z, m) && inb(x - 3, z - 3) && inb(x + 3, z + 3)) return [x, z]; } return null; };
+  const near = (s, r0, r1, m = 1) => { for (let k = 0; k < 220; k++) { const a = R() * Math.PI * 2, r = r0 + R() * (r1 - r0) + k * .012, x = Math.round(s.x + cos(a) * r), z = Math.round(s.z + sin(a) * r); if (free(x, z, m) && inb(x - 3, z - 3) && inb(x + 3, z + 3)) return [x, z]; } return null; };
 
   // starting bases: same package for everyone
   starts.forEach((s, p) => {
@@ -113,7 +115,7 @@ export function generateMap(kind, N, nPlayers, seed) {
   });
 
   // neutral resources
-  const area = (N / 96) ** 2, anywhere = (minD, m = 1) => { for (let k = 0; k < 120; k++) { const x = 3 + Math.floor(R() * (N - 6)), z = 3 + Math.floor(R() * (N - 6)); if (startD(x, z) > minD && free(x, z, m)) return [x, z]; } return null; };
+  const area = sq(N / 96), anywhere = (minD, m = 1) => { for (let k = 0; k < 120; k++) { const x = 3 + Math.floor(R() * (N - 6)), z = 3 + Math.floor(R() * (N - 6)); if (startD(x, z) > minD && free(x, z, m)) return [x, z]; } return null; };
   const times = (n, f) => { for (let i = 0; i < Math.round(n * area); i++) f(); };
   for (const e of extra) { const s = { x: Math.round(e.x), z: Math.round(e.z) }; let q; for (let i = 0; i < 2; i++) if (q = near(s, 0, 4)) blob('gold', q[0], q[1], 6); if (q = near(s, 0, 5)) blob('stone', q[0], q[1], 5); if (q = near(s, 0, 5)) blob('tree', q[0], q[1], 18); }
   times(kind === 'dunes' ? 8 : 4, () => { const q = anywhere(20); if (q) blob('gold', q[0], q[1], 5); });
@@ -128,7 +130,7 @@ export function generateMap(kind, N, nPlayers, seed) {
   for (let z = 1; z < N - 1; z++) for (let x = 1; x < N - 1; x++) {
     const i = id(x, z); if (used[i] || !isLand(i) || (ter[i] === TER.SAND && kind !== 'dunes')) continue;
     const sd = startD(x, z); let n = G(x * .1 + 50, z * .1 + 50, 3);
-    for (const o of oases) { const d = Math.hypot(x - o.x, z - o.z) - o.r; if (d > 0 && d < 4) n += .1 + R() * .12; }
+    for (const o of oases) { const d = hypot(x - o.x, z - o.z) - o.r; if (d > 0 && d < 4) n += .1 + R() * .12; }
     if (sd < 13) continue; if (sd < 18) n -= (18 - sd) * .025;
     if (n > T0 && R() < .93) put('tree', x, z); else if (R() < .006) put('tree', x, z);
   }

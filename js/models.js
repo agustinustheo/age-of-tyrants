@@ -1,7 +1,7 @@
 // Every unit, tree and projectile. Dinosaurs come from creatures.js, soldiers from people.js.
 // +Z is forward, the ground is y = 0, 1 unit = 1 tile.
 import { Geo, M, A, U, mix, shade, col, wearLivery } from './geo.js';
-import { human, rider, skeleton, STEEL, BRONZE, GOLD, LEATHER, WOOD, BONE, WHITE } from './people.js';
+import { human, rider, skeleton, carrier, STEEL, BRONZE, GOLD, LEATHER, WOOD, BONE, WHITE } from './people.js';
 import { spline } from './sculpt.js';
 import { biped, trike, proto, stego, ankylo, brachio, croc, plesio, ptero, skull, horn, drape, band, sheet } from './creatures.js';
 
@@ -31,6 +31,8 @@ const flyTack = (k, S) => { drape(k, S, { y: .03, z0: -.2, z1: .2, off: .014, te
 const fin = (k, S) => { const n = 20, G = [], top = t => Math.pow(Math.sin(Math.PI * Math.min(1, t * .93 + .07)), .75); for (let i = 0; i <= n; i++) { const t = i / n, z = .1 - t * 1.22, y = S.top(z) - .04, h = top(t) * .92 * (i % 2 ? .955 : 1.02); G.push(Array.from({ length: 6 }, (_, j) => [0, y + h * j / 5, z - .1 * (j / 5) * (t + .3)])); } const c = (i, j) => { const v = j / 5; return i % 2 ? mix(mix('#3a3228', '#c06a2c', Math.min(1, v * 1.5)), '#e0a850', Math.max(0, v - .6) * 1.6) : mix('#24302b', '#6d3420', v); }; for (const d of [.007, -.007]) sheet(k, G.map(r => r.map(p => [d, p[1], p[2]])), () => ({ m: M.SCALE, bob: .06, cv: c })); for (let i = 0; i <= n; i += 2) k.tube(G[i].map((p, j) => { const r = .022 * (1 - j / 7); return [p[0], p[1], p[2], r, r]; }), { s: 5, m: M.SCALE, bob: .06, c: t => mix('#2c3a34', '#8a4a28', t) }); };
 const UNIT = {
   villager: g => { human(g, { dress: 'work', helm: 'straw', legs: '#7a6248', weapon: 'none' }); const R = [A.ARM, -.155, .6, 0], L = [A.ARMB, .155, .6, 0], h = [-.2, .42, .13]; g.mark('gear'); g.rod([h[0], h[1] - .1, h[2]], [h[0], h[1] + .3, h[2] + .1], .013, { c: WOOD, a: R, v: 1 }); g.box(h[0], h[1] + .22, h[2] + .15, .02, .1, .14, { c: STEEL, m: M.METAL, a: R, v: 1 }); g.rod([h[0], h[1] - .1, h[2]], [h[0], h[1] + .3, h[2] + .1], .013, { c: WOOD, a: R, v: 2 }); g.tube([[h[0], h[1] + .2, h[2] - .06, .004, .004], [h[0], h[1] + .3, h[2] + .1, .02, .02], [h[0], h[1] + .24, h[2] + .28, .004, .004]], { c: STEEL, m: M.METAL, s: 4, a: R, v: 2 }); g.rod([h[0], h[1] - .05, h[2]], [h[0], h[1] + .22, h[2] + .06], .013, { c: WOOD, a: R, v: 3 }); g.box(h[0], h[1] + .18, h[2] + .07, .06, .07, .13, { c: '#6d6f72', m: M.METAL, a: R, v: 3 }); g.cyl(.25, .25, .12, .07, .095, .11, { c: '#b98d4b', m: M.THATCH, a: L, v: 4 }); g.ball(.25, .36, .12, .08, .045, .08, { c: '#a8324a', a: L, v: 4, k: 4 }); g.rod([h[0], h[1] - .25, h[2] - .04], [h[0], h[1] + .4, h[2] + .1], .012, { c: WOOD, a: R, v: 5 }); g.cone([h[0], h[1] + .38, h[2] + .1], [h[0], h[1] + .52, h[2] + .13], .022, { c: STEEL, m: M.METAL, a: R, v: 5 }); g.mark(''); },
+  // the same villager on the way home; render.js picks one by what is carried
+  haulBerries: g => carrier(g, 'berries'), haulGrain: g => carrier(g, 'grain'), haulMeat: g => carrier(g, 'meat'), haulWood: g => carrier(g, 'wood'), haulGold: g => carrier(g, 'gold'), haulStone: g => carrier(g, 'stone'),
   militia: g => human(g, { armour: '#7b7f85', helm: 'great', weapon: 'sword', shield: 'kite', cape: true }),
   spearman: g => human(g, { helm: 'kettle', weapon: 'spear', len: 1.0, shield: 'round', legs: '#5c4c38', face: 'beard' }),
   archer: g => human(g, { dress: 'jerkin', hood: '#5d7a48', helm: 'none', weapon: 'bow', legs: '#6b5638' }),

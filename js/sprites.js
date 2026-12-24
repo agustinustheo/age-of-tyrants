@@ -66,10 +66,10 @@ export function bake(geos, frames, o = {}) {
 export const DIRS = 8, WALK = 8, ATK = 6, DIE = 3, PER = 1 + WALK + ATK + DIE;
 export const F = { idle: 0, walk: 1, atk: 1 + WALK, die: 1 + WALK + ATK };
 export function bakeUnit(type, vr = 0) {
-  const d = UNITS[type], air = d.domain === 'air', sea = d.domain === 'water', fr = []; for (let k = 0; k < DIRS; k++) {
-    const yaw = k * Math.PI / 4, b = { yaw, vr }, rest = fr.length, calm = d.volley ? { as: rest } : {}; // on the howdah the archers do the shooting: the animal just stands
+  const load = !UNITS[type], d = UNITS[type] || UNITS.villager, air = d.domain === 'air', sea = d.domain === 'water', fr = []; for (let k = 0; k < DIRS; k++) {
+    const yaw = k * Math.PI / 4, b = { yaw, vr }, rest = fr.length, calm = d.volley || load ? { as: rest } : {}; // on the howdah the archers do the shooting: the animal just stands. Nobody works or dies with a load in hand
      fr.push({ ...b, phase: air ? .6 : 0, time: .4 }); for (let i = 0; i < WALK; i++) fr.push({ ...b, phase: i / WALK * 6.2832, move: 1, time: i / WALK * 1.396, pitch: air ? .08 : 0 });
-    for (let i = 0; i < ATK; i++) fr.push({ ...b, ...calm, atk: (i + .5) / ATK, time: .4 + i * .1, phase: air ? i / ATK * 6.2832 : 0 }); for (let i = 1; i <= DIE; i++) { const t = i / DIE; fr.push({ ...b, roll: (sea ? .4 : 1.45) * t, y: sea ? -.12 * i : d.r * .32 * t, time: .4 }); }
+    for (let i = 0; i < ATK; i++) fr.push({ ...b, ...calm, atk: (i + .5) / ATK, time: .4 + i * .1, phase: air ? i / ATK * 6.2832 : 0 }); for (let i = 1; i <= DIE; i++) { const t = i / DIE; fr.push({ ...b, ...(load ? calm : {}), roll: (sea ? .4 : 1.45) * t, y: sea ? -.12 * i : d.r * .32 * t, time: .4 }); }
   } return bake(unitGeo(type), fr, { shadow: !air && !sea, flap: air, margin: air ? .4 : d.r > .5 ? .3 : .22 });
 }
 export const BF = { full: 0, s1: 1, s2: 2, s3: 3, rubble: 4, spin: 5 };

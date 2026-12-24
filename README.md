@@ -12,7 +12,23 @@ npm start        # needs Node 18+, nothing to install
 
 Open http://localhost:5173. The page must come from a server, because browsers do not load JavaScript modules from `file://`. The fonts come from Google Fonts; offline, the game falls back to a system serif.
 
-You play against 1 to 5 computer opponents. There is no online multiplayer.
+You play against 1 to 5 computer opponents, or with friends.
+
+## Playing with friends
+
+```sh
+npm run host     # prints the addresses other people can open
+```
+
+One person runs that and shares an address with everyone on the same network. To play over the internet, run it on a machine your friends can reach. Then choose **Play with friends** on the title screen:
+
+1. One player chooses **Open a new battle** and gets a five-letter code and a link.
+2. The others open the link or type the code. A battle has up to six seats, for people and computers in any mix, with teams.
+3. The host starts the battle when everybody is ready.
+
+During a battle anyone can pause, and only the host sets the speed. A player who drops out or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
+
+The game also plays inside a claude.ai artifact that has the `room` capability. There it needs no server, but only signed-in people from the owner's organization and invited guests can join each other.
 
 ## What is in it
 
@@ -53,6 +69,8 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 
 ![The people](docs/people.jpg)
 
+![Villagers bringing home berries, grain, meat, wood, gold and stone](docs/carrying.jpg)
+
 ![The model viewer](docs/models.jpg)
 
 ## Code
@@ -62,6 +80,12 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 | `js/data.js` | All balance: units, buildings, technologies, factions, difficulty |
 | `js/sim.js` | The simulation, 20 steps a second, with no rendering in it |
 | `js/ai.js` | The computer players, which use the same commands as a person |
+| `js/match.js` | A battle between computers: gathers everyone's orders into numbered turns that every player runs on the same tick, compares results and repairs differences |
+| `js/link.js` | The two ways messages travel: this repository's server, or a claude.ai room |
+| `js/online.js` | The friends screen and the battle room |
+| `js/exact.js` | Sine, cosine and distance that give the same digits in every browser |
+| `js/ticker.js` | Keeps a hosted battle going while its tab is hidden |
+| `dev/serve.mjs`, `dev/relay.mjs` | The server: hands out the game and passes messages between players |
 | `js/path.js`, `js/map.js` | Pathfinding and map generation |
 | `js/sprites.js` | Renders the models to 8-direction sprite sheets when they are first needed |
 | `js/render.js` | Terrain, water, fog, sprite drawing, effects |
@@ -71,4 +95,6 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 | `concept/` | The original full-size concept art, painted from the game's own units |
 | `vendor/` | Three.js 0.187.0 |
 
-`npm test` checks the special mechanics and the models, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size (`test/gear.mjs`), then plays a full computer battle on every map. `dev/sheet.html` stages units and buildings for a visual check, `dev/scale.html` lines units and buildings up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
+Only orders travel between players, never the state of the battle, so everything in `js/sim.js` and `js/ai.js` must be repeatable: use `w.R()` for chance and `js/exact.js` instead of `Math.sin`, `Math.hypot` and the like. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
+
+`npm test` checks the special mechanics, battles between several players with lag and lost messages (`test/match.mjs`), the server (`test/relay.mjs`) and the models, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size (`test/gear.mjs`), then plays a full computer battle on every map. `dev/sheet.html` stages units and buildings for a visual check, `dev/scale.html` lines units and buildings up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.

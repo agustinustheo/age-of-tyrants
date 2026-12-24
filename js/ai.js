@@ -1,6 +1,7 @@
 // Computer player. Works through the same commands a human has.
 import { UNITS, BUILDINGS, TECHS, FACTIONS, DIFFICULTY } from './data.js';
 import { rectDist } from './path.js';
+import { hypot } from './exact.js';
 
 export function aiInit(w, p, tc) { p.ai = { home: { x: tc.x, z: tc.z }, wave: 0, target: DIFFICULTY[p.aiLevel].army * .6, attack: 0, threat: null, scoutT: 0, n: 0, foe: 0, reach: true, cd: {} }; }
 
@@ -26,7 +27,7 @@ export function think(w, p) {
   if (p.age < 3 && !w.researching(p, next)) {
     if (V.length >= ageAt(p, D) && tc) { const why = w.techOk(p, next); if (!why) { saving = true; if (tc.q.length && !tc.q.some(q => q.k === 't') && w.can(p, w.tCost(p, next))) while (tc.q.length) w.cancel(id, tc.id, tc.q.length - 1); if (!w.research(id, tc.id, next)) saving = false; } }
   }
-  const threat = ai.threat && w.tick - ai.threat.t < 200 && Math.hypot(ai.threat.x - home.x, ai.threat.z - home.z) < 30;
+  const threat = ai.threat && w.tick - ai.threat.t < 200 && hypot(ai.threat.x - home.x, ai.threat.z - home.z) < 30;
   const milN = U.filter(isMil).length; if (threat && milN < 8 + p.age * 6) saving = false;
   const rsv = saving ? w.tCost(p, next) : {}, afford = c => { for (const k in c) if (p.res[k] - (rsv[k] || 0) < c[k]) return false; return true; };
 
@@ -65,33 +66,33 @@ export function think(w, p) {
   const mil = U.filter(u => isMil(u) && !u.inside), fleet = mil.filter(u => UNITS[u.type].domain === 'water'), army = mil.filter(u => UNITS[u.type].domain !== 'water');
   if (p.pop < p.cap && !saving) trainArmy(w, p, ai, done, mil, afford, noLand, naval, boats, V.length);
   // scouting
-  const sc = U.find(u => u.id === ai.scout) || army.find(u => UNITS[u.type].domain === 'air') || army.find(u => u.type === 'flanker'); if (sc && w.time < 900) { ai.scout = sc.id; if (!sc.ord) { const N = w.N; let best = null, bs = 1e9; for (let i = 0; i < 24; i++) { const x = 2 + w.R() * (N - 4), z = 2 + w.R() * (N - 4); if (p.exp[(z | 0) * N + (x | 0)]) continue; const s = Math.hypot(x - home.x, z - home.z) + Math.hypot(x - sc.x, z - sc.z) * .5; if (s < bs) { bs = s; best = [x, z]; } } if (best) w.moveGroup([sc], best[0], best[1], 'move'); } }
+  const sc = U.find(u => u.id === ai.scout) || army.find(u => UNITS[u.type].domain === 'air') || army.find(u => u.type === 'flanker'); if (sc && w.time < 900) { ai.scout = sc.id; if (!sc.ord) { const N = w.N; let best = null, bs = 1e9; for (let i = 0; i < 24; i++) { const x = 2 + w.R() * (N - 4), z = 2 + w.R() * (N - 4); if (p.exp[(z | 0) * N + (x | 0)]) continue; const s = hypot(x - home.x, z - home.z) + hypot(x - sc.x, z - sc.z) * .5; if (s < bs) { bs = s; best = [x, z]; } } if (best) w.moveGroup([sc], best[0], best[1], 'move'); } }
   const force = army.filter(u => u.id !== ai.scout || w.time > 900);
-  if (threat) { const g = force.concat(ai.threat && fleet.length ? fleet : []).filter(u => !u.ord || u.ord.t === 'move' || (u.ord.t === 'amove' && Math.hypot(u.x - home.x, u.z - home.z) < 35)); if (g.length && ai.n % 3 === 0) w.moveGroup(g, ai.threat.x, ai.threat.z, 'amove'); }
+  if (threat) { const g = force.concat(ai.threat && fleet.length ? fleet : []).filter(u => !u.ord || u.ord.t === 'move' || (u.ord.t === 'amove' && hypot(u.x - home.x, u.z - home.z) < 35)); if (g.length && ai.n % 3 === 0) w.moveGroup(g, ai.threat.x, ai.threat.z, 'amove'); }
   else if (ai.attack) {
     const band = D.bands && ai.band ? force.filter(u => ai.band.includes(u.id)) : force, strong = band.length > ai.start * (D.bands ? .45 : .3), tgt = foeSpot(w, p, ai, band); if (!strong || !tgt) { ai.attack = 0; w.moveGroup(force, home.x + 4, home.z + 5, 'move'); ai.rest = w.time + (D.rest || 25); }
     else if (ai.n % 6 === 0) { const g = band.filter(u => !u.ord || u.ord.t === 'move'); if (g.length) w.moveGroup(g, tgt.x, tgt.z, 'amove', 'line'); if (fleet.length) { const f = fleet.filter(u => !u.ord); if (f.length) w.moveGroup(f, tgt.x, tgt.z, 'amove'); } }
   } else if (force.length >= Math.min(ai.target, D.most || 70) && w.time > (ai.rest || D.calm || 0) && (p.age > 0 || p.aiLevel === 'brutal')) {
     pickFoe(w, p, ai); const band = D.bands ? force.slice(0, Math.ceil(ai.target)) : force, tgt = foeSpot(w, p, ai, band); if (tgt) { ai.attack = 1; ai.wave++; ai.start = band.length; if (D.bands) ai.band = band.map(u => u.id); ai.target = Math.min(D.most || 70, ai.target * (D.grow || 1.28) + 2); w.moveGroup(band, tgt.x, tgt.z, 'amove', ['line', 'box', 'stagger', 'flank'][ai.wave % 4]); if (fleet.length > 2) w.moveGroup(fleet, tgt.x, tgt.z, 'amove'); }
-  } else if (ai.n % 10 === 0) { const far = force.filter(u => !u.ord && Math.hypot(u.x - home.x, u.z - home.z) > 14); if (far.length) w.moveGroup(far, home.x + 5 * Math.sign(w.N / 2 - home.x), home.z + 5 * Math.sign(w.N / 2 - home.z), 'move'); }
+  } else if (ai.n % 10 === 0) { const far = force.filter(u => !u.ord && hypot(u.x - home.x, u.z - home.z) > 14); if (far.length) w.moveGroup(far, home.x + 5 * Math.sign(w.N / 2 - home.x), home.z + 5 * Math.sign(w.N / 2 - home.z), 'move'); }
   // relics
-  for (const m of U) if (m.type === 'shaman' && !m.ord && !m.inside) { const s = done.find(b => b.type === 'shrine'); if (m.relic && s) m.ord = { t: 'garrison', id: s.id }; else { const r = w.ress.filter(r => r.type === 'relic' && p.exp[(r.z | 0) * w.N + (r.x | 0)] && w.reachable(m, r)).sort((a, b) => Math.hypot(a.x - m.x, a.z - m.z) - Math.hypot(b.x - m.x, b.z - m.z))[0]; if (r) m.ord = { t: 'relic', id: r.id }; } }
+  for (const m of U) if (m.type === 'shaman' && !m.ord && !m.inside) { const s = done.find(b => b.type === 'shrine'); if (m.relic && s) m.ord = { t: 'garrison', id: s.id }; else { const r = w.ress.filter(r => r.type === 'relic' && p.exp[(r.z | 0) * w.N + (r.x | 0)] && w.reachable(m, r)).sort((a, b) => hypot(a.x - m.x, a.z - m.z) - hypot(b.x - m.x, b.z - m.z))[0]; if (r) m.ord = { t: 'relic', id: r.id }; } }
 }
 function ageAt(p, D) { return Math.min(D.vills - 4, [16, 25, 38][p.age] * (D.vills < 30 ? .62 : 1)); }
 function pickFoe(w, p, ai) {
-  let b = null, m = 1e9; for (const q of w.players) if (q.id && !q.dead && q.team !== p.team) { const t = w.blds.find(b => b.owner === q.id && b.type === 'tc') || w.blds.find(b => b.owner === q.id); if (!t) continue; const D = Math.hypot(t.x - ai.home.x, t.z - ai.home.z); if (D < m) { m = D; b = q; } } ai.foe = b ? b.id : 0;
+  let b = null, m = 1e9; for (const q of w.players) if (q.id && !q.dead && q.team !== p.team) { const t = w.blds.find(b => b.owner === q.id && b.type === 'tc') || w.blds.find(b => b.owner === q.id); if (!t) continue; const D = hypot(t.x - ai.home.x, t.z - ai.home.z); if (D < m) { m = D; b = q; } } ai.foe = b ? b.id : 0;
   if (b) { const t = w.blds.find(x => x.owner === b.id && !BUILDINGS[x.type].wall), tc = w.blds.find(x => x.owner === p.id && x.type === 'tc'); if (t && tc) { const q = w.nav.nearest(tc.x, tc.z + 3, 0, 0, -1, 9); ai.reach = q ? w.nav.touches(w.rectOf(t), 0, w.nav.compAt(q[0], q[1], 0)) : true; } }
 }
 function foeSpot(w, p, ai, force) {
   if (!force.length) return null; let cx = 0, cz = 0; for (const u of force) { cx += u.x; cz += u.z; } cx /= force.length; cz /= force.length; let b = null, m = 1e9;
-  for (const x of w.blds) if (x.owner === ai.foe && !BUILDINGS[x.type].wall && x.type !== 'farm') { const D = Math.hypot(x.x - cx, x.z - cz) - (x.type === 'tc' ? 8 : 0); if (D < m) { m = D; b = x; } }
+  for (const x of w.blds) if (x.owner === ai.foe && !BUILDINGS[x.type].wall && x.type !== 'farm') { const D = hypot(x.x - cx, x.z - cz) - (x.type === 'tc' ? 8 : 0); if (D < m) { m = D; b = x; } }
   if (!b) { pickFoe(w, p, ai); const u = w.units.find(u => u.owner === ai.foe && !u.inside); return u || null; } return b;
 }
-function nearestV(V, t, n) { return V.filter(v => !v.ord || v.ord.t === 'gather').sort((a, b) => Math.hypot(a.x - t.x, a.z - t.z) - Math.hypot(b.x - t.x, b.z - t.z)).slice(0, n); }
+function nearestV(V, t, n) { return V.filter(v => !v.ord || v.ord.t === 'gather').sort((a, b) => hypot(a.x - t.x, a.z - t.z) - hypot(b.x - t.x, b.z - t.z)).slice(0, n); }
 export function findPlace(w, p, type, near, r0, r1, pad = 1) {
   const d = BUILDINGS[type], S = d.w, N = w.N; let best = null, bs = 1e9; const c = w.nav.nearest(p.ai ? p.ai.home.x : near.x, (p.ai ? p.ai.home.z : near.z) + 3, 0, 0, -1, 10), comp = c ? w.nav.compAt(c[0], c[1], 0) : 0;
   for (let z = Math.floor(near.z - r1); z <= near.z + r1; z++) for (let x = Math.floor(near.x - r1); x <= near.x + r1; x++) {
-    const D = Math.max(Math.abs(x + S / 2 - near.x), Math.abs(z + S / 2 - near.z)); if (D < r0 || D > r1) continue; const s = Math.hypot(x + S / 2 - near.x, z + S / 2 - near.z) + ((x * 7 + z * 13) % 5) * .25; if (s >= bs) continue;
+    const D = Math.max(Math.abs(x + S / 2 - near.x), Math.abs(z + S / 2 - near.z)); if (D < r0 || D > r1) continue; const s = hypot(x + S / 2 - near.x, z + S / 2 - near.z) + ((x * 7 + z * 13) % 5) * .25; if (s >= bs) continue;
     if (!w.canPlace(type, x, z, 0, p.id)) continue; let ok = true; if (!d.water) for (let b = z - pad; b < z + S + pad && ok; b++) for (let a = x - pad; a < x + S + pad; a++) if (a < 0 || b < 0 || a >= N || b >= N || w.occ[b * N + a] && !(type === 'farm' && w.get(w.occ[b * N + a])?.type === 'farm')) { ok = false; break; }
     if (ok && comp && !w.nav.touches({ x0: x, z0: z, x1: x + S, z1: z + S }, 0, comp)) ok = false; if (ok) { bs = s; best = [x, z]; }
   } return best;
@@ -106,7 +107,7 @@ function assign(w, p, ai, v, k, home, V, B) {
   if (k === 'f') {
     const b = w.findRes(v, 'berry', home.x, home.z, 17); if (b && w.units.filter(u => u.owner === p.id && u.ord?.t === 'gather' && u.ord.res === 'berry').length < 6) { if (camp('mill', b)) return true; return go(b, 'berry'); }
     const c = w.findRes(v, 'carcass', home.x, home.z, 16); if (c) return go(c, 'carcass');
-    const n = V.filter(u => u.ord?.res === 'carcass').length, h = V.length > 8 && n >= 2 && w.units.find(u => u.type === 'pachy' && Math.hypot(u.x - home.x, u.z - home.z) < 17 && p.exp[(u.z | 0) * w.N + (u.x | 0)]); if (h) return go(h, 'carcass');
+    const n = V.filter(u => u.ord?.res === 'carcass').length, h = V.length > 8 && n >= 2 && w.units.find(u => u.type === 'pachy' && hypot(u.x - home.x, u.z - home.z) < 17 && p.exp[(u.z | 0) * w.N + (u.x | 0)]); if (h) return go(h, 'carcass');
     const f = w.findRes(v, 'farm', home.x, home.z, 26); if (f) return go(f, 'farm');
     if (!B.some(b => b.type === 'mill') && w.can(p, w.bCost(p, 'mill'))) return !!construct(w, p, V, 'mill', home, 5, 13, [v]);
     const base = [home, ...B.filter(b => b.type === 'mill' && b.done)]; for (const q of base) if (construct(w, p, V, 'farm', q, q === home ? 3 : 2, q === home ? 9 : 7, [v])) return true; return false;

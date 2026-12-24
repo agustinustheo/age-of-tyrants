@@ -261,6 +261,8 @@ for (const [id, f] of Object.entries(FACTIONS)) {
   tech('elite_' + id, 'Elite ' + u.name, 'castle', 3, { f: 800, g: 600 }, 60, `${u.name}s become elite: +20% hit points and attack.`, [['u', f.unique, 'hp', '*', 1.2], ['u', f.unique, 'atk', '*', 1.2]], { faction: id, line: [f.unique, 'Elite ' + u.name] });
 }
 export const TECHS = T;
+export const LEADERS = { iron: 'Lord Varric', emerald: 'Sylwen', ivory: 'Sultan Azhar', pale: 'Mother Ossuary', frost: 'Jarl Hroth', sapphire: 'Admiral Corvane', jade: 'Lord Takeda', sky: 'Captain Bramwell' };
+export const MAP_SIZE = { 1: 80, 2: 96, 3: 108, 4: 120, 5: 132 }; // by number of opponents
 export const PLAYER_COLORS = ['#c62f1f', '#2c5fd0', '#2f8f4e', '#e0b526', '#17a79a', '#8d4fc4', '#e08a26', '#5fb4e6'];
 
 export const MAPS = {
