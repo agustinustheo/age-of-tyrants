@@ -1,0 +1,14 @@
+{
+  "name": "@tyrants/web",
+  "private": true,
+  "type": "module",
+  "scripts": { "dev": "vite", "build": "vite build", "test": "vitest run", "typecheck": "tsc" },
+  "dependencies": {
+    "@tyrants/assets": "workspace:*",
+    "@tyrants/models": "workspace:*",
+    "@tyrants/net": "workspace:*",
+    "@tyrants/sim": "workspace:*",
+    "three": "catalog:"
+  },
+  "devDependencies": { "@types/node": "catalog:", "@types/three": "catalog:", "typescript": "catalog:", "vite": "catalog:", "vitest": "catalog:" }
+}

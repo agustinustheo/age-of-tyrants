@@ -1,0 +1,9 @@
+{
+  "name": "@tyrants/net",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts", "./relay": "./src/messages/relay.ts" },
+  "scripts": { "test": "vitest run", "typecheck": "tsc" },
+  "dependencies": { "@tyrants/sim": "workspace:*" },
+  "devDependencies": { "@types/node": "catalog:", "typescript": "catalog:", "vitest": "catalog:" }
+}

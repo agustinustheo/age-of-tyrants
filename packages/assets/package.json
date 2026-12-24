@@ -1,0 +1,8 @@
+{
+  "name": "@tyrants/assets",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc" },
+  "devDependencies": { "typescript": "catalog:", "vite": "catalog:" }
+}

@@ -4,9 +4,27 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "node dev/serve.mjs",
-    "host": "node dev/serve.mjs --host",
-    "test": "node test/features.mjs && node test/match.mjs && node test/relay.mjs && node test/geo.mjs && node test/models.mjs && node test/gear.mjs && sh test/all.sh 20",
-    "pace": "node test/pace.mjs"
-  }
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "start": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js",
+    "host": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js --host",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "oxlint --deny-warnings",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "pace": "node scripts/pace.ts"
+  },
+  "devDependencies": {
+    "@tyrants/sim": "workspace:*",
+    "@types/node": "catalog:",
+    "oxlint": "1.99.0",
+    "prettier": "3.10.3",
+    "turbo": "2.11.17",
+    "typescript": "catalog:"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "packageManager": "pnpm@10.30.1"
 }
