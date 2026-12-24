@@ -226,13 +226,10 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
     `slot ${b2.m.slot}`,
   );
   const t = world(b2).tick;
-  // see leadTurns: when the new host does not hear in time that someone is a turn ahead, that one misses a turn
-  table.air.loss = 0;
   table.close(a);
   table.forget(a);
   b2.m.order(['say', 'hello?']);
   await go(9);
-  table.air.loss = LOSS;
   check(
     'when the host goes the next player takes over',
     b2.m.host && !c.m.host && world(b2).tick > t + 60 && agree(P) > 0,

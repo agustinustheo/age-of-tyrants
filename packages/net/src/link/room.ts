@@ -4,8 +4,8 @@
 import { isRecord, parseJson } from '../messages/check.ts';
 import type { Message } from '../messages/match.ts';
 import type { Ad, OpenRoom } from '../messages/relay.ts';
-import { isCode } from '../messages/relay.ts';
-import type { Hub, Link, RoomConnection } from './types.ts';
+import { isCode, newCode } from '../messages/relay.ts';
+import type { Entry, Hub, Link, RoomConnection } from './types.ts';
 
 /** The parts of claude.ai's room that the game uses. */
 export interface ClaudePeer {
@@ -45,7 +45,9 @@ interface Posted {
 const bytes = (v: unknown): number => new TextEncoder().encode(JSON.stringify(v)).length;
 
 class RoomLink implements RoomConnection {
+  readonly code: string;
   readonly urls: readonly string[] = [];
+  readonly gone = null;
   hear: Link['hear'] = null;
   private readonly room: ClaudeRoom;
   private readonly hub: RoomHub;
@@ -61,8 +63,9 @@ class RoomLink implements RoomConnection {
   private lost = false;
   private readonly off: () => void;
 
-  constructor(room: ClaudeRoom, hub: RoomHub) {
+  constructor(room: ClaudeRoom, code: string, hub: RoomHub) {
     this.room = room;
+    this.code = code;
     this.hub = hub;
     this.off = room.onPeers(
       () => this.read(),
@@ -156,8 +159,8 @@ class RoomLink implements RoomConnection {
     }
   }
 
-  advertise(ad: Ad | null): void {
-    this.hub.tell(ad && { ...ad, code: this.room.name.slice(2) });
+  report(ad: Ad | null): void {
+    this.hub.tell(ad?.now === 'open' ? { ...ad, code: this.code } : null);
   }
 
   close(): void {
@@ -172,6 +175,8 @@ class RoomLink implements RoomConnection {
 class RoomHub implements Hub {
   readonly kind = 'room';
   games: OpenRoom[] = [];
+  readonly listed = true;
+  readonly up = true;
   onGames: (() => void) | null = null;
   readonly links = new Set<RoomLink>();
   private readonly room: ClaudeRoom;
@@ -194,20 +199,37 @@ class RoomHub implements Hub {
     this.room.presence({ battle: ad }).catch(() => {});
   }
 
-  async enter(code: string): Promise<RoomConnection | null> {
+  watch(): void {}
+
+  open(): Promise<Entry> {
+    return this.go(newCode(), false);
+  }
+
+  /** claude.ai opens a room for any code, so a code nobody has opened shows itself by an empty room. */
+  enter(code: string): Promise<Entry> {
+    return this.go(code, true);
+  }
+
+  async ask(): Promise<null> {
+    return null;
+  }
+
+  private async go(code: string, others: boolean): Promise<Entry> {
     try {
-      const l = new RoomLink(await this.room.join(`t-${code}`), this);
-      for (let i = 0; i < 60 && !l.id; i++) {
+      const l = new RoomLink(await this.room.join(`t-${code}`), code, this);
+      const there = () => l.id && (!others || l.peers().length > 1);
+      for (let i = 0; i < 60 && !there(); i++) {
         await wait(100);
       }
-      if (!l.id) {
-        l.close();
-        return null;
+      if (there()) {
+        this.links.add(l);
+        return { link: l };
       }
-      this.links.add(l);
-      return l;
+      const no = l.id ? 'missing' : 'lost';
+      l.close();
+      return { no };
     } catch {
-      return null;
+      return { no: 'lost' };
     }
   }
 }
@@ -224,6 +246,7 @@ function battleOf(p: ClaudePeer): OpenRoom[] {
       host: String(b.host || '').slice(0, 24),
       map: String(b.map || ''),
       n: Number(b.n) | 0,
+      now: 'open',
     },
   ];
 }

@@ -3,10 +3,11 @@ import type { World } from '@tyrants/sim';
 import { DT } from '@tyrants/sim';
 import type { Lobby, SentOrder } from '../messages/match.ts';
 import { CHUNK, TURN } from '../messages/match.ts';
+import { dropAhead } from './log.ts';
 import type { Match } from './match.ts';
 import { hail } from './room.ts';
-import { watchHost, watchSeats } from './seats.ts';
-import { applyOrder, emitTurn } from './turns.ts';
+import { sitDown, watchHost, watchSeats } from './seats.ts';
+import { applyOrder, confirmed, dropPlayed, emitTurn } from './turns.ts';
 
 /** Turns kept for those who fall behind. */
 const KEEP = 4000;
@@ -34,7 +35,7 @@ export function tick(m: Match, now: number, budget: number): void {
   if (m.host) {
     watchSeats(m, l);
     if (m.every('lob', m.w ? 2 : 1.5)) {
-      l.q = l.seats.map((_, i) => m.inq[i + 1] || 0);
+      l.q = l.seats.map((_, i) => confirmed(m, i + 1));
       m.send(l);
     }
   }
@@ -51,7 +52,13 @@ export function tick(m: Match, now: number, budget: number): void {
   }
   play(m, w, dt, budget);
   if (!m.host && (m.halt || m.max - m.pos > 40)) {
-    wait ||= 'Catching up with the battle…';
+    m.behind ||= m.now;
+    wait ||=
+      m.now - m.behind < 25
+        ? 'Catching up with the battle…'
+        : 'Still catching up. If this goes on, leave the battle and come back from the title screen.';
+  } else {
+    m.behind = 0;
   }
   if (wait !== m.waits) {
     m.waits = wait;
@@ -67,13 +74,19 @@ function followConnection(m: Match): void {
   }
   const l = m.lob;
   if (m.was && l) {
-    const s = l.seats.find((s) => s.g === m.tag);
-    if (m.host && s) {
-      s.p = l.h = id ?? '';
+    if (m.host) {
+      sitDown(m, l);
+      l.h = id ?? '';
       l.e++;
+      if (m.w) {
+        // others may have gone on, so ask before giving out turns
+        m.st = {};
+        m.elect = m.now;
+      }
       m.changed();
     }
     m.t.hi = -1e9;
+    m.since = m.now;
   }
   m.was = id;
 }
@@ -81,15 +94,17 @@ function followConnection(m: Match): void {
 /** Host: gives out the turns that are due. Returns who everyone waits for. */
 function leadTurns(m: Match, l: Lobby, w: World, dt: number, up: boolean): string | null {
   const now = m.now;
-  // A new host waits a moment for turns that others already have from the old one. Known weakness: when a player's
-  // report gets lost in that moment, the new host does not know that they are ahead and gives out the same turn again.
-  // The checksums repair the battle after that, but a chat message in that turn is lost for that player.
-  if (
-    m.elect &&
-    now - m.elect > 1.5 &&
-    (now - m.elect > 5 || Object.values(m.st).every((s) => s.top <= m.top))
-  ) {
+  // A new host first hears from everyone who is here how far they are, and asks for turns that they already have from
+  // the old host. Otherwise it would give out other turns with the same numbers.
+  const heardFromAll = () =>
+    l.seats.every((s, i) => {
+      const a = m.st[i + 1];
+      return s.k !== 'h' || s.g === m.tag || !m.here(s.p) || (a && a.top <= m.top);
+    });
+  if (m.elect && now - m.elect > 1.5 && (now - m.elect > 10 || heardFromAll())) {
     m.elect = 0;
+    dropAhead(m);
+    dropPlayed(m);
   }
   let slow: string | undefined;
   const born = (m.born ??= now);
@@ -147,7 +162,8 @@ function askForTurns(m: Match): void {
     m.t.snap = m.now;
     m.send({
       t: 'SN',
-      n: m.snap?.n ?? m.pos,
+      // the host has a fresh one made when the same state has come in broken twice
+      n: m.spoilt > 1 ? -1 : (m.snap?.n ?? m.pos),
       miss: m.snap ? m.snap.d.flatMap((d, i) => (d === null ? [i] : [])).slice(0, 60) : null,
     });
   }

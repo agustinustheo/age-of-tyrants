@@ -12,6 +12,7 @@
     "@tyrants/net": "workspace:*"
   },
   "devDependencies": {
+    "@tyrants/sim": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

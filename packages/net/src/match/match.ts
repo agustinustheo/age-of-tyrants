@@ -36,13 +36,13 @@ import {
   updateMe,
   whyNotStart,
 } from './room.ts';
-import { tagOf } from './setup.ts';
+import { locksOf, tagOf } from './proof.ts';
 import { giveOrder } from './turns.ts';
 
 /** The player at this page. */
 export interface Who {
   name: string;
-  /** Secret. It proves who owns a seat after a reload. */
+  /** Secret. It proves who owns a seat after a reload. It never leaves this page. */
   key: string;
   faction: FactionId;
   /** Side, 0 for the first free one. */
@@ -62,6 +62,8 @@ export interface MatchEvents {
   wait?(text: string | null): void;
   /** Paused, resumed or repaired. */
   state?(m: Match): void;
+  /** The world could not be made, so this player is not in the battle. */
+  failed?(why: unknown): void;
 }
 
 /** A state on its way to someone, in pieces. */
@@ -89,6 +91,8 @@ export class Match {
   readonly link: Link;
   readonly who: Who;
   readonly tag: string;
+  /** See proof.ts. The last one is the first to be used. */
+  readonly locks: readonly string[];
   readonly on: MatchEvents;
   host: boolean;
   /** The world while a battle runs. */
@@ -116,6 +120,14 @@ export class Match {
   stale: number | undefined;
   /** When the host was first missed, or 0. */
   lost = 0;
+  /** When a lost connection was last made again. */
+  since = -1e9;
+  /** What opened the lock when this player last asked for their seat. */
+  shown = '';
+  /** Since when another page has been sitting in this player's seat, or 0. */
+  twin = 0;
+  /** Since when this player has been far behind, or 0. */
+  behind = 0;
   /** The last thing said about waiting. */
   waits: string | null | undefined;
   /** Repairs asked for by the host, and made here. */
@@ -148,6 +160,10 @@ export class Match {
   /** The turn of the last repair. */
   synced!: number;
   snap!: Incoming | null;
+  /** States that came in broken, one after the other. */
+  spoilt!: number;
+  /** What has been said, by player and order number, so that nothing is shown twice. */
+  said!: Set<string>;
   blob!: Parcel | null;
   /** Waiting for a state from the host. */
   halt!: boolean;
@@ -174,6 +190,7 @@ export class Match {
     this.link = link;
     this.who = { team: 0, ready: false, ...who };
     this.tag = tagOf(who.key);
+    this.locks = locksOf(who.key);
     this.on = on;
     this.host = !!host;
     this.fresh();
@@ -206,6 +223,8 @@ export class Match {
     this.st = {};
     this.synced = -1;
     this.snap = null;
+    this.spoilt = 0;
+    this.said = new Set();
     this.blob = null;
     this.halt = false;
     this.paused = null;
@@ -250,7 +269,7 @@ export class Match {
   }
 
   // ---- the room before the battle
-  me(o: Partial<Pick<Who, 'faction' | 'team' | 'ready'>>): void {
+  me(o: Partial<Pick<Who, 'name' | 'faction' | 'team' | 'ready'>>): void {
     updateMe(this, o);
   }
 

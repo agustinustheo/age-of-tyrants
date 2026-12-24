@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import {
   isCode,
   newCode,
+  readCode,
   readFromRelay,
   readMessage,
   readToRelay,
@@ -50,6 +51,31 @@ test('what is out of range falls back to something sensible', () => {
 });
 
 test('codes', () => {
-  expect(isCode(newCode())).toBe(true);
+  for (let i = 0; i < 200; i++) {
+    const code = newCode();
+    expect(isCode(code)).toBe(true);
+    expect(readCode(code)).toBe(code);
+    expect(readCode(` ${code.toUpperCase().split('').join('-')} `)).toBe(code);
+    expect(readCode(`https://x.example/play/?join=${code}&a=b`)).toBe(code);
+  }
+  for (const bad of ['../x', 'f7k', 'f7k3m2', '', 'https://x.example/', 'x/?join=']) {
+    expect(readCode(bad)).toBeNull();
+  }
   expect(isCode('../x')).toBe(false);
+  // letters that a code never has stand for the ones they look or sound like
+  expect(readCode('01bzg')).toBe('ql826');
+});
+
+test('what a page says to the relay', () => {
+  expect(readToRelay('{"join":"f7k3m","back":1,"was":7,"pass":"p"}')).toEqual({
+    join: 'f7k3m',
+    back: true,
+    was: undefined,
+    pass: 'p',
+  });
+  expect(readToRelay('{"join":"../x"}')).toBeNull();
+  expect(readToRelay('{"ask":"nonsense"}')).toBeNull();
+  expect(readToRelay('{"d":0}')).toEqual({ d: 0 });
+  expect(readFromRelay('{"no":"nonsense"}')?.no).toBeUndefined();
+  expect(readFromRelay('{"rooms":null}')?.rooms).toBeNull();
 });

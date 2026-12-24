@@ -88,6 +88,9 @@ function hearAsHost(m: Match, l: Lobby, from: string, slot: number, h: Heard): v
     case 'SN':
       if (m.blob && h.n === m.blob.n) {
         ship(m, m.blob, h.miss);
+      } else {
+        // it went with the old host, or came in broken
+        resync(m, slot);
       }
       break;
   }
