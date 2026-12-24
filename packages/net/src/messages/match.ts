@@ -1,0 +1,241 @@
+// What the players of a match say to each other. Everything here came over the network: `readMessage` checks its shape,
+// and the match checks whether the sender may say it. Orders inside are checked by the simulation itself.
+import type { BattleConfig, Command, DifficultyId, FactionId, MapId, StartId } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAPS } from '@tyrants/sim';
+import { clean, isRecord, pick, whole } from './check.ts';
+
+/** Most players. */
+export const SEATS = 6;
+/** Ticks in a turn. */
+export const TURN = 4;
+/** Most characters of orders, or of a state, in one message. */
+export const CHUNK = 2600;
+export const SPEEDS = [1, 1.5, 2, 3] as const;
+export type Speed = (typeof SPEEDS)[number];
+export const isSpeed = (v: unknown): v is Speed => (SPEEDS as readonly unknown[]).includes(v);
+export const STARTS: readonly StartId[] = ['standard', 'high', 'tyrant'];
+export const isStart = (v: unknown): v is StartId => (STARTS as readonly unknown[]).includes(v);
+
+/** A place in the room, for a person or a computer. Seat 1 is player 1 and so on. */
+export interface Seat {
+  k: 'h' | 'c';
+  /** Connection id. */
+  p?: string;
+  /** Tag made from the player's secret key: it tells who owns the seat. */
+  g?: string;
+  /** Name. */
+  n?: string;
+  /** Faction and side. */
+  f: FactionId;
+  m: number;
+  /** Difficulty of a computer. */
+  d?: DifficultyId;
+  /** Ready. */
+  r: boolean;
+  /** A computer minds the town while they are gone. */
+  ai?: boolean;
+  told?: 1;
+}
+
+export interface RoomSettings {
+  map: MapId;
+  seed: number;
+  start: StartId;
+  speed: Speed;
+}
+
+/** The room as the host sees it. The host repeats it every two seconds. */
+export interface Lobby extends RoomSettings {
+  t: 'lob';
+  /** Counts changes of host. */
+  e: number;
+  /** The host's connection. */
+  h: string;
+  seats: Seat[];
+  /** Tags of players the host sent away. */
+  out: string[];
+  /** Set once the battle has begun. */
+  cfg: BattleConfig | null;
+  /** The last turn. */
+  n: number;
+  /** The last order number the host has from each seat. */
+  q: number[];
+}
+
+/** What the players tell each other beside orders to units. */
+export type MatchCommand =
+  | Command
+  | [op: 'pause']
+  | [op: 'resume']
+  | [op: 'speed', speed: Speed]
+  | [op: 'say', text: string];
+
+/** An order on its way to the host. The numbers of one player only ever go up. */
+export type SentOrder = [q: number, op: string, ...args: unknown[]];
+/** An order in a turn. Player 0 is the match itself. */
+export type TurnOrder = [player: number, q: number, op: string, ...args: unknown[]];
+
+/** The orders everyone plays on the same tick. */
+export interface Turn {
+  t: 'T';
+  n: number;
+  /** Ticks it lasts: 0 while the battle is paused. */
+  k: number;
+  s: Speed;
+  c: TurnOrder[];
+}
+
+/** "Here I am", from someone who wants a seat or is back. */
+export interface Hello {
+  t: 'hi';
+  n: string;
+  key: string;
+  f: FactionId;
+  m: number;
+  r: boolean;
+}
+
+export type Message =
+  | Lobby
+  | Hello
+  | Turn
+  | { t: 'bye' }
+  /** Turns a to b are missing. */
+  | { t: 'N'; a: number; b: number }
+  /** Turns someone asked for. */
+  | { t: 'L'; c: unknown[] }
+  /** Orders for the host. */
+  | { t: 'C'; c: SentOrder[] }
+  /** How far someone is, and their last checksum. */
+  | { t: 'A'; at: number; top: number; h?: [turn: number, sum: number] }
+  /** Pieces of the state that are missing, or null for all of it. */
+  | { t: 'SN'; n: number; miss: number[] | null }
+  /** Piece i of z of the state after turn n, for the seats in `to`. */
+  | { t: 'S'; n: number; to: number[]; i: number; z: number; d: string };
+
+const LONG = 1e9;
+
+export function readTurn(v: unknown): Turn | null {
+  if (!isRecord(v) || !Number.isInteger(v.n) || !Array.isArray(v.c)) {
+    return null;
+  }
+  return {
+    t: 'T',
+    n: v.n as number,
+    k: v.k === 0 ? 0 : TURN,
+    s: isSpeed(v.s) ? v.s : 1.5,
+    c: v.c.filter(
+      (c): c is TurnOrder => Array.isArray(c) && Number.isInteger(c[0]) && typeof c[2] === 'string',
+    ),
+  };
+}
+
+const isOrder = (c: unknown): c is SentOrder =>
+  Array.isArray(c) && Number.isSafeInteger(c[0]) && typeof c[1] === 'string';
+
+function readSeat(s: unknown): Seat {
+  if (!isRecord(s)) {
+    throw new TypeError('A seat is missing');
+  }
+  return {
+    k: s.k === 'c' ? 'c' : 'h',
+    p: String(s.p || ''),
+    g: String(s.g || ''),
+    n: clean(s.n),
+    f: pick(FACTIONS, s.f, 'iron'),
+    m: whole(s.m, 1, SEATS, 1),
+    d: pick(DIFFICULTY, s.d, 'easy'),
+    r: !!s.r,
+    ai: !!s.ai,
+  };
+}
+
+/** The battle in it is only a yes or no here: every player sets it up again from the room. */
+function readLobby(m: Record<string, unknown>): (Omit<Lobby, 'cfg'> & { begun: boolean }) | null {
+  if (!Array.isArray(m.seats) || m.seats.length > SEATS || !Number.isInteger(m.e)) {
+    return null;
+  }
+  return {
+    t: 'lob',
+    e: m.e as number,
+    h: String(m.h),
+    map: pick(MAPS, m.map, 'plains'),
+    seed: whole(m.seed, 1, 99999, 7),
+    start: isStart(m.start) ? m.start : 'standard',
+    speed: isSpeed(m.speed) ? m.speed : 1.5,
+    seats: m.seats.map(readSeat),
+    out: Array.isArray(m.out) ? m.out.map(String).slice(0, 40) : [],
+    begun: !!m.cfg,
+    n: whole(m.n, 0, LONG, 0),
+    q: Array.isArray(m.q) ? m.q.map((q) => Number(q) || 0) : [],
+  };
+}
+
+export type HeardLobby = NonNullable<ReturnType<typeof readLobby>>;
+export type Heard = Exclude<Message, Lobby> | HeardLobby;
+
+/** A message as it should be, or null. */
+export function readMessage(m: unknown): Heard | null {
+  if (!isRecord(m)) {
+    return null;
+  }
+  switch (m.t) {
+    case 'lob':
+      return readLobby(m);
+    case 'hi':
+      return {
+        t: 'hi',
+        n: clean(m.n),
+        key: String(m.key),
+        f: m.f as FactionId, // whoever greets them picks it from the table
+        m: whole(m.m, 1, SEATS, 0),
+        r: !!m.r,
+      };
+    case 'bye':
+      return { t: 'bye' };
+    case 'N':
+      return { t: 'N', a: whole(m.a, 0, LONG, 0), b: whole(m.b, 0, LONG, 0) };
+    case 'L':
+      return Array.isArray(m.c) ? { t: 'L', c: m.c } : null;
+    case 'C':
+      return Array.isArray(m.c) ? { t: 'C', c: m.c.filter(isOrder) } : null;
+    case 'A':
+      return {
+        t: 'A',
+        at: whole(m.at, 0, LONG, 0),
+        top: whole(m.top, 0, LONG, 0),
+        h: Array.isArray(m.h) ? [Number(m.h[0]), Number(m.h[1])] : undefined,
+      };
+    case 'SN':
+      return {
+        t: 'SN',
+        n: Number(m.n),
+        miss: Array.isArray(m.miss)
+          ? m.miss.filter((i): i is number => Number.isInteger(i)).slice(0, 60)
+          : null,
+      };
+    case 'T':
+      return readTurn(m);
+    case 'S':
+      return Array.isArray(m.to) &&
+        Number.isInteger(m.n) &&
+        Number.isInteger(m.z) &&
+        Number.isInteger(m.i) &&
+        (m.z as number) > 0 &&
+        (m.z as number) < 400 &&
+        (m.i as number) >= 0 &&
+        (m.i as number) < (m.z as number) &&
+        typeof m.d === 'string'
+        ? {
+            t: 'S',
+            n: m.n as number,
+            to: m.to.filter((s): s is number => Number.isInteger(s)),
+            i: m.i as number,
+            z: m.z as number,
+            d: m.d,
+          }
+        : null;
+    default:
+      return null;
+  }
+}

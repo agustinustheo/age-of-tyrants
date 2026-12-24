@@ -1,0 +1,102 @@
+// Putting a player back in step: everyone starts again from the host's state on the same turn, and whoever had drifted
+// or fallen behind is sent that state in pieces.
+import type { SavedWorld, World } from '@tyrants/sim';
+import type { Message } from '../messages/match.ts';
+import { CHUNK } from '../messages/match.ts';
+import { sweep } from './log.ts';
+import type { Match, Parcel } from './match.ts';
+import { squeeze, unsqueeze } from './squeeze.ts';
+
+/** Host: puts a repair for this player into the next turn, at most every six seconds. */
+export function resync(m: Match, slot: number): void {
+  if (m.now - (m.cool[slot] ?? -1e9) < 6 || !m.w) {
+    return;
+  }
+  m.cool[slot] = m.now;
+  const waiting = m.inbox.find((c) => c[2] === 'sync')?.[3];
+  if (Array.isArray(waiting)) {
+    waiting.push(slot);
+  } else {
+    m.inbox.unshift([0, 0, 'sync', [slot]]);
+  }
+}
+
+/** The repair in turn n, for the players in `to`. */
+export function reloadAll(m: Match, w: World, n: number, to: unknown[]): void {
+  m.synced = n;
+  if (!m.host && to.includes(m.slot)) {
+    m.halt = true;
+    m.t.snap = m.now;
+    return;
+  }
+  const text = JSON.stringify(w.save());
+  w.reload(JSON.parse(text));
+  if (m.host) {
+    void sendState(
+      m,
+      text,
+      n,
+      to.filter((s) => typeof s === 'number'),
+    );
+  }
+}
+
+async function sendState(m: Match, text: string, n: number, to: number[]): Promise<void> {
+  const z = await squeeze(text);
+  const d: string[] = [];
+  for (let i = 0; i < z.length; i += CHUNK) {
+    d.push(z.slice(i, i + CHUNK));
+  }
+  m.blob = { n, to, d };
+  ship(m, m.blob);
+}
+
+/** Sends the pieces, or only the ones in the list. */
+export function ship(m: Match, { n, to, d }: Parcel, only?: number[] | null): void {
+  d.forEach((p, i) => {
+    if (!only || only.includes(i)) {
+      m.send({ t: 'S', n, to, i, z: d.length, d: p }, true);
+    }
+  });
+}
+
+/** A piece of the host's state has come in. */
+export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Promise<void> {
+  if (!p.to.includes(m.slot) || !m.w || p.n < m.pos) {
+    return;
+  }
+  if (!m.snap || m.snap.n < p.n) {
+    m.snap = { n: p.n, d: Array<string | null>(p.z).fill(null), got: 0 };
+  }
+  const s = m.snap;
+  if (s.n !== p.n || s.d[p.i] !== null || s.d.length !== p.z) {
+    return;
+  }
+  s.d[p.i] = p.d;
+  m.t.snap = m.now;
+  if (++s.got < p.z) {
+    return;
+  }
+  const state: SavedWorld = JSON.parse(await unsqueeze(s.d.join('')));
+  if (m.snap !== s || !m.w || m.host) {
+    return;
+  }
+  m.snap = null;
+  m.w.reload(state);
+  m.pos = s.n + 1;
+  m.top = Math.max(m.top, m.pos);
+  m.left = 0;
+  m.acc = 0;
+  m.halt = false;
+  m.synced = s.n;
+  m.sums.clear();
+  for (const k of m.log.keys()) {
+    if (k < m.pos) {
+      m.log.delete(k);
+    }
+  }
+  m.base = m.pos;
+  sweep(m);
+  m.resynced = (m.resynced || 0) + 1;
+  m.on.state?.(m);
+}
