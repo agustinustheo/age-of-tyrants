@@ -31,6 +31,8 @@ pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2
 
 The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them.
 
+With Docker, pass the `VITE_` settings as `--build-arg`, and on Railway add them as variables of the service: see [hosting.md](hosting.md). `SENTRY_AUTH_TOKEN` is left out there, because the arguments of an image are not secret, so such a build sends no source maps.
+
 Every report names its build, like `age-of-tyrants@1.1.0+acd82ca`: the version in `package.json` and the commit.
 
 ## Errors
@@ -54,16 +56,18 @@ The picture shows the battlefield without the panels, so neither names nor chat 
 
 ## Events
 
-| Event             | When                                                      | Properties                                                                       |
-| ----------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `game_loaded`     | The title screen is up                                    | `seconds`, `touch`, `screen`                                                     |
-| `battle_started`  | A new battle begins                                       | the battle, `seconds_to_open`                                                    |
-| `battle_loaded`   | A saved battle is opened                                  | the battle, `seconds_to_open`, `minutes_in`                                      |
-| `battle_saved`    | The player saves by hand. Automatic saves are not counted | the battle, `minutes_in`                                                         |
-| `battle_finished` | Won, lost, or left: also when the page closes             | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low`       |
-| `room_joined`     | The player has a seat in a friend's room                  | `players`                                                                        |
-| `join_failed`     | They did not get in                                       | `reason`: `bad_code`, `no_connection`, `not_opened`, `nobody_there` or `refused` |
-| `error_shown`     | The game told the player that something went wrong        | `where`                                                                          |
+| Event             | When                                                      | Properties                                                                 |
+| ----------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `game_loaded`     | The title screen is up                                    | `seconds`, `touch`, `screen`                                               |
+| `battle_started`  | A new battle begins                                       | the battle, `seconds_to_open`                                              |
+| `battle_loaded`   | A saved battle is opened                                  | the battle, `seconds_to_open`, `minutes_in`                                |
+| `battle_saved`    | The player saves by hand. Automatic saves are not counted | the battle, `minutes_in`                                                   |
+| `battle_finished` | Won, lost, or left: also when the page closes             | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low` |
+| `room_joined`     | The player has a seat in a friend's room                  | `players`                                                                  |
+| `join_failed`     | They did not get into a room, or could not open one       | `reason`: see below                                                        |
+| `error_shown`     | The game told the player that something went wrong        | `where`                                                                    |
+
+The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `busy`, `many`, `site`, `stopping`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
 
 "The battle" is `mode` (`solo` or `friends`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. `fps_low` is the pace of the slowest twentieth of all pictures. Every event also has `release` and `environment`.
 

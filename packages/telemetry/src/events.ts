@@ -35,8 +35,27 @@ export interface Events {
   };
   /** The player has a seat in someone else's room. */
   room_joined: { players: number };
+  /** They did not get into a room, or could not open one. */
   join_failed: {
-    reason: 'bad_code' | 'no_connection' | 'not_opened' | 'nobody_there' | 'refused';
+    reason:
+      | 'bad_code'
+      /** No way to other players was found. */
+      | 'no_server'
+      /** What the server answers. 'lost' is no answer, 'away' and 'over' are rooms without anyone in them. */
+      | 'missing'
+      | 'over'
+      | 'away'
+      | 'full'
+      | 'begun'
+      | 'busy'
+      | 'many'
+      | 'site'
+      | 'stopping'
+      | 'lost'
+      /** Someone is there, but the host does not answer. */
+      | 'no_answer'
+      /** By the host: the room is full, begun or closed to them. */
+      | 'refused';
   };
   /** The game told the player that something went wrong. */
   error_shown: { where: string };

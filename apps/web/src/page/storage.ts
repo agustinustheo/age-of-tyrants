@@ -151,21 +151,39 @@ export const writeSharing = (on: boolean): boolean => write(SHARE, on);
 export const readName = (): string => clean(read(NAME) || '');
 export const writeName = (name: string): boolean => write(NAME, clean(name));
 
-/** The place in a battle between friends, to return to after a reload. */
+/** The place in a room or a battle with friends, to return to after a reload. */
 export interface HeldSeat {
   code: string;
   /** Secret: it proves who owns the seat. */
   key: string;
-  /** When the battle began. It is offered for three hours. */
+  /** When this player was last there. It is offered for three hours after that. */
   t: number;
+  /** The battle has not begun yet. Older versions kept only seats in a battle. */
+  waiting?: boolean;
+  /** The host's choices, to open the room again with. The match checks them. */
+  rules?: Record<string, unknown>;
 }
 export function readSeat(): HeldSeat | null {
-  const s = record(read(SEAT, session) || read(SEAT));
+  return readTabSeat() ?? seatIn(read(SEAT));
+}
+/** The seat of the room or battle that this very tab is in. */
+export const readTabSeat = (): HeldSeat | null => seatIn(read(SEAT, session));
+
+function seatIn(v: unknown): HeldSeat | null {
+  const s = record(v);
   const t = Number(s.t);
   return s.key && isCode(String(s.code)) && Date.now() - t < 3 * 36e5
-    ? { code: String(s.code), key: String(s.key), t }
+    ? {
+        code: String(s.code),
+        key: String(s.key),
+        t,
+        ...(s.waiting === true && { waiting: true }),
+        ...(isRecord(s.rules) && { rules: s.rules }),
+      }
     : null;
 }
+/** The player has left the battle, but may come back to it. This tab does not go there by itself any more. */
+export const setSeatAside = (): boolean => write(SEAT, null, session);
 export function writeSeat(s: HeldSeat | null): void {
   write(SEAT, s);
   write(SEAT, s, session);

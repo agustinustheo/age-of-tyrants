@@ -12,8 +12,11 @@ import { btn, friendBtn } from './parts.ts';
 export function drawTitle(g: Game): void {
   scene('title');
   theme(g.options.faction);
+  const seat = readSeat();
   const buttons = [
-    readSeat() ? friendBtn('back', 'Return to your friends’ battle', 'go') : '',
+    seat
+      ? friendBtn('back', `Return to your friends’ ${seat.waiting ? 'room' : 'battle'}`, 'go')
+      : '',
     btn('setup', 'New battle', 'go'),
     btn('saves', 'Saved battles'),
     friendBtn('friends', 'Play with friends'),
@@ -24,6 +27,9 @@ export function drawTitle(g: Game): void {
   $('#menu').innerHTML =
     `<div class="title" style="--art:url(${painting('title')})"><h1>Age of<br>Tyrants</h1><div><p>Raise a town, breed an army of saurians, and take the field by land, water and air.</p><div id="latest"></div><div class="row">${buttons.join('')}</div></div></div>`;
   showLatest(g);
+  if (seat) {
+    void g.friends.checkSeat();
+  }
 }
 
 /** The battle to carry on with, once the saves have been read. */

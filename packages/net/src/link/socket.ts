@@ -1,72 +1,174 @@
 // The way in through the game's own server: apps/server passes the messages on.
+// A connection that breaks is made again. The room and the seat stay, also when the server itself has started again.
 import type { Message } from '../messages/match.ts';
-import type { Ad, ToRelay } from '../messages/relay.ts';
-import { readFromRelay, RELAY_PATH } from '../messages/relay.ts';
-import type { Hub, Link, RoomConnection } from './types.ts';
+import type { Ad, FromRelay, Arrival, OpenRoom, Refusal, ToRelay } from '../messages/relay.ts';
+import { BEAT, LEFT, readFromRelay, RELAY_PATH } from '../messages/relay.ts';
+import type { Entry, Failure, Hub, Link, RoomConnection } from './types.ts';
 
-const address = (query: string): string =>
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${RELAY_PATH}?${query}`;
+/** Milliseconds without a word from the server after which the connection counts as broken. */
+const SILENCE = BEAT * 2.6;
+/** Milliseconds to wait for the first answer. */
+const PATIENCE = 8000;
+/** Milliseconds before each new try to connect. The last one stays. Players come back in no particular order. */
+const TRIES = [250, 600, 1200, 2000, 3000];
+/** Reasons that pass by themselves. */
+const PASSING: readonly Refusal[] = ['stopping', 'many', 'busy', 'full'];
+
+/** ws: or wss: as the server is http: or https:. */
+const socketAt = (server: string): string => {
+  const url = new URL(RELAY_PATH, server);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.href;
+};
+
+/** A socket that says hello and reads the answers. Null when this page may not connect there at all. */
+function connect(
+  server: string,
+  hello: Arrival,
+  hear: (m: FromRelay) => void,
+  closed: () => void,
+): WebSocket | null {
+  try {
+    const w = new WebSocket(socketAt(server));
+    w.onopen = () => w.send(JSON.stringify(hello));
+    w.onmessage = (e) => {
+      const m = readFromRelay(e.data);
+      if (m) {
+        hear(m);
+      }
+    };
+    w.onclose = closed;
+    // where the rules of the page forbid the address, only this one comes
+    w.onerror = closed;
+    return w;
+  } catch {
+    // an https page may not open a socket to an http server, for one
+    return null;
+  }
+}
 
 class SocketLink implements RoomConnection {
-  readonly code: string;
+  code = '';
   id: string | null = null;
   urls: string[] = [];
   hear: Link['hear'] = null;
+  gone: Failure | null = null;
   /** Called once: is there a place in the room? */
-  wake: ((entered: boolean) => void) | null = null;
+  private entered: ((no: Failure | null) => void) | null;
+  private readonly server: string;
+  private readonly hub: ServerHub;
+  private secret = '';
+  private pass = '';
   private inRoom: string[] = [];
-  private dead = false;
   private said: Ad | null = null;
-  private socket: WebSocket;
+  private socket: WebSocket | null = null;
+  /** performance.now() of the last word from the server, and of the next try. */
+  private heard = 0;
+  private retryAt = 0;
+  private tries = 0;
 
-  constructor(code: string) {
-    this.code = code;
-    this.socket = this.join();
+  constructor(
+    server: string,
+    hub: ServerHub,
+    hello: Arrival,
+    entered: (no: Failure | null) => void,
+  ) {
+    this.server = server;
+    this.hub = hub;
+    this.entered = entered;
+    this.join(hello);
+    setTimeout(() => this.settle('lost'), PATIENCE);
   }
 
-  private join(): WebSocket {
-    const w = new WebSocket(address(`room=${this.code}`));
-    w.onmessage = (e) => this.read(e.data);
-    w.onclose = () => {
-      if (this.dead || w !== this.socket) {
-        return;
-      }
-      this.inRoom = [];
-      if (!this.id) {
-        this.dead = true;
-        this.wake?.(false);
-        return;
-      }
-      // keep trying: the seat is held
-      setTimeout(() => {
-        if (!this.dead) {
-          this.socket = this.join();
-        }
-      }, 900);
-    };
-    return w;
-  }
-
-  private read(data: unknown): void {
-    const m = readFromRelay(data);
-    if (m?.i) {
-      this.id = m.i;
-      this.urls = m.u ?? [];
-      if (this.said) {
-        this.advertise(this.said);
-      }
-      this.wake?.(true);
+  private settle(no: Failure | null): void {
+    const { entered } = this;
+    this.entered = null;
+    if (entered && no) {
+      this.end();
     }
-    if (m?.p) {
+    entered?.(no);
+  }
+
+  private join(hello: Arrival): void {
+    this.heard = performance.now();
+    const w = connect(
+      this.server,
+      hello,
+      (m) => {
+        if (w === this.socket) {
+          this.read(m);
+        }
+      },
+      () => {
+        if (w === this.socket) {
+          this.broken();
+        }
+      },
+    );
+    this.socket = w;
+    if (!w) {
+      queueMicrotask(() => this.broken());
+    }
+  }
+
+  /** The connection has ended without this player's doing. */
+  private broken(): void {
+    const w = this.socket;
+    this.socket = null;
+    this.inRoom = [];
+    w?.close();
+    if (!this.id) {
+      this.settle('lost');
+    } else if (!this.gone) {
+      const after = TRIES[Math.min(this.tries++, TRIES.length - 1)];
+      this.retryAt = performance.now() + after * (0.8 + Math.random() * 0.4);
+    }
+  }
+
+  private read(m: FromRelay): void {
+    this.heard = performance.now();
+    if (m.no) {
+      if (!this.id) {
+        this.settle(m.no);
+      } else if (!PASSING.includes(m.no)) {
+        this.gone = m.no;
+        this.end();
+      }
+      return;
+    }
+    if (m.i) {
+      this.id = m.i;
+      this.secret = m.k ?? '';
+      this.code = m.c ?? this.code;
+      this.pass = m.s ?? this.pass;
+      this.urls = m.u ?? [];
+      this.tries = 0;
+      if (this.said) {
+        this.tell({ ad: this.said });
+      }
+      this.settle(null);
+    }
+    if (m.p) {
       this.inRoom = m.p;
     }
-    if (m?.f) {
+    if (m.f) {
       this.hear?.(m.f, m.d);
     }
   }
 
+  pump(now: number): void {
+    if (this.socket) {
+      // a dead network does not close a socket by itself
+      if (this.id && now - this.heard > SILENCE) {
+        this.broken();
+      }
+    } else if (this.id && !this.gone && now >= this.retryAt) {
+      this.join({ join: this.code, back: true, was: this.secret, pass: this.pass });
+    }
+  }
+
   up(): boolean {
-    return this.socket.readyState === WebSocket.OPEN && !!this.id && this.inRoom.includes(this.id);
+    return this.socket?.readyState === WebSocket.OPEN && !!this.id && this.inRoom.includes(this.id);
   }
 
   peers(): string[] {
@@ -77,70 +179,149 @@ class SocketLink implements RoomConnection {
     this.tell({ d });
   }
 
-  advertise(ad: Ad | null): void {
+  report(ad: Ad | null): void {
     this.said = ad;
-    this.tell({ ad });
+    if (ad) {
+      this.tell({ ad });
+    }
   }
 
   private tell(m: ToRelay): void {
-    if (this.socket.readyState === WebSocket.OPEN) {
+    if (this.socket?.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(m));
     }
   }
 
+  private end(): void {
+    const w = this.socket;
+    this.socket = null;
+    this.gone ??= 'lost';
+    this.inRoom = [];
+    this.hub.links.delete(this);
+    w?.close(LEFT);
+  }
+
   close(): void {
-    this.dead = true;
-    this.socket.close();
+    this.end();
   }
 }
 
-/** Null when this page did not come from the game's server. */
-export function findServer(): Promise<Hub | null> {
-  return new Promise((done) => {
-    if (!/^https?:$/.test(location.protocol)) {
-      done(null);
-      return;
+class ServerHub implements Hub {
+  readonly kind = 'server';
+  games: OpenRoom[] = [];
+  listed = false;
+  up = false;
+  onGames: (() => void) | null = null;
+  readonly links = new Set<SocketLink>();
+  private readonly server: string;
+  private list: WebSocket | null = null;
+  private watching = false;
+  private retryAt = 0;
+
+  constructor(server: string) {
+    this.server = server;
+  }
+
+  pump(now: number): void {
+    for (const l of this.links) {
+      l.pump(now);
     }
-    let live = false;
-    const hub: Hub = {
-      kind: 'server',
-      games: [],
-      onGames: null,
-      pump() {},
-      async enter(code) {
-        const l = new SocketLink(code);
-        const entered = await new Promise<boolean>((r) => {
-          l.wake = r;
-        });
-        return entered ? l : null;
+    if (this.watching && !this.list && now >= this.retryAt) {
+      this.listen();
+    }
+  }
+
+  watch(on: boolean): void {
+    this.watching = on;
+    if (!on) {
+      const w = this.list;
+      this.list = null;
+      w?.close();
+    } else if (!this.list) {
+      this.listen();
+    }
+  }
+
+  private listen(): void {
+    this.retryAt = performance.now() + 3000;
+    const w = connect(
+      this.server,
+      { list: 1 },
+      (m) => {
+        if (m.rooms !== undefined && w === this.list) {
+          this.up = true;
+          this.listed = !!m.rooms;
+          this.games = m.rooms ?? [];
+          this.onGames?.();
+        }
       },
-    };
-    const listen = () => {
-      const w = new WebSocket(address('list=1'));
-      w.onmessage = (e) => {
-        const m = readFromRelay(e.data);
-        if (!m) {
-          return;
+      () => {
+        if (w === this.list) {
+          this.list = null;
+          this.up = false;
+          this.games = [];
+          this.onGames?.();
         }
-        hub.games = m.rooms ?? [];
-        done(hub);
-        hub.onGames?.();
-      };
-      w.onclose = () => {
-        done(null);
-        if (live) {
-          setTimeout(listen, 3000);
-        }
-      };
-      w.onopen = () => {
-        live = true;
-      };
-    };
-    try {
-      listen();
-    } catch {
-      done(null);
+      },
+    );
+    this.list = w;
+    if (!w) {
+      queueMicrotask(() => this.onGames?.());
     }
-    setTimeout(() => done(null), 6000);
+  }
+
+  private go(hello: Arrival): Promise<Entry> {
+    return new Promise((done) => {
+      const link = new SocketLink(this.server, this, hello, (no) => {
+        if (no) {
+          done({ no });
+        } else {
+          this.links.add(link);
+          done({ link });
+        }
+      });
+    });
+  }
+
+  open(): Promise<Entry> {
+    return this.go({ open: 1 });
+  }
+
+  enter(code: string, back = false): Promise<Entry> {
+    return this.go({ join: code, back });
+  }
+
+  ask(code: string): Promise<'open' | Refusal | null> {
+    return new Promise((done) => {
+      const answer = (is: 'open' | Refusal | null) => {
+        done(is);
+        w?.close();
+      };
+      const w = connect(
+        this.server,
+        { ask: code },
+        (m) => answer(m.is ?? null),
+        () => done(null),
+      );
+      setTimeout(() => answer(null), w ? PATIENCE : 0);
+    });
+  }
+}
+
+/** Null when there is no server of the game at that address, or this page may not use it. */
+export function findServer(server: string): Promise<Hub | null> {
+  return new Promise((done) => {
+    const hub = new ServerHub(server);
+    const heard = () => {
+      clearTimeout(late);
+      hub.onGames = null;
+      if (!hub.up) {
+        hub.watch(false);
+      }
+      done(hub.up ? hub : null);
+    };
+    const late = setTimeout(heard, PATIENCE);
+    hub.onGames = heard;
+    hub.watch(true);
   });
 }

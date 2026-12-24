@@ -1,9 +1,8 @@
 // What the buttons for playing with friends do. A button names its action in data-n.
-import { newCode } from '@tyrants/net';
 import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
 import { $ } from '../page/dom.ts';
-import { newSeed, readSeat } from '../page/storage.ts';
+import { newSeed } from '../page/storage.ts';
 import type { Friends } from './friends.ts';
 
 type Does = (g: Game, f: Friends, data: DOMStringMap) => unknown;
@@ -11,10 +10,13 @@ type Does = (g: Game, f: Friends, data: DOMStringMap) => unknown;
 const ACTIONS = {
   friends: (_g, f) => f.find(),
   retry: (_g, f) => f.find(f.note),
-  title: (g) => g.go({ at: 'title' }),
+  title: (g, f) => {
+    f.hub?.watch(false);
+    g.go({ at: 'title' });
+  },
   host: (g, f) => {
     g.options.seed = newSeed();
-    return f.enter(newCode(), { host: true });
+    return f.open();
   },
   join: (_g, f, data) => f.enter(data.code ?? ''),
   out: (_g, f) => {
@@ -31,11 +33,13 @@ const ACTIONS = {
     m?.me({ ready: !m.lob?.seats.find((s) => s.g === m.tag)?.r });
   },
   copy: copyAddress,
-  /** To the battle this browser was in. */
-  back: (_g, f) => {
-    const s = readSeat();
-    return s && f.enter(s.code, { key: s.key });
+  share: () => {
+    // the player may close it again without choosing anyone, which counts as an error
+    navigator.share({ title: 'Age of Tyrants', url: address() }).catch(() => {});
   },
+  /** To the battle this browser was in. */
+  back: (_g, f) => f.back(),
+  anyway: (_g, f) => f.anyway(),
 } satisfies Record<string, Does>;
 export type FriendAction = keyof typeof ACTIONS;
 
@@ -47,6 +51,8 @@ export function actWithFriends(g: Game, data: DOMStringMap): void {
   }
 }
 
+const address = (): string => $('#menu .opts u').textContent ?? '';
+
 function copyAddress(): void {
   const from = $('#menu .opts u');
   const button = $('#menu [data-n=copy]');
@@ -55,7 +61,7 @@ function copyAddress(): void {
   };
   // browsers have no clipboard on plain http addresses, which is what friends on the same network open
   if (navigator.clipboard as Clipboard | undefined) {
-    navigator.clipboard.writeText(from.textContent ?? '').then(done, () => {});
+    navigator.clipboard.writeText(address()).then(done, () => {});
     return;
   }
   const range = document.createRange();

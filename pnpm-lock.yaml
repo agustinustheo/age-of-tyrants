@@ -60,6 +60,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.8
+      '@tyrants/sim':
+        specifier: workspace:*
+        version: link:../../packages/sim
       typescript:
         specifier: 'catalog:'
         version: 7.1.2

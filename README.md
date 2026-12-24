@@ -23,13 +23,13 @@ You play against 1 to 5 computer opponents, or with friends.
 pnpm host        # builds the game and prints the addresses other people can open
 ```
 
-One person runs that and shares an address with everyone on the same network. To play over the internet, run it on a machine your friends can reach. Then choose **Play with friends** on the title screen:
+One person runs that and shares an address with everyone on the same network. To play over the internet, put the server where everybody can reach it: [docs/hosting.md](docs/hosting.md) has the steps. Everyone has to use the same server, because a room exists only where it was opened. Then choose **Play with friends** on the title screen:
 
-1. One player chooses **Open a new battle** and gets a five-letter code and a link.
+1. One player chooses **Open a new battle** and gets a link to send, and a five-letter code to read out.
 2. The others open the link or type the code. A battle has up to six seats, for people and computers in any mix, with teams.
 3. The host starts the battle when everybody is ready.
 
-During a battle anyone can pause, and only the host sets the speed. A player who drops out or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
+During a battle anyone can pause, and only the host sets the speed. A player who drops out, reloads or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
 
 The game also plays inside a claude.ai artifact that has the `room` capability. There it needs no server, but only signed-in people from the owner's organization and invited guests can join each other.
 
