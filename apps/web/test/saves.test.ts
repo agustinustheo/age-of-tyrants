@@ -332,7 +332,7 @@ test('a file with anything else in it is refused', async () => {
   const s = await visit();
   const bring = (t: string) => s.bring(t, 'x', 0).catch(why);
   expect(await bring(readFile('{"game":"Age of Tyrants","file":1}').text)).toBe('damaged');
-  expect(await bring('{"v":3}')).toBe('newer');
+  expect(await bring('{"v":4}')).toBe('newer');
   expect(s.list).toEqual([]);
 });
 
