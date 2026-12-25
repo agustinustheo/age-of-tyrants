@@ -58,6 +58,8 @@ interface Fight extends Point {
   /** Seconds of battle: when it was last seen going on. */
   last: number;
   since: number;
+  /** Where it was thickest at the last look. */
+  heart?: Point;
   /** Most units in it at once, and how many fell. */
   most: number;
   lost: number;
@@ -110,6 +112,29 @@ function worthOf(t: UnitId): number {
     worth.set(t, v);
   }
   return v;
+}
+
+/** Tiles around the middle in which a fight is one picture. */
+const ROOM = 8;
+/** Where a large crowd is thickest. It stays with the place it had, unless another is clearly thicker. */
+function thickest(c: Crowd, before: Point | undefined): Point {
+  let best = 0;
+  let at: Point = c;
+  const spots: Point[] = before ? [before, ...c.dots] : c.dots;
+  for (const s of spots) {
+    let [w, x, z] = [0, 0, 0];
+    for (const d of c.dots) {
+      const k = d.w * Math.max(0, 1 - far(d, s) / ROOM);
+      w += k;
+      x += d.x * k;
+      z += d.z * k;
+    }
+    if (w > best) {
+      best = s === before ? w * 1.35 : w;
+      at = w ? { x: x / w, z: z / w } : at;
+    }
+  }
+  return at;
 }
 
 const far = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.z - b.z);
@@ -471,12 +496,16 @@ export class Scout {
           : `${does(A, 'fights', 'fight')} ${listOf([B, ...who.slice(1).map((p) => w.players[p])].filter((q, i, l) => q !== A && l.indexOf(q) === i).map((q) => q.name))}`;
     }
     const { key } = f;
+    // the middle of a battle around a whole town can be an empty square
+    const wide = c.r > ROOM;
+    f.heart = wide ? thickest(c, f.heart) : undefined;
+    const at = f.heart ?? c;
     return {
       key,
       kind,
-      x: c.x,
-      z: c.z,
-      r: Math.max(3, c.r + 1),
+      x: at.x,
+      z: at.z,
+      r: wide ? ROOM + 1 : Math.max(3, c.r + 1),
       who,
       score: Math.min(96, score),
       text,
