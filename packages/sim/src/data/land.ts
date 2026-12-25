@@ -22,7 +22,7 @@ export const MAP_SIZES: Record<MapSizeId, MapSizeDef> = {
   },
   standard: {
     name: 'Standard',
-    desc: 'Room for several towns, with treasure in the middle and along the borders.',
+    desc: 'Room for several towns, with treasure between you and your enemies.',
     tiles: { 1: 139, 2: 167, 3: 187, 4: 208, 5: 229 },
   },
   large: {
@@ -47,8 +47,9 @@ export interface LandDef {
    */
   fish: boolean;
   /**
-   * There is much more of it: finds lie together at places for a second town, the middle has something worth the walk,
-   * and ships and scouts get the time that the distances need.
+   * There is much more of it, and each seed draws a land of its own in `map/vast/`: homes do not lie on a ring, water
+   * runs where it likes, and dry maps have few ponds. Finds lie together at places for a second town, there is a
+   * treasure between the players, and ships and scouts get the time that the distances need.
    */
   vast: boolean;
 }

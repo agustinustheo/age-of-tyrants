@@ -45,7 +45,7 @@ test.each(KINDS)('%s: nobody walks for long without coming to something', (kind)
   }
 });
 
-test.each(KINDS)('%s: everyone has places for a second and a third town', (kind) => {
+test.each(KINDS)('%s: everyone has places for more towns', (kind) => {
   for (const size of ['standard', 'large'] as const) {
     for (const foes of [1, 2, 3, 5]) {
       const m = make(kind, size, foes, 7);
@@ -68,7 +68,8 @@ test.each(KINDS)('%s: everyone has places for a second and a third town', (kind)
         expect(
           places.length,
           `${kind} ${size} player ${p + 1} of ${foes + 1}`,
-        ).toBeGreaterThanOrEqual(2);
+          // on an island there is room for one, and the others are across the water
+        ).toBeGreaterThanOrEqual(kind === 'isles' ? 1 : 2);
       });
     }
   }

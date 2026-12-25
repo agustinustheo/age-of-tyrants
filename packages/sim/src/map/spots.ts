@@ -44,9 +44,9 @@ export interface Search {
 const apart = (s: Search, x: number, z: number, d: number): boolean =>
   s.taken.every((t) => hypot(t.x - x, t.z - z) >= d);
 
-function fits(s: Search, p: number, x: number, z: number, k: number, room = 2): boolean {
+function fits(s: Search, p: number, x: number, z: number, k: number): boolean {
   const { m, land } = s;
-  if (!inside(m, x - 3, z - 3) || !inside(m, x + 3, z + 3) || !free(m, x, z, k < 160 ? room : 1)) {
+  if (!inside(m, x - 3, z - 3) || !inside(m, x + 3, z + 3) || !free(m, x, z, k < 160 ? 2 : 1)) {
     return false;
   }
   const home = m.starts[p];
@@ -55,8 +55,8 @@ function fits(s: Search, p: number, x: number, z: number, k: number, room = 2): 
   );
 }
 
-/** A place in the land of player p, about d tiles from home, with this many free tiles around it if there are any. */
-export function ownPlace(s: Search, p: number, d: number, room?: number): Spot | null {
+/** A place in the land of player p, about d tiles from home. */
+export function ownPlace(s: Search, p: number, d: number): Spot | null {
   const { m } = s;
   const home = m.starts[p];
   for (let k = 0; k < TRIES; k++) {
@@ -64,7 +64,7 @@ export function ownPlace(s: Search, p: number, d: number, room?: number): Spot |
     const r = Math.max(12, d + (m.R() - 0.5) * (3 + k * 0.14));
     const x = Math.round(home.x + cos(a) * r);
     const z = Math.round(home.z + sin(a) * r);
-    if (fits(s, p, x, z, k, room) && nearestStart(m, x, z).p === p) {
+    if (fits(s, p, x, z, k) && nearestStart(m, x, z).p === p) {
       s.taken.push({ x, z, p });
       return [x, z];
     }

@@ -349,7 +349,9 @@ function stockHome(m: Draft, h: Disc, water: Water, others: Spot[]): Spot[] {
 /** Shoals in every water: most near the edge, for villagers, and some far out, for boats. */
 export function stockWaters(m: Draft): void {
   const area = sq(m.N / 96);
-  const shoals: Spot[] = [];
+  // vast land has fishing grounds out at sea already
+  const shoals = m.things.filter((t) => t.t === 'fish').map((t): Spot => [t.x, t.z]);
+  const there = shoals.length;
   for (const water of waters(m)) {
     const { shore, open } = water;
     const n = shore.length + open.length;
@@ -372,7 +374,7 @@ export function stockWaters(m: Draft): void {
       shoals.push(...spread(m, open, deep, 5, shoals));
     }
   }
-  for (const [x, z] of shoals) {
+  for (const [x, z] of shoals.slice(there)) {
     m.used[z * m.N + x] = 1;
     m.things.push({ t: 'fish', x, z });
   }

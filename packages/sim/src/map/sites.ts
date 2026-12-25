@@ -7,7 +7,6 @@ import type { Draft } from './types.ts';
 import { inside, isLand, TER } from './types.ts';
 import type { Search } from './spots.ts';
 import { borderPlace, clearing, herd, ownPlace, pieces } from './spots.ts';
-import { fillEmpty, placeCrown, placeTowns } from './vast.ts';
 
 /** Resources, herds, raptors and relics for all, in rounds in which everyone gets one of a kind. */
 export function placeSites(m: Draft): Point[] {
@@ -54,12 +53,7 @@ export function placeSites(m: Draft): Point[] {
     clearing(m, at, 3);
   };
 
-  // on vast land some of the finds lie together instead
-  const towns = m.vast && !isles ? placeTowns(s, near + 14, far) : 0;
   if (!isles) {
-    if (m.vast) {
-      placeCrown(s);
-    }
     for (let p = 0; p < n; p++) {
       const at = borderPlace(s, p);
       if (at) {
@@ -74,19 +68,14 @@ export function placeSites(m: Draft): Point[] {
     }
     rounds(1, (near + far) / 2, far, relic);
   }
-  rounds(each(m.kind === 'dunes' ? 8 : isles ? 6 : 4) - towns, near, far, (at) =>
-    blob(m, 'gold', at, 5),
-  );
-  rounds(each(3) - towns, near, far, (at) => blob(m, 'stone', at, 4));
-  rounds(each(3) - towns, near, far, (at) => blob(m, 'berry', at, 5));
+  rounds(each(m.kind === 'dunes' ? 8 : isles ? 6 : 4), near, far, (at) => blob(m, 'gold', at, 5));
+  rounds(each(3), near, far, (at) => blob(m, 'stone', at, 4));
+  rounds(each(3), near, far, (at) => blob(m, 'berry', at, 5));
   rounds(each(3), near, far, (at) => {
     herd(m, 'dryo', at, 4);
     clearing(m, at, 2);
   });
   if (isles) {
-    if (m.vast) {
-      fillEmpty(s);
-    }
     return s.taken;
   }
   // wild protos follow whoever finds them
@@ -102,9 +91,6 @@ export function placeSites(m: Draft): Point[] {
     herd(m, 'wildRaptor', at, 2);
     clearing(m, at, 1);
   });
-  if (m.vast) {
-    fillEmpty(s);
-  }
   return s.taken;
 }
 
