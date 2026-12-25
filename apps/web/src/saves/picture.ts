@@ -3,6 +3,7 @@ import type { World } from '@tyrants/sim';
 import { terrainImage } from '../hud/terrain.ts';
 import { context } from '../page/dom.ts';
 import type { View } from '../view/view.ts';
+import { allComputers } from '../watch/names.ts';
 
 const W = 320;
 const H = 180;
@@ -33,13 +34,14 @@ export function screenPicture(v: View): string {
 export function mapPicture(w: World, me = 1): string {
   const { N } = w;
   const { exp } = w.players[me];
+  const all = allComputers(w.cfg);
   const land = context(terrainImage(w.map));
   // how far the known land goes to each side, on the picture's own axes
   let [left, right, top, bottom] = [N, -N, 2 * N, 0];
   for (let i = 0; i < N * N; i++) {
     const x = i % N;
     const z = (i / N) | 0;
-    if (exp[i]) {
+    if (all || exp[i]) {
       left = Math.min(left, x - z);
       right = Math.max(right, x - z);
       top = Math.min(top, x + z);
@@ -65,7 +67,7 @@ export function mapPicture(w: World, me = 1): string {
   );
   x.drawImage(land.canvas, 0, 0);
   for (const b of w.blds) {
-    if (b.owner === me || (b.known ?? 0) & (1 << me)) {
+    if (all || b.owner === me || (b.known ?? 0) & (1 << me)) {
       x.fillStyle = w.players[b.owner].color;
       x.fillRect(b.tx, b.tz, b.w, b.d);
     }

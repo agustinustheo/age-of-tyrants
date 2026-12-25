@@ -1,0 +1,494 @@
+/* A battle that is watched: slim panels over the picture, and none at all when only the battle shows. */
+#veil {
+  position: fixed;
+  inset: 0;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+}
+#hud:not(.show) :is(#ranks, #deck, #shot),
+#hud.show :is(#top, #cmd, #idle, #scores, #advice),
+#hud.clean > * {
+  display: none;
+}
+#hud.show {
+  --pane: #171513d9;
+}
+#hud.show #bar {
+  display: contents;
+}
+#hud.show #mapbox {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+  padding: 0;
+}
+#hud.show #mini {
+  width: 232px;
+  height: 116px;
+  margin: 0;
+  filter: drop-shadow(0 0 3px #000);
+}
+#hud.show #info {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  width: min(400px, 40vw);
+  max-height: 168px;
+  margin: 0;
+  background: var(--pane);
+  border: 1px solid #fff3;
+}
+#hud.show #info:empty {
+  display: none;
+}
+#hud.show #info .note {
+  display: none;
+}
+#hud.show #log {
+  bottom: 14px;
+  width: min(360px, 34vw);
+}
+#hud.show:has(#info:not(:empty)) #log {
+  bottom: 192px;
+}
+#hud.show #hold {
+  top: 60px;
+}
+#ranks {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  background: var(--pane);
+  border: 1px solid #fff3;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+#ranks .heads,
+#ranks .who {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px 38px 38px 38px 52px;
+  align-items: center;
+  width: 382px;
+  padding-right: 9px;
+  text-align: right;
+}
+#ranks .heads {
+  height: 24px;
+  color: var(--dim);
+  font-size: 14px;
+}
+#ranks .heads span {
+  display: grid;
+  place-items: center end;
+  height: 100%;
+}
+#ranks .who {
+  grid-template-columns: 27px minmax(0, 1fr) 26px 38px 38px 38px 52px;
+  height: 27px;
+  border-left: 5px solid var(--c);
+}
+#ranks .who.gap {
+  margin-top: 5px;
+}
+#ranks .who kbd {
+  font: 400 14px var(--body);
+  color: var(--dim);
+  text-align: center;
+}
+#ranks .who b {
+  color: var(--t);
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#ranks .who.first span:last-child {
+  font-weight: 600;
+  color: #fff;
+  box-shadow: inset 0 -2px #fff;
+}
+#ranks .who:hover:not(:disabled) {
+  background: #fff2;
+}
+#ranks .who[aria-pressed="true"] {
+  background: #fff3;
+}
+#ranks .who.dead {
+  opacity: 0.55;
+  cursor: default;
+}
+#ranks .who.dead b {
+  text-decoration: line-through;
+}
+#ranks .who em {
+  grid-column: 3 / span 4;
+  font-style: normal;
+}
+#deck {
+  position: fixed;
+  right: 12px;
+  top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--pane);
+  border: 1px solid #fff3;
+}
+#deck time {
+  padding: 0 8px;
+  font-weight: 600;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#deck time i,
+#deck .paces i {
+  font-style: normal;
+  font-weight: 400;
+}
+#deck time i {
+  color: var(--dim);
+  font-size: 16px;
+}
+#deck p {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  margin-top: 6px;
+  padding: 2px 9px 3px;
+  background: var(--pane);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.paces {
+  display: flex;
+  margin-right: 4px;
+  border: 1px solid #fff3;
+}
+.paces button {
+  min-width: 36px;
+  height: 30px;
+  padding: 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.paces button:first-child {
+  min-width: 88px;
+}
+.paces button:not(:first-child) {
+  border-left: 1px solid #fff2;
+}
+.paces button:hover {
+  background: #fff2;
+}
+.paces [aria-pressed="true"] {
+  background: var(--cloth);
+}
+#shot {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 540px);
+  pointer-events: none;
+}
+#shot p {
+  font-size: 21px;
+  font-weight: 600;
+  text-align: center;
+  text-wrap: balance;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 5px #000,
+    0 0 2px #000;
+  animation: rise 0.5s;
+}
+#shot p i {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  margin-right: 7px;
+  box-shadow: 0 0 0 1px #000;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+  }
+}
+#shot div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--pane);
+  border: 1px solid #fff3;
+  pointer-events: auto;
+  white-space: nowrap;
+}
+#shot span {
+  padding: 0 10px;
+}
+#shot button {
+  height: 32px;
+  padding: 0 11px;
+  background: #0005;
+  border: 1px solid #fff3;
+}
+#shot button:hover {
+  background: #fff2;
+}
+#shot button[aria-pressed="true"],
+#shot button:last-child {
+  background: var(--cloth);
+}
+#shot button[data-do="back"]:hover {
+  filter: brightness(1.2);
+}
+#shot kbd {
+  margin-left: 5px;
+  font: 400 14px var(--body);
+  opacity: 0.8;
+}
+/* Upright phones and tall windows: one thing under the other. */
+@media (max-width: 1000px) {
+  #hud.show #mini {
+    width: 168px;
+    height: 84px;
+  }
+  #shot {
+    max-width: calc(100vw - 390px);
+  }
+  #shot p {
+    font-size: 18px;
+  }
+  #shot span,
+  #shot kbd {
+    display: none;
+  }
+  #ranks .heads,
+  #ranks .who {
+    width: 330px;
+  }
+}
+@media (max-width: 760px) {
+  #hud.show #ranks {
+    top: 62px;
+  }
+  #hud.show #deck {
+    left: 12px;
+    justify-content: space-between;
+  }
+  #hud.show #hold {
+    top: auto;
+    bottom: 190px;
+    width: 92vw;
+  }
+  #hud.show #info {
+    width: calc(100vw - 210px);
+  }
+  #shot {
+    bottom: 112px;
+    max-width: 94vw;
+    width: max-content;
+  }
+  #hud.show:has(#info:not(:empty)) #shot {
+    bottom: 188px;
+  }
+  #hud.show #log {
+    bottom: 160px;
+    width: 80vw;
+  }
+}
+@media (max-width: 480px) {
+  #deck time {
+    padding: 0 4px;
+    font-size: 16px;
+  }
+  #deck time i {
+    display: none;
+  }
+  .paces button {
+    min-width: 28px;
+    padding: 0 5px;
+  }
+  .paces button:first-child {
+    min-width: 72px;
+  }
+}
+/* Phones on their side. */
+@media (max-height: 480px) {
+  #ranks,
+  #deck {
+    top: 6px;
+  }
+  #ranks {
+    left: 6px;
+    font-size: 14px;
+  }
+  #ranks .heads {
+    height: 19px;
+    font-size: 12px;
+  }
+  #ranks .who {
+    height: 22px;
+  }
+  #ranks .heads,
+  #ranks .who {
+    width: 300px;
+  }
+  #deck {
+    right: 6px;
+  }
+  #shot {
+    bottom: 10px;
+  }
+  #hud.show #mapbox {
+    right: 6px;
+    bottom: 6px;
+  }
+}
+
+/* The switch between playing and watching, on the setup screen. */
+.parts {
+  display: flex;
+  border: 2px solid;
+  border-color: #0009 #fff4 #fff4 #0009;
+  background: #0006;
+}
+.parts button {
+  min-width: 108px;
+  padding: 6px 20px 8px;
+  font: 700 24px/1.1 var(--head);
+  color: var(--dim);
+}
+.parts button:hover {
+  color: var(--ink);
+}
+.parts [aria-pressed="true"] {
+  background: var(--cloth);
+  color: #fff;
+}
+.setup.watch {
+  align-content: start;
+}
+.watch .seat {
+  grid-template-columns: 104px minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
+}
+.watch .seat .any {
+  width: 104px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  font-size: 26px;
+  color: var(--dim);
+  background: #1b1815;
+}
+.watch .hint {
+  max-width: 62ch;
+  margin-top: 4px;
+}
+.watch .opts small {
+  min-height: 0;
+}
+.watch .opts small b {
+  color: #ffb39f;
+}
+
+/* The card at the end. */
+.watch-end {
+  width: min(860px, calc(100vw - 86px));
+}
+.watch-end .lines {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 6px 0 4px;
+}
+.watch-end .lines .paces button {
+  min-width: 78px;
+}
+.watch-end .lines small {
+  display: flex;
+  gap: 14px;
+  color: var(--dim);
+  font-size: 15px;
+}
+.watch-end .lines small span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.watch-end svg.chart {
+  width: 100%;
+  height: auto;
+  background: #0005;
+  touch-action: pan-y;
+}
+.chart text {
+  font: 400 14px var(--body);
+  fill: var(--dim);
+}
+.chart text.name {
+  fill: var(--ink);
+}
+.chart .grid {
+  stroke: #fff2;
+}
+.chart .line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.chart .cross {
+  stroke: #fff9;
+}
+#chart {
+  position: relative;
+}
+#chart > div {
+  position: absolute;
+  top: 6px;
+  padding: 5px 10px 7px;
+  background: #171513f2;
+  border: 1px solid #fff5;
+  font-size: 15px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#chart > div p {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#chart > div p b {
+  margin-left: auto;
+  padding-left: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.watch-end i.dot {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  display: inline-block;
+  margin-right: 7px;
+}
+#chart i.dot {
+  margin: 0;
+}
+.watch-end table {
+  margin-top: 10px;
+}
+.watch-end .row {
+  position: sticky;
+  bottom: -24px;
+  margin: 12px -26px -24px;
+  padding: 12px 26px 20px;
+  background: var(--stone);
+}

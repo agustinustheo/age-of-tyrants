@@ -5,6 +5,8 @@ import type { Battle, Game } from '../game/game.ts';
 import { changePace, destroy } from '../game/orders.ts';
 import { cycle, selectArmy, selectEvery, selectIdle } from '../game/selecting.ts';
 import { KEYS } from '../hud/commands.ts';
+import { hidePanels, nextPace } from '../hud/watch.ts';
+import type { Show } from '../watch/show.ts';
 import { zoomAt } from './camera.ts';
 
 /**
@@ -76,6 +78,8 @@ function keydown(game: Game, e: KeyboardEvent): void {
   } else if (g.net && (c === 'Enter' || c === 'NumpadEnter')) {
     e.preventDefault();
     g.talk();
+  } else if (g.show) {
+    watchKey(g, g.show, e, c);
   } else {
     battleKey(g, e, c);
   }
@@ -85,6 +89,8 @@ function keydown(game: Game, e: KeyboardEvent): void {
 function escape(g: Battle): void {
   if (g.dialog) {
     g.shut();
+  } else if (g.show?.clean) {
+    hidePanels(g, false);
   } else if (g.mode) {
     g.setMode(null);
   } else if (g.ui.page) {
@@ -236,4 +242,48 @@ function plainKey(g: Battle, c: string, shift: boolean): void {
       zoomAt(g.v, -1, innerWidth / 2, innerHeight / 2);
       break;
   }
+}
+
+/** The keys of someone who only watches. */
+function watchKey(g: Battle, show: Show, e: KeyboardEvent, c: string): void {
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    return;
+  }
+  g.keys.add(c);
+  if (e.repeat) {
+    return;
+  }
+  const digit = /^(?:Digit|Numpad)([1-9])$/.exec(c)?.[1];
+  if (digit) {
+    show.follow(Number(digit));
+  }
+  switch (c) {
+    case 'Space':
+      show.direct();
+      break;
+    case 'KeyV':
+      show.look();
+      break;
+    case 'KeyH':
+      hidePanels(g, !show.clean);
+      break;
+    case 'Equal':
+    case 'NumpadAdd':
+      nextPace(show, 1);
+      break;
+    case 'Minus':
+    case 'NumpadSubtract':
+      nextPace(show, -1);
+      break;
+    case 'KeyP':
+    case 'F3':
+    case 'Pause':
+    case 'F1':
+    case 'Slash':
+    case 'PageUp':
+    case 'PageDown':
+      plainKey(g, c, false);
+      break;
+  }
+  g.ui.refresh();
 }

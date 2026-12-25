@@ -86,10 +86,10 @@ function fighter(g: Battle, e: Fighter): string {
   const { w } = g;
   const o = w.players[e.owner];
   const stats = w.S(e);
-  const mine = e.owner === g.me;
+  const mine = e.owner === g.me || !!g.show; // who watches may know everything
   const armed = e.k === 'u' || w.S(e).arrows;
   const owner = e.owner
-    ? `<b style="color:${readable(o.color, '#86a9f5')}">${esc(o.name)}</b>, ${FACTIONS[o.faction].name}`
+    ? `<b style="color:${readable(o.color, '#86a9f5')}">${esc(o.name)}</b>${g.show ? '' : `, ${FACTIONS[o.faction].name}`}`
     : e.k === 'u' && UNITS[e.type].cat === 'animal'
       ? 'Wild'
       : '';
@@ -131,7 +131,7 @@ function buildingNote(g: Battle, b: Building): string {
 }
 
 function queue(g: Battle, b: Building): string {
-  const p = g.w.players[g.me];
+  const p = g.w.players[b.owner];
   const [now] = b.q;
   const time = now.k === 'u' ? UNITS[now.id].time : TECHS[now.id].time;
   const name = now.k === 'u' ? p.us[now.id].name : TECHS[now.id].name;
@@ -140,15 +140,15 @@ function queue(g: Battle, b: Building): string {
     Math.min(1, now.t / (time ?? 1)),
   )}${b.q
     .slice(0, JOBS)
-    .map((q, i) => job(p, q, i))
+    .map((q, i) => job(p, q, i, !g.show))
     .join('')}</div>`;
 }
 
-function job(p: Player, q: Job, i: number): string {
+function job(p: Player, q: Job, i: number, mine: boolean): string {
   const name = q.k === 'u' ? UNITS[q.id].name : TECHS[q.id].name;
   const unit = q.k === 'u' ? q.id : TECHS[q.id].line?.[0];
   const picture = unit
     ? `<img alt="" src="${unitIcon(unit, p.color)}">`
     : svg((q.k === 't' && TECHS[q.id].icon) || 'star');
-  return `<button type="button" class="c" data-q="${i}" data-tip="Cancel ${esc(name)}">${picture}</button>`;
+  return `<button type="button" class="c" data-q="${i}" data-tip="${mine ? 'Cancel ' : ''}${esc(name)}">${picture}</button>`;
 }

@@ -16,7 +16,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "pace": "node scripts/pace.ts",
-    "battles": "node scripts/battles.ts"
+    "battles": "node scripts/battles.ts",
+    "watching": "node scripts/watch.ts"
   },
   "devDependencies": {
     "@tyrants/sim": "workspace:*",

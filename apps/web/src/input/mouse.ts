@@ -5,6 +5,7 @@ import type { Battle, Game } from '../game/game.ts';
 import { giveOrder } from '../game/orders.ts';
 import { isLine, place, plan } from '../game/placing.ts';
 import { selectAlike, selectBox } from '../game/selecting.ts';
+import { hidePanels } from '../hud/watch.ts';
 import { $ } from '../page/dom.ts';
 import { aimAt, pickAt, wouldBe } from './aim.ts';
 import { pan, zoomStep, zoomTo } from './camera.ts';
@@ -54,6 +55,9 @@ function touchDown(g: Battle, e: PointerEvent): void {
     startWall(g, e.clientX, e.clientY);
     return;
   }
+  if (g.show) {
+    return; // no boxes: there is nobody to give orders to
+  }
   press = window.setTimeout(() => {
     if (g.pointer.drag === d && d.pan && !d.moved) {
       d.pan = false;
@@ -84,6 +88,11 @@ function down(g: Battle, e: PointerEvent): void {
   }
   if (e.pointerType === 'touch') {
     touchDown(g, e);
+    return;
+  }
+  if (g.show) {
+    g.pointer.drag = { x0: x, y0: y, x1: x, y1: y, pan: true };
+    e.preventDefault();
     return;
   }
   const m = g.mode;
@@ -140,8 +149,10 @@ function move(g: Game, e: PointerEvent): void {
     p.edge = true;
     p.inside = e.target === field;
   }
+  const { x, y } = p;
   p.x = e.clientX;
   p.y = e.clientY;
+  p.at = performance.now();
   const was = touches.get(e.pointerId);
   if (!battle || (was && touchMove(battle, e, was))) {
     return;
@@ -156,6 +167,9 @@ function move(g: Game, e: PointerEvent): void {
     d.y1 = p.y;
     if (Math.hypot(d.x1 - d.x0, d.y1 - d.y0) > 6) {
       d.moved = true;
+    }
+    if (d.pan && d.moved) {
+      pan(battle.v, x - p.x, y - p.y);
     }
   }
 }
@@ -193,6 +207,14 @@ function click(g: Battle, e: PointerEvent, d: BoxDrag, more: boolean): void {
   const { clientX: x, clientY: y } = e;
   const { pointer } = g;
   const t = pickAt(g, x, y);
+  if (g.show) {
+    if (g.show.clean) {
+      hidePanels(g, false); // the way back for a finger
+    } else {
+      g.select(t ? [t] : []);
+    }
+    return;
+  }
   const now = performance.now();
   if (d.touch) {
     // a tap on your own people chooses them, any other tap is an order for those you have

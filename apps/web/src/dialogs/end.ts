@@ -1,16 +1,18 @@
 // The end of a battle: who won, why, and how everyone did.
-import type { Player, WinReason, World } from '@tyrants/sim';
+import type { Player, World } from '@tyrants/sim';
 import type { Game } from '../game/game.ts';
+import type { Result } from '../game/place.ts';
 import { isOver } from '../game/place.ts';
 import { byScore, score } from '../hud/score.ts';
 import { clock, esc, readable } from '../page/dom.ts';
 import { btn } from '../screens/parts.ts';
+import { watchEnd } from './watch-end.ts';
 
-const WON: Partial<Record<WinReason, string>> = {
+const WON: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'Your Wonder still stands.',
   relics: 'The relics are yours.',
 };
-const LOST: Partial<Record<WinReason, string>> = {
+const LOST: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'An enemy Wonder outlasted you.',
   relics: 'The enemy kept every relic.',
 };
@@ -19,6 +21,9 @@ export function endDialog(g: Game): string {
   const { w, place } = g;
   if (!w || !isOver(place)) {
     return '';
+  }
+  if (g.show) {
+    return watchEnd(g, g.show, w);
   }
   const { won, why } = place.result;
   const reason = won

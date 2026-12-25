@@ -7,6 +7,7 @@ import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 const OLD_SAVE = 'tyrants.save';
 const LEAVING = 'tyrants.leaving';
 const OPTIONS = 'tyrants.opt';
+const WATCH = 'tyrants.watch';
 const VOLUME = 'tyrants.vol';
 const WHEEL = 'tyrants.wheel';
 const SEAT = 'tyrants.seat';
@@ -82,6 +83,48 @@ export function readOptions(): Options {
   };
 }
 export const writeOptions = (o: Options): boolean => write(OPTIONS, o);
+
+// ---- the choices for a battle to watch
+/** The longest a battle may take, in minutes. 0 for as long as it wants. */
+export const TIME_LIMITS = [0, 30, 60, 90] as const;
+export type TimeLimit = (typeof TIME_LIMITS)[number];
+export interface WatchSeat {
+  faction: FactionId | 'random';
+  level: DifficultyId;
+  /** Those with the same number fight side by side. */
+  side: number;
+}
+export interface WatchOptions {
+  map: MapId;
+  size: MapSizeId;
+  start: StartId;
+  /** Minutes. */
+  limit: TimeLimit;
+  /** How many of the seats play. */
+  players: number;
+  /** Always six, so that a seat keeps its choices while it is not used. */
+  seats: WatchSeat[];
+}
+const WATCH_SEATS = 6;
+
+export function readWatch(): WatchOptions {
+  const o = record(read(WATCH));
+  const seats = Array.isArray(o.seats) ? o.seats.map(record) : [];
+  const limit = TIME_LIMITS.find((m) => m === o.limit);
+  return {
+    map: pick(MAPS, o.map, 'plains'),
+    size: pick(MAP_SIZES, o.size, 'standard'),
+    start: isStart(o.start) ? o.start : 'standard',
+    limit: limit ?? 90,
+    players: whole(Number(o.players), 2, WATCH_SEATS, 4),
+    seats: Array.from({ length: WATCH_SEATS }, (_, i) => ({
+      faction: pick({ ...FACTIONS, random: 1 }, seats[i]?.faction, 'random'),
+      level: pick(DIFFICULTY, seats[i]?.level, 'hard'),
+      side: whole(Number(seats[i]?.side), 1, WATCH_SEATS, i + 1),
+    })),
+  };
+}
+export const writeWatch = (o: WatchOptions): boolean => write(WATCH, o);
 
 // ---- battles on their way to the saves
 /** The one battle the game used to keep here, as text. It is moved to the saves once. */

@@ -66,6 +66,8 @@ export class View {
   me = 1;
   /** Shows everything, without fog. */
   reveal = false;
+  /** Also keeps what falls out of sight, for a camera that jumps to where something just happened. */
+  everywhere = false;
 
   // ---- the camera
   /** Size of the canvas. */

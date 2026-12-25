@@ -78,8 +78,8 @@ export class Minimap {
   }
 
   private paintFog(): HTMLCanvasElement {
-    const { w, v, me } = this.g;
-    const { exp, vis } = w.players[me];
+    const { w, v } = this.g;
+    const { exp, vis } = w.players[v.me];
     const d = this.fogData;
     for (let i = 0; i < w.N * w.N; i++) {
       d.data[i * 4 + 3] = v.reveal ? 0 : exp[i] ? (vis[i] ? 0 : 95) : 255;
@@ -89,7 +89,8 @@ export class Minimap {
   }
 
   private drawArmies(x: CanvasRenderingContext2D): void {
-    const { w, v, me, sel } = this.g;
+    const { w, v, sel } = this.g;
+    const { me } = v; // someone who watches can look through the eyes of any player
     for (const b of w.blds) {
       if (v.reveal || (b.known ?? 0) & (1 << me) || w.sees(me, b)) {
         x.fillStyle = w.players[b.owner].color;
@@ -141,6 +142,9 @@ export class Minimap {
     canvas.addEventListener('pointerdown', (e) => {
       const [x, z] = at(e);
       if (x < 0 || z < 0 || x > g.w.N || z > g.w.N) {
+        return;
+      }
+      if (g.show && e.button) {
         return;
       }
       if (e.button === 2 || (g.mode && g.mode.t !== 'build')) {

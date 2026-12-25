@@ -1,6 +1,6 @@
 // The flat canvas over the battlefield: health bars, group numbers, ranges and the selection box.
 import { BUILDINGS } from '@tyrants/sim';
-import { $, context } from '../page/dom.ts';
+import { $, context, readable } from '../page/dom.ts';
 import type { Reach } from '../view/marks.ts';
 import type { Shown } from '../view/picking.ts';
 import { PPU } from '../view/projection.ts';
@@ -21,6 +21,9 @@ export function sizeOverlay(): void {
 
 export function drawOverlay(g: Battle): void {
   clearOverlay();
+  if (g.show?.clean) {
+    return;
+  }
   for (const q of g.v.shown) {
     healthBar(g, q);
   }
@@ -62,7 +65,13 @@ function healthBar(g: Battle, q: Shown): void {
   x.fillStyle = '#6b120a';
   x.fillRect(X, Y, W, 4);
   x.fillStyle =
-    e.owner === g.me ? '#43d648' : w.foe(g.me, e.owner) && e.owner ? '#ff5e48' : '#f0cf4c';
+    g.show && e.owner
+      ? readable(w.players[e.owner].color)
+      : e.owner === g.me
+        ? '#43d648'
+        : w.foe(g.me, e.owner) && e.owner
+          ? '#ff5e48'
+          : '#f0cf4c';
   x.fillRect(X, Y, Math.ceil(W * f), 4);
   if (e.k === 'b' && !e.done) {
     x.fillStyle = '#e8e2d2';

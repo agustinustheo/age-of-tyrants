@@ -1,6 +1,7 @@
 // What the lists show about a saved battle without opening it, and the ways saving can fail.
 import type { DifficultyId, FactionId, MapId, SaveFault, SavedWorld, World } from '@tyrants/sim';
 import { AGES, FACTIONS, MAPS } from '@tyrants/sim';
+import { allComputers } from '../watch/names.ts';
 
 /** Who else is in the battle. */
 export interface OtherPlayer {
@@ -17,6 +18,8 @@ export interface About {
   time: number;
   others: OtherPlayer[];
   level: DifficultyId | null;
+  /** Only computer players fight, and everyone is in `others` but the first. */
+  watched?: true;
 }
 
 export interface SaveInfo {
@@ -45,6 +48,8 @@ export interface SaveInfo {
 export interface StoredBattle extends SavedWorld {
   when?: number;
   cam?: unknown;
+  /** For a battle that is watched: its time limit and how it went so far. */
+  show?: unknown;
 }
 
 /**
@@ -62,15 +67,17 @@ export class SaveError extends Error {
 export const troubleOf = (e: unknown): Trouble => (e instanceof SaveError ? e.why : 'blocked');
 
 export function describe(w: World, me = 1): About {
-  const p = w.players[me];
+  const watched = allComputers(w.cfg);
+  const p = w.players[watched ? 1 : me];
   const others = w.players.slice(1).filter((q) => q !== p);
   return {
     map: w.cfg.map,
     faction: p.faction,
     age: p.age,
     time: w.time,
-    others: others.map((q) => ({ name: q.name, faction: q.faction, ally: !w.foe(me, q.id) })),
+    others: others.map((q) => ({ name: q.name, faction: q.faction, ally: !w.foe(p.id, q.id) })),
     level: others.find((q) => q.aiLevel)?.aiLevel ?? null,
+    ...(watched && { watched, age: Math.max(...w.players.map((q) => q.age)) }),
   };
 }
 
@@ -79,7 +86,7 @@ const nameIn = (table: Partial<Record<string, { name: string }>>, id: string): s
   table[id]?.name ?? 'Unknown';
 export const factionName = (f: string): string => nameIn(FACTIONS, f);
 export const placeName = (a: About): string =>
-  `${factionName(a.faction)} on ${nameIn(MAPS, a.map)}`;
+  `${a.watched ? 'Watched battle' : factionName(a.faction)} on ${nameIn(MAPS, a.map)}`;
 export const ageName = (a: About): string => AGES[a.age] ?? 'Unknown age';
 
 /** The name a save gets when the player does not think of one. */

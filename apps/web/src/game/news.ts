@@ -37,7 +37,7 @@ export function tellNews(g: Battle): void {
 }
 
 /** What is heard near the camera. */
-function sound(g: Battle, e: GameEvent, pan: number): void {
+export function sound(g: Battle, e: GameEvent, pan: number): void {
   switch (e.t) {
     case 'clash':
       play(e.b ? 'thud' : 'clash', pan);

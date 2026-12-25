@@ -8,10 +8,12 @@ import { guard } from '../telemetry/trouble.ts';
 import { autosave } from '../saves/saving.ts';
 import type { Reach } from '../view/marks.ts';
 import { MARK_TIME } from '../view/marks.ts';
+import { runShow, timeToSave } from '../watch/play.ts';
 import type { Battle, Game } from './game.ts';
 import { drawOverlay } from './overlay.ts';
 import { plan } from './placing.ts';
 
+const NOTHING: ReadonlySet<number> = new Set();
 /** Seconds between two saves the player does not ask for. */
 const AUTOSAVE = 45;
 
@@ -42,7 +44,9 @@ export function runLoop(g: Game): void {
     if (!b) {
       return;
     }
-    if (b.net) {
+    if (b.show) {
+      runShow(b, b.show, dt, b.held);
+    } else if (b.net) {
       b.drain();
     } else if (!b.held && !(b.ended && b.w.over)) {
       advance(b, dt);
@@ -54,7 +58,11 @@ export function runLoop(g: Game): void {
       b.ui.refresh(true);
       updateCursor(b);
     }
-    if (!b.held && !b.ended && !b.net && (b.saveT += dt) > AUTOSAVE) {
+    if (b.show) {
+      if (!b.held && !b.ended && timeToSave(b.show, (b.saveT += dt))) {
+        void autosave(b);
+      }
+    } else if (!b.held && !b.ended && !b.net && (b.saveT += dt) > AUTOSAVE) {
       void autosave(b);
     }
   };
@@ -94,7 +102,7 @@ function draw(g: Battle, dt: number): void {
   const still = net ? net.halt || !!net.paused : g.held;
   const alpha = net ? net.alpha : g.held ? 1 : Math.min(1, g.acc / DT);
   v.frame(alpha, still ? 0 : dt, {
-    sel: g.sel,
+    sel: g.show?.clean ? NOTHING : g.sel,
     rally: es.flatMap((e) =>
       e.k === 'b' && e.rally ? [[e.rally.x, e.rally.z, color] as const] : [],
     ),

@@ -11,7 +11,7 @@ import { sharingChoice } from './report.ts';
 
 export function menuDialog(g: Game): string {
   const guest = g.net && !g.net.host;
-  return `<h2>Game menu</h2><div class="col">${btn('shut', 'Back to battle', 'go')}${leaving(g)}<label${guest ? ' hidden' : ''}>Speed <select data-s="1">${SPEEDS.map((p) => `<option value="${p}"${p === g.speed ? ' selected' : ''}>${p}×</option>`).join('')}</select></label>${slider('fx', 'Effects')}${slider('music', 'Music')}<label>Mouse wheel <select data-w="1"><option value="">Up zooms in</option><option value="1"${wheelReversed() ? ' selected' : ''}>Reversed</option></select></label>${btn('report', 'Report a bug')}${sharingChoice()}</div>`;
+  return `<h2>Game menu</h2><div class="col">${btn('shut', 'Back to battle', 'go')}${leaving(g)}<label${guest || g.show ? ' hidden' : ''}>Speed <select data-s="1">${SPEEDS.map((p) => `<option value="${p}"${p === g.speed ? ' selected' : ''}>${p}×</option>`).join('')}</select></label>${slider('fx', 'Effects')}${slider('music', 'Music')}<label>Mouse wheel <select data-w="1"><option value="">Up zooms in</option><option value="1"${wheelReversed() ? ' selected' : ''}>Reversed</option></select></label>${btn('report', 'Report a bug')}${sharingChoice()}</div>`;
 }
 
 function leaving(g: Game): string {

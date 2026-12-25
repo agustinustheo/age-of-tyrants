@@ -31,6 +31,8 @@ export interface Opened {
   info: SaveInfo;
   world: World;
   cam: unknown;
+  /** What a watched battle has kept of its show. */
+  show?: unknown;
 }
 
 export class Saves {
@@ -395,14 +397,16 @@ function smallStorage(): Storage | null {
 }
 
 /** Checks a battle and sets it up. */
-export function openBattle(text: string): { world: World; cam: unknown; stored: StoredBattle } {
+export function openBattle(
+  text: string,
+): Pick<Opened, 'world' | 'cam' | 'show'> & { stored: StoredBattle } {
   const save = readSave(parseJson(text));
   if (typeof save === 'string') {
     throw new SaveError(save);
   }
   try {
     const stored: StoredBattle = save;
-    return { world: new World(save.cfg, save), cam: stored.cam, stored };
+    return { world: new World(save.cfg, save), cam: stored.cam, show: stored.show, stored };
   } catch (e) {
     throw new SaveError('damaged', e);
   }

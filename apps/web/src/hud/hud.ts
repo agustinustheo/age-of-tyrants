@@ -6,6 +6,7 @@ import type { Battle, Game } from '../game/game.ts';
 import { $, clock, esc, readable } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import { theme } from '../page/theme.ts';
+import { does } from '../watch/names.ts';
 import { Advice } from './advice.ts';
 import type { Slot, Slots } from './commands.ts';
 import { commandsOf, KEYS } from './commands.ts';
@@ -19,6 +20,7 @@ import { byScore, score } from './score.ts';
 import { selectionPanel } from './selection.ts';
 import type { Tip } from './tooltip.ts';
 import { showTip } from './tooltip.ts';
+import { WatchPanels } from './watch.ts';
 
 export type BuildPage = keyof typeof BUILD_MENU;
 
@@ -31,6 +33,7 @@ export class Hud {
   workers: Workers = { f: 0, w: 0, g: 0, s: 0 };
   private readonly minimap: Minimap;
   private readonly advice: Advice;
+  private readonly watch: WatchPanels;
   private readonly res = new Slate($('#res'));
   private readonly age = new Slate($('#age'));
   private readonly info = new Slate($('#info'));
@@ -46,11 +49,13 @@ export class Hud {
     listenToPanels(g, this);
     this.minimap = new Minimap(g);
     this.advice = new Advice(g);
+    this.watch = new WatchPanels(g, this);
   }
 
   start(): void {
     const { g } = this;
-    theme(g.w.players[g.me].faction);
+    theme(g.show ? g.options.faction : g.w.players[g.me].faction);
+    $('#hud').classList.toggle('show', !!g.show);
     this.grid = '';
     this.page = null;
     this.advice.reset();
@@ -106,6 +111,13 @@ export class Hud {
           sel.delete(i);
         }
       }
+    }
+    if (g.show) {
+      this.info.write(selectionPanel(g));
+      this.hold.write(countdowns(w, true));
+      this.watch.refresh(g.show);
+      this.minimap.draw();
+      return;
     }
     const { workers, idle } = countWorkers(g);
     this.workers = workers;
@@ -170,11 +182,17 @@ function ageBar(w: World, p: Player): string {
 }
 
 /** Who will win soon by a Wonder or the relics. */
-const countdowns = (w: World): string =>
+const countdowns = (w: World, all = false): string =>
   Object.entries(w.hold)
     .map(([k, seconds]) => {
-      const what = k.endsWith('relics') ? 'holds every relic' : 'guards a Wonder';
-      return `<div>${esc(w.players[Number(k[0])].name)} ${what}: ${clock(seconds)}</div>`;
+      const p = w.players[Number(k[0])];
+      const relics = k.endsWith('relics');
+      const text = relics ? 'holds every relic' : 'guards a Wonder';
+      // in a watched battle the players are called by their factions, and one of those is plural
+      const told = all
+        ? does(p, text, relics ? 'hold every relic' : 'guard a Wonder')
+        : `${p.name} ${text}`;
+      return `<div>${esc(told)}: ${clock(seconds)}</div>`;
     })
     .join('');
 

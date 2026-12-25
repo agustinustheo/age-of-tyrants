@@ -7,6 +7,9 @@ import { cursor } from '../page/glyphs.ts';
 
 const field = $<HTMLCanvasElement>('#gl');
 
+/** Milliseconds after which a resting cursor leaves a clean picture. */
+const REST = 1200;
+
 export const pickAt = (g: Battle, x: number, y: number): Entity | null =>
   g.v.pick(x, y) || g.v.pick(x, y, 0.22);
 
@@ -63,8 +66,12 @@ function cursorFor(g: Battle, t: Entity): string | null {
 export function updateCursor(g: Battle): void {
   let c = 'default';
   const { pointer: p, mode } = g;
-  if (p.inside && !p.drag) {
-    const t = (g.sel.size ? aimAt : pickAt)(g, p.x, p.y);
+  if (g.show?.clean && performance.now() - p.at > REST) {
+    c = 'none'; // a clean picture has no cursor either
+  } else if (g.show && p.drag) {
+    c = 'grabbing';
+  } else if (p.inside && !p.drag) {
+    const t = (g.sel.size && !g.show ? aimAt : pickAt)(g, p.x, p.y);
     g.hover = t;
     if (mode?.t === 'build') {
       c = 'none';

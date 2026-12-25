@@ -25,8 +25,8 @@ import { Pointer } from '../input/pointer.ts';
 import type { Friends } from '../online/friends.ts';
 import { $, find } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
-import type { Options } from '../page/storage.ts';
-import { leavingBattle, oldBattle, readOptions } from '../page/storage.ts';
+import type { Options, WatchOptions } from '../page/storage.ts';
+import { leavingBattle, oldBattle, readOptions, readWatch } from '../page/storage.ts';
 import { mapPicture } from '../saves/picture.ts';
 import { newId } from '../saves/record.ts';
 import { Saves } from '../saves/saves.ts';
@@ -36,6 +36,9 @@ import { drawTitle } from '../screens/title.ts';
 import { battleBegan, battleEnded, battleLeft } from '../telemetry/battle.ts';
 import { savesFailed } from '../telemetry/saves.ts';
 import { telemetry } from '../telemetry/telemetry.ts';
+import { allComputers } from '../watch/names.ts';
+import { tellShow } from '../watch/play.ts';
+import { Show } from '../watch/show.ts';
 import type { Ghost, OrderMark } from '../view/marks.ts';
 import { View } from '../view/view.ts';
 import type { Alarm } from './news.ts';
@@ -58,6 +61,9 @@ export class Game {
   /** The box on top of everything else, if one is open. */
   dialog: DialogName | null = null;
   readonly options: Options = readOptions();
+  readonly watchOptions: WatchOptions = readWatch();
+  /** The setup screen makes a battle to watch, not one to play. */
+  toWatch = false;
   /** Set right after this is made: they need each other. */
   friends!: Friends;
   readonly saves = new Saves({ old: oldBattle, leaving: leavingBattle }, mapPicture);
@@ -69,7 +75,9 @@ export class Game {
   ui: Hud | null = null;
   /** The match, when playing with other people. */
   net: Match | null = null;
-  /** This player's number. */
+  /** The director and all that goes with it, when only computer players fight. */
+  show: Show | null = null;
+  /** This player's number. 0 for someone who only watches. */
   me = 1;
   speed = 1.5;
   /** Seconds to play, and seconds since the last save. */
@@ -152,8 +160,11 @@ export class Game {
     }
   }
 
-  /** `saved` is a battle that goes on from where it was, and `id` the one that its saves carry. */
-  begin(cfg: BattleConfig, saved: World | null = null, id = newId()): World {
+  /**
+   * `saved` is a battle that goes on from where it was, and `id` the one that its saves carry. A battle without a
+   * person is watched: `film` is its time limit in seconds, or what a save has kept of the show.
+   */
+  begin(cfg: BattleConfig, saved: World | null = null, id = newId(), film: unknown = 0): World {
     const t0 = performance.now();
     this.go({ at: 'playing' });
     this.hideDialog();
@@ -166,6 +177,8 @@ export class Game {
     const { v } = this;
     const w = (this.w = saved ?? new World(cfg));
     this.battleId = id;
+    this.show = !this.net && allComputers(cfg) ? new Show(w, film) : null;
+    this.me = this.show ? 0 : this.me || 1;
     this.sel.clear();
     this.groups = {};
     this.mode = null;
@@ -178,7 +191,7 @@ export class Game {
     this.broken = false;
     this.speed = cfg.speed || 1.5;
     w.ev.length = 0;
-    v.reveal = false;
+    v.reveal = v.everywhere = !!this.show;
     v.start(w, this.me);
     const home =
       w.blds.find((b) => b.owner === this.me && b.type === 'tc') ||
@@ -195,7 +208,7 @@ export class Game {
     scene('game');
     this.resize();
     $('#hud').classList.toggle('net', !!this.net);
-    if (!saved) {
+    if (!saved && !this.show) {
       this.ui.log(
         `${FACTIONS[cfg.players[this.me - 1].faction].name} marches on ${MAPS[cfg.map].name}.`,
       );
@@ -211,6 +224,8 @@ export class Game {
     battleLeft();
     scene('title');
     this.w = null;
+    this.show = null;
+    $('#veil').style.opacity = '0';
     this.v?.stopWorld();
     $('#hud').hidden = true;
     $('#chat').hidden = true;
@@ -239,7 +254,7 @@ export class Game {
     }
     this.showPause(on);
     if (on) {
-      this.ui?.log('Paused. You can still give orders.');
+      this.ui?.log(this.show ? 'Paused.' : 'Paused. You can still give orders.');
     }
   }
 
@@ -358,8 +373,11 @@ export class Game {
 
   /** Shows and plays what has happened in the simulation since the last time. */
   drain(): void {
-    if (this.battle) {
-      tellNews(this.battle);
+    const { battle, show } = this;
+    if (battle && show) {
+      tellShow(battle, show);
+    } else if (battle) {
+      tellNews(battle);
     }
   }
 
@@ -374,8 +392,8 @@ export class Game {
    * players in a match. The answer is a reason when it cannot be done.
    */
   cmd(c: Command): Answer {
-    if (!this.w) {
-      return null;
+    if (!this.w || this.show) {
+      return null; // who watches gives no orders
     }
     if (!this.net) {
       return this.w.exec(this.me, c);
@@ -399,6 +417,9 @@ export class Game {
 
   /** What is selected and belongs to this player. */
   mineSel(): Fighter[] {
+    if (this.show) {
+      return [];
+    }
     return [...this.sel].flatMap((i) => {
       const e = this.w?.get(i);
       return e && e.k !== 'r' && e.owner === this.me ? [e] : [];

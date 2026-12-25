@@ -19,7 +19,7 @@ export function notesOf(g: Game | undefined): Notes {
   }
   const { map, size, seed, players, start } = w.cfg;
   return {
-    tags: { ...tags, map, size, mode: g.net ? 'friends' : 'solo' },
+    tags: { ...tags, map, size, mode: g.net ? 'friends' : g.show ? 'watch' : 'solo' },
     battle: {
       seed,
       tick: w.tick,

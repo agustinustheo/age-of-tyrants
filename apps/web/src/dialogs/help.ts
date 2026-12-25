@@ -1,4 +1,5 @@
 // How to play.
+import type { Game } from '../game/game.ts';
 import { btn } from '../screens/parts.ts';
 
 /** What a player can do, and how. */
@@ -34,9 +35,36 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
 ];
 
 const RULES =
-  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. Buildings train troops and research upgrades. Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
+  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. Buildings train troops and research upgrades. Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><p style="max-width:70ch">To see computer players fight each other, open New battle and choose Watch.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
 
-export const helpDialog = (): string =>
-  `<h2>How to play</h2>${RULES}<div class="keys">${KEYS_AND_CLICKS.map(
-    ([what, how]) => `<p><span>${what}</span><kbd>${how}</kbd></p>`,
-  ).join('')}</div><div class="row" style="margin-top:16px">${btn('shut', 'Got it', 'go')}</div>`;
+const WATCHING: readonly [what: string, how: string][] = [
+  ['Follow one player', '1–6, or click the name'],
+  ['See only what that player sees', 'V'],
+  ['Move the camera yourself', 'Drag, W A S D or arrows'],
+  ['Zoom in / out', 'Roll the wheel up / down, or pinch'],
+  ['Back to the director', 'Space'],
+  ['Show only the battle', 'H'],
+  ['Show everything again', 'H, Esc, or a click'],
+  ['Slower / faster', '− / +'],
+  ['Pause', 'P or F3'],
+  ['Look at a unit or building', 'Click'],
+];
+
+/** During a battle that is watched it says how to watch. */
+export const helpDialog = (g: Game): string =>
+  g.show
+    ? page(
+        'How to watch',
+        '<p style="max-width:70ch;margin-bottom:10px">Computer players fight, and the director moves the camera to what matters. At the speed Auto quiet times pass quickly and fights run slower.</p>',
+        WATCHING,
+      )
+    : page('How to play', RULES, KEYS_AND_CLICKS);
+
+const page = (
+  title: string,
+  text: string,
+  keys: readonly (readonly [what: string, how: string])[],
+): string =>
+  `<h2>${title}</h2>${text}<div class="keys">${keys
+    .map(([what, how]) => `<p><span>${what}</span><kbd>${how}</kbd></p>`)
+    .join('')}</div><div class="row" style="margin-top:16px">${btn('shut', 'Got it', 'go')}</div>`;

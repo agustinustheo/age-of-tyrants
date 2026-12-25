@@ -2,7 +2,8 @@
 
 /** What kind of battle it is. No names, no codes. */
 export type BattleFacts = {
-  mode: 'solo' | 'friends';
+  /** Nobody plays in one that is watched. It has events of its own, so it never counts as a played battle. */
+  mode: 'solo' | 'friends' | 'watch';
   map: string;
   size: number;
   faction: string;
@@ -30,6 +31,18 @@ export interface Events {
     minutes: number;
     minutes_played: number;
     /** Pictures a second: the usual, and in the slowest twentieth of the time. */
+    fps: number;
+    fps_low: number;
+  };
+  /** A battle of computer players only begins, or goes on from a save. `limit` is in minutes, 0 for none. */
+  watch_started: BattleFacts & { seconds_to_open: number; minutes_in: number; limit: number };
+  watch_finished: BattleFacts & {
+    /** Seen to the end, or left before it. */
+    result: 'over' | 'left';
+    /** How it ended: conquest, wonder, relics or time. */
+    why: string;
+    minutes: number;
+    minutes_watched: number;
     fps: number;
     fps_low: number;
   };

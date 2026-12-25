@@ -1,6 +1,7 @@
 /* The later files win over the earlier ones: keep this order. */
 @import "./styles/base.css";
 @import "./styles/hud.css";
+@import "./styles/watch.css";
 @import "./styles/screens.css";
 @import "./styles/dialogs.css";
 @import "./styles/report.css";

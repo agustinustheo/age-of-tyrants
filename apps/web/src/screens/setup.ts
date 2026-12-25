@@ -7,6 +7,7 @@ import type { Game } from '../game/game.ts';
 import { $, find } from '../page/dom.ts';
 import type { Options } from '../page/storage.ts';
 import { theme } from '../page/theme.ts';
+import type { Action } from './actions.ts';
 import type { Choice } from './parts.ts';
 import {
   btn,
@@ -19,6 +20,7 @@ import {
   START_CHOICES,
 } from './parts.ts';
 import { drawPreview } from './preview.ts';
+import { chooseToWatch, drawWatchSetup } from './watch-setup.ts';
 
 const FOES: readonly Choice[] = [1, 2, 3, 4, 5].map((n) => [n, n]);
 const SIDES: readonly Choice[] = [
@@ -27,14 +29,24 @@ const SIDES: readonly Choice[] = [
   ['one', 'All against you'],
 ];
 
+/** Play or watch. It stays in the same place, whatever is chosen. */
+export const parts = (watch: boolean): string =>
+  `<div class="parts" role="group" aria-label="What to do">${part('toPlay', 'Play', !watch)}${part('toWatch', 'Watch', watch)}</div>`;
+const part = (id: Action, name: string, on: boolean): string =>
+  `<button type="button" data-a="${id}" aria-pressed="${on}">${name}</button>`;
+
 export function drawSetup(g: Game): void {
+  if (g.toWatch) {
+    drawWatchSetup(g, parts(true));
+    return;
+  }
   const o = g.options;
   const menu = $('#menu');
   const pick = (name: string, id: keyof Options, choices: readonly Choice[]) =>
     `<label>${name}${dropdown('o', id, o[id], choices)}</label>`;
   theme(o.faction);
   const keep = menu.scrollTop;
-  menu.innerHTML = `<div class="setup"><h2>Choose your banner ${btn('title', 'Back')}</h2><div class="facs">${Object.values(
+  menu.innerHTML = `<div class="setup"><h2><span>Choose your banner</span>${parts(false)}${btn('title', 'Back')}</h2><div class="facs">${Object.values(
     FACTIONS,
   )
     .map((f) => banner(f, f.id === o.faction))
@@ -60,7 +72,13 @@ export function chooseFaction(g: Game, f: FactionId): void {
 }
 
 /** `id` and `value` come from one of the lists above. */
-export function chooseOption(g: Game, id: string, value: string): void {
+export function chooseOption(g: Game, id: string, value: string, seat = ''): void {
+  if (g.toWatch) {
+    chooseToWatch(g, id, value, seat);
+    drawSetup(g);
+    find(`#menu [data-o=${id}]${seat && `[data-seat="${seat}"]`}`)?.focus({ preventScroll: true });
+    return;
+  }
   const number = id === 'foes' || id === 'speed';
   Object.assign(g.options, { [id]: number ? Number(value) : value });
   drawSetup(g);

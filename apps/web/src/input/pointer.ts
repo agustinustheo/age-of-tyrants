@@ -18,7 +18,7 @@ export interface BoxDrag {
   /** Draws a box to select with. */
   box?: boolean;
   touch?: boolean;
-  /** A finger that moves the map. */
+  /** A finger that moves the map, or the mouse of someone who only watches. */
   pan?: boolean;
   /** It has gone further than a click would. */
   moved?: boolean;
@@ -31,6 +31,8 @@ export class Pointer {
   inside = false;
   /** A mouse is on the page, so its edges scroll the map. */
   edge = false;
+  /** When it last moved. */
+  at = 0;
   drag: MapDrag | BoxDrag | null = null;
   /** The last click on something, to notice a double click. */
   last: { type: string; t: number; x: number; y: number } | null = null;

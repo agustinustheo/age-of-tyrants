@@ -1,5 +1,5 @@
 // What an event of the simulation looks like: dust, sparks, smoke, a fallen unit, a shaking screen.
-import type { GameEvent, RuinEvent, World } from '@tyrants/sim';
+import type { EventOf, GameEvent, RuinEvent, World } from '@tyrants/sim';
 import { BUILDINGS, FACTIONS, UNITS, WATER_Y } from '@tyrants/sim';
 import type { Puff } from './particles.ts';
 import { rgbOf } from './projection.ts';
@@ -20,7 +20,15 @@ export function showEvent(v: View, w: World, e: GameEvent): void {
     }
     return;
   }
-  if (!('x' in e) || !v.seesSpot(e.x, e.z) || !v.inView(e.x, e.z, 5)) {
+  if (!('x' in e) || !v.seesSpot(e.x, e.z)) {
+    return;
+  }
+  if (!v.inView(e.x, e.z, 5)) {
+    if (v.everywhere && e.t === 'die') {
+      layDown(v, w, e);
+    } else if (v.everywhere && e.t === 'ruin') {
+      leaveRuin(v, w, e);
+    }
     return;
   }
   const { x, z } = e;
@@ -37,14 +45,7 @@ export function showEvent(v: View, w: World, e: GameEvent): void {
       if (d.food) {
         break; // it leaves a carcass
       }
-      v.corpses.push({
-        type: e.type,
-        x,
-        z,
-        k: facing(e.dir),
-        t: 0,
-        c: rgbOf(w.players[e.owner].color),
-      });
+      layDown(v, w, e);
       many(3 + d.r * 7, d.domain === 'water' ? 'foam' : 'dust', d.r, 0.2);
       if (d.r > 0.9) {
         shake(v, 0.3);
@@ -103,7 +104,6 @@ function showRuin(
   e: RuinEvent,
   many: (n: number, k: Puff, s?: number, h?: number, size?: number) => void,
 ): void {
-  const d = BUILDINGS[e.type];
   many(e.done ? 12 * e.w : 5, 'dust', e.w, 1, 1.6);
   if (e.done) {
     many(5 * e.w, 'smoke', e.w, 1, 1.4);
@@ -111,6 +111,17 @@ function showRuin(
   if (e.w > 1) {
     shake(v, 0.12 * e.w, 0.6);
   }
+  leaveRuin(v, w, e);
+}
+
+function layDown(v: View, w: World, { type, x, z, dir, owner }: EventOf<'die'>): void {
+  if (!UNITS[type].food) {
+    v.corpses.push({ type, x, z, k: facing(dir), t: 0, c: rgbOf(w.players[owner].color) });
+  }
+}
+
+function leaveRuin(v: View, w: World, e: RuinEvent): void {
+  const d = BUILDINGS[e.type];
   if (e.done && !d.walk) {
     v.ruins.push({
       type: e.type,

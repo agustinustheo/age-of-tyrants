@@ -6,8 +6,8 @@ export type Menu = 'title' | 'setup' | 'saves' | 'friends' | 'room';
 
 export interface Result {
   won: boolean;
-  /** Missing when the player's own town fell and the battle goes on. */
-  why?: WinReason;
+  /** Missing when the player's own town fell and the battle goes on. 'time' ends only battles that are watched. */
+  why?: WinReason | 'time';
 }
 
 export type Place =

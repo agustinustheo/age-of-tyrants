@@ -56,7 +56,10 @@ export function playTime(seconds: number): string {
 const both = (names: string[]): string =>
   names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? '');
 /** "With the Jade Dynasty against the Iron Dominion and the Pale Covenant" */
-export function sides({ others }: About): string {
+export function sides({ others, faction, watched }: About): string {
+  if (watched) {
+    return `The ${both([faction, ...others.map((o) => o.faction)].map(factionName))}`;
+  }
   const names = (ally: boolean) =>
     both(others.filter((o) => o.ally === ally).map((o) => `the ${factionName(o.faction)}`));
   const friends = names(true);

@@ -15,11 +15,17 @@ import { TROUBLE } from './words.ts';
  * The battle that can be saved now. Those between friends are not: a computer minds the town, and the seat is kept.
  * Nor is one that an error has broken.
  */
-const running = (g: Game): Battle | null => (g.net || g.ended || g.broken ? null : g.battle);
+const running = (g: Game): Battle | null =>
+  g.net || g.ended || g.broken || g.show?.outcome ? null : g.battle;
 
 function snapshot(g: Battle): Snapshot {
   const { w, v } = g;
-  const stored: StoredBattle = { ...w.save(), when: Date.now(), cam: [v.tx, v.tz] };
+  const stored: StoredBattle = {
+    ...w.save(),
+    when: Date.now(),
+    cam: [v.tx, v.tz],
+    ...(g.show && { show: g.show.save() }),
+  };
   let picture = '';
   try {
     picture = screenPicture(v);
