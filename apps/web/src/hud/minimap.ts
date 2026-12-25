@@ -13,6 +13,11 @@ const RESOURCE: Partial<Record<ResourceType, string>> = {
   berry: '#e05a66',
   fish: '#cfe9ff',
 };
+/**
+ * Pixels of the page that a mark is wide at least, so that units on a large map can be seen on a phone as well: units,
+ * animals, resources and buildings, and walls.
+ */
+const LEAST = { unit: 2.4, animal: 1.5, find: 1.8, building: 3, wall: 0.9 };
 /** Milliseconds an alarm blinks. */
 const PING = 3500;
 
@@ -24,6 +29,9 @@ export class Minimap {
   private readonly fog = document.createElement('canvas');
   private fogData = new ImageData(1, 1);
   private pings: { x: number; z: number; t: number }[] = [];
+  /** Tiles that one pixel of the page is wide, and pixels of the canvas. */
+  private px = 1;
+  private dots = 1;
 
   constructor(g: Battle) {
     this.g = g;
@@ -49,6 +57,9 @@ export class Minimap {
     const x = context(this.canvas);
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.clearRect(0, 0, W, H);
+    const wide = this.canvas.clientWidth || W;
+    this.px = (2 * N) / wide;
+    this.dots = W / wide;
     x.imageSmoothingEnabled = true;
     x.setTransform(W / 2 / N, H / 2 / N, -W / 2 / N, H / 2 / N, W / 2, 0);
     x.drawImage(this.land, 0, 0);
@@ -56,7 +67,8 @@ export class Minimap {
       const c = RESOURCE[r.type];
       if (c) {
         x.fillStyle = c;
-        x.fillRect(r.x - 0.8, r.z - 0.8, 1.6, 1.6);
+        const s = Math.max(1.6, LEAST.find * this.px);
+        x.fillRect(r.x - s / 2, r.z - s / 2, s, s);
       }
     }
     x.drawImage(this.paintFog(), 0, 0);
@@ -72,6 +84,7 @@ export class Minimap {
         W,
         H,
         v.corners.map(([a, b]) => to(a, b)),
+        1.5 * this.dots,
       );
     }
     this.drawPings(x, to);
@@ -94,8 +107,11 @@ export class Minimap {
     for (const b of w.blds) {
       if (v.reveal || (b.known ?? 0) & (1 << me) || w.sees(me, b)) {
         x.fillStyle = w.players[b.owner].color;
-        const k = BUILDINGS[b.type].wall ? 0 : 0.5;
-        x.fillRect(b.tx - k, b.tz - k, b.w + 2 * k, b.d + 2 * k);
+        const { wall } = BUILDINGS[b.type];
+        const least = this.px * (wall ? LEAST.wall : LEAST.building);
+        const a = Math.max(least, b.w + (wall ? 0 : 1));
+        const c = Math.max(least, b.d + (wall ? 0 : 1));
+        x.fillRect(b.x - a / 2, b.z - c / 2, a, c);
       }
     }
     for (const u of w.units) {
@@ -106,7 +122,9 @@ export class Minimap {
         continue;
       }
       x.fillStyle = sel.has(u.id) ? '#fff' : u.owner ? w.players[u.owner].color : '#b9a27a';
-      const s = u.owner ? 1.9 : 1.2;
+      const s = u.owner
+        ? Math.max(1.9, LEAST.unit * this.px)
+        : Math.max(1.2, LEAST.animal * this.px);
       x.fillRect(u.x - s / 2, u.z - s / 2, s, s);
     }
   }
@@ -121,9 +139,9 @@ export class Minimap {
       const [a, b] = to(q.x, q.z);
       const k = ((now - q.t) % 900) / 900;
       x.strokeStyle = '#ff4a35';
-      x.lineWidth = 2.5;
+      x.lineWidth = 2.5 * this.dots;
       x.beginPath();
-      x.arc(a, b, 3 + 15 * (1 - k), 0, 7);
+      x.arc(a, b, (3 + 15 * (1 - k)) * this.dots, 0, 7);
       x.stroke();
     }
   }
@@ -174,6 +192,7 @@ function outline(
   W: number,
   H: number,
   corners: [number, number][],
+  thick: number,
 ): void {
   x.save();
   x.beginPath();
@@ -183,7 +202,7 @@ function outline(
   x.lineTo(0, H / 2);
   x.clip();
   x.strokeStyle = '#fff';
-  x.lineWidth = 1.5;
+  x.lineWidth = thick;
   x.beginPath();
   for (const [a, b] of corners) {
     x.lineTo(a, b);

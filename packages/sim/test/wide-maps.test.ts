@@ -40,12 +40,12 @@ const at = (nav: Nav, t: { x: number; z: number }): number => nav.compAt(t.x, t.
 const beside = (nav: Nav, t: Thing, region: number): boolean =>
   nav.touches({ x0: t.x, z0: t.z, x1: t.x + 1, z1: t.z + 1 }, 0, region);
 
-test('small is the size there always was, and the others have 1.5 and 2 times the land', () => {
+test('small is the size there always was, and the others have 3 and 4 times the land', () => {
   expect(landFor('small', 3)).toEqual({ size: MAP_SIZE[3], land: 3 });
   for (const foes of FOES) {
     const small = MAP_SIZE[foes] ** 2;
-    expect(MAP_SIZES.standard.tiles[foes] ** 2 / small).toBeCloseTo(1.5, 1);
-    expect(MAP_SIZES.large.tiles[foes] ** 2 / small).toBeCloseTo(2, 1);
+    expect(MAP_SIZES.standard.tiles[foes] ** 2 / small).toBeCloseTo(3, 1);
+    expect(MAP_SIZES.large.tiles[foes] ** 2 / small).toBeCloseTo(4, 1);
   }
 });
 

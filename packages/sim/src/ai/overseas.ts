@@ -16,9 +16,8 @@ import { idsOf, isMilitary } from './turn.ts';
 const PARTY = { villager: 4, soldier: 9, most: 12 };
 /** Soldiers without a ship of their own who stay to guard the town. */
 const GUARDS = 5;
-/** Seconds a party may take to get on board, and to cross. */
+/** Seconds a party may take to get on board. */
 const BOARDING = 45;
-const CROSSING = 170;
 /** Tiles around an enemy building where no villagers land. */
 const DANGER = 22;
 /** Transports it keeps. */
@@ -115,7 +114,7 @@ function carryOn(t: Turn, f: Ferry): boolean {
   if (!ship.ord) {
     smart(world, p.id, [ship.id], f.x, f.z, 0);
   }
-  if (late > CROSSING) {
+  if (late > world.limits.crossing) {
     smart(world, p.id, [ship.id], t.home.x, t.home.z, 0);
     return false;
   }

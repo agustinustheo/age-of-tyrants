@@ -9,6 +9,7 @@ import { canPlace, place } from '../placement.ts';
 import { bCost, bldOk, can } from '../rules.ts';
 import type { Building, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { outpost } from './outpost.ts';
 import type { Turn } from './turn.ts';
 import { afford, count, idsOf, nearestVillagers } from './turn.ts';
 
@@ -130,6 +131,10 @@ export function buildTown(t: Turn): void {
         break;
       }
       continue;
+    }
+    const away = type === 'tc' && t.tc ? outpost(t) : null;
+    if (away && startBuilding(t, type, away, 3, 11)) {
+      break;
     }
     if (startBuilding(t, type, t.home, type === 'tower' ? 8 : 6, type === 'dock' ? 34 : 20)) {
       break;

@@ -54,16 +54,25 @@ test('what is out of range falls back to something sensible', () => {
   });
 });
 
-test('a battle that runs says which rules laid out its land, and only known ones count', () => {
-  const land = (cfg: unknown) => {
-    const m = readMessage({ t: 'lob', e: 1, h: 'p1', seats: [], cfg });
-    return m?.t === 'lob' && 'land' in m ? m.land : null;
+test('a battle that runs says what land it is on, and only what can be is believed', () => {
+  const read = (more: object) => {
+    const m = readMessage({ t: 'lob', e: 1, h: 'p1', seats: [], ...more });
+    return m?.t === 'lob' && 'field' in m ? m : null;
   };
-  expect(land({ land: 4 })).toBe(4);
-  expect(land({ land: 2 })).toBe(2);
-  for (const strange of [null, true, {}, { land: 99 }, { land: '__proto__' }, { land: [] }]) {
-    expect(land(strange)).toBeUndefined();
+  expect(read({ cfg: { size: 98, land: 4 } })).toMatchObject({
+    field: { size: 98, land: 4 },
+    strange: false,
+  });
+  expect(read({ cfg: { size: 80 } })?.field).toEqual({ size: 80, land: undefined });
+  for (const cfg of [null, true, {}, { size: 1e6 }, { size: '98' }]) {
+    expect(read({ cfg })?.field.size).toBeUndefined();
+    expect(read({ cfg })?.strange).toBe(false);
   }
+  for (const land of [99, '__proto__', []]) {
+    expect(read({ cfg: { size: 98, land } })).toMatchObject({ field: { size: 98 }, strange: true });
+  }
+  expect(read({ size: 'endless' })?.strange).toBe(true);
+  expect(read({ map: 'moon' })?.strange).toBe(true);
 });
 
 test('codes', () => {

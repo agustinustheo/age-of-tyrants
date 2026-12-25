@@ -94,7 +94,22 @@
   "fjord-132-6-4711-3": "kt8i0o",
   "fjord-98-2-1-4": "10tdtrp",
   "fjord-132-4-12345-4": "of0zns",
-  "fjord-187-6-4711-4": "ca02jk"
+  "fjord-187-6-4711-4": "ca02jk",
+  "plains-139-2-1-5": "1hph9kh",
+  "plains-187-4-12345-5": "7hwdzv",
+  "plains-264-6-4711-5": "x3ooxn",
+  "river-139-2-1-5": "128z6a1",
+  "river-187-4-12345-5": "17coz11",
+  "river-264-6-4711-5": "1e6zkek",
+  "isles-139-2-1-5": "1qex7l3",
+  "isles-187-4-12345-5": "ivd8oe",
+  "isles-264-6-4711-5": "1ust41s",
+  "dunes-139-2-1-5": "fw84qh",
+  "dunes-187-4-12345-5": "hi2hc5",
+  "dunes-264-6-4711-5": "s16hk",
+  "fjord-139-2-1-5": "1qd4niu",
+  "fjord-187-4-12345-5": "1cn6h74",
+  "fjord-264-6-4711-5": "1qysm35"
  },
  "data": {
   "AGES": "1ath66o",
@@ -112,6 +127,6 @@
   "TECHS": "d826zk",
   "TRAINS": "8ztk3m",
   "UNITS": "16ssdsz",
-  "MAP_SIZES": "19ew4ms"
+  "MAP_SIZES": "qlmym8"
  }
 }

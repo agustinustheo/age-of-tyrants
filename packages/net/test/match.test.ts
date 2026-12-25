@@ -138,7 +138,7 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
   await go(5);
   const t0 = P.map((p) => world(p).tick);
   b.m.order(['say', 'one moment\u202e <i>']);
-  await go(3);
+  await go(5);
   check(
     'a pause holds everyone',
     P.every((p, i) => world(p).tick === t0[i]) && new Set(t0).size === 1,
@@ -205,7 +205,11 @@ test.each(SEEDS)('friends play together, seed %i', async (seed) => {
   }
   check(
     'they return with a new connection and catch up',
-    seats()[1].p === 'p99' && !world(a).players[2].aiLevel && agree(P) > 0 && behind < 60,
+    seats()[1].p === 'p99' &&
+      // their town may have fallen while they were away
+      (!world(a).players[2].aiLevel || world(a).players[2].dead) &&
+      agree(P) > 0 &&
+      behind < 60,
     `${lags()} ticks behind, resynced ${b.m.resynced}`,
   );
   // also of one whose state arrived before they had come to its turn

@@ -29,7 +29,7 @@ test('two players fish and stay in step', async () => {
   a.m.start();
   await table.go(3);
   expect(world(b).cfg).toEqual(world(a).cfg);
-  expect(world(a).cfg.land).toBe(4);
+  expect(world(a).cfg.land).toBe(5);
   for (const p of [a, b]) {
     // the pond is known once somebody has been there
     const [first, second] = shoals(p);

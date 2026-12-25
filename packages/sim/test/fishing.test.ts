@@ -149,16 +149,16 @@ test.each(['mill', 'dock'] as const)(
   (type) => {
     const w = start();
     const [shoal] = shoals(w);
-    // nothing else to do near the pond
+    // nothing else to do near the pond, not even what the animals leave behind
+    for (const b of w.units.filter((u) => u.type !== 'villager')) {
+      w.kill(b);
+    }
+    w.step();
     for (const r of [...w.ress]) {
       if (r.type === 'berry' || r.type === 'carcass') {
         w.removeRes(r);
       }
     }
-    for (const b of w.units.filter((u) => u.type !== 'villager')) {
-      w.kill(b);
-    }
-    w.step();
     const [a, b] = men(w);
     const at = beside(w, shoal, type);
     expect(w.exec(1, ['place', type, 0, at, [a.id, b.id]])).toBeNull();

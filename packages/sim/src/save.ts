@@ -2,6 +2,7 @@
 import type { LandRules } from './data/land.ts';
 import { UNITS } from './data/units.ts';
 import { addRes, markFootprint } from './entities.ts';
+import { Finds } from './finds.ts';
 import { Nav } from './path.ts';
 import { updateSight } from './sight.ts';
 import { rebuildGrid } from './space.ts';
@@ -12,11 +13,13 @@ import type { World } from './world.ts';
 /**
  * The newest format. Raise it when an older version of the game could not open what saveWorld makes.
  * Which one a battle gets depends on the rules its land was laid out by (`cfg.land`), so that every version opens as many
- * as it can: 2 for the first rules, 3 for rules 2, and 4 for those with fish along the shores.
+ * as it can: 2 for the first rules, 3 for rules 2, 4 for those with fish along the shores, and 5 for the
+ * vast land.
  */
-export const SAVE_FORMAT = 4;
+export const SAVE_FORMAT = 5;
 
-const formatOf = (land: LandRules | undefined): number => (!land ? 2 : land === 2 ? 3 : 4);
+const formatOf = (land: LandRules | undefined): number =>
+  !land ? 2 : land === 2 ? 3 : land < 5 ? 4 : 5;
 
 /** The two halves of a number, for the checksum. */
 const DOUBLE = new Float64Array(1);
@@ -161,6 +164,7 @@ export function reloadWorld(world: World, s: SavedWorld): void {
   world.units = [];
   world.blds = [];
   world.ress = [];
+  world.finds = new Finds(world.N);
   world.budget = 0;
   restore(world, s);
   world.nav.regions();

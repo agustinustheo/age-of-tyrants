@@ -131,6 +131,15 @@ export function placeBases(m: Draft): void {
   });
 }
 
+/** Further out on the middle island of vast land. */
+const SECOND_ROW = [
+  ['gold', 8],
+  ['stone', 6],
+  ['berry', 6],
+  ['tree', 20],
+  ['tree', 20],
+] as const;
+
 /** What lies on the islands no one starts on, on a map with room to explore. */
 export function placeIslands(m: Draft): void {
   m.extra.forEach((e, i) => {
@@ -157,6 +166,19 @@ export function placeIslands(m: Draft): void {
       const q = near(m, s, 0, r);
       if (q) {
         blob(m, t, q, n);
+      }
+    }
+    // on vast land the middle one is large enough for a town
+    if (m.vast && m.kind === 'isles' && i === 0) {
+      for (const [t, n] of SECOND_ROW) {
+        const q = near(m, s, 9, e.r - 2);
+        if (q) {
+          blob(m, t, q, n);
+        }
+      }
+      const q = near(m, s, 9, e.r - 2);
+      for (let k = 0; q && k < 4; k++) {
+        m.things.push({ t: 'dryo', x: q[0] + (k % 2), z: q[1] + (k >> 1) });
       }
     }
   });

@@ -1,4 +1,5 @@
 // Players who go, come back, or take over from the host.
+import { NEWEST_LAND } from '../messages/field.ts';
 import type { Lobby, TurnOrder } from '../messages/match.ts';
 import type { Match } from './match.ts';
 
@@ -98,6 +99,7 @@ export function watchHost(m: Match, l: Lobby): void {
   m.host = true;
   // a host has no button to say so: they are ready when they start the battle
   first.r = true;
+  first.v = NEWEST_LAND;
   sitDown(m, l);
   l.h = id;
   l.e++;
