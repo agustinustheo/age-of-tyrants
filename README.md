@@ -63,7 +63,7 @@ The game draws flat, pre-rendered sprites from a fixed camera. The full 3D model
 | `sculpt/`                       | Blends bones and muscles into one simple mesh                                      |
 | `shape/`, `material/`           | The shapes, materials and animation everything is built from                       |
 
-To look at them, run `pnpm start` and open http://localhost:5173/models.html, or choose **Model viewer** on the title screen. **Villager for scale** stands a villager beside the bigger models.
+To look at them, run `pnpm start` and open http://localhost:5173/models.html, or choose **Model viewer** on the title screen. Public websites are built with `VITE_MODEL_VIEWER=off` and do not have it. **Villager for scale** stands a villager beside the bigger models.
 
 The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most of the depth is in the paint. To change a species' colours or markings, edit `base`, `belly`, `dark`, `pat` and `freq` where it is defined in `units/` or `creatures/`.
 

@@ -34,6 +34,15 @@ function sourceMaps(mode: string) {
     : null;
 }
 
+/** The model viewer and the pages for visual checks. VITE_MODEL_VIEWER=off leaves them out, for a public website. */
+function modelPages(mode: string): string[] {
+  if (loadEnv(mode, here('.')).VITE_MODEL_VIEWER === 'off') {
+    return [];
+  }
+  const dev = readdirSync(here('dev')).filter((f) => f.endsWith('.html'));
+  return [here('models.html'), ...dev.map((f) => here(`dev/${f}`))];
+}
+
 export default defineConfig(({ mode }) => ({
   // relative addresses, so that the built folder works at any path of any plain file server
   base: './',
@@ -55,11 +64,7 @@ export default defineConfig(({ mode }) => ({
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 1200,
     rolldownOptions: {
-      input: [
-        here('index.html'),
-        here('models.html'),
-        ...readdirSync(here('dev')).flatMap((f) => (f.endsWith('.html') ? [here(`dev/${f}`)] : [])),
-      ],
+      input: [here('index.html'), ...modelPages(mode)],
     },
   },
   test: { include: ['test/**/*.test.ts'], testTimeout: 60_000 },

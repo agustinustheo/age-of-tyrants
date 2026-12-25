@@ -28,6 +28,9 @@ function stop(why: string): never {
 if (!existsSync(here('../web/dist/index.html'))) {
   stop('There is no built game. Run pnpm build first.');
 }
+if (existsSync(here('../web/dist/models.html'))) {
+  stop('This build has the model viewer in it. Build it with VITE_MODEL_VIEWER=off for a website.');
+}
 // the first time a page of Cloudflare opens in the browser, with a button to allow this
 const loggedIn = () => wrangler(['whoami', '--json'], true).status === 0;
 if (!loggedIn()) {
