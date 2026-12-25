@@ -42,13 +42,26 @@ export function blob(m: Draft, t: ResourceThing['t'], at: Spot, n: number): void
 }
 
 /** A free place between r0 and r1 tiles from s, a little further out with every miss. */
-function near(m: Draft, s: Point, r0: number, r1: number, gap = 1): Spot | null {
+export function near(
+  m: Draft,
+  s: Point,
+  r0: number,
+  r1: number,
+  gap = 1,
+  /** Whether a place will do. */
+  good?: (x: number, z: number) => boolean,
+): Spot | null {
   for (let k = 0; k < 220; k++) {
     const a = m.R() * Math.PI * 2;
     const r = r0 + m.R() * (r1 - r0) + k * 0.012;
     const x = Math.round(s.x + cos(a) * r);
     const z = Math.round(s.z + sin(a) * r);
-    if (free(m, x, z, gap) && inside(m, x - 3, z - 3) && inside(m, x + 3, z + 3)) {
+    if (
+      free(m, x, z, gap) &&
+      inside(m, x - 3, z - 3) &&
+      inside(m, x + 3, z + 3) &&
+      (!good || good(x, z))
+    ) {
       return [x, z];
     }
   }
@@ -71,8 +84,13 @@ function anywhere(m: Draft, minD: number): Spot | null {
 const areaOf = (m: Draft): number => sq(m.N / 96);
 
 /** The same package for everyone. */
-export function placeBases(m: Draft): void {
+export function placeBases(
+  m: Draft,
+  /** Which places will do for player p. */
+  goodFor?: (p: number) => (x: number, z: number) => boolean,
+): void {
   m.starts.forEach((s, p) => {
+    const good = goodFor?.(p);
     for (let b = -5; b <= 5; b++) {
       for (let a = -5; a <= 5; a++) {
         if (inside(m, s.x + a, s.z + b)) {
@@ -81,50 +99,50 @@ export function placeBases(m: Draft): void {
       }
     }
     let q: Spot | null;
-    if ((q = near(m, s, 8, 9.5))) {
+    if ((q = near(m, s, 8, 9.5, 1, good))) {
       blob(m, 'berry', q, 6);
     }
-    if ((q = near(m, s, 10, 13))) {
+    if ((q = near(m, s, 10, 13, 1, good))) {
       blob(m, 'gold', q, 7);
     }
-    if ((q = near(m, s, 11, 14))) {
+    if ((q = near(m, s, 11, 14, 1, good))) {
       blob(m, 'stone', q, 5);
     }
-    if ((q = near(m, s, 16, 20))) {
+    if ((q = near(m, s, 16, 20, 1, good))) {
       blob(m, 'gold', q, 4);
     }
-    if ((q = near(m, s, 17, 21))) {
+    if ((q = near(m, s, 17, 21, 1, good))) {
       blob(m, 'stone', q, 4);
     }
     for (let i = 0; i < 4; i++) {
-      if ((q = near(m, s, 6.2, 7.2, 0))) {
+      if ((q = near(m, s, 6.2, 7.2, 0, good))) {
         m.things.push({ t: 'proto', x: q[0], z: q[1], owner: p + 1 });
       }
     }
     for (let i = 0; i < 2; i++) {
-      if ((q = near(m, s, 14, 19))) {
+      if ((q = near(m, s, 14, 19, 1, good))) {
         for (let k = 0; k < 2; k++) {
           m.things.push({ t: 'proto', x: q[0] + k, z: q[1] });
         }
       }
     }
     for (let i = 0; i < 2; i++) {
-      if ((q = near(m, s, 13, 16))) {
+      if ((q = near(m, s, 13, 16, 1, good))) {
         m.things.push({ t: 'pachy', x: q[0], z: q[1] });
       }
     }
-    if ((q = near(m, s, 14, 18))) {
+    if ((q = near(m, s, 14, 18, 1, good))) {
       for (let k = 0; k < 4; k++) {
         m.things.push({ t: 'dryo', x: q[0] + (k % 2), z: q[1] + (k >> 1) });
       }
     }
     for (let i = 0; i < 3; i++) {
-      if ((q = near(m, s, 10, 13))) {
+      if ((q = near(m, s, 10, 13, 1, good))) {
         blob(m, 'tree', q, m.kind === 'dunes' ? 26 : 34);
       }
     }
     for (let i = 0; i < 5; i++) {
-      if ((q = near(m, s, 6.5, 8.5, 0))) {
+      if ((q = near(m, s, 6.5, 8.5, 0, good))) {
         put(m, 'tree', q[0], q[1]);
       }
     }
@@ -262,7 +280,13 @@ export function placeForests(m: Draft): void {
       }
     }
   }
+  markForest(m);
+}
 
+export const plant = (m: Draft, x: number, z: number): void => put(m, 'tree', x, z);
+
+/** Paints the ground under and beside trees. */
+export function markForest(m: Draft): void {
   for (const t of m.things) {
     if (t.t === 'tree') {
       for (let b = -1; b <= 1; b++) {

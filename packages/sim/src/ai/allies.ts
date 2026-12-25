@@ -46,6 +46,9 @@ const CLEAR = 17;
 const APART = 1.7;
 /** Seconds for lining up and for what is in the way. */
 const DELAY = 12;
+/** Speed over the sea, and seconds until the transports are full. */
+const SAIL = 1.5;
+const BOARDING = 50;
 /** Tiles around a town in which soldiers fight for it, and how many make a battle. */
 const FIELD = 26;
 const BATTLE = 5;
@@ -150,12 +153,18 @@ function isReady(world: World, q: Player, force: number): boolean {
   );
 }
 
-/** What it could send: everyone who is at home. */
+/** What it could send: everyone who is at home and can get to the enemy, if need be by ship. */
 const atHome = (world: World, q: Player): Unit[] => {
   const helping = new Set(q.ai?.aid?.flatMap((a) => a.ids));
-  return soldiersOf(world, q.id).filter(
+  const all = soldiersOf(world, q.id).filter(
     (u) => !u.inside && !helping.has(u.id) && UNITS[u.type].domain !== 'water',
   );
+  if (q.ai?.reach || !world.limits.wide) {
+    return all;
+  }
+  const foot = all.filter((u) => UNITS[u.type].domain === 'land');
+  const seats = world.units.filter((u) => u.owner === q.id && u.type === 'transport').length * 12;
+  return [...all.filter((u) => UNITS[u.type].domain !== 'land'), ...foot.slice(0, seats)];
 };
 
 /** What came of asking the others: a pact, a moment of patience, or it goes alone. */
@@ -290,12 +299,8 @@ function tripOf(world: World, { q, us }: Party, angle: number, town: Building): 
   const straight = far(home, town) / slow;
   const near = { x0: town.tx, z0: town.tz, x1: town.tx + town.w, z1: town.tz + town.d };
   if (!from || !land || !nav.touches(near, 0, land)) {
-    // who crosses the sea or flies comes straight
-    const quick = Math.min(
-      ...us.filter((u) => UNITS[u.type].domain !== 'land').map((u) => world.S(u).speed),
-      2,
-    );
-    return { spot: null, time: far(home, town) / quick };
+    // whoever crosses the sea comes straight, at the speed of a transport
+    return { spot: null, time: far(home, town) / SAIL + (world.limits.vast ? BOARDING : 0) };
   }
   const direct = atan2(home.x - town.x, home.z - town.z);
   const turn = atan2(sin(angle - direct), cos(angle - direct));

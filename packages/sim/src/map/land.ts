@@ -266,7 +266,7 @@ export function layGround(m: Draft): void {
 }
 
 /** Heights on the corners between tiles. */
-export function raiseHills(m: Draft): Float32Array {
+export function raiseHills(m: Draft, rise?: (x: number, z: number) => number): Float32Array {
   const V = m.N + 1;
   const hgt = new Float32Array(V * V);
   for (let z = 0; z < V; z++) {
@@ -307,7 +307,7 @@ export function raiseHills(m: Draft): Float32Array {
         }
         const e =
           Math.max(0, m.F(x * 0.055 + 40, z * 0.055 + 7, 3) - 0.5) * (m.kind === 'dunes' ? 9 : 7.5);
-        h += Math.min(e, 2.4) * flat * Math.min(1, (wd - 1) / 5);
+        h += Math.min(e + (rise?.(x, z) ?? 0), 2.4) * flat * Math.min(1, (wd - 1) / 5);
       }
       hgt[z * V + x] = h;
     }

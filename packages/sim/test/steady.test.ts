@@ -268,7 +268,7 @@ describe('building sites', () => {
 
 describe('danger', () => {
   test('nobody is sent where enemies stand', () => {
-    const w = mk();
+    const w = mk('plains', 6); // the tile beside the berries is free here
     more(w, 10);
     const berry = nearest(w, 'berry');
     for (let i = 0; i < 3; i++) {
@@ -289,7 +289,7 @@ describe('danger', () => {
   });
 
   test('nobody goes back at once to where somebody was struck', () => {
-    const w = mk();
+    const w = mk('plains', 6); // the tile beside the berries is free here
     w.exec(1, ['steady', 'balanced']);
     const berry = nearest(w, 'berry');
     const foe = w.addUnit('militia', 2, berry.x + 1, berry.z + 1);

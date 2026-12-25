@@ -1,11 +1,16 @@
 // From a room to a battle.
 import type { BattleConfig } from '@tyrants/sim';
 import { battleColors, landFor, LEADERS } from '@tyrants/sim';
-import type { RoomSettings, Seat } from '../messages/match.ts';
+import { OLD_LAND } from '../messages/field.ts';
+import type { Lobby, RoomSettings, Seat } from '../messages/match.ts';
 
 /** A new battle gets the newest land. One that runs already keeps the land it has. */
 export const newLand = (room: Pick<RoomSettings, 'size'> & { seats: readonly Seat[] }): Land =>
   landFor(room.size, room.seats.length - 1);
+
+/** A person in the room whose page is too old for the land that a new battle would get. */
+export const behind = (l: Pick<Lobby, 'size' | 'seats'>): Seat | undefined =>
+  l.seats.find((s) => s.k === 'h' && (s.v ?? OLD_LAND) < (newLand(l).land ?? 0));
 
 type Land = Pick<BattleConfig, 'size' | 'land'>;
 

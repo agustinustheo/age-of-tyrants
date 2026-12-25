@@ -5,13 +5,14 @@ import type {
   Command,
   DifficultyId,
   FactionId,
-  LandRules,
   MapId,
   MapSizeId,
   StartId,
 } from '@tyrants/sim';
-import { DIFFICULTY, FACTIONS, LANDS, MAP_SIZES, MAPS } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, isRecord, pick, whole } from './check.ts';
+import type { Field } from './field.ts';
+import { OLD_LAND, readField, strange } from './field.ts';
 
 /** Most players. */
 export const SEATS = 6;
@@ -42,6 +43,8 @@ export interface Seat {
   d?: DifficultyId;
   /** Ready. */
   r: boolean;
+  /** The newest rules for land that their page knows: see field.ts. */
+  v?: number;
   /** A computer minds the town while they are gone. */
   ai?: boolean;
   told?: 1;
@@ -106,6 +109,7 @@ export interface Hello {
   f: FactionId;
   m: number;
   r: boolean;
+  v: number;
 }
 
 export type Message =
@@ -160,20 +164,15 @@ function readSeat(s: unknown): Seat {
     m: whole(s.m, 1, SEATS, 1),
     d: pick(DIFFICULTY, s.d, 'easy'),
     r: !!s.r,
+    v: whole(s.v, 1, 999, OLD_LAND),
     ai: !!s.ai,
   };
 }
 
-/** The rules of the land in a battle that runs. Someone with an older page may host it, and has older ones. */
-function readLand(cfg: unknown): LandRules | undefined {
-  const land = isRecord(cfg) ? String(cfg.land) : '';
-  return Object.hasOwn(LANDS, land) ? (Number(land) as LandRules) : undefined;
-}
-
-/** Of the battle in it only the rules of the land are read: every player sets the rest up again from the room. */
+/** Of the battle in it only the land is read: every player sets the rest up again from the room. */
 function readLobby(
   m: Record<string, unknown>,
-): (Omit<Lobby, 'cfg'> & { begun: boolean; land?: LandRules }) | null {
+): (Omit<Lobby, 'cfg'> & { begun: boolean; field: Field; strange: boolean }) | null {
   if (!Array.isArray(m.seats) || m.seats.length > SEATS || !Number.isInteger(m.e)) {
     return null;
   }
@@ -190,7 +189,8 @@ function readLobby(
     seats: m.seats.map(readSeat),
     out: Array.isArray(m.out) ? m.out.map(String).slice(0, 40) : [],
     begun: !!m.cfg,
-    land: readLand(m.cfg),
+    field: readField(m.cfg),
+    strange: strange(m),
     n: whole(m.n, 0, LONG, 0),
     q: Array.isArray(m.q) ? m.q.map((q) => Number(q) || 0) : [],
   };
@@ -216,6 +216,7 @@ export function readMessage(m: unknown): Heard | null {
         f: m.f as FactionId, // whoever greets them picks it from the table
         m: whole(m.m, 1, SEATS, 0),
         r: !!m.r,
+        v: whole(m.v, 1, 999, OLD_LAND),
       };
     case 'bye':
       return { t: 'bye' };

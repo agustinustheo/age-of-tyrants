@@ -8,7 +8,7 @@ import { DIFFICULTY, MAPS } from './data/rules.ts';
 import { TECHS } from './data/techs.ts';
 import { UNITS } from './data/units.ts';
 import { SAVE_FORMAT } from './save.ts';
-import type { Aid, Focus, ResourceType, SavedWorld } from './types.ts';
+import type { Aid, Fleet, Focus, ResourceType, SavedWorld } from './types.ts';
 
 /** Made by a version of the game that knows more than this one, or not a whole battle. */
 export type SaveFault = 'newer' | 'damaged';
@@ -28,6 +28,7 @@ const RESOURCES: Record<ResourceType, 1> = {
 const FOCUS: Record<Focus, 1> = { balanced: 1, f: 1, w: 1, g: 1, s: 1 };
 const STARTS: Record<StartId, 1> = { standard: 1, high: 1, tyrant: 1 };
 const AID: Record<Aid['step'], 1> = { go: 1, stay: 1, home: 1 };
+const FLEET: Record<Fleet['step'], 1> = { rest: 1, guard: 1, escort: 1, hunt: 1, home: 1 };
 /** Most tiles along one side, and most players. No battle comes near either. */
 const WIDEST = 400;
 const MOST_PLAYERS = 12;
@@ -71,6 +72,9 @@ const oneOf =
 
 const unitId = oneOf(UNITS);
 const techId = oneOf(TECHS);
+/** How many of each unit. */
+const counts: Check = (v) =>
+  isFields(v) && Object.entries(v).every(([type, n]) => unitId(type) && num(n));
 const color: Check = (v) => typeof v === 'string' && /^#([0-9a-f]{3}){1,2}$/i.test(v);
 const name: Check = (v) => typeof v === 'string' && v.length <= 40;
 const job: Check = (v) =>
@@ -163,6 +167,20 @@ const PLAYER: Record<string, Check> = {
             until: num,
           }),
         ),
+      ),
+      muster: maybe(num),
+      fleet: maybe(
+        shape({
+          step: oneOf(FLEET),
+          x: num,
+          z: num,
+          t: num,
+          scout: maybe(id),
+          mend: maybe(list(shape({ id, t: num }))),
+          seen: maybe(shape({ x: num, z: num, n: num, t: num })),
+          foes: maybe(counts),
+          met: maybe(num),
+        }),
       ),
     }),
   ),

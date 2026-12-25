@@ -35,7 +35,8 @@ const run = (w: World, s: number, f?: () => unknown): boolean => {
 const start = (map: MapId = 'plains', faction: FactionId = 'iron', seed = 5): World => {
   const w = new World({
     map,
-    ...landFor('standard', 1),
+    // a small dry map has a pond beside every home
+    ...landFor('small', 1),
     seed,
     start: 'high',
     players: [
@@ -149,16 +150,16 @@ test.each(['mill', 'dock'] as const)(
   (type) => {
     const w = start();
     const [shoal] = shoals(w);
-    // nothing else to do near the pond
+    // nothing else to do near the pond, not even what the animals leave behind
+    for (const b of w.units.filter((u) => u.type !== 'villager')) {
+      w.kill(b);
+    }
+    w.step();
     for (const r of [...w.ress]) {
       if (r.type === 'berry' || r.type === 'carcass') {
         w.removeRes(r);
       }
     }
-    for (const b of w.units.filter((u) => u.type !== 'villager')) {
-      w.kill(b);
-    }
-    w.step();
     const [a, b] = men(w);
     const at = beside(w, shoal, type);
     expect(w.exec(1, ['place', type, 0, at, [a.id, b.id]])).toBeNull();
@@ -194,7 +195,8 @@ test('villagers, boats and soldiers in one group: each does what they can', () =
 });
 
 test('many at one shoal spread along the bank and all get to work', () => {
-  const w = start();
+  // a pond with a wide bank by its first shoal
+  const w = start('plains', 'iron', 7);
   const [shoal] = shoals(w);
   const home = town(w);
   for (let i = 0; i < 4; i++) {
@@ -378,15 +380,14 @@ test('in an old battle villagers can fish as well', () => {
   expect(run(w, 120, () => w.players[1].res.f > before)).toBe(true);
 });
 
-test.each<[MapId, 'small' | 'standard', DifficultyId]>([
-  ['plains', 'small', 'normal'],
-  ['dunes', 'standard', 'easy'],
-  ['dunes', 'standard', 'hard'],
-  ['plains', 'standard', 'normal'],
-])('computer players fish on %s, %s, %s, without a dock', (map, size, level) => {
+test.each<[MapId, DifficultyId]>([
+  ['plains', 'normal'],
+  ['dunes', 'easy'],
+  ['dunes', 'hard'],
+])('computer players fish on %s, %s, without a dock', (map, level) => {
   const w = new World({
     map,
-    ...landFor(size, 1),
+    ...landFor('small', 1),
     seed: 22,
     players: ['One', 'Two'].map((name) => ({ name, faction: 'iron', color: '#fff', ai: level })),
   });

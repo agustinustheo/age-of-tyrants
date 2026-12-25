@@ -7,6 +7,7 @@ import { noise2, rng } from './random.ts';
 import { openWays, placeSites } from './sites.ts';
 import { placeBases, placeFish, placeForests, placeIslands, placeNeutral } from './things.ts';
 import type { Draft, GameMap } from './types.ts';
+import { layVast } from './vast/layout.ts';
 import { digHomePonds, placeHomePonds, stockWaters } from './water.ts';
 
 /** Without `land` the map is the one this seed has always given. */
@@ -36,6 +37,10 @@ export function generateMap(
     homes: [],
     ...landRules(land),
   };
+  if (m.vast) {
+    const hgt = layVast(m);
+    return { N, ter: m.ter, hgt, starts: m.starts, things: m.things, kind, seed };
+  }
   placeStarts(m);
   if (m.fish) {
     placeHomePonds(m);

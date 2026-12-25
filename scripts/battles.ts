@@ -101,6 +101,7 @@ function fight(j: Job): Row {
   let door = 0;
   let waited = 0;
   let most = 0;
+  let worst = 0;
   let stuck = 0;
   let idle = 0;
   let looks = 0;
@@ -110,7 +111,11 @@ function fight(j: Job): Row {
   while (w.tick < total && !w.over) {
     const t = performance.now();
     w.step();
-    ticks.push(performance.now() - t);
+    const spent = performance.now() - t;
+    ticks.push(spent);
+    if (w.tick > 20) {
+      worst = Math.max(worst, spent); // not the first second, in which everything is still compiled
+    }
     w.ev.length = 0;
     if (w.budget <= 0) {
       waited++;
@@ -136,6 +141,7 @@ function fight(j: Job): Row {
   }
   const late = Float64Array.from(ticks.slice(-5 * 60 * TICKS)).sort();
   const text = JSON.stringify(w.save());
+  const got = w.players.slice(1).map((p) => p.stat.gathered / 1000);
   return {
     map: j.map,
     foes: j.foes,
@@ -153,6 +159,9 @@ function fight(j: Job): Row {
       .map((p) => p.age)
       .join(''),
     units: most,
+    // thousands gathered by each player, and how many never set out to attack
+    got: got.map((n) => fixed(n, 0)).join(),
+    home: w.players.filter((p) => p.ai && !p.ai.wave).length,
     cutOff: j.map === 'isles' ? '-' : cutOff,
     stuck,
     'idle%': fixed((idle / Math.max(1, looks)) * 100),
@@ -168,6 +177,7 @@ function fight(j: Job): Row {
     tick: fixed(late.reduce((a, b) => a + b, 0) / Math.max(1, late.length), 2),
     p99: fixed(share(late, 0.99), 1),
     max: fixed(share(late, 1), 1),
+    worst: fixed(worst, 0),
     saveKB: fixed(text.length / 1024, 0),
     zipKB: fixed(gzipSync(text).length / 1024, 0),
   };

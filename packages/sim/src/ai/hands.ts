@@ -22,6 +22,7 @@ export type JobId =
   | 'villagers'
   | 'houses'
   | 'age'
+  | 'wonder'
   | 'town'
   | 'sites'
   | 'work'
@@ -32,6 +33,7 @@ export type JobId =
   | 'train'
   | 'aid'
   | 'army'
+  | 'fleet'
   | 'relics'
   | 'ferries';
 

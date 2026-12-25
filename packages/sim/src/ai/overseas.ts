@@ -9,6 +9,8 @@ import { moveGroup } from '../orders.ts';
 import { smart } from '../smart.ts';
 import type { Ferry, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { hasFleet, seaIsClear } from './fleet.ts';
+import { GUARDS, invades } from './invasion.ts';
 import { act, due, SEND } from './hands.ts';
 import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
@@ -16,11 +18,8 @@ import { idsOf, isMilitary } from './turn.ts';
 
 /** Fewest who are worth a trip, and most who go on one. */
 const PARTY = { villager: 4, soldier: 9, most: 12 };
-/** Soldiers without a ship of their own who stay to guard the town. */
-const GUARDS = 5;
-/** Seconds a party may take to get on board, and to cross. */
+/** Seconds a party may take to get on board. */
 const BOARDING = 45;
-const CROSSING = 170;
 /** Tiles around an enemy building where no villagers land. */
 const DANGER = 22;
 /** Transports it keeps. */
@@ -32,7 +31,8 @@ export const wantsShips = (t: Turn): boolean =>
   t.noLand &&
   t.naval &&
   t.villagers.length > 24 &&
-  t.units.filter((u) => u.type === 'transport').length < SHIPS;
+  t.units.filter((u) => u.type === 'transport').length <
+    SHIPS + (invades(t) && t.p.age > 2 ? 1 : 0);
 
 const regionOf = (world: World, u: Point): number => world.nav.compAt(u.x, u.z, 0);
 
@@ -123,10 +123,10 @@ function carryOn(t: Turn, f: Ferry): boolean {
     moveGroup(world, soldiers, f.x, f.z, 'amove');
     return false;
   }
-  if (!ship.ord && late <= CROSSING && act(t, SEND)) {
+  if (!ship.ord && late <= world.limits.crossing && act(t, SEND)) {
     smart(world, p.id, [ship.id], f.x, f.z, 0);
   }
-  if (late > CROSSING && act(t, SEND)) {
+  if (late > world.limits.crossing && act(t, SEND)) {
     smart(world, p.id, [ship.id], t.home.x, t.home.z, 0);
     return false;
   }
@@ -195,7 +195,7 @@ function depositAbroad(
 /** Soldiers who cannot walk to the enemy, and the enemy's island. */
 function landing(t: Turn, busy: ReadonlySet<number>): [Unit[], Spot] | null {
   const { world, p, ai } = t;
-  if (t.threat || p.age < 2 || !ai.attack) {
+  if (t.threat || p.age < 2 || !(ai.attack || ai.muster)) {
     return null;
   }
   const home = t.tc && world.nav.nearest(t.tc.x, t.tc.z + 3, 0, 0, -1, 10);
@@ -218,5 +218,8 @@ function landing(t: Turn, busy: ReadonlySet<number>): [Unit[], Spot] | null {
   );
   const at = world.blds.find((b) => b.owner === ai.foe && !BUILDINGS[b.type].wall);
   const q = at && world.nav.nearest(at.x, at.z + 3, 0, 0, p.team, 9);
-  return q ? [crew.slice(0, Math.min(PARTY.most, crew.length - GUARDS)), q] : null;
+  // nobody sails into an enemy fleet
+  return q && (!hasFleet(t) || seaIsClear(t, { x: q[0], z: q[1] }))
+    ? [crew.slice(0, Math.min(PARTY.most, crew.length - GUARDS)), q]
+    : null;
 }

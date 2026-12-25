@@ -127,16 +127,17 @@ export function findRes(
     }
     return b;
   }
-  for (const r of world.ress) {
+  b = world.finds.nearest(x, z, R, (r, best) => {
     if (r.type !== type) {
-      continue;
+      return Infinity;
     }
     const D = hypot(r.x - x, r.z - z) + (world.tick - (r.wt || -99) < 30 ? 1.4 * (r.wk || 0) : 0);
-    if (D < m && D < R && ex[(r.z | 0) * N + (r.x | 0)] && world.nav.touches(rectOf(r), dom, c)) {
+    if (D <= best && ex[(r.z | 0) * N + (r.x | 0)] && world.nav.touches(rectOf(r), dom, c)) {
       m = D;
-      b = r;
+      return D;
     }
-  }
+    return Infinity;
+  });
   if (type === 'carcass') {
     for (const v of world.units) {
       if (UNITS[v.type].food && ((v.owner === 0 && !UNITS[v.type].atk) || v.owner === u.owner)) {

@@ -15,6 +15,18 @@ import type { Building, Mind, AttackPlan, Player, Point, Spot, Unit } from '../t
 import type { World } from '../world.ts';
 import { allThere, askAllies, chosenFoe, isLoyal, joinsFight, pactCalls } from './allies.ts';
 import { favourite, leaves, SURE } from './favour.ts';
+import { hasFleet, shipWishes } from './fleet.ts';
+import {
+  callOff,
+  FOOT,
+  FULL,
+  STAY,
+  invades,
+  leastForce,
+  strikers,
+  strikesNow,
+  surelyWins,
+} from './invasion.ts';
 import { act, CLICK, due, SEND } from './hands.ts';
 import { wantsShips } from './overseas.ts';
 import { campOf, partyOf, planNext, strikeBack, wayRound } from './plans.ts';
@@ -23,6 +35,9 @@ import type { Turn } from './turn.ts';
 import { afford, count, idsOf, isMilitary } from './turn.ts';
 
 const WAVE_FORMATIONS: readonly FormationId[] = ['line', 'box', 'stagger', 'flank'];
+
+/** Tiles that a neighbour seems further away than the one before them. */
+const NEXT = 4;
 
 /** Largest army a computer player waits for before it sets out across the sea. */
 const FLOCK = 34;
@@ -61,7 +76,9 @@ export function commandArmy(t: Turn): void {
   const military = t.units.filter((u) => isMilitary(u) && !u.inside);
   const away = helpers(ai);
   const here = military.filter((u) => !away.has(u.id));
-  const fleet = here.filter((u) => UNITS[u.type].domain === 'water');
+  const ships = here.filter((u) => UNITS[u.type].domain === 'water');
+  // where it has a fleet, that fights a war of its own
+  const fleet = hasFleet(t) ? [] : ships;
   const army = here.filter((u) => UNITS[u.type].domain !== 'water');
   scout(t, army);
   const overseas = world.limits.wide && t.noLand;
@@ -71,11 +88,13 @@ export function commandArmy(t: Turn): void {
       // who cannot cross the water guards the town, or waits for a ship
       (!overseas || !!t.threat || crosses(u)),
   );
+  const invasion = overseas && invades(t);
   /** With no room for more it goes with those it has. */
-  const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? 0.3 : 1;
+  const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? (invasion ? FULL : 0.3) : 1;
   if (t.threat) {
     ai.raider = t.threat.p ?? 0;
     defend(t, force, fleet, t.threat);
+    callOff(t);
     return;
   }
   if (ai.raider !== undefined) {
@@ -91,14 +110,22 @@ export function commandArmy(t: Turn): void {
   const plan = (ai.plan ??= planNext(t, force, fleet));
   const agreed = pactCalls(t);
   if (agreed || joinsFight(t, force)) {
-    const { kind, size } = ai.plan;
-    ai.plan = { kind: agreed ? kind : 'push', size };
-    startAttack(t, ai.plan, force, fleet, true);
+    // across the sea the transports are called first
+    if (!invasion || strikesNow(t)) {
+      const { kind, size } = ai.plan;
+      ai.plan = { kind: agreed ? kind : 'push', size };
+      startAttack(t, ai.plan, force, fleet, true);
+      endMuster(ai, force);
+    }
     return;
   }
-  const need = Math.min(ai.target * plan.size, D.most || (overseas ? FLOCK : 70)) * eager;
+  const size = Math.max(ai.target * plan.size, invasion ? leastForce(t) : 0);
+  const need = Math.min(size, D.most || (overseas ? FLOCK : 70)) * eager;
+  const ready = invasion ? strikers(t, force, army) : force.length;
   /** It has waited long enough for more. */
-  const tired = !overseas && world.time > (ai.rest ?? 0) + (D.bands ? 2 : 1) * PATIENCE;
+  const tired =
+    (!overseas || invasion) &&
+    world.time > (ai.rest ?? 0) + (D.bands || invasion ? 2 : 1) * PATIENCE;
   /** Late in a battle it does not wait when the enemy has hardly anyone left. */
   const now =
     !D.bands &&
@@ -106,19 +133,26 @@ export function commandArmy(t: Turn): void {
     force.length >= ENOUGH &&
     outnumbers(world, ai, force, WON) &&
     plan.kind !== 'raid';
+  // once the transports are called, the others go as well
+  const called = invasion && ai.muster !== undefined;
   if (
     !ai.pact &&
     (now ||
+      called ||
       goesAlone(plan) ||
-      force.length >= need * (tired ? 0.6 : 1) ||
-      (overseas && ai.wave > 0 && outnumbers(world, ai, force))) &&
-    (now || world.time > (ai.rest || D.calm || 0)) &&
+      ready >= need * (tired ? 0.6 : 1) ||
+      (overseas &&
+        ai.wave > 0 &&
+        (invasion ? surelyWins(t, force) : outnumbers(world, ai, force)))) &&
+    (now || called || world.time > (ai.rest || D.calm || 0)) &&
     (p.age > 0 || p.aiLevel === 'brutal')
   ) {
     // a town that is empty now will not be so for long
-    const alone = askAllies(t, plan, force) === 'no';
-    if (alone && (plan.kind === 'counter' || !justAfterAlly(world, p))) {
+    const alone = called || askAllies(t, plan, force) === 'no';
+    const free = called || plan.kind === 'counter' || !justAfterAlly(world, p);
+    if (alone && free && (!invasion || strikesNow(t))) {
       startAttack(t, plan, force, fleet);
+      endMuster(ai, force);
     }
   } else if (due(t, 10)) {
     // stragglers come home
@@ -128,6 +162,16 @@ export function commandArmy(t: Turn): void {
       const z = home.z + 5 * Math.sign(world.N / 2 - home.z);
       moveGroup(world, far, x, z, 'move');
     }
+  }
+}
+
+/** The transports were called for this attack. When nobody else can go, they go alone. */
+function endMuster(ai: Mind, force: readonly Unit[]): void {
+  if (ai.attack || !force.length) {
+    delete ai.muster;
+  }
+  if (!force.length) {
+    delete ai.pact;
   }
 }
 
@@ -240,7 +284,7 @@ function carryOnAttack(t: Turn, force: Unit[], fleet: Unit[]): void {
   const strong =
     (won && band.length > 0) ||
     ((allIn && !inBands(t) ? force : band).length >
-      (ai.start ?? 0) * (allIn && t.noLand ? 0 : inBands(t) ? 0.45 : 0.3) &&
+      (ai.start ?? 0) * (allIn && t.noLand ? 0 : invades(t) ? STAY : inBands(t) ? 0.45 : 0.3) &&
       (allIn || !D.keen || t.noLand || !isLosing(t, band)));
   const raid = plan.kind === 'raid';
   const at = raid && plan.x !== undefined ? campAt(world, ai, plan) : foeSpot(world, p, ai, band);
@@ -410,9 +454,12 @@ export function pickFoe(
       if (!at) {
         continue;
       }
-      // the closest, but it does not run to where others already fight
+      // the closest, but it does not run to where others already fight. Neighbours on vast land live about as far away:
+      // there everyone looks to the next one around
+      const n = world.players.length - 1;
+      const turn = world.limits.vast ? ((q.id - p.id + n) % n) * NEXT : 0;
       const D =
-        hypot(at.x - ai.home.x, at.z - ai.home.z) * (1 + 0.6 * attackers(world, p, q)) -
+        (hypot(at.x - ai.home.x, at.z - ai.home.z) + turn) * (1 + 0.6 * attackers(world, p, q)) -
         (first ? 1e6 : 0);
       if (D < m) {
         m = D;
@@ -483,7 +530,7 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
   }
   const ships = wantsShips(t);
   const full = p.pop >= (world.cfg.popCap || 200) - 8;
-  const minHome = noLand ? 6 : 0;
+  const minHome = noLand ? (invades(t) ? FOOT[p.age] : 6) : 0;
   // who has beaten the enemy's army needs siege weapons to end the battle, and buys nothing else until it has a few
   const rams = n('breacher') + n('spinethrower') + n('powderback');
   const ending =
@@ -549,6 +596,9 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
         }
         if (ships) {
           return [['transport', 5]];
+        }
+        if (hasFleet(t)) {
+          return p.age ? [['marshRanger', noLand ? 2 : 0.5], ...shipWishes(t)] : [];
         }
         return p.age
           ? [

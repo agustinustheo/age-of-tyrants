@@ -159,7 +159,7 @@ export function saveForAge(t: Turn): void {
   }
 }
 
-function deal(t: Turn, k: TradeKey, buy: boolean): void {
+export function deal(t: Turn, k: TradeKey, buy: boolean): void {
   if (!trade(t.world, t.p.id, k, buy, true) && act(t, CLICK)) {
     trade(t.world, t.p.id, k, buy);
   }

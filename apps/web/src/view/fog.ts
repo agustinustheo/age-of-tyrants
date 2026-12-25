@@ -3,6 +3,9 @@ import { U as UNI } from '@tyrants/models';
 import type { Player } from '@tyrants/sim';
 import * as THREE from 'three';
 
+/** v, or the end of the fade when it is as good as there. */
+const near = (v: number, end: number): number => (Math.abs(end - v) < 0.004 ? end : v);
+
 export class Fog {
   private readonly a: Uint8Array<ArrayBuffer>;
   private readonly t: THREE.DataTexture;
@@ -26,14 +29,24 @@ export class Fog {
     const a = this.a;
     const v = p.vis;
     const e = p.exp;
+    let fades = false;
     for (let i = 0; i < n; i++) {
       const E = all || e[i] ? 1 : 0;
       const L = all || v[i] ? 1 : 0;
-      G[i * 2] += (E - G[i * 2]) * k;
-      G[i * 2 + 1] += (L - G[i * 2 + 1]) * k;
+      const g = G[i * 2];
+      const h = G[i * 2 + 1];
+      // most of a large map stays as it is
+      if (g === E && h === L) {
+        continue;
+      }
+      fades = true;
+      G[i * 2] = near(g + (E - g) * k, E);
+      G[i * 2 + 1] = near(h + (L - h) * k, L);
       a[i * 4] = G[i * 2] * 255;
       a[i * 4 + 1] = G[i * 2 + 1] * 255;
     }
-    this.t.needsUpdate = true;
+    if (fades) {
+      this.t.needsUpdate = true;
+    }
   }
 }

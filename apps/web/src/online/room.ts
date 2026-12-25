@@ -1,7 +1,7 @@
 // The room before a battle: who plays, on which side, and where.
 import { painting } from '@tyrants/assets';
 import type { Hub, Lobby, Match, RoomConnection, RoomSettings, Seat } from '@tyrants/net';
-import { SEATS, showCode } from '@tyrants/net';
+import { behind, SEATS, showCode } from '@tyrants/net';
 import { DIFFICULTY, FACTIONS } from '@tyrants/sim';
 import { $, esc, find } from '../page/dom.ts';
 import type { Options } from '../page/storage.ts';
@@ -145,11 +145,15 @@ function settings(l: Lobby, host: boolean): string {
     line('Map', 'map', MAP_CHOICES) +
     line('Map size', 'size', SIZE_CHOICES) +
     line('Start', 'start', START_CHOICES) +
-    line('Speed', 'speed', SPEED_CHOICES)
+    line('Speed', 'speed', SPEED_CHOICES) +
+    (!host && behind(l)?.p === l.h
+      ? '<small>The host has an older version of the game, where this map is smaller.</small>'
+      : '')
   );
 }
 
 const march = (why: string | null): string =>
-  friendBtn('march', 'March', 'go', why ? 'disabled' : '') + (why ? `<small>${why}</small>` : '');
+  friendBtn('march', 'March', 'go', why ? 'disabled' : '') +
+  (why ? `<small>${esc(why)}</small>` : '');
 const ready = (yes: boolean): string =>
   `${friendBtn('ready', yes ? 'Not ready after all' : 'I am ready', yes ? '' : 'go')}<small>${yes ? 'The battle starts when the host is ready too.' : ''}</small>`;

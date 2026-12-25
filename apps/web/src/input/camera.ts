@@ -10,8 +10,9 @@ const ON_PHONES = [0.35, 3] as const;
 /** This close to a step counts as standing on it. */
 const ALMOST = 1.03;
 const S = Math.SQRT1_2;
-/** Pixels a second. */
+/** Pixels a second, and tiles along a side from which it goes faster, so that no map takes longer to cross. */
 const SCROLL = 900;
+const WIDE = 187;
 
 export type Range = readonly [furthest: number, closest: number];
 /** How far out and in this screen can go. */
@@ -71,6 +72,7 @@ export function scroll(g: Battle, dt: number): void {
     dy += (p.y >= innerHeight - 3 ? 1 : 0) - (p.y <= 2 ? 1 : 0);
   }
   if (dx || dy) {
-    pan(g.v, dx * SCROLL * dt, dy * SCROLL * dt * 0.8);
+    const by = SCROLL * Math.max(1, g.w.N / WIDE) * dt;
+    pan(g.v, dx * by, dy * by * 0.8);
   }
 }

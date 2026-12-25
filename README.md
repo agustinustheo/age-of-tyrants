@@ -51,10 +51,10 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Eight factions**, each with its own bonuses, building style, unique unit and unique technology.
 - **Four ages**: Nesting, Feather, Fang, Tyrant. 22 building types and 84 technologies.
 - **Land**: villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans.
-- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
+- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water. Galleys beat fire ships, fire ships beat plesiosaurs, and plesiosaurs beat galleys. Computer players scout the sea, keep their fleet together, guard their boats and clear the way before their soldiers land.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
 - **Formations**: line, box, spread (against bombs), flank. A group lines up on its first steps and keeps its shape on the way. **Stances**: aggressive, defensive, stand ground, no attack.
-- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
+- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new land, in one of three sizes, and on the two larger ones no two look alike.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
 - **Allies**: whoever is attacked can call for help (N), once every 40 seconds. Computer allies send some of their soldiers at once, and other players see where it is. Without a call they come later and with fewer, and only when the town is really in danger.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
@@ -135,7 +135,7 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 26 whole battles, 95 maps and all 283 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 31 whole battles, 110 maps and all 283 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side, `dev/frames.html` their sprite frames and `dev/people.html` men and women at every work.
 

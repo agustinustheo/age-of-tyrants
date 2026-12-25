@@ -1,4 +1,5 @@
-// Water on the maps of new battles: everyone on a dry map has the same pond near home, and villagers can fish anywhere.
+// Water on the maps of new battles: on small dry maps everyone has the same pond near home, and villagers can fish
+// anywhere. What the larger maps have instead is in varied.test.ts.
 import { expect, test } from 'vitest';
 import {
   generateMap,
@@ -27,10 +28,11 @@ interface Case {
 }
 
 /** Every size, number of players and seed of a map, with what is solid at the start. */
-function* cases(kind: MapId): Generator<Case> {
-  for (const size of SIZES) {
+function* cases(kind: MapId, sizes = SIZES): Generator<Case> {
+  for (const size of sizes) {
     for (const foes of FOES) {
-      for (const seed of SEEDS) {
+      // the larger ones take longer
+      for (const seed of size === 'small' ? SEEDS : SEEDS.slice(0, 6)) {
         const l = landFor(size, foes);
         const m = generateMap(kind, l.size, foes + 1, seed, l.land);
         const nav = new Nav(m.N, m.ter);
@@ -84,8 +86,8 @@ function body(m: GameMap, at: Point, seen = new Set<number>()): Point[] {
   return out;
 }
 
-test.each(DRY)('%s: everyone has the same pond, as far from home', (kind) => {
-  for (const { name, m, nav } of cases(kind)) {
+test.each(DRY)('%s: on a small map everyone has the same pond, as far from home', (kind) => {
+  for (const { name, m, nav } of cases(kind, ['small'])) {
     const homes = m.starts.map((s) => {
       const near = shoalsOf(m).filter((f) => far(f, s) < 22);
       const ponds = near.map((f) => body(m, f)).filter((b) => b.length === 32);
@@ -173,7 +175,7 @@ test.each(KINDS)(
 test.each(DRY)(
   '%s: a dock and a mill fit beside the pond, and everyone keeps a full base',
   (kind) => {
-    for (const size of SIZES) {
+    for (const size of ['small'] as const) {
       for (const foes of [1, 3, 5]) {
         for (const seed of SEEDS.slice(0, 4)) {
           const name = `${size} ${foes + 1} players seed ${seed}`;
