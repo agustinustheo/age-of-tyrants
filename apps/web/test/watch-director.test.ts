@@ -208,6 +208,9 @@ test('at the edge of the map it looks inward, and the subject stays in the pictu
 test('Auto hurries through quiet times, slows down for fights, and changes softly', () => {
   expect(paceFor(story('wood'), 3)).toBe(4);
   expect(paceFor(fight('small', 40), 3)).toBeGreaterThan(paceFor(fight('large', 80), 3));
+  const march = (eta: number) => paceFor(story('army', { kind: 'march', heat: 1, eta }), 3);
+  expect(march(90)).toBeGreaterThan(march(30));
+  expect(march(30)).toBeGreaterThan(march(5));
   expect(paceFor(story('x', { kind: 'end', heat: 2 }), 3)).toBe(1);
   const p = new Pacer();
   let was = p.now;
