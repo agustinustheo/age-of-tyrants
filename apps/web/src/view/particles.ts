@@ -143,11 +143,11 @@ export class Particles {
 
   /** A spear or a stone breaks the water: a ring of foam and a few drops. */
   splash(x: number, y: number, z: number): void {
-    for (let i = 0; i < 5; i++) {
-      const a = i * 1.257 + Math.random();
-      this.puff(x + Math.sin(a) * 0.05, y, z + Math.cos(a) * 0.05, 'foam', 0.7);
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.571 + Math.random();
+      this.puff(x + Math.sin(a) * 0.05, y, z + Math.cos(a) * 0.05, 'foam', 0.55);
     }
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 5; i++) {
       this.puff(x, y + 0.03, z, 'drop');
     }
   }

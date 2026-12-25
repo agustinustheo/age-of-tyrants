@@ -219,7 +219,7 @@ function loop(now: number): void {
       : moves
         ? FISHER.walk
         : strikes
-          ? FISHER.thrust + ((strikes * 6) | 0)
+          ? FISHER.thrust[(strikes * 6) | 0]
           : FISHER.ready;
   const y = lift - Math.min(0, unit && !air ? box.min.y : 0);
   shown.begin();

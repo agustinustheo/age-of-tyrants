@@ -18,7 +18,7 @@ const GAP: Partial<Record<SoundName, number>> = {
   gold: 130,
   build: 130,
   farm: 200,
-  fish: 260,
+  fish: 380,
   thud: 70,
   die: 70,
   boom: 80,

@@ -17,6 +17,13 @@ export const PER = 1 + WALK + ATK + DIE;
 /** First frame of each. */
 export const F = { idle: 0, walk: 1, atk: 1 + WALK, die: 1 + WALK + ATK };
 
+/** The pose of a thrust. One that comes twice is drawn once. */
+function thrust(i: number, rest: number): Frame {
+  const vr = FISHER.thrust[i];
+  const first = FISHER.thrust.indexOf(vr);
+  return { vr, ...(first < i ? { as: rest + F.atk + first } : {}) };
+}
+
 /** `vr` picks the tools a villager holds. */
 export function bakeUnit(type: UnitModel, vr = 0): Sheet {
   const known = unitOf(type);
@@ -45,7 +52,7 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
       fr.push({
         ...b,
         ...calm,
-        ...(fisher ? { vr: FISHER.thrust + i } : {}),
+        ...(fisher ? thrust(i, rest) : {}),
         atk: (i + 0.5) / ATK,
         time: 0.4 + i * 0.1,
         phase: air ? (i / ATK) * 6.2832 : 0,

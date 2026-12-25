@@ -92,7 +92,7 @@ const FRAMES: [name: string, phase: number, move: number, hit: number][] = [
 /** Tools of the villager, and poses of the one who fishes. */
 const VARIANTS: Partial<Record<UnitModel, number[]>> = {
   villager: [1, 2, 3, 4, 5],
-  fisher: [1, 2, 3, 4, 5, 6, 7, 8],
+  fisher: [1, 2, 3, 4, 5, 6],
 };
 
 function overlaps(t: UnitModel): string[] {

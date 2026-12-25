@@ -9,8 +9,8 @@ import { cos, LEATHER, sin, TEAM } from './colours.ts';
 import { helmet, humanHead } from './head.ts';
 import { arm, BARE, belt, foot, pouch, shin, thigh, TRUNK } from './human.ts';
 
-/** The first variants of the model. The pictures of the thrust follow, one for each. */
-export const FISHER = { walk: 1, ready: 2, thrust: 3 };
+/** The variants of the model. The thrust: drawn back, on the way, in the water, held there, drawn out, nearly ready. */
+export const FISHER = { walk: 1, ready: 2, thrust: [3, 4, 5, 5, 4, 6] };
 
 /** Where a body stands and what its arms do. Places are in front of a villager who stands at 0. */
 interface Pose {
@@ -73,13 +73,11 @@ const mixed = (a: Pose, b: Pose, t: number): Pose => {
     across: n(a.across, b.across),
   };
 };
-/** Drawn back, on the way, in the water, deeper, drawn out, and nearly ready again. */
+/** Variants 3 to 6. */
 const THRUST: Pose[] = [
   { ...mixed(READY, STRUCK, -0.16), right: [-0.28, 0.64, -0.075] },
   mixed(READY, STRUCK, 0.55),
   STRUCK,
-  mixed(READY, STRUCK, 1.07),
-  mixed(READY, STRUCK, 0.62),
   mixed(READY, STRUCK, 0.22),
 ];
 
@@ -267,6 +265,6 @@ export function fisher(g: Geo): void {
   const pose = (v: number, f: (g: Geo) => void) => g.at(0, 0, 0, f, { v });
   pose(FISHER.walk, walk);
   pose(FISHER.ready, (k) => stand(k, READY));
-  THRUST.forEach((p, i) => pose(FISHER.thrust + i, (k) => stand(k, p)));
+  THRUST.forEach((p, i) => pose(3 + i, (k) => stand(k, p)));
   g.mark('');
 }
