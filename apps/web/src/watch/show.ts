@@ -106,6 +106,9 @@ export class Show {
     const limit = Number(kept.limit);
     this.limit = limit > 0 && limit < 1e6 ? limit : 0;
     this.history.restore(kept.history, w);
+    if (w.over) {
+      this.decide(w.over); // it came to watch too late
+    }
   }
 
   save(): SavedShow {

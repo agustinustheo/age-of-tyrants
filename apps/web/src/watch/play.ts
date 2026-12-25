@@ -19,7 +19,11 @@ const veil = $('#veil');
 
 /** Goes on by dt seconds. `still` when the battle is paused. */
 export function runShow(g: Battle, show: Show, dt: number, still: boolean): void {
-  if (!still) {
+  if (g.net) {
+    // the match plays the turns of the players
+    show.tick();
+    g.drain();
+  } else if (!still) {
     advance(g, show, dt);
     g.drain();
     if (show.checkTime()) {
@@ -32,7 +36,7 @@ export function runShow(g: Battle, show: Show, dt: number, still: boolean): void
   g.v.reveal = !eyes;
   g.v.me = eyes;
   veil.style.opacity = String(crane.veil);
-  g.speed = show.pacer.now;
+  g.speed = g.net ? g.net.speed : show.pacer.now;
   // a clean picture stays clean: the card waits until the viewer comes back
   if (show.outcome && show.over > LAST - BREATH && !show.clean && !g.ended) {
     g.finish({ won: true, why: show.outcome.why });
@@ -74,11 +78,11 @@ export function tellShow(g: Battle, show: Show): void {
   const news = w.ev;
   w.ev = [];
   /** At high speed as much is heard in a second as at a brisk one. */
-  const share = Math.min(1, 2 / g.speed);
+  const share = g.net?.behind ? 0 : Math.min(1, 2 / g.speed);
   for (const e of news) {
     v.event(e);
     if ('x' in e && v.inView(e.x, e.z, 1) && v.seesSpot(e.x, e.z)) {
-      const large = e.t === 'ruin' || e.t === 'boom';
+      const large = share > 0 && (e.t === 'ruin' || e.t === 'boom');
       if (large || share === 1 || Math.random() < share) {
         sound(g, e, (v.screen(e.x, 0, e.z)[0] / innerWidth) * 1.6 - 0.8);
       }
@@ -102,7 +106,9 @@ export function tellShow(g: Battle, show: Show): void {
         g.ui.log(`Defeated: ${w.players[e.p].name}.`, true);
         break;
       case 'over':
-        g.saves.finish(g.battleId).catch(savesFailed);
+        if (!g.net) {
+          g.saves.finish(g.battleId).catch(savesFailed);
+        }
         break;
     }
   }

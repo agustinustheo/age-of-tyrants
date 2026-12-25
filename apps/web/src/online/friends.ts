@@ -6,7 +6,14 @@ import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
 import { $, find } from '../page/dom.ts';
 import type { HeldSeat } from '../page/storage.ts';
-import { readName, readSeat, setSeatAside, writeSeat } from '../page/storage.ts';
+import {
+  readName,
+  readSeat,
+  readWatched,
+  setSeatAside,
+  writeSeat,
+  writeWatched,
+} from '../page/storage.ts';
 import { joinFailed, reportDrift, watchRoom } from '../telemetry/online.ts';
 import { telemetry } from '../telemetry/telemetry.ts';
 import { guard } from '../telemetry/trouble.ts';
@@ -14,7 +21,7 @@ import { startBeat } from './beat.ts';
 import { drawFinder } from './finder.ts';
 import { drawRoom, PATIENCE } from './room.ts';
 import { SERVER } from './server.ts';
-import { BAD_CODE, ENDED, NO_3D, NO_WORLD, UNREACHABLE, whyNot } from './words.ts';
+import { ALL_LEFT, BAD_CODE, ENDED, NO_3D, NO_WORLD, UNREACHABLE, whyNot } from './words.ts';
 
 /** Milliseconds between two notes of where this player is, for when the page is closed. */
 const REMIND = 30_000;
@@ -26,6 +33,8 @@ interface Visit {
   typed?: string;
   /** The seat this browser already has there. */
   held?: HeldSeat;
+  /** They only want to watch. */
+  watch?: boolean;
 }
 
 export class Friends {
@@ -58,6 +67,8 @@ export class Friends {
   private kept = '';
   private keptAt = 0;
   private wasUp = true;
+  /** When the battle last came whole from the host, for someone who watches. */
+  private got = -1e9;
   private fade: ReturnType<typeof setTimeout> | undefined;
   /** A finger is down on the menu, and something has changed since. */
   private down = false;
@@ -206,6 +217,23 @@ export class Friends {
     }
   }
 
+  /** Back to the battle this tab was watching before the page was loaded again. */
+  async lookAgain(): Promise<void> {
+    const code = readWatched();
+    if (code) {
+      await this.visit({ code, watch: true });
+    }
+  }
+
+  /** Gets up from the seat, to watch the battle that is coming. Or the other way round. */
+  async change(watch: boolean): Promise<void> {
+    const { code, match } = this;
+    if (match && !match.host && !match.playing) {
+      this.forget();
+      await this.visit({ code, watch });
+    }
+  }
+
   /** The player gives up the town they still have elsewhere. */
   async anyway(): Promise<void> {
     if (this.asked) {
@@ -226,17 +254,26 @@ export class Friends {
     this.since = performance.now();
     g.go({ at: 'room' });
 
-    const other = held ? null : readSeat();
+    const other = held || to.watch ? null : readSeat();
     if (other && !other.waiting && (await this.goesOn(other))) {
-      if (!late()) {
-        this.find();
-        this.asked = to;
-        this.drawFinder();
+      // whoever can only watch there gives up nothing
+      to.watch = code !== null && watchable(await this.hub?.ask(code));
+      if (!to.watch) {
+        if (!late()) {
+          this.find();
+          this.asked = to;
+          this.drawFinder();
+        }
+        return;
       }
-      return;
     }
     const hub = await this.reach();
-    const entry = hub && (code === null ? await hub.open() : await hub.enter(code, !!held));
+    let entry = hub && (code === null ? await hub.open() : await hub.enter(code, wayIn(to)));
+    if (hub && code !== null && entry && 'no' in entry && !held && watchable(entry.no)) {
+      // no seat is left, but there is something to see
+      to.watch = true;
+      entry = await hub.enter(code, 'watch');
+    }
     if (late()) {
       if (entry && 'link' in entry) {
         entry.link.close();
@@ -255,10 +292,17 @@ export class Friends {
       if (held && (entry.no === 'missing' || entry.no === 'over')) {
         this.forget();
       }
+      if (to.watch) {
+        writeWatched(null);
+      }
       this.find(whyNot(entry.no, to.typed ?? showCode(code ?? '')));
       return;
     }
     const { link } = entry;
+    if (to.watch) {
+      this.sit(link, newKey(), null, ENDED, true);
+      return;
+    }
     // alone in a room that is not new: a host who has loaded the page again, or a battle everyone has left
     const alone = held && !(await meetOthers(link, held.waiting ? 1500 : 6000));
     if (late()) {
@@ -283,6 +327,7 @@ export class Friends {
     rules: Partial<Record<keyof RoomSettings, unknown>> | null,
     /** What to say when everybody else turns out to be gone. */
     ended: string | null,
+    watches = false,
   ): void {
     const { g } = this;
     this.key = key;
@@ -291,22 +336,27 @@ export class Friends {
     this.ad = 'null';
     this.kept = '';
     this.wasUp = true;
+    this.got = -1e9;
     this.since = performance.now();
     const { map, size, seed, start, speed, faction } = g.options;
     const m = new Match(
       link,
-      { name: readName(), key, faction },
+      { name: readName(), key, faction, watches },
       this.events(),
       rules && { map, size, seed, start, speed, ...rules },
     );
     this.match = m;
+    writeWatched(watches ? link.code : null);
+    if (watches) {
+      setSeatAside(); // this tab comes back to here, and the seat stays theirs
+    }
     this.changed(m);
     this.drawRoom();
     setTimeout(() => {
       if (this.match !== m || m.lob) {
         return;
       }
-      if (link.up() && link.peers().length < 2) {
+      if (link.up() && !others(link)) {
         joinFailed('away');
         this.leave();
         this.find(ended ?? whyNot('away', showCode(link.code)));
@@ -319,7 +369,9 @@ export class Friends {
 
   /** Leaves the room or the battle. The place in a battle that goes on is kept: see readSeat. */
   leave(): void {
-    if (this.match?.playing) {
+    if (this.match?.watches) {
+      writeWatched(null);
+    } else if (this.match?.playing) {
       setSeatAside();
     } else {
       this.forget();
@@ -328,9 +380,13 @@ export class Friends {
     this.banner();
   }
 
-  /** Gives up the place in the battle. */
+  /** Gives up the place in the battle. Whoever watches has none, but maybe one in another battle. */
   forget(): void {
-    writeSeat(null);
+    if (this.match?.watches) {
+      writeWatched(null);
+    } else {
+      writeSeat(null);
+    }
   }
 
   /** Back to the room after a battle, with the same players. */
@@ -365,7 +421,11 @@ export class Friends {
     }
     const gone = this.link?.gone;
     const text =
-      gone === 'today' || gone === 'idle' ? whyNot(gone, showCode(this.code)) : UNREACHABLE;
+      gone === 'today' || gone === 'idle'
+        ? whyNot(gone, showCode(this.code))
+        : gone === 'over'
+          ? ALL_LEFT
+          : UNREACHABLE;
     if (this.waits !== text) {
       this.waits = text;
       this.banner();
@@ -381,12 +441,12 @@ export class Friends {
           this.changed(m);
         }
       },
-      begin: (cfg, slot) => {
+      begin: (cfg, slot, ready) => {
         this.waits = null;
         this.note = '';
         g.net = this.match;
         g.me = slot;
-        const w = g.begin(cfg);
+        const w = g.begin(cfg, ready);
         this.banner();
         return w;
       },
@@ -404,7 +464,15 @@ export class Friends {
           this.banner();
         }
       },
-      state: () => this.banner(),
+      state: (m) => {
+        if (m.watches && m.w === g.w && m.lookout.got !== this.got) {
+          if (this.got > 0) {
+            g.freshShow(); // it was away for a while
+          }
+          this.got = m.lookout.got;
+        }
+        this.banner();
+      },
       fault: (e, where) => telemetry.report(e, { where, level: 'warning' }),
       drift: reportDrift,
     };
@@ -424,6 +492,11 @@ export class Friends {
       g.go({ at: 'room' });
       return;
     }
+    if (match?.watches) {
+      this.leave();
+      this.find(text);
+      return;
+    }
     this.keep(match, true);
     setSeatAside();
     this.drop();
@@ -431,6 +504,14 @@ export class Friends {
   }
 
   private changed(m: Match): void {
+    if (m.refused && !m.playing && !m.watches && !m.twin && noSeat(m)) {
+      // the last seat went, or the battle began, while they were on their way
+      if (readSeat()?.code === this.code) {
+        this.forget();
+      }
+      void this.visit({ code: this.code, watch: true });
+      return;
+    }
     watchRoom(m);
     if (m.refused && !m.playing) {
       const text = m.refused;
@@ -473,6 +554,13 @@ export class Friends {
 
   /** Writes down where this player sits, to come back to after a reload. */
   private keep(m: Match | null, again = false): void {
+    if (m?.watches) {
+      if (again) {
+        this.keptAt = performance.now();
+        writeWatched(this.code);
+      }
+      return;
+    }
     if (!m?.lob?.seats.some((s) => s.g === m.tag) || (this.g.ended && m.playing)) {
       return;
     }
@@ -511,7 +599,7 @@ export class Friends {
   private banner(): void {
     const { g, match: m } = this;
     let text: string | null = null;
-    if (g.w && m && g.net === m) {
+    if (g.w && m && g.net === m && !(m.watches && g.w.over)) {
       const who = m.paused === 'You' ? 'You have' : `${m.paused} has`;
       text = this.waits || (m.paused ? `${who} paused the battle` : null);
     }
@@ -527,12 +615,26 @@ export class Friends {
 /** Does its battle go on: begun, not paused, and not over? */
 const running = (m: Match): boolean => !!m.w && !m.w.over && !m.paused;
 
+/** Which way they go into the room. */
+const wayIn = ({ held, watch }: Visit): 'back' | 'watch' | undefined =>
+  held ? 'back' : watch ? 'watch' : undefined;
+
+/** There is no seat, but a battle to watch. */
+const watchable = (how: string | null | undefined): boolean => how === 'full' || how === 'begun';
+
+/** The host has no seat for them, and it has nothing to do with who they are. */
+const noSeat = ({ lob, tag }: Match): boolean =>
+  !!lob && !lob.out.includes(tag) && (!!lob.cfg || lob.seats.length >= SEATS);
+
+/** Is another player in the room? Those who watch are none. */
+const others = (link: RoomConnection): boolean => link.players().some((id) => id !== link.id);
+
 /** Waits up to `ms` milliseconds until someone else is in the room. */
 async function meetOthers(link: RoomConnection, ms: number): Promise<boolean> {
-  for (let i = 0; i < ms / 100 && link.peers().length < 2; i++) {
+  for (let i = 0; i < ms / 100 && !others(link); i++) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  return link.peers().length > 1;
+  return others(link);
 }
 
 const newKey = (): string =>

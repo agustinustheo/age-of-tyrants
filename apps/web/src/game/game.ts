@@ -75,7 +75,7 @@ export class Game {
   ui: Hud | null = null;
   /** The match, when playing with other people. */
   net: Match | null = null;
-  /** The director and all that goes with it, when only computer players fight. */
+  /** The director and all that goes with it, for a battle of computer players or of friends that is only watched. */
   show: Show | null = null;
   /** This player's number. 0 for someone who only watches. */
   me = 1;
@@ -177,7 +177,7 @@ export class Game {
     const { v } = this;
     const w = (this.w = saved ?? new World(cfg));
     this.battleId = id;
-    this.show = !this.net && allComputers(cfg) ? new Show(w, film) : null;
+    this.show = (this.net ? this.net.watches : allComputers(cfg)) ? new Show(w, film) : null;
     this.me = this.show ? 0 : this.me || 1;
     this.sel.clear();
     this.groups = {};
@@ -217,6 +217,21 @@ export class Game {
     return w;
   }
 
+  /** The battle that is watched has moved on by a leap: what the director knew is out of date. */
+  freshShow(): void {
+    const { show, w } = this;
+    if (show && w) {
+      const { clean, watching } = show;
+      this.show = new Show(w);
+      this.show.clean = clean;
+      if (watching.by === 'player') {
+        this.show.follow(watching.p, watching.eyes);
+      } else if (watching.by === 'hand') {
+        this.show.takeOver();
+      }
+    }
+  }
+
   private closeBattle(): void {
     if (!this.w) {
       return;
@@ -245,7 +260,7 @@ export class Game {
   }
 
   pause(on = !this.paused): void {
-    if (this.ended) {
+    if (this.ended || this.net?.watches) {
       return;
     }
     if (this.net) {
@@ -365,7 +380,7 @@ export class Game {
 
   /** Opens the line to talk to the other players. */
   talk(): void {
-    if (this.net) {
+    if (this.net && !this.show) {
       openChat();
       this.keys.clear();
     }
