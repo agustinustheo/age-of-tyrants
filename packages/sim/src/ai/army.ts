@@ -12,6 +12,17 @@ import { train } from '../production.ts';
 import { unitOk } from '../rules.ts';
 import type { Building, Mind, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { commandFleet, hasFleet, shipWishes } from './fleet.ts';
+import {
+  FOOT,
+  FULL,
+  STAY,
+  invades,
+  leastForce,
+  strikers,
+  strikesNow,
+  surelyWins,
+} from './invasion.ts';
 import { wantsShips } from './overseas.ts';
 import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
@@ -30,7 +41,12 @@ export function commandArmy(t: Turn): void {
   const military = t.units.filter((u) => isMilitary(u) && !u.inside);
   const away = helpers(ai);
   const here = military.filter((u) => !away.has(u.id));
-  const fleet = here.filter((u) => UNITS[u.type].domain === 'water');
+  const ships = here.filter((u) => UNITS[u.type].domain === 'water');
+  // where it has a fleet, that fights a war of its own
+  const fleet = hasFleet(t) ? [] : ships;
+  if (hasFleet(t)) {
+    commandFleet(t, ships);
+  }
   const army = here.filter((u) => UNITS[u.type].domain !== 'water');
   if (ai.ferries?.length || t.abroad.length) {
     // the price of a camp on the next island
@@ -47,19 +63,26 @@ export function commandArmy(t: Turn): void {
       // who cannot cross the water guards the town, or waits for a ship
       (!overseas || !!t.threat || crosses(u)),
   );
+  const invasion = overseas && invades(t);
   /** With no room for more it goes with those it has. */
-  const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? 0.3 : 1;
+  const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? (invasion ? FULL : 0.3) : 1;
+  const least = invasion ? leastForce(t) : ai.target;
   if (t.threat) {
     defend(t, force, fleet, t.threat);
   } else if (ai.attack) {
     carryOnAttack(t, force, fleet);
   } else if (
-    (force.length >= Math.min(ai.target, D.most || (overseas ? FLOCK : 70)) * eager ||
-      (overseas && ai.wave > 0 && outnumbers(world, ai, force))) &&
+    ((invasion ? strikers(t, force, army) : force.length) >=
+      Math.min(least, D.most || (overseas ? FLOCK : 70)) * eager ||
+      (overseas &&
+        ai.wave > 0 &&
+        (invasion ? surelyWins(t, force) : outnumbers(world, ai, force)))) &&
     world.time > (ai.rest || D.calm || 0) &&
     (p.age > 0 || p.aiLevel === 'brutal')
   ) {
-    startAttack(t, force, fleet);
+    if (!invasion || strikesNow(t)) {
+      startAttack(t, force, fleet);
+    }
   } else if (ai.n % 10 === 0) {
     // stragglers come home
     const far = force.filter((u) => !u.ord && hypot(u.x - home.x, u.z - home.z) > 14);
@@ -141,7 +164,7 @@ function carryOnAttack(t: Turn, force: Unit[], fleet: readonly Unit[]): void {
   const ids = ai.band;
   const bands = inBands(t);
   const band = bands && ids ? force.filter((u) => ids.includes(u.id)) : force;
-  const strong = band.length > (ai.start ?? 0) * (bands ? 0.45 : 0.3);
+  const strong = band.length > (ai.start ?? 0) * (invades(t) ? STAY : bands ? 0.45 : 0.3);
   const at = foeSpot(world, p, ai, band);
   if (!strong || !at) {
     ai.attack = 0;
@@ -263,7 +286,7 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
   }
   const ships = wantsShips(t);
   const full = p.pop >= (world.cfg.popCap || 200) - 8;
-  const minHome = noLand ? 6 : 0;
+  const minHome = noLand ? (invades(t) ? FOOT[p.age] : 6) : 0;
   const wishesAt = (type: BuildingId): Wish[] => {
     switch (type) {
       case 'barracks':
@@ -320,6 +343,9 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
         }
         if (ships) {
           return [['transport', 5]];
+        }
+        if (hasFleet(t)) {
+          return p.age ? [['marshRanger', noLand ? 2 : 0.5], ...shipWishes(t)] : [];
         }
         return p.age
           ? [

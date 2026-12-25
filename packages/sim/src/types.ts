@@ -377,6 +377,23 @@ export interface Aid extends Point {
   until: number;
 }
 
+/** What the warships of a computer player are doing, and what it knows of those of others. */
+export interface Fleet extends Point {
+  /** It waits at home, goes where an enemy is, clears a landing, looks for a fight, or flees. */
+  step: 'rest' | 'guard' | 'escort' | 'hunt' | 'home';
+  /** When this began. */
+  t: number;
+  /** The ship that looks at the sea. */
+  scout?: number;
+  /** Ships that went home to be mended, and when. */
+  mend?: { id: number; t: number }[];
+  /** Where it last saw warships, how many, and when. */
+  seen?: Point & { n: number; t: number };
+  /** The largest enemy fleet seen lately, and when. */
+  foes?: Partial<Record<UnitId, number>>;
+  met?: number;
+}
+
 /** What a computer player has in mind. Saved with the battle. */
 export interface Mind {
   home: Point;
@@ -399,6 +416,10 @@ export interface Mind {
   ferries?: Ferry[];
   /** Gone while nobody is away to help. */
   aid?: Aid[];
+  /** When it called its transports for an attack across the sea. Gone once that sets out. */
+  muster?: number;
+  /** Set once it has a dock and a boat. */
+  fleet?: Fleet;
 }
 
 /** Where someone was struck, and on which tick. */

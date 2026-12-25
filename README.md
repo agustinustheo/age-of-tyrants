@@ -40,7 +40,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Eight factions**, each with its own bonuses, building style, unique unit and unique technology.
 - **Four ages**: Nesting, Feather, Fang, Tyrant. 22 building types and 84 technologies.
 - **Land**: villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans.
-- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
+- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water. Galleys beat fire ships, fire ships beat plesiosaurs, and plesiosaurs beat galleys. Computer players scout the sea, keep their fleet together, guard their boats and clear the way before their soldiers land.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
 - **Formations**: line, box, spread (against bombs), flank. A group lines up on its first steps and keeps its shape on the way. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new land, in one of three sizes, and on the two larger ones no two look alike.

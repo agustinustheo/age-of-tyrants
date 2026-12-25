@@ -21,7 +21,7 @@ const fishers = (p: Seated, owner: number) =>
 
 test('two players fish and stay in step', async () => {
   const table = new Table(0.08, 0.03, 9);
-  const a = table.seat('Ana', 'ka', { map: 'dunes', seed: 77, speed: 3 });
+  const a = table.seat('Ana', 'ka', { map: 'river', seed: 77, speed: 3 });
   const b = table.seat('Bo', 'kb', null, 'sapphire');
   await table.go(3);
   b.m.me({ ready: true });
@@ -31,7 +31,7 @@ test('two players fish and stay in step', async () => {
   expect(world(b).cfg).toEqual(world(a).cfg);
   expect(world(a).cfg.land).toBe(5);
   for (const p of [a, b]) {
-    // the pond is known once somebody has been there
+    // the river is known once somebody has been there
     const [first, second] = shoals(p);
     const V = unitsOf(p, 'villager');
     p.m.order(['move', V, first.x, first.z, 'move', 'line', false]);

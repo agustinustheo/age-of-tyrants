@@ -33,7 +33,7 @@ const planFor = (m: Draft, k: number): Plan => {
   if (m.players < 4) {
     return k < 0.12 * (m.players - 1) ? 'joined' : 'apart';
   }
-  return k < 0.42 ? 'apart' : m.players !== 5 && k < 0.72 ? 'pairs' : 'joined';
+  return k < 0.56 ? 'apart' : m.players !== 5 && k < 0.82 ? 'pairs' : 'joined';
 };
 
 /** A crooked row of discs around a point, no longer than `long` tiles. */
