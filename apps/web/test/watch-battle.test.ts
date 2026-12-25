@@ -20,7 +20,7 @@ beforeEach(() => {
 
 const options = (o: Partial<WatchOptions> = {}): WatchOptions => ({ ...readWatch(), ...o });
 const battle = (o: Partial<WatchOptions> = {}, seed = 5) =>
-  battleToWatch(options({ size: 'compact', ...o }), seed, () => 0.4);
+  battleToWatch(options({ size: 'small', ...o }), seed, () => 0.4);
 const eyeOf = (w: World): Eye => ({
   w: 1280,
   h: 720,

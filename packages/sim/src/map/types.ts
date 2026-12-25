@@ -58,8 +58,12 @@ export interface Draft extends Omit<GameMap, 'hgt'> {
   extra: Disc[];
   /** Oases, ponds and tarns. */
   oases: Disc[];
+  /** The pond near each start, on the dry maps. In the order of the starts. */
+  homes: Disc[];
   /** Laid out by the rules for maps with room to explore. */
   wide: boolean;
+  /** With fish along the shores, and ponds near home. */
+  fish: boolean;
 }
 
 export const inside = (m: Draft, x: number, z: number): boolean =>

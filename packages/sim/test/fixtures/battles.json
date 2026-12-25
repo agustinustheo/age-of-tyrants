@@ -1067,5 +1067,356 @@
    "1rxpgbc.14rj6f.8wlakj",
    "7p52dl.lkc7w4.1wammcl"
   ]
+ },
+ {
+  "name": "plains-3-small-fish",
+  "map": "plains",
+  "size": 96,
+  "land": 3,
+  "seed": 31,
+  "start": "standard",
+  "ticks": 18000,
+  "players": [
+   [
+    "iron",
+    "easy",
+    1
+   ],
+   [
+    "jade",
+    "normal",
+    2
+   ],
+   [
+    "pale",
+    "hard",
+    3
+   ]
+  ],
+  "trace": [
+   "1swbk59.8yuzur",
+   "tyuz60.1bhhhwu.101k21f",
+   "7ou6c5.8c61f9.rdv5n4",
+   "db45lv.1iixu9w.1sowlgb",
+   "1sjqegq.1xy98wo.rgtfqf",
+   "1d3nusd.463gg0.16iwmsx",
+   "16fogy9.1ek6zt6.1xq4llb",
+   "1r6zi3y.1xktoll.1ohh9e1",
+   "j6v95z.1dxsfh7.8xn4p3",
+   "nc7nue.1is86c7.gfo985",
+   "m9qop7.1ob3lbz.159qzci",
+   "1qc8lfo.16zf1ov.6vqpa3",
+   "12g9teu.14xvx2h.koiciq",
+   "3c39av.1r99zyo.12mya1j",
+   "s13mxb.1jkt3zj.e7fgj2",
+   "bc2xix.1stbglr.10rjyl1",
+   "gp0jyj.gbjurv.v4ns6e",
+   "1byibm0.80piys.k6d2wq",
+   "131pfiy.uhktlz.1ty849e",
+   "upf7r1.1aa80jn.btdd8j",
+   "dj6qy8.1rp2ylr.j52q65",
+   "1rhot6t.arjuio.xigc4x",
+   "182p8a0.hoavwp.1uwlr5n",
+   "1nak8e0.4s95mi.1hq28dy",
+   "1xinciq.1r66672.1dy3oa8",
+   "157utnf.bbqp6x.1uqowoi",
+   "eswzab.9xvyam.awx5l5",
+   "1ysgpxw.l9figw.1165t3c",
+   "xz20lp.2h2m8f.atfiun",
+   "9d77sk.ra67c7.1c9jr36",
+   "jg3azq.1ub9p6e.1apz08x",
+   "1knvt4h.te98uo.smd5vv",
+   "g3o74d.y7rbxj.mksmv9",
+   "17zaz8q.2emro4.1lw5f22",
+   "eceawa.x1hep7.1pb0bzf",
+   "a4r3yz.69raac.54v2z3",
+   "dvge9h.1c5i9v6.9ezlbc",
+   "1it36n6.wxdi0h.upot1j",
+   "a2sabb.2upu5f.9s8z4d",
+   "1q258qe.rd4r9q.19ohtii",
+   "1cxvesi.743s00.q6iujl",
+   "12ee464.jiovn0.3cdd6p",
+   "j2am7l.gri9gg.f29uzc",
+   "17xm8ih.xwc0x2.1eei82h",
+   "16rx3a8.ctnbyg.d5rkji",
+   "1mygr40.1ryw6nc.15bvy76"
+  ]
+ },
+ {
+  "name": "dunes-2-fish",
+  "map": "dunes",
+  "size": 98,
+  "land": 4,
+  "seed": 32,
+  "start": "standard",
+  "ticks": 18000,
+  "players": [
+   [
+    "emerald",
+    "normal",
+    1
+   ],
+   [
+    "frost",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "n83bod.17qf94l",
+   "1deu65f.1n065qw.1oyvnii",
+   "vckmu2.1kauilk.mffqke",
+   "xu0jur.1vll0pd.1x2kxwb",
+   "4fpgwj.fucjc.9svrsk",
+   "15xrt9f.odmuj3.1g9e9qt",
+   "6y9rto.cw8wdz.d1w6v3",
+   "1v2o0dr.i2sbe7.7mwk96",
+   "1wy514o.rskkxr.102krpr",
+   "p32qcs.100uoak.1dshrw1",
+   "1cihw3g.1dyum88.jjgunr",
+   "x2285e.18vdhva.4adk11",
+   "13k6ebh.1wt6qfr.1j44zzo",
+   "7jl32d.1glr6u3.xr6ane",
+   "17hglrr.eggi8o.1w64oqm",
+   "1ui432d.1mxlkn.8s9pfl",
+   "1g6nbuw.wxd26y.1ogqkcg",
+   "q3uuqd.gkl99d.1lnortf",
+   "auf543.1dm5a1t.1b958wn",
+   "59vb7h.k0qeuu.76nc2v",
+   "1mvmi4a.ffugnf.4o5see",
+   "14kmm65.123a2gz.csosui",
+   "1k3ruxp.17ud1l7.16i6dae",
+   "hv8k99.1h6z92a.1jhia6v",
+   "1ca853m.15q36f4.ua60mr",
+   "zhjuud.12cf4sj.8iahk5",
+   "qs1has.chlrrq.obo775",
+   "12ka4k9.jyc7xt.tg92xj",
+   "1ncdt2d.124a5xq.kq3inb",
+   "10n719e.liipnt.yfu9sy",
+   "1100srf.1fy0450.1fi4ic1",
+   "1b741ct.j20uk.vob5ya",
+   "11vllaz.syvh90.11on697",
+   "1gfzi1c.1xvpahs.lyhube",
+   "1kjq66f.1a9gttk.1a6z9pd",
+   "gaqo9b.qjmbxn.qj8u2d",
+   "16hsj9f.1riay5b.61vbnx",
+   "bg070s.cye3ag.113mz11",
+   "rw1p36.167u35e.vbkl71",
+   "9gjkxr.1gwwmew.924uov",
+   "1bxd3rd.hyrea5.lwfu8g",
+   "1mhgiic.vn75xl.u9q198",
+   "ner0pu.j1io14.qu2h7x",
+   "12od48g.saau9d.in4eeq",
+   "1si2sag.1rsx0jy.s3keam",
+   "cz015x.17tclmq.ap63zn"
+  ]
+ },
+ {
+  "name": "dunes-person-fish",
+  "map": "dunes",
+  "size": 98,
+  "land": 4,
+  "seed": 33,
+  "start": "high",
+  "ticks": 9000,
+  "people": [
+   1
+  ],
+  "players": [
+   [
+    "sapphire",
+    null,
+    1
+   ],
+   [
+    "sky",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "13r3b98.11q6mx8",
+   "w3uy0t.1w4h6rt.akpx22",
+   "14cuk2g.q8av9u.1iu7gor",
+   "1kjsabu.crddvh.iypm7p",
+   "tx4yj.yca3rx.13f9jra",
+   "1r7w3c8.179v90n.q87brt",
+   "ntii94.ko4ce6.6yyccd",
+   "1v3i7ih.1n87biw.22xpmv",
+   "p5i6ji.197pex9.1d1xsjv",
+   "3bmnfu.3lmca5.hdujtg",
+   "moy7oz.19fs8ca.1w7rqg4",
+   "127joyx.10q34ua.1ap2qgo",
+   "6q1vup.64c0k8.u08yem",
+   "14euysl.4jhgkj.7d6l3u",
+   "i638uo.129b6ig.1lh4ep5",
+   "8jg61i.1ewxj6w.1ejywmp",
+   "1x7lqnz.1ts0kxo.ccjhlk",
+   "1g66btc.r8wgne.nb8391",
+   "7b1po6.16gpob4.mt78dq",
+   "1fv7s2m.khciuh.1tem38m",
+   "5hqwqs.1jv2pwv.qxx1t8",
+   "ht58f9.1jby8db.14gehki",
+   "1yp2olq.3vm47l.1c5e4g8"
+  ]
+ },
+ {
+  "name": "river-4-fish",
+  "map": "river",
+  "size": 132,
+  "land": 4,
+  "seed": 34,
+  "start": "standard",
+  "ticks": 9000,
+  "players": [
+   [
+    "ivory",
+    "hard",
+    1
+   ],
+   [
+    "iron",
+    "easy",
+    2
+   ],
+   [
+    "jade",
+    "brutal",
+    3
+   ],
+   [
+    "pale",
+    "normal",
+    4
+   ]
+  ],
+  "trace": [
+   "15c4gj1.1e7fazd",
+   "qmejcn.1tta05m.bb7pxq",
+   "81u7zz.9rchcu.hensq0",
+   "qzfkq3.voup52.5obwji",
+   "83wp1r.1h5f7zr.1ss9t2j",
+   "6eadh2.1put4up.hk30rq",
+   "xp79bj.1254x2w.1k8wqwz",
+   "fc47u6.19empmq.1wrl8gw",
+   "yrgp5g.1gtxh9k.tmqf44",
+   "onliuy.1cx4mip.1clpnkh",
+   "1op593n.19m95kv.11f50av",
+   "ebr0kf.ejzndn.10p1n13",
+   "f5ivl0.1rckz7c.1cmbfq",
+   "ujlr4l.10j871h.1b6cr3r",
+   "1ywyiii.whehke.1o863xk",
+   "i6mftf.f4gma9.18gw92",
+   "c7nzsl.1g0u0ji.14htp5c",
+   "loei64.l9x344.1jzwiqr",
+   "1o7jrp.baxl5.txrrcd",
+   "14afu2w.oczt7z.esfbol",
+   "130r5nm.1q57gus.g474mc",
+   "1du6pau.15qom2q.ccvpcx",
+   "eiecii.1clpoja.qoy7t7"
+  ]
+ },
+ {
+  "name": "isles-person-fish",
+  "map": "isles",
+  "size": 98,
+  "land": 4,
+  "seed": 35,
+  "start": "standard",
+  "ticks": 9000,
+  "people": [
+   1
+  ],
+  "players": [
+   [
+    "frost",
+    null,
+    1
+   ],
+   [
+    "emerald",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "1oxdjwx.1tl5jki",
+   "fl21lr.1182i9w.1y76dvv",
+   "1xnij1t.1ru3576.qjbv8v",
+   "e5e7gd.6gc4bx.1gqoi1e",
+   "15f0vu5.sa4zoe.1qqxfi5",
+   "1uo867w.ydh3o6.jxzv95",
+   "nud0wb.gs71l2.11aa2ag",
+   "5e9aqd.1ybgbhj.ic5m1f",
+   "1xawpqr.nfgc4x.1rpabcf",
+   "1vo8i88.1l1hjo9.tpz44c",
+   "vpu47j.d7n9m1.4t3jma",
+   "1qa18if.lcyyav.120cfo9",
+   "vuucsb.sy89m4.3clpnf",
+   "q35fyw.z7ecn3.15nfb8c",
+   "osdvap.1vgv1q1.1a50w3s",
+   "1r67ivr.1m214o2.l285qe",
+   "5ky9r6.1czdj7m.1txq4hs",
+   "10colae.1fnq5pi.7vknql",
+   "rmc8ml.qi3cr7.1ohl7el",
+   "1jam908.nx9594.1x8mcpp",
+   "qh06gh.1bxbo87.o7pjrb",
+   "11d2rm7.12kmcks.15s4ldt",
+   "1jmtztg.di7mwq.1dhylcl"
+  ]
+ },
+ {
+  "name": "fjord-2-small-fish",
+  "map": "fjord",
+  "size": 80,
+  "land": 3,
+  "seed": 36,
+  "start": "standard",
+  "ticks": 12000,
+  "players": [
+   [
+    "sky",
+    "normal",
+    1
+   ],
+   [
+    "sapphire",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "y46td6.l2rch2",
+   "9sfr3c.1wm7qtb.myd01g",
+   "4ktz16.zvi9f8.173xcgp",
+   "1acinv.1jyqui6.14x8n4x",
+   "wehhv7.18z2loa.1ptecmn",
+   "1i2gj4r.1yns0uz.1arp9kl",
+   "iujlmz.1me5wup.m6zhgp",
+   "at3xeq.1bxpr16.10gojro",
+   "1x2h5m5.16lgzc9.cfuv1s",
+   "yn42al.tre3fb.8xuwoj",
+   "1mvye7l.hg7mv8.1vswn5y",
+   "piyauf.1ja31p4.md054p",
+   "1yxnbi8.w15net.90sic8",
+   "t5crwz.9e949s.1cnrq0z",
+   "1flb04o.tyq4ao.19ww51b",
+   "c5qokp.1wtauav.16zkfzh",
+   "15h2byw.zwi9ll.1wefygv",
+   "1azi89i.1ttyfe8.1u6g124",
+   "1drj2sp.14awjji.astpff",
+   "1u3y96c.1chxa4q.2xnu6k",
+   "yb6kfh.u9mfil.1hwepdx",
+   "1ftf0xv.wkhpgq.pejh88",
+   "105y07g.1yx7cb3.wu7s5",
+   "zpl7uz.722jr3.1a21g8c",
+   "r03cyt.1gi7hb6.u90mcb",
+   "1vjbdsi.lhjs91.148rfoo",
+   "1da8uan.n4fond.1vz7foh",
+   "d42xhy.1qm7g8d.40ul7m",
+   "1s5obm5.1wxcoai.zn10yl",
+   "5mtk2g.1kq8pgb.1rpxnfy",
+   "jn33tx.qvoqtl.gt0l22"
+  ]
  }
 ]

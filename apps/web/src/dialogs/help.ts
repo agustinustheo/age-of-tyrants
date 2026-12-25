@@ -35,7 +35,7 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
 ];
 
 const RULES =
-  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. Buildings train troops and research upgrades. Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><p style="max-width:70ch">To see computer players fight each other, open New battle and choose Watch.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
+  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. They fish from the shore where they can reach a shoal, and fishing boats work further out. Buildings train troops and research upgrades. Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><p style="max-width:70ch">To see computer players fight each other, open New battle and choose Watch.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
 
 const WATCHING: readonly [what: string, how: string][] = [
   ['Follow one player', '1–6, or click the name'],

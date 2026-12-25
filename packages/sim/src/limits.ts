@@ -1,4 +1,5 @@
 // What depends on how far it is across the map.
+import { landRules } from './data/land.ts';
 import type { BattleConfig } from './types.ts';
 
 export interface Limits {
@@ -13,12 +14,14 @@ export interface Limits {
    * searching everywhere first, and computer players work and fight across the sea.
    */
   wide: boolean;
+  /** The villagers of computer players fish from the shore. */
+  fish: boolean;
 }
 
 /** The first rules keep the numbers they always had: old battles must go on as they were. */
 export function limitsOf(cfg: BattleConfig): Limits {
-  if (!cfg.land) {
-    return { way: 9000, scouting: 900, fetch: 60, wide: false };
-  }
-  return { way: cfg.size * cfg.size, scouting: cfg.size * 13, fetch: cfg.size, wide: true };
+  const { wide, fish } = landRules(cfg.land);
+  return wide
+    ? { way: cfg.size * cfg.size, scouting: cfg.size * 13, fetch: cfg.size, wide, fish }
+    : { way: 9000, scouting: 900, fetch: 60, wide, fish };
 }

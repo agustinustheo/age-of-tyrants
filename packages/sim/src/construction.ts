@@ -15,7 +15,8 @@ import type { World } from './world.ts';
 const NEARBY: Partial<Record<BuildingId, readonly GatherType[]>> = {
   lumber: ['tree'],
   mining: ['gold', 'stone'],
-  mill: ['berry', 'carcass'],
+  mill: ['berry', 'carcass', 'fish'],
+  dock: ['fish'],
 };
 
 export function construct(world: World, u: Unit, o: TargetOrder): void {
@@ -111,6 +112,9 @@ export function afterBuild(world: World, u: Unit, t: Entity | undefined): void {
     return;
   }
   for (const r of t?.k === 'b' ? (NEARBY[t.type] ?? []) : []) {
+    if (r === 'fish' && !world.limits.fish && world.players[u.owner].aiLevel) {
+      continue; // computer players of older battles leave the fish to boats
+    }
     const q = findRes(world, u, r, at.x, at.z, 9);
     if (q && (!res || hypot(q.x - u.x, q.z - u.z) < hypot(res[0].x - u.x, res[0].z - u.z))) {
       res = [q, r];

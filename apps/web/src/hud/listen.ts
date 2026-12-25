@@ -107,7 +107,7 @@ function narrow(g: Battle, id: number, e: MouseEvent): void {
 }
 
 const SOURCE: Record<ResourceKey, string> = {
-  f: 'From berries, herds, hunting, farms and fish.',
+  f: 'From berries, herds, hunting, farms and fish. Villagers fish from the shore, boats anywhere.',
   w: 'From trees.',
   g: 'From gold veins, relics in a shrine, or the market.',
   s: 'From stone outcrops. Used for castles, towers and walls.',

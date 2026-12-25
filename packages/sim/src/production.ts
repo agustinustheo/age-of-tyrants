@@ -10,10 +10,11 @@ import { addUnit, domainIndex } from './entities.ts';
 import { atan2, hypot } from './exact.ts';
 import { exitSpot } from './garrison.ts';
 import { findRes } from './gathering.ts';
+import { reachable } from './movement.ts';
 import { moveGroup } from './orders.ts';
 import { applyTech, can, hasBuilding, pay, researching, tCost, techOk, unitOk } from './rules.ts';
 import { sees } from './sight.ts';
-import { smart } from './smart.ts';
+import { smart, TOO_DEEP } from './smart.ts';
 import { forNear } from './space.ts';
 import { DT } from './time.ts';
 import type { Building, TradeKey, Unit } from './types.ts';
@@ -233,12 +234,15 @@ export function spawn(world: World, b: Building, type: UnitId): Unit {
   if (b.rally) {
     const t = world.get(b.rally.id);
     const r = b.rally;
-    if (t && !t.dead) {
+    const deep = d.cat === 'villager' && t?.type === 'fish' && !reachable(world, u, t);
+    if (t && !t.dead && !deep) {
       smart(world, b.owner, [u.id], r.x, r.z, t.id);
     } else if (r.res && r.res !== 'relic' && d.cat === 'villager') {
       const n = findRes(world, u, r.res, r.x, r.z, 14);
       if (n) {
         u.ord = { t: 'gather', id: n.id, res: r.res };
+      } else if (deep) {
+        world.ev.push({ t: 'refused', p: b.owner, why: TOO_DEEP });
       } else {
         moveGroup(world, [u], r.x, r.z, 'move');
       }

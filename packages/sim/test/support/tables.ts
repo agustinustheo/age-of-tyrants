@@ -4,7 +4,7 @@ import { canonical, hashText } from './trace.ts';
 
 const hash = (v: unknown) => hashText(canonical(v)).toString(36);
 
-/** `name` is kind-size-players-seed, with -2 behind it for a map of the second rules. */
+/** `name` is kind-size-players-seed, with the number of its rules behind it from the second ones on. */
 export function mapHash(name: string): string {
   const [kind, size, players, seed, land] = name.split('-');
   const m = sim.generateMap(

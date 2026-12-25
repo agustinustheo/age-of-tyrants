@@ -19,7 +19,7 @@ const SOURCE: Record<UnitId, UnitSource> = {
     r: 0.2,
     h: 0.8,
     bonus: { building: 3 },
-    desc: 'Gathers, builds and repairs.',
+    desc: 'Gathers, builds and repairs. Can fish from the shore.',
   },
 
   militia: {
@@ -327,7 +327,7 @@ const SOURCE: Record<UnitId, UnitSource> = {
     r: 0.65,
     h: 1.3,
     bonus: {},
-    desc: 'Gathers fish and returns it to a dock.',
+    desc: 'Gathers fish faster than villagers, also far from the shore. Returns it to a dock.',
   },
   transport: {
     name: 'Transport Ship',

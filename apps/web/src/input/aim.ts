@@ -46,8 +46,8 @@ function cursorFor(g: Battle, t: Entity): string | null {
   }
   const worker = us.some((e) => e.type === 'villager');
   if (t.k === 'r') {
-    return (worker && t.type !== 'relic' && t.type !== 'fish') ||
-      (t.type === 'fish' && us.some((e) => e.type === 'fishingShip'))
+    // villagers fish near the shore, boats anywhere
+    return (t.type === 'fish' ? wouldBe(g, t) === 'gather' : worker && t.type !== 'relic')
       ? CURSOR.gather
       : null;
   }

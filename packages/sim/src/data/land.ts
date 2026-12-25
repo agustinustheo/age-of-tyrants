@@ -29,13 +29,35 @@ export const MAP_SIZES: Record<MapSizeId, MapSizeDef> = {
 };
 
 /**
- * Which rules lay out a map and set what depends on distance. 2 came with the choice of size. Without a number a
- * battle keeps the first rules, for saved battles from before that and for small maps, which play as they always have.
+ * Which rules lay out a map and set how computer players think about it. A battle keeps its number, so saved battles go
+ * on as they were. Without a number it has the first rules, from before there was a choice of size.
  */
-export type LandRules = 2;
+export type LandRules = 2 | 3 | 4;
+
+export interface LandDef {
+  /** Laid out with room to explore: distances depend on the size, and computer players cross the sea. */
+  wide: boolean;
+  /**
+   * All waters have shoals along the shore, everyone on a dry map has a pond near home, and the villagers of computer
+   * players fish.
+   */
+  fish: boolean;
+}
+
+export const FIRST_LAND: LandDef = { wide: false, fish: false };
+export const LANDS: Record<LandRules, LandDef> = {
+  2: { wide: true, fish: false },
+  3: { wide: false, fish: true },
+  4: { wide: true, fish: true },
+};
+
+export const landRules = (land: LandRules | undefined): LandDef =>
+  land ? LANDS[land] : FIRST_LAND;
+
+/** Small keeps the layout every battle had before there was a choice of size. */
+const NEWEST: Record<MapSizeId, LandRules> = { small: 3, standard: 4, large: 4 };
 
 /** The land for a new battle. */
-export function landFor(size: MapSizeId, foes: number): { size: number; land?: LandRules } {
-  const tiles = MAP_SIZES[size].tiles[opponents(foes)];
-  return size === 'small' ? { size: tiles } : { size: tiles, land: 2 };
+export function landFor(size: MapSizeId, foes: number): { size: number; land: LandRules } {
+  return { size: MAP_SIZES[size].tiles[opponents(foes)], land: NEWEST[size] };
 }

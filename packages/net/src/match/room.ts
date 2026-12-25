@@ -8,7 +8,7 @@ import { dropAhead } from './log.ts';
 import type { Match, Who } from './match.ts';
 import { opens } from './proof.ts';
 import { present, showLock } from './seats.ts';
-import { setupOf } from './setup.ts';
+import { newLand, setupOf } from './setup.ts';
 
 export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown>>): Lobby {
   const id = m.link.id ?? '';
@@ -296,7 +296,7 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
   if (!mayHost(m, from, heard)) {
     return;
   }
-  const { begun, ...room } = heard;
+  const { begun, land, ...room } = heard;
   const moved = m.lob && m.lob.h !== from;
   const hostTag = (r: { h: string; seats: Seat[] } | null) => r?.seats.find((s) => s.p === r.h)?.g;
   const another = moved && hostTag(m.lob) !== hostTag(room);
@@ -311,7 +311,10 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
     }
     m.pend.sort((a, b) => a[0] - b[0]);
   }
-  const l: Lobby = { ...room, cfg: begun ? setupOf(room) : null };
+  const l: Lobby = {
+    ...room,
+    cfg: begun ? setupOf(room, { size: newLand(room).size, land }) : null,
+  };
   m.lob = l;
   const sitting = seat >= 0 && l.seats[seat].p === m.link.id;
   if (seat >= 0 && !sitting && showLock(m) !== m.shown) {

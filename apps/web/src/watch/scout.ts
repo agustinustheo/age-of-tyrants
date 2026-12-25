@@ -48,7 +48,7 @@ const WORK: Record<GatherType, readonly [text: string, score: number]> = {
   stone: ['break stone', 18],
   berry: ['pick berries', 18],
   farm: ['work the farms', 17],
-  fish: ['catch fish', 21],
+  fish: ['catch fish', 22],
   carcass: ['bring in the hunt', 20],
 };
 
@@ -716,7 +716,7 @@ export class Scout {
         const what = o?.t === 'gather' ? o.res : prey ? 'hunt' : null;
         if (what) {
           const L = at.get(what) ?? [];
-          L.push({ x: u.x, z: u.z, w: 1, p: p.id });
+          L.push({ x: u.x, z: u.z, w: 1, p: p.id, e: u });
           at.set(what, L);
         }
       } else if (isSoldier(u) && !o) {
@@ -728,9 +728,8 @@ export class Scout {
       const n = c.dots.length;
       if (n > 1) {
         const [text, score] = what === 'hunt' ? (['hunt', 23] as const) : WORK[what];
-        const boats = what === 'fish' && w.map.kind === 'isles';
         const r = Math.min(7, Math.max(2.5, c.r + 1));
-        const who = boats ? 'Fishers' : 'Villagers';
+        const who = c.dots.some((d) => d.e?.type === 'fishingShip') ? 'Boats' : 'Villagers';
         add(what, 'work', c, r, score + Math.min(6, n * 0.6), `${who} of ${p.name} ${text}`);
       }
     }

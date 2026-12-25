@@ -3,7 +3,7 @@
 import { BUILDINGS } from './data/buildings.ts';
 import { FACTIONS } from './data/factions.ts';
 import type { StartId } from './data/ids.ts';
-import type { LandRules } from './data/land.ts';
+import { LANDS } from './data/land.ts';
 import { DIFFICULTY, MAPS } from './data/rules.ts';
 import { TECHS } from './data/techs.ts';
 import { UNITS } from './data/units.ts';
@@ -26,8 +26,6 @@ const RESOURCES: Record<ResourceType, 1> = {
   relic: 1,
 };
 const STARTS: Record<StartId, 1> = { standard: 1, high: 1, tyrant: 1 };
-/** The ways to lay out a map that this version knows, beside the first one. */
-const LANDS: Record<LandRules, 1> = { 2: 1 };
 /** Most tiles along one side, and most players. No battle comes near either. */
 const WIDEST = 400;
 const MOST_PLAYERS = 12;

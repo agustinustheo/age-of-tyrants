@@ -54,6 +54,18 @@ test('what is out of range falls back to something sensible', () => {
   });
 });
 
+test('a battle that runs says which rules laid out its land, and only known ones count', () => {
+  const land = (cfg: unknown) => {
+    const m = readMessage({ t: 'lob', e: 1, h: 'p1', seats: [], cfg });
+    return m?.t === 'lob' && 'land' in m ? m.land : null;
+  };
+  expect(land({ land: 4 })).toBe(4);
+  expect(land({ land: 2 })).toBe(2);
+  for (const strange of [null, true, {}, { land: 99 }, { land: '__proto__' }, { land: [] }]) {
+    expect(land(strange)).toBeUndefined();
+  }
+});
+
 test('codes', () => {
   for (let i = 0; i < 200; i++) {
     const code = newCode();

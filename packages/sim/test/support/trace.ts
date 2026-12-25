@@ -137,8 +137,11 @@ const NONSENSE: UntrustedCommand[] = [
   ['cancel', -1, 9],
 ];
 
-/** A person at the keyboard: seeded, and it uses every kind of order, good and bad. */
-function person(pid: number, seed: number): (w: World) => string | undefined {
+/**
+ * A person at the keyboard: seeded, and it uses every kind of order, good and bad. Those who were recorded before
+ * villagers could fish meant a walk to the shore when they clicked on a shoal, and still do: `fishes` is for the others.
+ */
+function person(pid: number, seed: number, fishes: boolean): (w: World) => string | undefined {
   let s = seed;
   const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
   const of = <T>(list: readonly T[]): T => list[Math.floor(R() * list.length)];
@@ -161,7 +164,8 @@ function person(pid: number, seed: number): (w: World) => string | undefined {
     const nowhere = { id: 0, x, z };
     if (k < 3) {
       const r = of(near.length ? near : [nowhere]);
-      return ['smart', some(V, 0.5), r.x, r.z, r.id, 'line', queue];
+      const walk = !fishes && w.get(r.id)?.type === 'fish';
+      return ['smart', some(V, 0.5), r.x, r.z, walk ? 0 : r.id, 'line', queue];
     }
     if (k < 6) {
       return ['train', bs.map((b) => b.id), of(TRAINED), 1 + Math.floor(R() * 5)];
@@ -224,7 +228,7 @@ function person(pid: number, seed: number): (w: World) => string | undefined {
 export function replay(c: Omit<Recording, 'trace'>): string[] {
   const w = new World(configOf(c));
   const out = [hashWorld(w)];
-  const people = (c.people || []).map((p) => person(p, 77 + p));
+  const people = (c.people || []).map((p) => person(p, 77 + p, (c.land ?? 0) > 2));
   // once in the middle: save, load and go on, the way a network battle repairs itself
   const reloadAt = Math.floor(c.ticks / 2 / EVERY) * EVERY + 7;
   let events = hashText('');

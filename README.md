@@ -40,7 +40,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Eight factions**, each with its own bonuses, building style, unique unit and unique technology.
 - **Four ages**: Nesting, Feather, Fang, Tyrant. 22 building types and 84 technologies.
 - **Land**: villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans.
-- **Water**: fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
+- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
 - **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
@@ -114,7 +114,7 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 20 whole battles, 65 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 26 whole battles, 95 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
 
