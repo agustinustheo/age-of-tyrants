@@ -176,8 +176,13 @@ export function readVolume(): Volume {
   return { fx: loudness(v.fx, 0.7), music: loudness(v.music, 0.45) };
 }
 export const writeVolume = (v: Volume): boolean => write(VOLUME, v);
-export const readWheel = (): boolean => !!read(WHEEL);
-export const writeWheel = (reversed: boolean): boolean => write(WHEEL, reversed);
+/** Older versions kept true or false, and had both the wrong way round on a Mac: there the choice starts afresh. */
+export function readWheel(mac: boolean): boolean {
+  const v = read(WHEEL);
+  return v === 'reversed' || (v === true && !mac);
+}
+export const writeWheel = (reversed: boolean): boolean =>
+  write(WHEEL, reversed ? 'reversed' : 'usual');
 
 // ---- errors and statistics
 /** Whether to send them. Without a choice, a browser that asks not to be followed is not. */
