@@ -1,5 +1,5 @@
 // The room before the battle: who sits where, and what the host has chosen.
-import type { BattleConfig, FactionId } from '@tyrants/sim';
+import type { BattleConfig, FactionId, World } from '@tyrants/sim';
 import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, pick, whole } from '../messages/check.ts';
 import type { HeardLobby, Hello, Lobby, RoomSettings, Seat } from '../messages/match.ts';
@@ -40,6 +40,7 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
     cfg: null,
     n: 0,
     q: [],
+    w: [],
   };
 }
 
@@ -54,6 +55,9 @@ export function updateMe(
   o: Partial<Pick<Who, 'name' | 'faction' | 'team' | 'ready'>>,
 ): void {
   Object.assign(m.who, o);
+  if (m.watches) {
+    return;
+  }
   if (!m.host) {
     hail(m);
     return;
@@ -171,17 +175,20 @@ export function startBattle(m: Match): void {
   m.changed();
 }
 
-/** False when the world cannot be made, for one because this browser cannot draw it. */
-function openBattle(m: Match, l: Lobby, cfg: BattleConfig): boolean {
+/**
+ * False when the world cannot be made, for one because this browser cannot draw it. `ready` is a world that is already
+ * in the middle of the battle.
+ */
+export function openBattle(m: Match, l: Lobby, cfg: BattleConfig, ready?: World): boolean {
   m.fresh();
   m.slot = l.seats.findIndex((s) => s.g === m.tag) + 1;
-  if (!m.slot) {
+  if (!m.slot && !m.watches) {
     return false;
   }
   m.speed = l.speed;
   m.seed = l.seed;
   try {
-    m.w = m.on.begin(cfg, m.slot);
+    m.w = m.on.begin(cfg, m.slot, ready);
   } catch (e) {
     m.w = null;
     m.stale = l.seed;
@@ -211,7 +218,9 @@ export function backToRoom(m: Match): void {
     m.changed();
   } else {
     m.stale = l?.cfg?.seed;
-    hail(m);
+    if (!m.watches) {
+      hail(m);
+    }
     m.on.room?.(m);
   }
 }
@@ -291,7 +300,7 @@ function mayHost(m: Match, from: string, heard: HeardLobby): boolean {
     return heard.e >= l.e;
   }
   // someone else claims to host: only a player of this battle may, and the later claim stands
-  if (!l.seats.some((s) => s.g === m.tag)) {
+  if (!m.watches && !l.seats.some((s) => s.g === m.tag)) {
     return !m.here(l.h);
   }
   const now = heard.seats.find((s) => s.p === from);
@@ -303,14 +312,23 @@ function mayHost(m: Match, from: string, heard: HeardLobby): boolean {
   );
 }
 
-const NEWER = 'The host has a newer version of the game. Load this page again to play.';
+function newHost(m: Match, l: Lobby, from: string, another: boolean | null | undefined): void {
+  if (another) {
+    m.on.note?.(`${l.seats.find((s) => s.p === from)?.n || 'Another player'} is hosting now.`);
+  }
+  m.t.ack = -1e9;
+  dropAhead(m);
+}
+
+const NEWER = 'The host has a newer version of the game. Load this page again to';
 
 /** The host's word on the room. */
 export function heed(m: Match, from: string, heard: HeardLobby): void {
   if (!mayHost(m, from, heard)) {
     return;
   }
-  const { begun, field, strange, ...room } = heard;
+  const { begun, field, strange, ...said } = heard;
+  const room = { ...said, w: said.w ?? [] };
   const moved = m.lob && m.lob.h !== from;
   const hostTag = (r: { h: string; seats: Seat[] } | null) => r?.seats.find((s) => s.p === r.h)?.g;
   const another = moved && hostTag(m.lob) !== hostTag(room);
@@ -330,10 +348,17 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
     cfg: begun ? setupOf(room, { size: field.size ?? newLand(room).size, land: field.land }) : null,
   };
   m.lob = l;
+  m.outdated = strange;
   if (strange) {
-    m.refused = NEWER;
+    m.refused = `${NEWER} ${m.watches ? 'watch' : 'play'}.`;
     m.on.room?.(m);
     return;
+  }
+  if (m.watches) {
+    if (moved) {
+      newHost(m, l, from, another);
+    }
+    return; // the rest is in watching.ts
   }
   const sitting = seat >= 0 && l.seats[seat].p === m.link.id;
   if (seat >= 0 && !sitting && showLock(m) !== m.shown) {
@@ -356,11 +381,7 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
     m.who.team = l.seats[seat].m;
   }
   if (moved) {
-    if (another) {
-      m.on.note?.(`${l.seats.find((s) => s.p === from)?.n || 'Another player'} is hosting now.`);
-    }
-    m.t.ack = -1e9;
-    dropAhead(m);
+    newHost(m, l, from, another);
   }
   if (seat >= 0 && l.cfg && (sitting || m.w)) {
     if (m.w ? m.seed !== l.seed : m.stale !== l.seed) {

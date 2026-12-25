@@ -24,11 +24,16 @@ export function watchRoom(m: Match): void {
   }
 }
 
+const DRIFTS: Record<Drift['what'], string> = {
+  found: 'A player has a different battle',
+  repaired: 'The battle was repaired by the host',
+  watched: 'Someone who watches has a different battle',
+};
+
 export function reportDrift({ what, turn, behind }: Drift): void {
-  telemetry.report(
-    new Error(
-      what === 'found' ? 'A player has a different battle' : 'The battle was repaired by the host',
-    ),
-    { where: 'playing together', level: 'warning', extra: { turn, behind } },
-  );
+  telemetry.report(new Error(DRIFTS[what]), {
+    where: 'playing together',
+    level: 'warning',
+    extra: { turn, behind },
+  });
 }

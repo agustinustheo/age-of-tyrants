@@ -32,6 +32,7 @@ export class Page {
   no = '';
   is = '';
   peers: string[] = [];
+  watchers: string[] = [];
   readonly got: [from: string, message: unknown][] = [];
   rooms: OpenRoom[] | null | undefined;
   closed = 0;
@@ -51,6 +52,7 @@ export class Page {
       this.no = m.no ?? this.no;
       this.is = m.is ?? this.is;
       this.peers = m.p ?? this.peers;
+      this.watchers = m.p ? (m.w ?? []) : this.watchers;
       if (m.f) {
         this.got.push([m.f, m.d]);
       }
@@ -228,6 +230,80 @@ export function checkServer(start: () => Promise<Server>): void {
     }
     await until(() => a.closed, 15_000);
     expect(a.closed).not.toBe(0);
+  });
+
+  test('others watch a battle that is full, and only the host hears them', async () => {
+    const a = await page({ open: 1 });
+    const { code } = a;
+    const b = await page({ join: code });
+    a.send({ ad: ad('begun') });
+    await wait(60);
+    expect((await page({ join: code })).no).toBe('begun');
+    const viewers = [];
+    for (let i = 0; i < 6; i++) {
+      viewers.push(await page({ join: code, watch: true }));
+    }
+    const [w, v] = viewers;
+    expect(viewers.every((p) => p.id && p.code === code)).toBe(true);
+    expect((await page({ join: code, watch: true })).no).toBe('crowded');
+    // they take no place from those who have a seat
+    expect((await page({ join: code, back: true })).id).not.toBe('');
+    await until(() => b.watchers.length === 6 && v.watchers.length === 6);
+    expect(b.watchers).toEqual(viewers.map((p) => p.id));
+
+    w.say('may I see it?');
+    await until(() => a.got.length);
+    a.send({ d: 'here', to: [w.id] });
+    a.say('a turn');
+    await until(() => v.got.length && w.got.length > 1 && b.got.length);
+    expect(a.got).toEqual([[w.id, 'may I see it?']]);
+    expect(w.got).toEqual([
+      [a.id, 'here'],
+      [a.id, 'a turn'],
+    ]);
+    expect(v.got).toEqual([[a.id, 'a turn']]);
+    expect(b.got).toEqual([[a.id, 'a turn']]);
+
+    // how the room is stays the word of a player, also when the host is gone
+    a.socket.close(4000);
+    await until(() => !b.peers.includes(a.id));
+    w.send({ ad: { ...ad(), host: 'Mallory' } });
+    await wait(200);
+    expect((await page({ ask: code })).is).toBe('begun');
+
+    // one who asks without end is not heard, and then cut off
+    b.send({ ad: ad('begun') });
+    await wait(60);
+    for (let i = 0; i < 400; i++) {
+      w.say(i);
+    }
+    await until(() => w.closed, 15_000);
+    expect(w.closed).not.toBe(0);
+    expect(b.got.length).toBeLessThan(60);
+  });
+
+  test('when the last player leaves, those who watch hear that it is over', async () => {
+    const a = await page({ open: 1 });
+    const w = await page({ join: a.code, watch: true });
+    await until(() => a.watchers.length);
+    // a lost connection is not the end
+    a.socket.close();
+    await until(() => w.peers.length === 1);
+    expect(w.peers).toEqual([w.id]);
+    expect((await page({ join: a.code, watch: true })).no).toBe('away');
+    const a2 = await page({ join: a.code, back: true, was: a.secret, pass: a.pass });
+    await until(() => w.peers.includes(a2.id));
+    expect([w.no, w.closed]).toEqual(['', 0]);
+    // they come back too, in place of their old connection
+    const w2 = await page({ join: a.code, watch: true, was: w.secret, pass: w.pass });
+    await until(() => a2.watchers.includes(w2.id));
+    expect(a2.watchers).toEqual([w2.id]);
+    a2.socket.close(4000);
+    await until(() => w2.closed);
+    expect(w2.no).toBe('over');
+    expect(w2.closed).not.toBe(0);
+    expect((await page({ join: a.code, watch: true, pass: a.pass })).no).toBe('away');
+    expect((await page({ join: a.code, watch: true })).no).toBe('over');
   });
 
   test('nobody can try all codes, or fill the server with rooms', async () => {

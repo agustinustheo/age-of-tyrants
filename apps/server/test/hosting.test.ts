@@ -76,7 +76,7 @@ test('a room waits a while for those who dropped out', () => {
     throw new Error(r);
   }
   expect(rooms.open()).toBe('busy');
-  const g = { id: 'a', secret: 'b' };
+  const g = { id: 'a', secret: 'b', watches: false };
   r.guests.add(g);
   rooms.leave(r, g, false);
   rooms.sweep(Date.now() + 60_000);

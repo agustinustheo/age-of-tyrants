@@ -6,6 +6,7 @@ import type { Battle, Game } from '../game/game.ts';
 import { $, clock, esc, readable } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import { theme } from '../page/theme.ts';
+import { watching } from '../online/words.ts';
 import { does } from '../watch/names.ts';
 import { Advice } from './advice.ts';
 import { CallButton } from './call.ts';
@@ -152,7 +153,7 @@ export class Hud {
     this.drawGrid(p);
     this.info.write(selectionPanel(g));
     this.hold.write(countdowns(w));
-    this.scores.write(scoreList(w, g.me));
+    this.scores.write(scoreList(w, g.me) + viewers(g));
     this.minimap.draw();
     this.advice.refresh(workers);
   }
@@ -234,6 +235,12 @@ const countdowns = (w: World, all = false): string =>
       return `<div>${esc(told)}: ${clock(seconds)}</div>`;
     })
     .join('');
+
+/** Who watches, for the players. */
+function viewers(g: Battle): string {
+  const text = watching(g.net?.lob?.w ?? []);
+  return text && `<p>${esc(text)}</p>`;
+}
 
 const scoreList = (w: World, me: number): string =>
   byScore(w)

@@ -34,7 +34,7 @@ interface Kept {
   open: boolean;
   /** When it opened, or ended. */
   since: number;
-  /** When the last one dropped out, or 0 while someone is here. */
+  /** When the last player dropped out, or 0 while one is here. */
   empty: number;
 }
 
@@ -122,7 +122,13 @@ export class BattleRoom extends DurableObject<Env> {
     if (!note) {
       return;
     }
-    const c: Client = { ...note, ws, allowance: new Allowance(), heard: note.since };
+    const c: Client = {
+      ...note,
+      ws,
+      watches: !!note.watches,
+      allowance: new Allowance(note.watches),
+      heard: note.since,
+    };
     this.clients.set(ws, c);
     const r = this.room;
     if (r && c.inside) {
@@ -139,10 +145,11 @@ export class BattleRoom extends DurableObject<Env> {
 
   // ---- what is kept
   private pin(c: Client): void {
-    const { id, secret, asker, opens, n, since, known, inside, state } = c;
+    const { id, secret, watches, asker, opens, n, since, known, inside, state } = c;
     c.ws.serializeAttachment({
       id,
       secret,
+      watches,
       asker,
       opens,
       n,
@@ -190,8 +197,9 @@ export class BattleRoom extends DurableObject<Env> {
     }
     let due = kept.since + REMEMBER;
     if (r) {
-      this.keep({ ...kept, empty: r.guests.size ? 0 : r.empty });
-      due = r.guests.size
+      const played = r.players.length > 0;
+      this.keep({ ...kept, empty: played ? 0 : r.empty });
+      due = played
         ? Math.min(now + LOOK, this.still ? this.still + IDLE : Infinity)
         : r.empty + EMPTY + 1;
     }
@@ -215,6 +223,7 @@ export class BattleRoom extends DurableObject<Env> {
       ws: ours,
       id: `p${random(6)}`,
       secret: random(12),
+      watches: false,
       asker: q.headers.get(ASKER) ?? '',
       opens,
       n: Math.max(0, ...[...this.clients.values()].map((x) => x.n)) + 1,
@@ -234,7 +243,7 @@ export class BattleRoom extends DurableObject<Env> {
     c.known = true;
     this.pin(c);
     if ('ask' in m && m.ask === this.code) {
-      const how = entry(this.room, { over: !!this.kept, back: false, pass: false });
+      const how = entry(this.room, { over: !!this.kept, pass: false });
       const is = how === 'again' ? 'missing' : how;
       if (await lobbyOf(this.env).knock(c.asker, is === 'missing')) {
         tell(c.ws, { is });
@@ -249,6 +258,10 @@ export class BattleRoom extends DurableObject<Env> {
       no = await this.begin(c, false);
     } else if ('join' in m && m.join === this.code) {
       no = await this.join(c, m);
+      if (!no && m.watch) {
+        c.watches = true;
+        c.allowance = new Allowance(true);
+      }
     } else {
       await this.bye(c, { code: 1008 });
       return;
@@ -274,7 +287,7 @@ export class BattleRoom extends DurableObject<Env> {
   /** Why they may not come in, or null. */
   private async join(
     c: Client,
-    { back = false, was, pass }: Extract<Arrival, { join: string }>,
+    { back, watch, was, pass }: Extract<Arrival, { join: string }>,
   ): Promise<Refusal | null> {
     // without a secret anybody could make one
     const real =
@@ -282,7 +295,7 @@ export class BattleRoom extends DurableObject<Env> {
       !!pass &&
       !!readSettings(this.env).secret &&
       samePass(await this.passTo(), pass);
-    const how = () => entry(this.room, { over: !!this.kept, back, pass: real });
+    const how = () => entry(this.room, { over: !!this.kept, back, watch, pass: real });
     const before = this.room?.before(was) ?? [];
     // whoever knows a secret of this room does not guess its code
     if (!real && !before.length) {
@@ -319,12 +332,10 @@ export class BattleRoom extends DurableObject<Env> {
   }
 
   // ---- in the room
-  private tellAll(m: FromRelay, but?: Client): void {
+  private tellAll(m: FromRelay, whom: Iterable<Client> = this.room?.guests ?? []): void {
     const text = JSON.stringify(m);
-    for (const c of this.room?.guests ?? []) {
-      if (c !== but) {
-        tell(c.ws, text);
-      }
+    for (const c of whom) {
+      tell(c.ws, text);
     }
   }
 
@@ -361,7 +372,7 @@ export class BattleRoom extends DurableObject<Env> {
 
   private async hear(c: Client, m: ToRelay): Promise<void> {
     if ('d' in m) {
-      this.tellAll({ f: c.id, d: m.d }, c);
+      this.tellAll({ f: c.id, d: m.d }, this.room?.hearers(c, m.to));
     } else if ('ad' in m && this.room?.tell(c, m.ad)) {
       this.still = m.ad?.run ? 0 : this.still || Date.now();
       this.pinState();
@@ -418,7 +429,7 @@ export class BattleRoom extends DurableObject<Env> {
       return;
     }
     r.leave(c);
-    if (left && !r.guests.size) {
+    if (left && !c.watches && !r.players.length) {
       await this.end();
       return;
     }
@@ -426,16 +437,21 @@ export class BattleRoom extends DurableObject<Env> {
     if (!quiet) {
       this.tellAll(r.present);
       await this.list();
-      if (!r.guests.size) {
+      if (!r.players.length) {
         await this.settle();
       }
     }
   }
 
-  /** The room is over. */
-  private async end(): Promise<void> {
+  /** The room is over, also for those who still watch it. */
+  private async end(why: Refusal = 'over'): Promise<void> {
+    const rest = [...(this.room?.guests ?? [])];
+    this.tellAll({ no: why }, rest);
     this.room = null;
     this.keep({ open: false, since: Date.now(), empty: 0 });
+    for (const c of rest) {
+      await this.bye(c, { code: 1008 });
+    }
     await this.settle();
     // if the lobby cannot be reached now, it forgets the room by itself after a while
     await lobbyOf(this.env)
@@ -466,12 +482,7 @@ export class BattleRoom extends DurableObject<Env> {
       return;
     }
     if (r?.guests.size && this.still && now - this.still >= IDLE) {
-      const all = [...r.guests];
-      this.tellAll({ no: 'idle' });
-      await this.end();
-      for (const c of all) {
-        await this.bye(c, { code: 1008 });
-      }
+      await this.end('idle');
       return;
     }
     if (r && now - this.renewed >= RENEW) {

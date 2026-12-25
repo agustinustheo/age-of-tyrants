@@ -60,6 +60,8 @@ export interface Events {
       | 'away'
       | 'full'
       | 'begun'
+      /** As many people watch as may. */
+      | 'crowded'
       | 'busy'
       | 'many'
       | 'site'

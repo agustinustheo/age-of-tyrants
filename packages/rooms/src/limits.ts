@@ -1,7 +1,9 @@
 // How much anyone may ask of a server.
 
-/** Most connections in a room: six seats, and some to spare for those who are coming back. */
+/** Most connections of players in a room: six seats, and some to spare for those who are coming back. */
 export const PLACES = 12;
+/** Most connections of people who only watch. They are counted apart, so that they never keep a player out. */
+export const WATCHERS = 6;
 /** Milliseconds a room waits for someone to come back when everybody has dropped out. */
 export const EMPTY = 90_000;
 /** Milliseconds a code is remembered after its room has closed. */
@@ -21,8 +23,12 @@ export const WRONG: Rate = [20, 1 / 6];
 /** For each connection: messages, and bytes. */
 const MESSAGES: Rate = [400, 90];
 const BYTES: Rate = [4 * 1024 * 1024, 256 * 1024];
+/** The same for someone who only watches. They ask for the battle, now and then for turns, and are quiet otherwise. */
+const FEW_MESSAGES: Rate = [30, 1];
+const FEW_BYTES: Rate = [16 * 1024, 1024];
 /** Messages over the limit after which someone is sent away. */
 const FLOOD = 2000;
+const SMALL_FLOOD = 100;
 /** Most bytes in one message. */
 export const LONGEST = 64 * 1024;
 
@@ -113,15 +119,22 @@ export class Buckets {
 
 /** What one connection may still send. */
 export class Allowance {
-  private readonly messages = new Bucket(...MESSAGES);
-  private readonly bytes = new Bucket(...BYTES);
+  private readonly messages: Bucket;
+  private readonly bytes: Bucket;
+  private readonly flood: number;
   private dropped = 0;
+
+  constructor(watches = false) {
+    this.messages = new Bucket(...(watches ? FEW_MESSAGES : MESSAGES));
+    this.bytes = new Bucket(...(watches ? FEW_BYTES : BYTES));
+    this.flood = watches ? SMALL_FLOOD : FLOOD;
+  }
 
   /** 'drop': this message is one too many. 'flood': there have been so many of those that they have to go. */
   take(length: number): 'fine' | 'drop' | 'flood' {
     if (this.messages.take() && this.bytes.take(length)) {
       return 'fine';
     }
-    return ++this.dropped > FLOOD ? 'flood' : 'drop';
+    return ++this.dropped > this.flood ? 'flood' : 'drop';
   }
 }

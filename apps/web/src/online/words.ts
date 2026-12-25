@@ -1,5 +1,5 @@
 // What the player is told when something about playing with friends does not work: what happened, and what to do.
-import type { Failure } from '@tyrants/net';
+import type { Failure, Viewer } from '@tyrants/net';
 
 export const BAD_CODE =
   'A code is five letters and numbers, like F7K3M. You can also paste the link.';
@@ -8,6 +8,7 @@ export const BAD_LINK =
 export const LOST = 'Connection lost. Trying to reach the server again…';
 export const NO_ANSWER =
   'The host does not answer. Wait a little, or leave and ask your friend to open a new battle.';
+export const ALL_LEFT = 'Everyone has left this battle, so it is over.';
 export const ENDED = 'Everyone has left that battle, so it is over.';
 export const UNREACHABLE =
   'The server no longer has this battle. You can leave from the game menu.';
@@ -36,6 +37,8 @@ export function whyNot(no: Failure, code: string): string {
       return `All six seats in ${room} are taken. If one belongs to a computer, the host can remove it to make space for you.`;
     case 'begun':
       return `The battle in ${room} has already begun. You can join when your friends are back in the room after it, or ask them to open a new one.`;
+    case 'crowded':
+      return `Six people are already watching ${room}. Try again when one of them has gone.`;
     case 'busy':
       return 'The server has no space for another battle right now. Try again in a few minutes.';
     case 'many':
@@ -51,4 +54,16 @@ export function whyNot(no: Failure, code: string): string {
     case 'lost':
       return 'The server does not answer. Check your internet connection, then try again.';
   }
+}
+
+/** Who watches, for the players. Empty when nobody does. */
+export function watching(who: readonly Viewer[]): string {
+  const names = who.map((v) => v.n).filter(Boolean);
+  if (!who.length) {
+    return '';
+  }
+  if (names.length < who.length || who.length > 2) {
+    return who.length > 1 ? `${who.length} people are watching` : 'Someone is watching';
+  }
+  return `${names.join(' and ')} ${who.length > 1 ? 'are' : 'is'} watching`;
 }

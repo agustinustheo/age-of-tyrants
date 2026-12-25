@@ -16,8 +16,9 @@ export {
   REMEMBER,
   SILENCE,
   tooLong,
+  WATCHERS,
   WRONG,
 } from './limits.ts';
 export { mayOpen, type Opening } from './open.ts';
-export { entry, type Guest, Room, samePass } from './room.ts';
+export { type Coming, entry, type Guest, Room, samePass } from './room.ts';
 export { BadSetting, readOrigins, readPublicUrl, type Settings, whole, yes } from './settings.ts';

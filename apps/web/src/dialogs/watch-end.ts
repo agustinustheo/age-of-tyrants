@@ -26,6 +26,11 @@ export function watchEnd(g: Game, show: Show, w: World): string {
       ? `${listOf(winners.map((p) => p.name))} win`
       : does(winners[0], 'wins', 'win');
   const saves = g.saves.list.length ? btn('saves', 'Saved battles') : '';
+  const next = !g.net
+    ? btn('watchAgain', 'Watch again', 'go') + btn('watchSetup', 'Change the setup') + saves
+    : g.friends.link?.gone
+      ? ''
+      : btn('room', 'Watch the next one', 'go');
   return `<div class="watch-end" data-end="1"><h2>${esc(title)}</h2><p>${reason(outcome, show, winners.length > 1)}${outcome.why === 'time' ? '' : ` The battle took ${clock(w.time)}.`}</p>
   <div class="lines"><div class="paces" role="group" aria-label="What the chart shows">${LINES.map(
     (l) =>
@@ -38,9 +43,7 @@ export function watchEnd(g: Game, show: Show, w: World): string {
     w,
   )
     .map(row)
-    .join(
-      '',
-    )}</table><div class="row">${btn('watchAgain', 'Watch again', 'go')}${btn('watchSetup', 'Change the setup')}${saves}${btn('quit', 'Main menu')}</div></div>`;
+    .join('')}</table><div class="row">${next}${btn('quit', 'Main menu')}</div></div>`;
 }
 
 function reason({ why }: Outcome, show: Show, many: boolean): string {

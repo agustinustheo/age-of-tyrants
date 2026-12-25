@@ -32,6 +32,8 @@ export type Refusal =
   | 'away'
   | 'full'
   | 'begun'
+  /** As many people watch as there is space for. */
+  | 'crowded'
   /** The server has as many rooms as it can hold. */
   | 'busy'
   /** Too many tries from this address. */
@@ -50,6 +52,7 @@ const REFUSALS: readonly string[] = [
   'away',
   'full',
   'begun',
+  'crowded',
   'busy',
   'many',
   'site',
@@ -70,14 +73,19 @@ export type Arrival =
       join: string;
       /** They say they have a seat there. The players check that themselves. */
       back?: boolean;
+      /** They only want to watch. That has places of its own, also when all seats are taken or the battle runs. */
+      watch?: boolean;
       /** The secret of their last connection, which this one replaces. */
       was?: string;
       /** Shows that they were in the room. With it a room comes back after a restart of the server. */
       pass?: string;
     };
 
-/** And later, in a room: something for everyone in it, or how it is. */
-export type ToRelay = Arrival | { d: unknown } | { ad: Ad | null };
+/**
+ * And later, in a room: something for everyone in it or only for those in `to`, or how it is. What someone who watches
+ * says goes to the host alone, whatever is in `to`.
+ */
+export type ToRelay = Arrival | { d: unknown; to?: string[] } | { ad: Ad | null };
 
 /** From the relay. A message may hold several of these. */
 export interface FromRelay {
@@ -91,6 +99,8 @@ export interface FromRelay {
   u?: string[];
   /** Connections in the room, oldest first. */
   p?: string[];
+  /** Those among them who only watch. */
+  w?: string[];
   /** A message: who sent it, and what. */
   f?: string;
   d?: unknown;
@@ -161,7 +171,8 @@ export function readToRelay(raw: string): ToRelay | null {
     return null;
   }
   if ('d' in m) {
-    return { d: m.d };
+    const to = strings(m.to)?.slice(0, 40);
+    return { d: m.d, ...(to && { to }) };
   }
   if ('ad' in m) {
     return { ad: readAd(m.ad) };
@@ -176,7 +187,13 @@ export function readToRelay(raw: string): ToRelay | null {
     return isCode(String(m.ask)) ? { ask: String(m.ask) } : null;
   }
   return isCode(String(m.join))
-    ? { join: String(m.join), back: !!m.back, was: string(m.was), pass: string(m.pass) }
+    ? {
+        join: String(m.join),
+        back: !!m.back,
+        watch: !!m.watch,
+        was: string(m.was),
+        pass: string(m.pass),
+      }
     : null;
 }
 
@@ -193,6 +210,7 @@ export function readFromRelay(raw: unknown): FromRelay | null {
     s: string(m.s),
     u: strings(m.u),
     p: strings(m.p),
+    w: strings(m.w),
     f: string(m.f),
     d: m.d,
     rooms: Array.isArray(m.rooms) ? m.rooms.flatMap(readRoom) : m.rooms === null ? null : undefined,

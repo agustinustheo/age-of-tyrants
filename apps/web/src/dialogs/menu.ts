@@ -15,6 +15,9 @@ export function menuDialog(g: Game): string {
 }
 
 function leaving(g: Game): string {
+  if (g.net?.watches) {
+    return btn('quit', 'Stop watching');
+  }
   if (g.net) {
     return g.ended
       ? btn('quit', 'Leave the battle')

@@ -23,6 +23,9 @@ const ACTIONS = {
     f.leave();
     f.find();
   },
+  /** From a seat to only watching, and back. */
+  look: (_g, f) => f.change(true),
+  sit: (_g, f) => f.change(false),
   computer: (_g, f) => f.match?.computer(),
   kick: (_g, f, data) => f.match?.remove(Number(data.i)),
   march: (_g, f) => {

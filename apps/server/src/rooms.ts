@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto';
 import type { OpenRoom, Refusal } from '@tyrants/net/relay';
 import { newCode } from '@tyrants/net/relay';
-import { entry, type Guest, mayOpen, REMEMBER, Room, samePass } from '@tyrants/rooms';
+import { type Coming, entry, type Guest, mayOpen, REMEMBER, Room, samePass } from '@tyrants/rooms';
 
 export type { Guest, Room } from '@tyrants/rooms';
 
@@ -57,18 +57,22 @@ export class Rooms<G extends Guest> {
     return !!pass && (!this.secret || samePass(this.passTo(code), pass));
   }
 
-  /** How a room is for someone who wants to go in. `back`: they say that they have a seat. */
-  how(code: string, back = false): 'open' | Refusal {
-    const how = entry(this.all.get(code), { over: this.over.has(code), back, pass: false });
+  /** How a room is for someone who wants to go in. */
+  how(code: string, coming: Coming = {}): 'open' | Refusal {
+    const how = entry(this.all.get(code), { ...coming, over: this.over.has(code), pass: false });
     return how === 'again' ? 'missing' : how;
   }
 
   /** The room for someone who wants to go in, or why not. It never makes a new one for a code nobody has opened. */
-  join(code: string, { back = false, pass = '' } = {}): Room<G> | Refusal {
+  join(
+    code: string,
+    { back, watch, pass = '' }: Coming & { pass?: string } = {},
+  ): Room<G> | Refusal {
     const r = this.all.get(code);
     const how = entry(r, {
       over: this.over.has(code),
       back,
+      watch,
       pass: !r && this.isPass(code, pass),
     });
     if (how === 'again') {
@@ -77,17 +81,19 @@ export class Rooms<G extends Guest> {
     return how === 'open' ? (r ?? 'missing') : how;
   }
 
-  /** Someone has gone. `left`: for good, not because their connection broke. */
-  leave(r: Room<G>, g: G, left: boolean): void {
+  /**
+   * Someone has gone. `left`: for good, not because their connection broke. When the last player leaves, the room is
+   * over. The answer are those who still watched it.
+   */
+  leave(r: Room<G>, g: G, left: boolean): G[] {
     r.leave(g);
-    if (left && !r.guests.size) {
-      this.end(r);
-    }
+    return left && !g.watches && !r.players.length ? this.end(r) : [];
   }
 
-  private end(r: Room<G>): void {
+  private end(r: Room<G>): G[] {
     this.all.delete(r.code);
     this.over.set(r.code, Date.now());
+    return [...r.guests];
   }
 
   listing(): OpenRoom[] {
@@ -100,11 +106,12 @@ export class Rooms<G extends Guest> {
     return open;
   }
 
-  /** Closes the rooms nobody has come back to. */
-  sweep(now = Date.now()): void {
+  /** Closes the rooms no player has come back to. The answer are those who still watched one. */
+  sweep(now = Date.now()): G[] {
+    const left: G[] = [];
     for (const r of this.all.values()) {
       if (r.deserted(now)) {
-        this.end(r);
+        left.push(...this.end(r));
       }
     }
     for (const [code, t] of this.over) {
@@ -113,5 +120,6 @@ export class Rooms<G extends Guest> {
       }
       this.over.delete(code);
     }
+    return left;
   }
 }
