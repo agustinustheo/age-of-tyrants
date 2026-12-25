@@ -82,7 +82,10 @@ export function updateUnit(world: World, u: Unit): void {
     case 'amove':
     case 'patrol': {
       let t = u.tgt ? fighter(world, u.tgt) : null;
-      if (t && (t.dead || !canHit(u, t) || dist(u, t) > d.los + 3 || !sees(world, u.owner, t))) {
+      if (
+        u.tgt &&
+        (!t || t.dead || !canHit(u, t) || dist(u, t) > d.los + 3 || !sees(world, u.owner, t))
+      ) {
         t = null;
         u.tgt = 0;
         u.path = null;
