@@ -27,6 +27,15 @@ const PSPEED: Record<Missile, number> = {
   fire: 6,
 };
 
+/** Soldiers and towers leave animals alone by themselves, but for a hunter that is after one of their side. */
+export function harmless(world: World, owner: number, v: Unit): boolean {
+  if (UNITS[v.type].cat !== 'animal') {
+    return false;
+  }
+  const prey = v.foe ? world.getUnit(v.foe) : undefined;
+  return !UNITS[v.type].hostile || !prey || prey.dead || world.foe(owner, prey.owner);
+}
+
 export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter | null {
   let best = null as Fighter | null;
   let bs = 1e9;
@@ -39,7 +48,7 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
       return;
     }
     const e = UNITS[v.type];
-    if ((v.owner === 0 && !e.hostile) || (e.cat === 'animal' && !e.hostile)) {
+    if (harmless(world, u.owner, v)) {
       return;
     }
     if (!sees(world, u.owner, v)) {
