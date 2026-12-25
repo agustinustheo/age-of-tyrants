@@ -18,12 +18,14 @@ import type { JobId } from './hands.ts';
 import { doJobs, rest } from './hands.ts';
 import { QUIET } from './mind.ts';
 import { manageFerries } from './overseas.ts';
+import { watchAllies } from './guard.ts';
 import { helpAllies } from './rescue.ts';
 import { buildTown, sendBuildersToSites } from './town.ts';
 import type { Turn } from './turn.ts';
 
 /** Everything it does, most wanted first. An attack on its town goes before all of it. */
 const JOBS: readonly (readonly [JobId, (t: Turn) => void])[] = [
+  ['aid', watchAllies],
   ['aid', helpAllies],
   ['villagers', trainVillagers],
   ['houses', buildHouse],

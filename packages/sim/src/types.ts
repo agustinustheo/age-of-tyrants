@@ -384,6 +384,35 @@ export interface AttackPlan {
   z?: number;
   /** When this part ends at the latest. */
   until?: number;
+  /** Whether it wants its allies to come along, and since when it waits for one. */
+  ask?: 0 | 1;
+  asked?: number;
+}
+
+/** An attack that allies make together, as one of them sees it. */
+export interface Pact {
+  /** Who asked, and on which tick. Those with the same two belong together. */
+  by: number;
+  since: number;
+  foe: number;
+  /** When this one sets out, and when it strikes. */
+  go: number;
+  strike: number;
+  /** Where it gathers. Unset when it comes straight. */
+  x?: number;
+  z?: number;
+  /** It is there. */
+  there?: 1;
+}
+
+/** An attack on an ally that a computer player has seen. */
+export interface Watch {
+  to: number;
+  /** When it began, and when it was last seen. */
+  t: number;
+  last: number;
+  /** When it made up its mind about it. */
+  done?: number;
 }
 
 /** The hands of a computer player between two decisions. */
@@ -439,6 +468,12 @@ export interface Mind {
   began?: number;
   /** Gone while nobody is away to help. */
   aid?: Aid[];
+  /** What it has agreed on with its allies. Gone once the attack is over. */
+  pact?: Pact;
+  /** When it last thought about joining a fight of an ally. */
+  joined?: number;
+  /** Attacks on its allies. */
+  watch?: Watch[];
 }
 
 /** Where someone was struck, and on which tick. */

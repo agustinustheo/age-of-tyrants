@@ -20,6 +20,8 @@ const SHARE: Record<DifficultyId, number> = { easy: 0.5, normal: 0.65, hard: 0.6
 /** Of those at home this part stays, and of those marching to an attack this part goes on. */
 const GUARD = 0.4;
 const MARCH = 0.5;
+/** The part of that share it sends when nobody called. */
+const UNASKED = 0.75;
 /** With fewer soldiers than this it sends nobody, and fewer than PARTY are no help. */
 const ARMY = 4;
 const PARTY = 2;
@@ -52,8 +54,15 @@ function deadline(world: World, us: readonly Unit[], to: Point): number {
   return world.time + 40 + 4 * Math.max(0, ...us.map((u) => far(u, to) / world.S(u).speed));
 }
 
-/** Decides at once whom to send to an ally under attack, and sends them. */
-export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: Raid): CallAnswer {
+/** Decides at once whom to send to an ally under attack, and sends them. `called` is not set when nobody asked for it. */
+export function answerCall(
+  world: World,
+  p: Player,
+  ai: Mind,
+  to: Player,
+  raid: Raid,
+  called = true,
+): CallAnswer {
   const old = ai.aid?.find((a) => a.to === to.id);
   const there = old ? membersOf(world, p, old) : [];
   const had = there.length;
@@ -66,6 +75,8 @@ export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: 
   const at = { x: raid.x, z: raid.z };
   const away = helpers(ai);
   const crews = new Set(ai.ferries?.flatMap((f) => f.crew));
+  // unasked, nobody leaves an attack
+  const band = new Set(!called && ai.attack ? ai.band : []);
   const army = world.units.filter(
     (u) => u.owner === p.id && !u.dead && isMilitary(u) && !UNITS[u.type].siegeDmg,
   );
@@ -77,13 +88,17 @@ export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: 
       return say(0, 'attacked');
     }
   }
-  const spare = Math.floor(army.length * SHARE[p.aiLevel ?? 'normal']) - away.size;
-  const need = Math.max(6, Math.ceil(raid.foes.length * 1.5) + 3) - had;
+  // a call brings more, and also those who march to an attack
+  const share = SHARE[p.aiLevel ?? 'normal'] * (called ? 1 : UNASKED);
+  const spare = Math.floor(army.length * share) - away.size;
+  const wanted = called ? Math.ceil(raid.foes.length * 1.5) + 3 : raid.foes.length + 2;
+  const need = Math.max(called ? 6 : 4, wanted) - had;
   const free = army.filter(
     (u) =>
       !u.inside &&
       !away.has(u.id) &&
       !crews.has(u.id) &&
+      !band.has(u.id) &&
       u.id !== ai.scout &&
       UNITS[u.type].cat !== 'siege',
   );
@@ -96,7 +111,7 @@ export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: 
   const atHome = able.filter((a) => a.home).length;
   const left = {
     home: Math.floor(atHome * (1 - GUARD)),
-    march: Math.floor((able.length - atHome) * (ai.attack ? 1 - MARCH : 1)),
+    march: called ? Math.floor((able.length - atHome) * (ai.attack ? 1 - MARCH : 1)) : 0,
   };
   const sent: Unit[] = [];
   for (const { u, home } of able) {

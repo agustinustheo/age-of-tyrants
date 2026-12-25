@@ -126,7 +126,29 @@ const PLAYER: Record<string, Check> = {
       hands: maybe(shape({ left: num, t: num, next: maybe(isText) })),
       began: maybe(num),
       plan: maybe(
-        shape({ kind: isText, size: num, x: maybe(num), z: maybe(num), until: maybe(num) }),
+        shape({
+          kind: isText,
+          size: num,
+          x: maybe(num),
+          z: maybe(num),
+          until: maybe(num),
+          asked: maybe(num),
+        }),
+      ),
+      pact: maybe(
+        shape({
+          by: id,
+          since: id,
+          foe: whole(1, MOST_PLAYERS),
+          go: num,
+          strike: num,
+          x: maybe(num),
+          z: maybe(num),
+        }),
+      ),
+      joined: maybe(num),
+      watch: maybe(
+        list(shape({ to: whole(1, MOST_PLAYERS), t: num, last: num, done: maybe(num) })),
       ),
       raider: maybe(num),
       aid: maybe(

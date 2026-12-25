@@ -13,6 +13,7 @@ import { unitOk } from '../rules.ts';
 import { sees } from '../sight.ts';
 import type { Building, Mind, AttackPlan, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { allThere, askAllies, chosenFoe, isLoyal, joinsFight, pactCalls } from './allies.ts';
 import { act, CLICK, due, SEND } from './hands.ts';
 import { wantsShips } from './overseas.ts';
 import { campOf, partyOf, planNext, strikeBack, wayRound } from './plans.ts';
@@ -26,7 +27,7 @@ const WAVE_FORMATIONS: readonly FormationId[] = ['line', 'box', 'stagger', 'flan
 const FLOCK = 34;
 /** Seconds after which it no longer waits for a full army. */
 const PATIENCE = 140;
-/** Seconds between two attacks of allies, at least. */
+/** Seconds between two attacks of allies who have not agreed on one. */
 const APART = 40;
 /** Fewest who follow an attack together. Those with slower hands send them in larger groups. */
 const TOGETHER = { keen: 5, slow: 8 };
@@ -77,7 +78,7 @@ export function commandArmy(t: Turn): void {
     return;
   }
   if (ai.raider !== undefined) {
-    if (!ai.attack) {
+    if (!ai.attack && !ai.pact) {
       strikeBack(t, force, ai.raider);
     }
     delete ai.raider;
@@ -87,6 +88,13 @@ export function commandArmy(t: Turn): void {
     return;
   }
   const plan = (ai.plan ??= planNext(t, force, fleet));
+  const agreed = pactCalls(t);
+  if (agreed || joinsFight(t, force)) {
+    const { kind, size } = ai.plan;
+    ai.plan = { kind: agreed ? kind : 'push', size };
+    startAttack(t, ai.plan, force, fleet, true);
+    return;
+  }
   const need = Math.min(ai.target * plan.size, D.most || (overseas ? FLOCK : 70)) * eager;
   /** It has waited long enough for more. */
   const tired = !overseas && world.time > (ai.rest ?? 0) + (D.bands ? 2 : 1) * PATIENCE;
@@ -98,15 +106,19 @@ export function commandArmy(t: Turn): void {
     outnumbers(world, ai, force, WON) &&
     plan.kind !== 'raid';
   if (
+    !ai.pact &&
     (now ||
       goesAlone(plan) ||
       force.length >= need * (tired ? 0.6 : 1) ||
       (overseas && ai.wave > 0 && outnumbers(world, ai, force))) &&
     (now || world.time > (ai.rest || D.calm || 0)) &&
-    (p.age > 0 || p.aiLevel === 'brutal') &&
-    !justAfterAlly(world, p)
+    (p.age > 0 || p.aiLevel === 'brutal')
   ) {
-    startAttack(t, plan, force, fleet);
+    // a town that is empty now will not be so for long
+    const alone = askAllies(t, plan, force) === 'no';
+    if (alone && (plan.kind === 'counter' || !justAfterAlly(world, p))) {
+      startAttack(t, plan, force, fleet);
+    }
   } else if (due(t, 10)) {
     // stragglers come home
     const far = force.filter((u) => !u.ord && hypot(u.x - home.x, u.z - home.z) > 14);
@@ -194,7 +206,7 @@ const inBands = (t: Turn): boolean => !!t.D.bands || (t.world.limits.wide && t.n
 const goesAlone = (plan: AttackPlan): boolean =>
   plan.kind === 'raid' || plan.kind === 'air' || plan.kind === 'sea';
 
-/** Allies do not set out in the same moment. */
+/** Allies who have not agreed on an attack do not set out in the same moment. */
 const justAfterAlly = (world: World, p: Player): boolean =>
   world.players.some(
     (q) =>
@@ -238,10 +250,12 @@ function carryOnAttack(t: Turn, force: Unit[], fleet: Unit[]): void {
     ai.attack = 0;
     ai.last = plan.kind;
     delete ai.plan;
+    delete ai.pact;
     moveGroup(world, band, home.x + 4, home.z + 5, 'move');
   } else if (step === 'round') {
     const { x = at.x, z = at.z } = plan;
-    if ((world.time > until || areThere(band, { x, z }, ai.start ?? 0)) && act(t, SEND)) {
+    const here = world.time > until || areThere(band, { x, z }, ai.start ?? 0);
+    if (allThere(t, here) && here && act(t, SEND)) {
       delete plan.step;
       moveGroup(world, band, at.x, at.z, 'amove', WAVE_FORMATIONS[ai.wave % 4]);
     }
@@ -284,16 +298,26 @@ function isLosing(t: Turn, band: readonly Unit[]): boolean {
   const foes = world.units.filter(
     (u) => u.owner && world.foe(u.owner, p.id) && isMilitary(u) && near(u) && sees(world, p.id, u),
   );
-  return worth(foes) > worth(band.filter(near)) * 1.6;
+  // allies who fight beside it count too
+  const beside = world.units.filter(
+    (u) => u.owner !== p.id && u.owner && !world.foe(u.owner, p.id) && isMilitary(u) && near(u),
+  );
+  return worth(foes) > worth([...band.filter(near), ...beside]) * 1.6;
 }
 
 /** The camp a raid goes to, while it stands. */
 const campAt = (world: World, ai: Mind, { x, z }: AttackPlan): Building | null =>
   world.blds.find((b) => b.owner === ai.foe && b.x === x && b.z === z) ?? null;
 
-function startAttack(t: Turn, plan: AttackPlan, force: Unit[], fleet: Unit[]): void {
+function startAttack(
+  t: Turn,
+  plan: AttackPlan,
+  force: Unit[],
+  fleet: Unit[],
+  keepsFoe = false,
+): void {
   const { world, p, ai } = t;
-  pickFoe(world, p, ai, plan.kind === 'counter' ? ai.foe : 0);
+  pickFoe(world, p, ai, plan.kind === 'counter' || keepsFoe ? ai.foe : 0);
   if (!goesAlone(plan) && plan.kind !== 'feint') {
     if (sendArmy(t, plan, force)) {
       ai.wave++;
@@ -344,11 +368,14 @@ function sendArmy(t: Turn, plan: AttackPlan, force: Unit[]): boolean {
   if (plan.kind !== 'counter') {
     ai.target = Math.min(D.most || 70, ai.target * (D.grow || 1.14) + 2);
   }
-  const round = wayRound(t, band);
+  const { pact } = ai;
+  const meet = pact?.x !== undefined && pact.z !== undefined ? { x: pact.x, z: pact.z } : null;
+  const round = pact ? meet : wayRound(t, band);
   delete plan.step;
   if (round) {
     const way = hypot(round.x - band[0].x, round.z - band[0].z) / 0.7;
-    Object.assign(plan, { ...round, step: 'round', until: world.time + 30 + way });
+    const until = pact ? pact.strike + 45 : world.time + 30 + way;
+    Object.assign(plan, { ...round, step: 'round', until });
   }
   moveGroup(
     world,
@@ -362,12 +389,18 @@ function sendArmy(t: Turn, plan: AttackPlan, force: Unit[]): boolean {
 }
 
 /** Picks an enemy, and finds out whether it can walk there. An attack goes on against the same one. */
-export function pickFoe(world: World, p: Player, ai: Mind, keep = ai.attack ? ai.foe : 0): void {
-  let foe: Player | null = null;
-  let m = 1e9;
+export function pickFoe(
+  world: World,
+  p: Player,
+  ai: Mind,
+  keep = ai.attack ? ai.foe : (ai.pact?.foe ?? 0),
+): void {
+  const stays = world.blds.some((b) => b.owner === keep);
+  let foe = !stays && isLoyal(world, p) ? chosenFoe(world, p) : null;
+  let m = foe ? -1 : 1e9;
   for (const q of world.players) {
-    if (q.id && !q.dead && q.team !== p.team) {
-      const first = q.id === keep && world.blds.some((b) => b.owner === keep);
+    if (q.id && !q.dead && q.team !== p.team && m >= 0) {
+      const first = q.id === keep && stays;
       const at =
         world.blds.find((b) => b.owner === q.id && b.type === 'tc') ||
         world.blds.find((b) => b.owner === q.id) ||
