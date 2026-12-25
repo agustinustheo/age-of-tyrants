@@ -49,14 +49,14 @@ const SOURCE: Record<FactionId, FactionSource> = {
     style: 'emerald',
     motto: 'You do not find the forest. The forest finds you.',
     perks: [
-      'Woodcutters work 15% faster',
-      'Foot archers have +0.7 range',
+      'Woodcutters work 25% faster',
+      'Foot archers have +1 range',
       'Buildings cost 10% less wood',
     ],
     fx: [
-      ['p', 'gw', '*', 1.15],
-      ['u', 'archerUnit', 'range', '+', 0.7],
-      ['u', 'skirmisher', 'range', '+', 0.7],
+      ['p', 'gw', '*', 1.25],
+      ['u', 'archerUnit', 'range', '+', 1],
+      ['u', 'skirmisher', 'range', '+', 1],
       ['p', 'bldWood', '*', 0.9],
     ],
     tech: [
@@ -116,12 +116,12 @@ const SOURCE: Record<FactionId, FactionSource> = {
     style: 'pale',
     motto: 'Every battlefield is a recruiting ground.',
     perks: [
-      'Slain enemies have a 30% chance to rise as Risen Bones',
+      'Slain enemies have a 20% chance to rise as Risen Bones',
       'Infantry cost 20% less',
       'Shamans convert 25% faster',
     ],
     fx: [
-      ['p', 'raise', '+', 0.3],
+      ['p', 'raise', '+', 0.2],
       ['u', 'infantry', 'cost', '*', 0.8],
       ['p', 'convert', '*', 1.25],
     ],
@@ -191,13 +191,13 @@ const SOURCE: Record<FactionId, FactionSource> = {
     perks: [
       'Ships cost 15% less and have 10% more hit points',
       'Fishing boats work 25% faster',
-      'Marsh Rangers move 15% faster',
+      'Marsh Rangers and River Reapers have 20% more hit points',
     ],
     fx: [
       ['u', 'ship', 'cost', '*', 0.85],
       ['u', 'ship', 'hp', '*', 1.1],
       ['p', 'gfish', '*', 1.25],
-      ['u', 'marshRanger', 'speed', '*', 1.15],
+      ['u', 'amph', 'hp', '*', 1.2],
     ],
     tech: [
       'Tidal Harness',
@@ -258,9 +258,9 @@ const SOURCE: Record<FactionId, FactionSource> = {
     unique: 'stormQuetzal',
     style: 'sky',
     motto: 'Bring powder. Bring goggles. Let go of the reins.',
-    perks: ['Flyers cost 20% less', 'The Aerie trains 30% faster', 'Buildings see 2 tiles farther'],
+    perks: ['Flyers cost 10% less', 'The Aerie trains 30% faster', 'Buildings see 2 tiles farther'],
     fx: [
-      ['u', 'air', 'cost', '*', 0.8],
+      ['u', 'air', 'cost', '*', 0.9],
       ['p', 'trainAerie', '*', 1.3],
       ['b', '*', 'los', '+', 2],
     ],
