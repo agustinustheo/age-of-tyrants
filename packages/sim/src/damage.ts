@@ -7,6 +7,7 @@ import { reachable } from './movement.ts';
 import { canHit } from './orders.ts';
 import { rememberBlow } from './raid.ts';
 import { forNear } from './space.ts';
+import { noteDanger } from './steady.ts';
 import type { Damage, Fighter } from './types.ts';
 import type { World } from './world.ts';
 
@@ -72,6 +73,9 @@ export function hurt(world: World, t: Fighter, m: Damage): void {
   }
   if (t.owner && by && p.ai && world.foe(t.owner, m.owner)) {
     p.ai.threat = { x: t.x, z: t.z, t: world.tick, id: by.id };
+  }
+  if (p.plan && t.owner !== m.owner) {
+    noteDanger(world, p, t);
   }
   if (t.hp <= 0) {
     if (t.k === 'b') {

@@ -3,7 +3,7 @@ import type { ResourceKey } from '@tyrants/sim';
 import { RES } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
 import type { Battle } from '../game/game.ts';
-import { selectIdle } from '../game/selecting.ts';
+import { keepTraining } from '../game/orders.ts';
 import { $, under } from '../page/dom.ts';
 import type { Glyph } from '../page/glyphs.ts';
 import { svg } from '../page/glyphs.ts';
@@ -40,21 +40,19 @@ export function onHover(
 
 export function listenToPanels(g: Battle, ui: Hud): void {
   const grid = $('#cmd');
-  onPress(grid, (e) => {
-    const b = under(e, '.c');
-    if (b) {
-      ui.use(Number(b.dataset.i), e.shiftKey);
-    }
-  });
+  listenToGrid(ui, grid);
   grid.addEventListener('contextmenu', (e) => e.preventDefault());
   onHover(ui, grid, (e) => ui.items[Number(under(e, '.c')?.dataset.i)]);
 
   const info = $('#info');
   onPress(info, (e) => {
     const job = under(e, '[data-q]');
+    const again = under(e, '[data-rep]');
     const unit = under(e, '[data-u]');
     if (job) {
       cancelJob(g, Number(job.dataset.q));
+    } else if (again) {
+      stopRepeat(g);
     } else if (unit) {
       narrow(g, Number(unit.dataset.u), e);
     }
@@ -65,21 +63,67 @@ export function listenToPanels(g: Battle, ui: Hud): void {
   });
   onHover(ui, $('#res'), (e) => resourceTip(ui, under(e, '.res')?.dataset.k));
 
-  const idle = $('#idle');
-  idle.innerHTML = `${svg('idle')}<span>0</span>`;
-  idle.onclick = () => selectIdle(g);
-  const idleTip: Tip = {
-    name: 'Idle villagers',
-    key: '.',
-    text: 'Select the next villager with nothing to do.',
-  };
-  onHover(ui, idle, () => idleTip);
   tools(g, ui);
   $('#hud').addEventListener('click', (e) => {
     if (e.detail) {
       under(e, 'button')?.blur(); // so Enter or Space does not press it again
     }
   });
+}
+
+/** Milliseconds a finger rests on a button until that means more than a tap. */
+const HOLD = 420;
+
+/** A press uses a button. The right button, or a finger that stays, has it go on training. */
+function listenToGrid(ui: Hud, grid: HTMLElement): void {
+  let resting: { i: number; timer: number } | null = null;
+  const lift = (tap: boolean) => {
+    const was = resting;
+    resting = null;
+    if (was) {
+      clearTimeout(was.timer);
+      if (tap) {
+        ui.use(was.i, false);
+      }
+    }
+  };
+  grid.addEventListener('pointerdown', (e) => {
+    const b = under(e, '.c');
+    const i = Number(b?.dataset.i);
+    if (!b) {
+      return;
+    }
+    if (e.button === 2 || (e.ctrlKey && !e.button)) {
+      ui.more(i);
+    } else if (e.pointerType === 'touch' && ui.items[i]?.hold) {
+      lift(false);
+      const timer = window.setTimeout(() => {
+        resting = null;
+        ui.more(i);
+        navigator.vibrate?.(15);
+      }, HOLD);
+      resting = { i, timer };
+    } else if (!e.button) {
+      ui.use(i, e.shiftKey);
+    }
+  });
+  addEventListener('pointerup', () => lift(true));
+  addEventListener('pointercancel', () => lift(false));
+  grid.addEventListener('click', (e) => {
+    const b = under(e, '.c');
+    if (b && !e.detail) {
+      ui.use(Number(b.dataset.i), e.shiftKey);
+    }
+  });
+}
+
+/** The building that is selected stops training by itself. */
+function stopRepeat(g: Battle): void {
+  const [b] = g.mineSel();
+  if (b?.k === 'b' && b.rep) {
+    keepTraining(g, [b], b.rep, false);
+  }
+  g.ui.refresh(true);
 }
 
 function cancelJob(g: Battle, place: number): void {
@@ -125,7 +169,10 @@ function resourceTip(ui: Hud, k: string | undefined): Tip | null {
   }
   const key = ORDER.find((r) => r === k);
   return key
-    ? { name: RES[key], text: `${SOURCE[key]} ${ui.workers[key]} villagers on it now.` }
+    ? {
+        name: RES[key],
+        text: `${SOURCE[key]} ${ui.workers[key]} villagers on it now.${ui.work.tipFor(key)}`,
+      }
     : null;
 }
 

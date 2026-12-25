@@ -190,6 +190,10 @@ export interface Unit {
   pi?: number;
   part?: boolean;
   rp?: number;
+  /** The tick on which this villager or boat found its work by itself. Unset when the work came from the player. */
+  auto?: number;
+  /** The player wants it to stand somewhere: 1 until it is there, then the tick on which it may look for work. */
+  stay?: number;
   dead?: boolean;
 }
 
@@ -253,6 +257,9 @@ export interface Building {
   wt?: number;
   wk2?: number;
   told?: 0 | 1;
+  /** It keeps training this, and since when it waits to order the next one. */
+  rep?: UnitId;
+  due?: number;
   lastHit?: number;
   dead?: boolean;
 }
@@ -374,6 +381,22 @@ export interface Mind {
 /** Where someone was struck, and on which tick. */
 export type Blow = Point & { t: number };
 
+/** What villagers who work by themselves gather most of. */
+export type Focus = 'balanced' | ResourceKey;
+/** What a player has told their people to do by themselves. Saved with the battle. */
+export interface Plan {
+  /** Unset when villagers without an order wait for one. */
+  focus?: Focus;
+  /** Repeat training leaves the price of the next age alone. */
+  save?: 1;
+  /** Where their people were struck lately. */
+  danger?: (Point & { t: number })[];
+  /** When each hint was last given. */
+  told?: Record<string, number | undefined>;
+  /** No new try to find room for a farm before this tick. */
+  farm?: number;
+}
+
 export type Purse = Record<ResourceKey, number>;
 export type TradeKey = 'f' | 'w' | 's';
 
@@ -386,6 +409,8 @@ export interface Player {
   /** null for a person. */
   aiLevel: DifficultyId | null;
   ai: Mind | null;
+  /** Set once the player has asked for anything in it. */
+  plan?: Plan;
   res: Purse;
   age: Age;
   /** In the order they were researched, which is the order they apply in. */
@@ -431,7 +456,14 @@ export interface CallAnswer {
   why?: 'attacked' | 'few' | 'way' | 'away';
 }
 
+/**
+ * What a player may want to know: a camp would shorten the way home, no food is left nearby, repeat training waits for
+ * houses, or what they save for can be paid.
+ */
+export type HintKind = 'camp' | 'food' | 'houses' | 'ready';
+
 export type GameEvent =
+  | { t: 'hint'; p: number; what: HintKind; k?: ResourceKey }
   | { t: 'gone'; e: Resource }
   | { t: 'age' | 'tech'; p: number; id: TechId }
   | { t: 'defeat'; p: number }
@@ -498,6 +530,9 @@ export type Command =
   | [op: 'cancel', building: number, place: number, id: UnitId | TechId]
   | [op: 'trade', what: TradeKey, buy: boolean]
   | [op: 'destroy', ids: number[]]
+  | [op: 'steady', focus: Focus | null]
+  | [op: 'repeat', buildings: number[], unit: UnitId, on: boolean]
+  | [op: 'save', on: boolean]
   | [op: 'bell']
   | [op: 'call']
   | [op: 'eject', from: number]
@@ -545,6 +580,7 @@ export interface SavedPlayer {
   /** Only there after a call. */
   called?: number;
   struck?: Blow;
+  plan?: Plan;
   exp: Runs | null;
 }
 /** Terrain is not in here: it is made again from the config. */

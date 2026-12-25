@@ -27,6 +27,7 @@ export function showTip(g: Game, t: Tip | null | undefined, e?: PointerEvent): v
       costLine(t.cost, p),
       t.text ? `<div>${esc(t.text)}</div>` : '',
       t.unit && p ? statsLine(p.us[t.unit]) : '',
+      t.more && !t.why ? `<div class="more">${esc(t.more)}</div>` : '',
       t.why ? `<div class="why">${esc(t.why)}.</div>` : '',
     ].join('');
   }

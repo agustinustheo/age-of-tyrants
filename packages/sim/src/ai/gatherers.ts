@@ -13,18 +13,18 @@ import { startBuilding } from './town.ts';
 import type { Turn } from './turn.ts';
 import { count } from './turn.ts';
 
-const KEYS: readonly ResourceKey[] = ['f', 'w', 'g', 's'];
+export const KEYS: readonly ResourceKey[] = ['f', 'w', 'g', 's'];
 /** The share of villagers on each resource, by age. */
-const SHARES: Record<Age, Purse> = {
+export const SHARES: Record<Age, Purse> = {
   0: { f: 0.66, w: 0.34, g: 0, s: 0 },
   1: { f: 0.54, w: 0.32, g: 0.14, s: 0 },
   2: { f: 0.48, w: 0.24, g: 0.2, s: 0.08 },
   3: { f: 0.46, w: 0.2, g: 0.28, s: 0.06 },
 };
-const DUG = { w: 'tree', g: 'gold', s: 'stone' } as const;
+export const DUG = { w: 'tree', g: 'gold', s: 'stone' } as const;
 const CAMP_DROP = { lumber: 'w', mining: 'g', mill: 'f' } as const;
 
-const goodOf = (o: GatherOrder): ResourceKey =>
+export const goodOf = (o: GatherOrder): ResourceKey =>
   o.res === 'tree' ? 'w' : o.res === 'gold' ? 'g' : o.res === 'stone' ? 's' : 'f';
 
 /** How it would like to spread its villagers now, given what is in stock. */

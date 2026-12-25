@@ -18,6 +18,7 @@
     "pace": "node scripts/pace.ts",
     "battles": "node scripts/battles.ts",
     "calls": "node scripts/calls.ts",
+    "person": "node packages/sim/test/play-person.ts",
     "watching": "node scripts/watch.ts"
   },
   "devDependencies": {

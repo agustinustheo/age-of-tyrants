@@ -49,6 +49,10 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
+**Villagers without orders find work by themselves.** The button on the map (or I) chooses what comes first: Balanced, Food, Wood, Gold, Stone, or Off. They gather close to home, stay away from enemies, help to finish what you began to build, and lay out farms when no other food is left. An order from you always goes first, and whoever you stop or send somewhere stays there for half a minute. A click on a resource in the top bar changes the choice too.
+
+**Buildings can keep training.** Right-click a unit's button, or hold it on a phone, and the building orders the next one whenever you can pay and have room. The same again stops it. Click the next age before you can pay for it, and repeat training leaves its price alone.
+
 Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
@@ -97,20 +101,21 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
 | `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
-| Command           | What it does                                                                                               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174 |
-| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                |
-| `pnpm start`      | Builds, and serves the game to this computer                                                               |
-| `pnpm host`       | The same, for everyone on the network                                                                      |
-| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                            |
-| `pnpm test`       | Runs all tests                                                                                             |
-| `pnpm typecheck`  | Checks the types                                                                                           |
-| `pnpm lint`       | Looks for mistakes                                                                                         |
-| `pnpm format`     | Formats every file                                                                                         |
-| `pnpm pace`       | Shows how fast computer players grow                                                                       |
-| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels     |
-| `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                      |
+| Command           | What it does                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174   |
+| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                  |
+| `pnpm start`      | Builds, and serves the game to this computer                                                                 |
+| `pnpm host`       | The same, for everyone on the network                                                                        |
+| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                              |
+| `pnpm test`       | Runs all tests                                                                                               |
+| `pnpm typecheck`  | Checks the types                                                                                             |
+| `pnpm lint`       | Looks for mistakes                                                                                           |
+| `pnpm format`     | Formats every file                                                                                           |
+| `pnpm pace`       | Shows how fast computer players grow                                                                         |
+| `pnpm person`     | Lets a scripted person of normal pace play against a computer, with and without the tools that work for them |
+| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels       |
+| `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                        |
 
 `apps/web/dist` works on any plain file server, at any path. Only playing with friends needs a server. The one in `apps/server` is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 

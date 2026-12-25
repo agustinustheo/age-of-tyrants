@@ -16,6 +16,9 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
   ['Zoom in / out', 'Scroll up / down, or pinch'],
   ['Set a group', 'Ctrl + 0–9'],
   ['Call a group, go to it, add it', '0–9, twice, Shift + 0–9'],
+  ['What villagers without orders do', 'I, or the button on the map'],
+  ['What they gather first', 'Click the food, wood, gold or stone you have'],
+  ['Keep training a unit, or stop', 'Right-click its button, or Alt + its key'],
   ['Next idle villager / soldier', '. and ,'],
   ['All idle villagers / soldiers', 'Shift + . and ,'],
   ['Whole army', 'M'],
@@ -33,10 +36,11 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
   ['Report a bug', 'F8'],
   ['Talk, when playing with friends', 'Enter'],
   ['Touch', 'Tap to order, drag to scroll, hold to box, pinch to zoom'],
+  ['Touch: keep training a unit, or stop', 'Hold its button'],
 ];
 
 const RULES =
-  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. They fish from the shore where they can reach a shoal, and fishing boats work further out. Buildings train troops and research upgrades. Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><p style="max-width:70ch">To see computer players fight each other, open New battle and choose Watch.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
+  '<p style="max-width:70ch">Villagers gather food, wood, gold and stone and raise buildings. They fish from the shore where they can reach a shoal, and fishing boats work further out. Buildings train troops and research upgrades. Villagers without an order find work by themselves, and an order from you always goes first.</p><p style="max-width:70ch">Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long.</p><p style="max-width:70ch">To see computer players fight each other, open New battle and choose Watch.</p><h3>Counters</h3><p style="max-width:70ch">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>';
 
 const WATCHING: readonly [what: string, how: string][] = [
   ['Follow one player', '1–6, or click the name'],

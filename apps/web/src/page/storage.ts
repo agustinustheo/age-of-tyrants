@@ -1,8 +1,8 @@
 // Everything the game keeps in this browser. All names start with "tyrants.", and old ones must stay readable.
 // Saved battles are too large for this and live in IndexedDB: see ../saves.
 import { clean, isCode, isRecord, isSpeed, isStart, pick, whole } from '@tyrants/net';
-import type { DifficultyId, FactionId, MapId, MapSizeId, StartId } from '@tyrants/sim';
-import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
+import type { DifficultyId, FactionId, Focus, MapId, MapSizeId, StartId } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, FOCUSES, MAP_SIZES, MAPS } from '@tyrants/sim';
 
 const OLD_SAVE = 'tyrants.save';
 const LEAVING = 'tyrants.leaving';
@@ -10,6 +10,7 @@ const OPTIONS = 'tyrants.opt';
 const WATCH = 'tyrants.watch';
 const VOLUME = 'tyrants.vol';
 const WHEEL = 'tyrants.wheel';
+const WORK = 'tyrants.work';
 const SEAT = 'tyrants.seat';
 const NAME = 'tyrants.name';
 const SHARE = 'tyrants.share';
@@ -83,6 +84,13 @@ export function readOptions(): Options {
   };
 }
 export const writeOptions = (o: Options): boolean => write(OPTIONS, o);
+
+/** What villagers without an order do in a new battle: as in the last one, and Balanced for a new player. */
+export function readWork(): Focus | null {
+  const v = read(WORK);
+  return v === 'off' ? null : (FOCUSES.find((f) => f === v) ?? 'balanced');
+}
+export const writeWork = (f: Focus | null): boolean => write(WORK, f ?? 'off');
 
 // ---- the choices for a battle to watch
 /** The longest a battle may take, in minutes. 0 for as long as it wants. */

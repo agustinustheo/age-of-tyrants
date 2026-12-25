@@ -8,7 +8,7 @@ import { DIFFICULTY, MAPS } from './data/rules.ts';
 import { TECHS } from './data/techs.ts';
 import { UNITS } from './data/units.ts';
 import { SAVE_FORMAT } from './save.ts';
-import type { Aid, ResourceType, SavedWorld } from './types.ts';
+import type { Aid, Focus, ResourceType, SavedWorld } from './types.ts';
 
 /** Made by a version of the game that knows more than this one, or not a whole battle. */
 export type SaveFault = 'newer' | 'damaged';
@@ -25,6 +25,7 @@ const RESOURCES: Record<ResourceType, 1> = {
   carcass: 1,
   relic: 1,
 };
+const FOCUS: Record<Focus, 1> = { balanced: 1, f: 1, w: 1, g: 1, s: 1 };
 const STARTS: Record<StartId, 1> = { standard: 1, high: 1, tyrant: 1 };
 const AID: Record<Aid['step'], 1> = { go: 1, stay: 1, home: 1 };
 /** Most tiles along one side, and most players. No battle comes near either. */
@@ -135,6 +136,14 @@ const PLAYER: Record<string, Check> = {
   alarm: maybe(num),
   called: maybe(id),
   struck: maybe(shape({ x: num, z: num, t: num })),
+  plan: maybe(
+    shape({
+      focus: maybe(oneOf(FOCUS)),
+      danger: maybe(list(shape({ x: num, z: num, t: num }))),
+      told: maybe((v) => isFields(v) && Object.values(v).every(maybe(num))),
+      farm: maybe(num),
+    }),
+  ),
   exp: maybe(list(id)),
 };
 const purse = shape({ f: num, w: num, g: num, s: num });
@@ -161,6 +170,8 @@ function thingsOf(N: number, players: number) {
     inside: id,
     gar: maybe(list(id)),
     carry: maybe(shape({ k: isText, n: num })),
+    auto: maybe(num),
+    stay: maybe(num),
   });
   const inside = shape({
     tx: whole(0, N - 1),
@@ -178,6 +189,8 @@ function thingsOf(N: number, players: number) {
     q: list(job),
     rally: maybe(shape({ x: num, z: num })),
     gar: list(id),
+    rep: maybe(unitId),
+    due: maybe(num),
   });
   const resource: Check = (v) =>
     Array.isArray(v) &&
