@@ -21,7 +21,7 @@ const OPEN = 0.26;
 /** Shares of the short side around the middle in which a crowd may move before the camera does. */
 const CALM = 0.045;
 /** How far from the middle a subject may be, as a share of the window, to keep the edge of the map out. */
-const ASIDE = 0.17;
+const ASIDE = 0.21;
 /** Tiles a second a quiet picture slides. */
 const DRIFT = 0.2;
 const SLIDES: readonly Spot2[] = [
@@ -76,8 +76,10 @@ export function zoomFor({ r, kind, n, close }: Aim, { w, h }: Frame): number {
           ? Math.min(1.25, roomy)
           : roomy;
   const want = Math.min(wide, high, most) + 1e-6;
+  /** From further away nobody would see who fights. Then the middle of it is enough. */
+  const least = short >= 560 ? 1 : 0;
   const i = Math.max(
-    0,
+    least,
     LEVELS.findLastIndex((z) => z <= want),
   );
   return LEVELS[close && LEVELS[i] < roomy ? i + 1 : i];

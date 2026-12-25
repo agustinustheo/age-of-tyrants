@@ -26,7 +26,7 @@ export function watchEnd(g: Game, show: Show, w: World): string {
       ? `${listOf(winners.map((p) => p.name))} win`
       : does(winners[0], 'wins', 'win');
   const saves = g.saves.list.length ? btn('saves', 'Saved battles') : '';
-  return `<div class="watch-end" data-end="1"><h2>${esc(title)}</h2><p>${reason(outcome, show, winners.length > 1)} The battle took ${clock(w.time)}.</p>
+  return `<div class="watch-end" data-end="1"><h2>${esc(title)}</h2><p>${reason(outcome, show, winners.length > 1)}${outcome.why === 'time' ? '' : ` The battle took ${clock(w.time)}.`}</p>
   <div class="lines"><div class="paces" role="group" aria-label="What the chart shows">${LINES.map(
     (l) =>
       `<button type="button" data-line="${l}" aria-pressed="${l === shown}">${LINE_NAME[l]}</button>`,

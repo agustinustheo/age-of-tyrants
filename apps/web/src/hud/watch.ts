@@ -147,7 +147,7 @@ export class WatchPanels {
     this.shot.write(this.caption(show));
     const { mode, now } = show.pacer;
     $('time', deck).innerHTML =
-      clock(w.time) + (show.limit ? ` <i>/ ${clock(show.limit)}</i>` : '');
+      clock(w.time + 0.01) + (show.limit ? ` <i>/ ${clock(show.limit)}</i>` : '');
     for (const b of deck.querySelectorAll<HTMLElement>('[data-pace]')) {
       b.setAttribute('aria-pressed', String(b.dataset.pace === String(mode)));
     }
