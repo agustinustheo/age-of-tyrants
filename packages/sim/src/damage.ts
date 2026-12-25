@@ -4,9 +4,9 @@ import { BUILDINGS } from './data/buildings.ts';
 import { UNITS } from './data/units.ts';
 import { kill, removeBuilding } from './death.ts';
 import { atan2, cos, sin } from './exact.ts';
-import { reachable } from './movement.ts';
 import { canHit } from './orders.ts';
 import { rememberBlow } from './raid.ts';
+import { comesTo, isAfloat, stepBack } from './shore.ts';
 import { forNear } from './space.ts';
 import { noteDanger } from './steady.ts';
 import type { Damage, Fighter } from './types.ts';
@@ -108,20 +108,19 @@ export function hurt(world: World, t: Fighter, m: Damage): void {
     }
     return;
   }
-  if (
-    by &&
-    by.k === 'u' &&
-    !by.dead &&
-    !t.ord &&
-    t.stance !== 'passive' &&
-    canHit(t, by) &&
-    reachable(world, t, by) &&
-    t.stance !== 'stand'
-  ) {
+  if (by?.k !== 'u' || by.dead || t.ord) {
+    return;
+  }
+  const worker = d.cat === 'villager' || d.cat === 'monk';
+  const fights = t.stance !== 'passive' && t.stance !== 'stand';
+  const able = canHit(t, by) && comesTo(world, t, by);
+  if (able && fights) {
     t.home ||= { x: t.x, z: t.z };
     t.ord = { t: 'attack', id: by.id, auto: true };
     t.path = null;
-  } else if (by && by.k === 'u' && d.cat === 'villager' && !t.ord && canHit(t, by)) {
+  } else if (able && d.cat === 'villager') {
     t.ord = { t: 'attack', id: by.id, auto: true };
+  } else if ((fights || worker) && d.domain === 'land' && isAfloat(world, by)) {
+    stepBack(world, t, by);
   }
 }
