@@ -48,7 +48,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
-Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
+Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, another click at the same spot takes what stands behind, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 

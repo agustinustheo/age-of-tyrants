@@ -6,6 +6,7 @@ import { btn } from '../screens/parts.ts';
 const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
   ['Select', 'Click or drag a box'],
   ['Select all of one kind on screen', 'Double-click'],
+  ['Select what stands behind it', 'Click the same spot again'],
   ['Add to or take from the selection', 'Shift or Ctrl + click or box'],
   ['Box soldiers only', 'Alt + drag'],
   ['Move, attack, gather, build', 'Right-click'],

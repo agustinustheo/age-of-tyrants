@@ -3,41 +3,57 @@ import type { Battle } from '../game/game.ts';
 import { PPU } from '../view/projection.ts';
 import type { View } from '../view/view.ts';
 
-const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+/** Steps of a mouse wheel and of the keys. Fingers stop anywhere between the first and the last. */
+export const ZOOMS = [0.25, 0.35, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+/** The furthest and the closest a small screen for fingers goes. */
+const ON_PHONES = [0.35, 3] as const;
+/** This close to a step counts as standing on it. */
+const ALMOST = 1.03;
 const S = Math.SQRT1_2;
 /** Pixels a second. */
 const SCROLL = 900;
 
-/** The step nearest to the zoom: a director's camera may be on its way between two. */
-export const zoomStep = (v: View): number =>
-  ZOOMS.reduce(
-    (best, z, i) => (Math.abs(z - v.zoom) < Math.abs(ZOOMS[best] - v.zoom) ? i : best),
-    0,
-  );
-export const zoomTo = (v: View, i: number): void => {
-  v.zoom = ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i))];
-};
+export type Range = readonly [furthest: number, closest: number];
+/** How far out and in this screen can go. */
+export const zoomRange = (): Range =>
+  matchMedia('(pointer: coarse)').matches && Math.min(innerWidth, innerHeight) < 700
+    ? ON_PHONES
+    : [ZOOMS[0], ZOOMS[ZOOMS.length - 1]];
 
-/** One step in or out. What is under this pixel stays there. */
-export function zoomAt(v: View, dir: number, x: number, y: number): void {
-  const i = zoomStep(v);
-  const n = Math.max(0, Math.min(ZOOMS.length - 1, i + dir));
-  if (ZOOMS[n] === v.zoom) {
-    return;
-  }
-  const a = v.flat(x, y, 0);
-  zoomTo(v, n);
-  v.camera();
-  const b = v.flat(x, y, 0);
-  v.center(v.tx + a.x - b.x, v.tz + a.z - b.z);
+/** The next step in (1) or out (-1) from any zoom. */
+export function nextZoom(zoom: number, dir: number, [least, most]: Range): number {
+  const steps = ZOOMS.filter((z) => z >= least && z <= most);
+  return dir > 0
+    ? (steps.find((z) => z > zoom * ALMOST) ?? most)
+    : (steps.findLast((z) => z < zoom / ALMOST) ?? least);
 }
 
+/** What the camera looks at and how big its picture is. A View is one. */
+type Eye = Pick<View, 'w' | 'h' | 'zoom' | 'tx' | 'tz' | 'center'>;
+
 /** Moves the map by pixels. */
-export function pan(v: View, dx: number, dy: number): void {
+export function pan(v: Eye, dx: number, dy: number): void {
   const k = 1 / (PPU * v.zoom);
   const a = dx * k * S;
   const b = dy * k * S * 2;
   v.center(v.tx + a + b, v.tz - a + b);
+}
+
+/** Zooms to z. What is under this pixel stays there, on a hill as well as in the valley. */
+export function zoomTo(v: Eye, z: number, x: number, y: number, [least, most]: Range): void {
+  const zoom = Math.max(least, Math.min(most, z));
+  if (zoom === v.zoom) {
+    return;
+  }
+  const by = zoom / v.zoom - 1;
+  v.zoom = zoom;
+  pan(v, (x - v.w / 2) * by, (y - v.h / 2) * by);
+}
+
+/** One step in or out. */
+export function zoomAt(v: Eye, dir: number, x: number, y: number): void {
+  const r = zoomRange();
+  zoomTo(v, nextZoom(v.zoom, dir, r), x, y, r);
 }
 
 /** Scrolls with the keys that are down, and with the mouse at the edge of the page. */

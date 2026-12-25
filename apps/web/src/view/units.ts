@@ -206,7 +206,11 @@ export function drawUnits(
           : F.idle);
     const fl = w.tick - (u.lastHit ?? -99) < 3 ? 0.45 : 0;
     const tc = d.cat === 'animal' && !u.owner ? [0.6, 0.5, 0.4] : rgbOf(p.color);
-    v.unit(look, vr).add(x, y, z, fr, tc, (u.id % 64) * 0.0006, u.hid ? 0.5 : 1, fl);
+    const [S, first] = v.unit(look, vr, k);
+    S.add(x, y, z, fr - first, tc, (u.id % 64) * 0.0006, u.hid ? 0.5 : 1, fl);
+    if (v.hover === u.id) {
+      S.as('rim').add(x, y, z, fr - first, tc);
+    }
     const wet = look === 'fisher' && fr - k * PER === WET;
     if (wet && !s.wet) {
       splash(v, x, y, z, k);

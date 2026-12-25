@@ -1,6 +1,7 @@
 // Buildings, their fires and smoke, and their ruins.
 import type { Building, FactionId, World } from '@tyrants/sim';
 import { BUILDINGS, FACTIONS } from '@tyrants/sim';
+import { heightOf, HIDDEN, HIDDEN_WALL, LOST } from './hidden.ts';
 import { rgbOf } from './projection.ts';
 import { BF } from './sprites/frames.ts';
 import type { View } from './view.ts';
@@ -78,22 +79,27 @@ export function drawBuildings(
     const hurt = w.tick - (b.lastHit ?? -99) < 3 ? 0.3 : 0;
     const fr = stage(b, t);
     const S = v.building(b.type, st, b.rot);
-    S.add(
-      b.x,
-      y,
-      b.z,
-      fr,
-      rgbOf(p.color),
-      (b.id % 32) * 0.001,
-      1,
-      hurt,
-      b.w > b.d ? 1 : b.d > b.w ? -1 : 0,
-    );
+    const color = rgbOf(p.color);
+    const bias = (b.id % 32) * 0.001;
+    const slope = b.w > b.d ? 1 : b.d > b.w ? -1 : 0;
+    S.add(b.x, y, b.z, fr, color, bias, 1, hurt, slope);
+    const h = heightOf(b);
+    const body = { id: b.id, x: b.x, z: b.z, r: b.w / 2, d: b.d / 2, h };
+    const lost = !d.walk && v.hidden.has(w, body, t, d.wall && !d.gate ? HIDDEN_WALL : HIDDEN);
+    // where a site is, and what nobody would find, always shows through. Another one does when it is
+    // selected, but not one piece of a long wall: its own neighbours stand before it
+    const first = !d.walk && (!b.done || lost);
+    if (first || (!d.walk && (!d.wall || d.gate) && sel.has(b.id))) {
+      S.as('seen').add(b.x, y, b.z, fr, color, bias, b.done && !sel.has(b.id) ? LOST : 1, 0, slope);
+    }
+    if (v.hover === b.id) {
+      S.as('rim').add(b.x, y, b.z, fr, color);
+    }
     v.shown.push({
       e: b,
-      s: S,
+      s: v.outlineOf(b.type, st, b.rot),
       f: fr,
-      k: d.walk ? 1.2 : 1,
+      k: d.walk ? 1.2 : first ? 0.8 : 1,
       x: b.x,
       y,
       z: b.z,
