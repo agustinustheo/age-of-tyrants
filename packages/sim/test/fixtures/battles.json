@@ -1418,5 +1418,352 @@
    "tyq4h1.1qcla0.13kti4y",
    "1dpe516.dpmeco.14qolau"
   ]
+ },
+ {
+  "name": "plains-4-vast",
+  "map": "plains",
+  "size": 187,
+  "land": 5,
+  "seed": 41,
+  "start": "standard",
+  "ticks": 16000,
+  "players": [
+   [
+    "iron",
+    "hard",
+    1
+   ],
+   [
+    "emerald",
+    "normal",
+    2
+   ],
+   [
+    "pale",
+    "hard",
+    3
+   ],
+   [
+    "sky",
+    "brutal",
+    4
+   ]
+  ],
+  "trace": [
+   "1emld0b.f8qzg3",
+   "1oj1aa2.16anur8.l2xysf",
+   "1sp516o.1gn1ezz.xxggui",
+   "12sngsw.4wf1ut.11l4ukn",
+   "18bub8b.1x6wa9b.1ck6b98",
+   "12ltusd.uuflil.g6ypmy",
+   "1t8bena.szyyrp.aj0i4i",
+   "xl1u9e.7jv6dn.3pcupw",
+   "yha1ux.9ybu2i.7425sl",
+   "1wq46ef.m99s8u.c25yr5",
+   "lw5cdi.ekz9nm.j02qau",
+   "18f5fit.l77a7l.1my15ch",
+   "g3nn8z.1fmu43p.120a0ic",
+   "18o0i7i.3885mx.19sz34w",
+   "1kr5uss.1d3m3sc.5cwjk",
+   "18dsobf.12velyv.17uu2ib",
+   "1tye2jn.1fzk483.jtywgp",
+   "efk9t7.djzmy3.1xaf813",
+   "1t8rvho.mcqiyq.jkcyms",
+   "4brzna.1wgxhmf.1bwi5z",
+   "1mmbzu0.d1jnnp.17avucy",
+   "vrsb8a.im7iy1.vg3o9u",
+   "13m673d.gvn6p1.mayxu6",
+   "1nq4cqb.zlual7.1fcmr8a",
+   "1ijq2j3.hq3p1t.1rkzdin",
+   "mmtnfg.1p9iqd5.1r3p82q",
+   "10p8uz5.w3x1dz.otrnxx",
+   "q8oxc9.wtw4iq.paybyc",
+   "1wgbufr.2229b3.1k4zywk",
+   "m8h5a.h36lw6.1ru87p4",
+   "13vcvf7.1pxmu0q.11oeguh",
+   "1cyu6zf.13bg4nq.134exbm",
+   "4ln0h3.jb4708.mh82jr",
+   "oc71wc.nmvy1m.1jlh5b1",
+   "bmlmk.hbd0wv.7z41xz",
+   "12zo9xe.1i26pwg.1h3jl",
+   "19guyhd.1mwx10y.u1gk10",
+   "z52quu.abz97e.1iug0sr",
+   "121gu5h.e94zs5.r9o3e1",
+   "529ov0.6ooua0.1yus4z",
+   "1012mrr.9hwp2j.5wzxrb"
+  ]
+ },
+ {
+  "name": "river-6-vast-teams",
+  "map": "river",
+  "size": 264,
+  "land": 5,
+  "seed": 42,
+  "start": "standard",
+  "ticks": 9000,
+  "players": [
+   [
+    "sapphire",
+    "hard",
+    1
+   ],
+   [
+    "jade",
+    "hard",
+    1
+   ],
+   [
+    "ivory",
+    "brutal",
+    2
+   ],
+   [
+    "frost",
+    "hard",
+    2
+   ],
+   [
+    "iron",
+    "normal",
+    3
+   ],
+   [
+    "emerald",
+    "hard",
+    3
+   ]
+  ],
+  "trace": [
+   "1ldpk1z.19z9gnc",
+   "1y03bbj.1hfbu0y.hhe86i",
+   "1mih22h.1rykmwp.1d03df1",
+   "1ez6ru8.1wdmyot.100pn58",
+   "18uwydd.39jwuy.zw4waa",
+   "19xtozf.1tqdhzw.1yy6rm8",
+   "c2kbl3.tlqrv5.i4l74k",
+   "1ga8ix7.fh81x2.19lplcn",
+   "1grtca2.1ho0sji.1o9xgpx",
+   "1jpalmw.1mtdgd0.7oydvy",
+   "9bpkov.11rqz6g.gvx7kz",
+   "exhjhy.1igvl9k.x2f8c7",
+   "fmmho7.wlv0fu.2cde0t",
+   "v4ovzc.1rpsrr0.1badnwj",
+   "y3ux7l.1157ak8.1fh9b51",
+   "noo2iu.39thmt.a7t0r3",
+   "1mdgoe2.1dfn4sb.1a36pgu",
+   "1yznz1j.sw77pe.oalf8d",
+   "erpjje.az0oiz.1sbfh3a",
+   "1w7sa7t.2fv8ii.oa5kj5",
+   "l25wkw.1nftcf8.13k6xwk",
+   "dr2kf0.1w9csti.1ah3krd",
+   "1gpvxuu.1b6sc7c.1g4hg0q"
+  ]
+ },
+ {
+  "name": "isles-2-vast",
+  "map": "isles",
+  "size": 139,
+  "land": 5,
+  "seed": 43,
+  "start": "standard",
+  "ticks": 26000,
+  "players": [
+   [
+    "pale",
+    "hard",
+    1
+   ],
+   [
+    "iron",
+    "brutal",
+    2
+   ]
+  ],
+  "trace": [
+   "coxbib.qrken0",
+   "ohzblo.fr30wm.hvzjys",
+   "1rbg6k4.1blswtr.17xikan",
+   "8vhg4r.ulcbc4.1x4rez1",
+   "1lmkdk2.1p6wbb3.1ema707",
+   "1k8vuy2.1utmgye.1dprvw",
+   "1xcmumt.1ewa6m1.1nzjghm",
+   "rxy45j.a3eu8t.v52873",
+   "1lig0bc.1xk88h3.hl1si",
+   "dbm4px.ghnkoj.gz7ld9",
+   "5h8ygx.8zuyr2.1d0xrlw",
+   "67mk4m.c6tku7.gtliym",
+   "1l0k73y.ogb5fk.42e839",
+   "wnnali.521m5a.1lm9gvl",
+   "1uolohx.boetc3.e15k8o",
+   "om0fj.lx9ck1.15kkbq7",
+   "leds4b.1bifxh9.1k35e0e",
+   "p2vky2.gaq7ub.qcj5ts",
+   "nea7b6.12i2jre.po76la",
+   "1r0ilzm.1mjm915.5ojz4",
+   "1a4ficg.13qx93o.1gdzoza",
+   "1g8o89w.1jgfc72.1ou7oy0",
+   "5yuxdm.hytvmy.1p0k0d8",
+   "1e1ckg6.lfttfn.1na5vgf",
+   "wiqpr8.xz3yy.c5cabt",
+   "i8t5yh.67p7cv.etenzp",
+   "2tqxyn.zexetw.1lkm7b5",
+   "ciqqqc.15z5r4r.1991p5b",
+   "12m7iiy.u06fcg.8qh0d6",
+   "1va6vzt.qb7er.sppnwf",
+   "1iq00gs.iigl7e.j9p27z",
+   "1gj3moe.rz5iwy.10b5qc0",
+   "yw26cd.tr4izi.1rp0g54",
+   "13f2v98.127t414.kv3lzz",
+   "5mosbd.1k358ax.vu4b5y",
+   "14mzzb6.2n3q01.1mk4dpu",
+   "1gx8skj.1cyfc6e.1ibqw6y",
+   "yloi1f.untjz3.1xg5mly",
+   "1w0bmky.163pfho.ahyllu",
+   "1f93uf3.1gar27u.rup95c",
+   "1hctjjz.12t5x06.u9f6cw",
+   "e5sfyb.2xvc79.1ramly8",
+   "5cgpfe.bog0d.u10lro",
+   "th9gx7.c8dz1g.rl7j2m",
+   "1mnmdx0.5ixyvj.1gq7ntn",
+   "1s34hlu.1jfzvdr.1y8ur92",
+   "i1m67f.1vc9oiy.fykm6u",
+   "dbcfbl.10snqv.8xl3o2",
+   "157v11a.1btfaa3.1vqfhlx",
+   "qbolap.1vhevif.7t66f8",
+   "9g8ose.116rtos.6xfp5r",
+   "1xrg4np.1vhsl33.tq2u5k",
+   "1qegvms.15jlgnb.150nowp",
+   "y1bhjr.1efbynt.ykfecj",
+   "87u84c.1pvgr9v.1pxhyu4",
+   "1m31aow.bbbeuq.1hzwnqe",
+   "9k8x9g.f6lo8u.rsq5tj",
+   "193ki29.m0zfdu.1f55dyj",
+   "wimfe7.7huzxj.1xvswit",
+   "orepbg.15ou31l.1w5v2lb",
+   "i8y400.1qxhegm.wot1hv",
+   "m3fynd.1a9i9gm.mn1emm",
+   "19ugiub.1gq4my0.1deunif",
+   "1afr175.ghfhnu.1f7us9j",
+   "1id0scd.1oz65ho.d2bko4",
+   "1r1hzgw.1fm404s.ia08qf"
+  ]
+ },
+ {
+  "name": "fjord-3-vast",
+  "map": "fjord",
+  "size": 192,
+  "land": 5,
+  "seed": 44,
+  "start": "standard",
+  "ticks": 16000,
+  "players": [
+   [
+    "frost",
+    "hard",
+    1
+   ],
+   [
+    "sky",
+    "brutal",
+    2
+   ],
+   [
+    "jade",
+    "easy",
+    3
+   ]
+  ],
+  "trace": [
+   "vinfi1.njjezh",
+   "papx9g.gb3seg.1pj1ymc",
+   "13shykn.1vrsh6.vpah49",
+   "lh6hpl.1otwhmy.1gkold7",
+   "1rs6h8o.ueaez1.1mxjr7j",
+   "eiw9ga.1nb9zmq.lkc3wr",
+   "pw9ou0.16rh31c.1ty0puo",
+   "e4aovc.1s0ybji.1h6xf9w",
+   "10lrd2f.1o92plx.1gzyetg",
+   "1mjzk9c.ews2mw.1xygcdp",
+   "1sey0gp.p3dact.1df4gpx",
+   "1so3m38.sy7mrv.1dqgcqp",
+   "1q9hp63.p55232.gup5ft",
+   "mnctvq.4fcmbs.13t2n74",
+   "8834r.147fsky.r0921a",
+   "1s7odmt.1dqvrsb.1uvyf7v",
+   "15hsknl.idoze0.1cofuwg",
+   "177ptfl.i1l6e.1jf01py",
+   "1sy1rln.1y5ggr7.2q0nsf",
+   "awm208.2kriww.fup2n4",
+   "1fyxmtc.i5vkz7.m5lcj7",
+   "hjkl60.15hm94z.aofs2i",
+   "1kdmwow.1vu7dq.1uzb20w",
+   "cbk8ae.h4do52.1h37a6v",
+   "cfzett.b83kv7.edolb2",
+   "8pww04.66n7hs.158h3wm",
+   "1un597v.18426q8.jrf70l",
+   "1mka46u.ga8e67.1vv2wsb",
+   "6kkvsy.xbkuhw.3q8tg3",
+   "1wl9gdl.snnmot.ngvs54",
+   "22zann.1084m2z.1edssb9",
+   "e8tqgc.dgbyh9.73nvef",
+   "uzz263.70ialc.2q2ajy",
+   "hyafxf.kjxqt2.1ibgb0x",
+   "12vliiy.1xborqz.1qqk1n8",
+   "gcpryd.1q9qf3d.peossm",
+   "14ztpfq.sqayup.1j8puaa",
+   "vpn3l3.5gvzus.d3c6u9",
+   "1vpum8z.1rg2qop.1k5ox5i",
+   "158jioc.ho8lir.99lju2",
+   "6syv9h.mvhwhc.9jsbp4"
+  ]
+ },
+ {
+  "name": "dunes-person-vast",
+  "map": "dunes",
+  "size": 160,
+  "land": 5,
+  "seed": 45,
+  "start": "standard",
+  "ticks": 9000,
+  "people": [
+   1
+  ],
+  "players": [
+   [
+    "ivory",
+    null,
+    1
+   ],
+   [
+    "sapphire",
+    "hard",
+    2
+   ]
+  ],
+  "trace": [
+   "1tbkj4j.5fho5w",
+   "1hxgd5u.m5h6us.paap92",
+   "t63ks.1ednzf2.zd13s5",
+   "19z5jtc.1ifwzul.1aa3am4",
+   "1jg41iv.11g4elu.p10qrt",
+   "1a0qbpe.imnj51.1xmul5x",
+   "11v7yvj.1azg6ys.1qlstsc",
+   "1lg9u79.ecuyf5.1kesyj5",
+   "vwlia2.ppfqmt.hasco5",
+   "3en04f.yo2ni1.89kpdp",
+   "zimh6u.17924ul.ivdl2r",
+   "iqa1kg.1rhm9hf.8dld7g",
+   "1az3qnq.1nbmv1e.18jvxxu",
+   "1qyzxhz.1qchgve.17ygsx9",
+   "1dqf1ao.1t1lfgd.os4q98",
+   "xvfxy9.3t9we7.gygiyw",
+   "uqq519.1xeaaj4.13dl61c",
+   "1qepla5.1d5a6t.vuxz7r",
+   "aw910f.187y3lm.x73wub",
+   "wnekl2.1701atk.15qfv8i",
+   "aelshz.h5ne5m.11xd70",
+   "5chs7h.12vzvt1.18lfszb",
+   "t50p40.1hsj6qi.satbpp"
+  ]
  }
 ]
