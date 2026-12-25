@@ -13,7 +13,15 @@ import { unitOk } from '../rules.ts';
 import { sees } from '../sight.ts';
 import type { Building, Mind, AttackPlan, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
-import { allThere, askAllies, chosenFoe, isLoyal, joinsFight, pactCalls } from './allies.ts';
+import {
+  allThere,
+  askAllies,
+  chosenFoe,
+  enoughTogether,
+  isLoyal,
+  joinsFight,
+  pactCalls,
+} from './allies.ts';
 import { favourite, leaves, SURE } from './favour.ts';
 import { hasFleet, shipWishes } from './fleet.ts';
 import {
@@ -56,6 +64,8 @@ const ENOUGH = 16;
 const LATE = 1500;
 /** Tiles around a fight in which soldiers take part in it. */
 const FIGHT = 13;
+/** Tiles between two armies who fight for the same town. */
+const FRONTS = 34;
 
 /** Trains soldiers, and boats. */
 export function raiseArmy(t: Turn): void {
@@ -135,20 +145,20 @@ export function commandArmy(t: Turn): void {
     plan.kind !== 'raid';
   // once the transports are called, the others go as well
   const called = invasion && ai.muster !== undefined;
+  const able =
+    now ||
+    called ||
+    goesAlone(plan) ||
+    ready >= need * (tired ? 0.6 : 1) ||
+    (overseas && ai.wave > 0 && (invasion ? surelyWins(t, force) : outnumbers(world, ai, force)));
   if (
     !ai.pact &&
-    (now ||
-      called ||
-      goesAlone(plan) ||
-      ready >= need * (tired ? 0.6 : 1) ||
-      (overseas &&
-        ai.wave > 0 &&
-        (invasion ? surelyWins(t, force) : outnumbers(world, ai, force)))) &&
+    (able || (!overseas && enoughTogether(t, plan, force.length, need))) &&
     (now || called || world.time > (ai.rest || D.calm || 0)) &&
     (p.age > 0 || p.aiLevel === 'brutal')
   ) {
     // a town that is empty now will not be so for long
-    const alone = called || askAllies(t, plan, force) === 'no';
+    const alone = called || (askAllies(t, plan, force) === 'no' && able);
     const free = called || plan.kind === 'counter' || !justAfterAlly(world, p);
     if (alone && free && (!invasion || strikesNow(t))) {
       startAttack(t, plan, force, fleet);
@@ -339,15 +349,21 @@ function isLosing(t: Turn, band: readonly Unit[]): boolean {
   if (!first) {
     return false;
   }
-  const near = (u: Unit) => hypot(u.x - first.x, u.z - first.z) < FIGHT;
+  const within = (tiles: number) => (u: Unit) => hypot(u.x - first.x, u.z - first.z) < tiles;
+  // allies who fight beside it count too. When they strike from the other side, it is one battle for the whole town
+  const allies = world.units.filter(
+    (u) =>
+      u.owner !== p.id &&
+      u.owner &&
+      !world.foe(u.owner, p.id) &&
+      isMilitary(u) &&
+      within(FRONTS)(u),
+  );
+  const near = within(allies.length ? FRONTS : FIGHT);
   const foes = world.units.filter(
     (u) => u.owner && world.foe(u.owner, p.id) && isMilitary(u) && near(u) && sees(world, p.id, u),
   );
-  // allies who fight beside it count too
-  const beside = world.units.filter(
-    (u) => u.owner !== p.id && u.owner && !world.foe(u.owner, p.id) && isMilitary(u) && near(u),
-  );
-  return worth(foes) > worth([...band.filter(near), ...beside]) * 1.6;
+  return worth(foes) > worth([...band.filter(near), ...allies]) * 1.6;
 }
 
 /** The camp a raid goes to, while it stands. */

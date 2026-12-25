@@ -39,6 +39,10 @@ const WAYS: Record<Way, number> = { sides: 5, beside: 1.5, raid: 1, feint: 1.5 }
 /** Part of the army it has in mind with which it goes along, and the fewest who are of use. */
 const ENOUGH = 0.6;
 const FEWEST = 6;
+/** With this many soldiers it goes along, however large the army is that it dreams of. */
+const PLENTY = 30;
+/** Two who strike together need not wait until each has a whole army: this much of one between them will do. */
+const BETWEEN = 1.5;
 /** Tiles from the enemy's town at which they gather, and how close to a town their way may lead them. */
 const AROUND = 27;
 const CLEAR = 17;
@@ -149,7 +153,7 @@ function isReady(world: World, q: Player, force: number): boolean {
     !(ai.threat && world.tick - ai.threat.t < 200) &&
     (ai.wave > 0 || world.time > (ai.rest ?? 0)) &&
     (q.age > 0 || q.aiLevel === 'brutal') &&
-    force >= Math.max(FEWEST, ai.target * plan.size * ENOUGH)
+    force >= Math.max(FEWEST, Math.min(PLENTY, ai.target * plan.size * ENOUGH))
   );
 }
 
@@ -166,6 +170,20 @@ const atHome = (world: World, q: Player): Unit[] => {
   const seats = world.units.filter((u) => u.owner === q.id && u.type === 'transport').length * 12;
   return [...all.filter((u) => UNITS[u.type].domain !== 'land'), ...foot.slice(0, seats)];
 };
+
+/** Whether it and an ally who is ready are enough together, though it would still wait for more if it went alone. */
+export function enoughTogether(t: Turn, plan: AttackPlan, force: number, need: number): boolean {
+  const { world, p } = t;
+  return (
+    wayOf(p).loyal &&
+    isReady(world, p, force) &&
+    plan.ask !== 0 &&
+    mates(world, p).some((q) => {
+      const n = q.ai && q.ai.plan?.ask !== 0 ? atHome(world, q).length : 0;
+      return n + force >= need * BETWEEN && isReady(world, q, n);
+    })
+  );
+}
 
 /** What came of asking the others: a pact, a moment of patience, or it goes alone. */
 export function askAllies(
@@ -184,7 +202,6 @@ export function askAllies(
   if (!plan.ask) {
     return 'no';
   }
-  plan.asked ??= world.time;
   const ready = others.filter((q) => {
     if (!isReady(world, q, atHome(world, q).length) || !q.ai?.plan) {
       return false;
@@ -193,6 +210,7 @@ export function askAllies(
     return q.ai.plan.ask === 1;
   });
   if (!ready.length) {
+    plan.asked ??= world.time;
     return world.time - plan.asked < way.waits ? 'wait' : 'no';
   }
   if (!act(t, CLICK)) {
