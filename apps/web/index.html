@@ -23,6 +23,25 @@
       href="https://fonts.googleapis.com/css2?family=Grenze+Gotisch:wght@500;700&family=Grenze:ital,wght@0,400;0,600;1,400&display=swap"
     />
     <link rel="stylesheet" href="src/style.css" />
+    <script>
+      // Just after an update a page can still ask for files that were replaced. It loads again for up to half a minute.
+      addEventListener(
+        "error",
+        (e) => {
+          if (e.target.tagName !== "SCRIPT") return;
+          try {
+            const first = Number(sessionStorage.getItem("tyrants.again")) || 0;
+            const ago = Date.now() - first;
+            if (ago > 120000) sessionStorage.setItem("tyrants.again", String(Date.now()));
+            else if (ago > 30000) return;
+            setTimeout(() => location.reload(), 2000);
+          } catch {
+            // without storage it could go on for ever
+          }
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
     <canvas id="gl"></canvas>
