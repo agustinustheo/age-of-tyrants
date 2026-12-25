@@ -3,6 +3,7 @@
 // sails home, and villagers mend the ships there.
 import { BUILDINGS } from '../data/buildings.ts';
 import { amount, costKeys } from '../data/cost.ts';
+import { FACTIONS } from '../data/factions.ts';
 import type { UnitId } from '../data/ids.ts';
 import type { UnitDef, UnitStats } from '../data/types.ts';
 import { UNITS } from '../data/units.ts';
@@ -23,6 +24,8 @@ import { isMilitary } from './turn.ts';
 /** Ships it wants in each age where the sea is all there is, and where one can also walk. */
 const WANTED = { sea: [0, 5, 9, 12], river: [0, 3, 5, 7] } as const;
 const MOST = 16;
+/** How many more a faction has that is made for the sea, as a part of that. */
+const FOND = 0.4;
 /** Fewest who sail out together, and the share of what it wants that is enough. */
 const PACK = 3;
 const READY = 0.7;
@@ -574,7 +577,9 @@ const limit = (t: Turn): number => (t.D.bands ? 4 : MOST);
 /** Ships it wants now: more when the enemy has more. */
 export function wanted(t: Turn): number {
   const { p, ai } = t;
-  const base = WANTED[t.world.map.kind === 'isles' ? 'sea' : 'river'][p.age] ?? 0;
+  const few = WANTED[t.world.map.kind === 'isles' ? 'sea' : 'river'][p.age] ?? 0;
+  // who is at home on the water has more of them than others
+  const base = Math.round(few * (1 + ((FACTIONS[p.faction].ai.ship ?? 1) - 1) * FOND));
   const theirs = Object.values(ai.fleet?.foes ?? {}).reduce((n, k) => n + k, 0);
   return Math.min(limit(t), Math.max(base, p.age ? theirs + 2 : 0));
 }

@@ -12,15 +12,16 @@ const SOURCE: Record<FactionId, FactionSource> = {
     perks: [
       'Infantry and mounts have +1 melee armour',
       'Barracks and Raptor Pens train 20% faster',
-      'Walls and gates have 30% more hit points',
+      'Heavy beasts, walls and gates have 20% more hit points',
     ],
     fx: [
       ['u', 'infantry', 'mAr', '+', 1],
       ['u', 'cavalry', 'mAr', '+', 1],
       ['p', 'trainBarracks', '*', 1.2],
       ['p', 'trainStable', '*', 1.2],
-      ['b', 'wall', 'hp', '*', 1.3],
-      ['b', 'gate', 'hp', '*', 1.3],
+      ['u', 'heavy', 'hp', '*', 1.2],
+      ['b', 'wall', 'hp', '*', 1.2],
+      ['b', 'gate', 'hp', '*', 1.2],
     ],
     tech: [
       'Iron Hides',
@@ -190,13 +191,13 @@ const SOURCE: Record<FactionId, FactionSource> = {
     motto: 'Where the river goes, the Armada has already been.',
     perks: [
       'Ships cost 15% less and have 10% more hit points',
-      'Fishing boats work 25% faster',
+      'Fishing boats work 40% faster',
       'Marsh Rangers and River Reapers have 20% more hit points',
     ],
     fx: [
       ['u', 'ship', 'cost', '*', 0.85],
       ['u', 'ship', 'hp', '*', 1.1],
-      ['p', 'gfish', '*', 1.25],
+      ['p', 'gfish', '*', 1.4],
       ['u', 'amph', 'hp', '*', 1.2],
     ],
     tech: [
@@ -258,10 +259,10 @@ const SOURCE: Record<FactionId, FactionSource> = {
     unique: 'stormQuetzal',
     style: 'sky',
     motto: 'Bring powder. Bring goggles. Let go of the reins.',
-    perks: ['Flyers cost 10% less', 'The Aerie trains 30% faster', 'Buildings see 2 tiles farther'],
+    perks: ['Flyers cost 10% less', 'The Aerie trains 15% faster', 'Buildings see 2 tiles farther'],
     fx: [
       ['u', 'air', 'cost', '*', 0.9],
-      ['p', 'trainAerie', '*', 1.3],
+      ['p', 'trainAerie', '*', 1.15],
       ['b', '*', 'los', '+', 2],
     ],
     tech: [
