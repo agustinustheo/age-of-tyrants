@@ -2,6 +2,7 @@
 // play it on the same tick for everyone. With dry set nothing changes and the answer says what the order would do.
 // Orders from the network are untrusted: anything malformed or about someone else's units is ignored.
 import { aiInit } from './ai/mind.ts';
+import { callAllies } from './call.ts';
 import { BUILDINGS } from './data/buildings.ts';
 import type { BuildingId, FormationId, UnitId } from './data/ids.ts';
 import { FORMATIONS, STANCES } from './data/rules.ts';
@@ -118,6 +119,9 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
       return dry
         ? !world.units.some((u) => u.owner === pid && u.type === 'villager' && u.inside)
         : ringBell(world, pid);
+    case 'call':
+      // it says nothing about where: that is for the battle to know
+      return callAllies(world, p, dry);
     case 'eject': {
       const t = world.get(idOf(a));
       if (!t || t.k === 'r' || t.owner !== pid || t.dead) {

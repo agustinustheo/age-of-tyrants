@@ -380,6 +380,47 @@
 #idle svg {
   font-size: 19px;
 }
+#call {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  min-width: 102px;
+  height: 32px;
+  padding: 0 8px 0 6px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: #0009;
+  border: 1px solid #fff4;
+}
+#call svg {
+  font-size: 20px;
+  flex: none;
+}
+#call.calm {
+  color: var(--dim);
+}
+#call.ready {
+  background: #c8321f;
+  border-color: #fff;
+  animation: calling 1s infinite;
+}
+#call.wait {
+  background: linear-gradient(90deg, #fff3 var(--left), #0009 var(--left));
+}
+#call:hover {
+  border-color: #fff;
+}
+@keyframes calling {
+  50% {
+    background: #ff5a43;
+    box-shadow: 0 0 12px 3px #ff5a43;
+  }
+}
 #log {
   position: fixed;
   left: 14px;

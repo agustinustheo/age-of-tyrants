@@ -13,6 +13,7 @@ import { unitOk } from '../rules.ts';
 import type { Building, Mind, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
 import { wantsShips } from './overseas.ts';
+import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { afford, idsOf, isMilitary } from './turn.ts';
 
@@ -24,8 +25,10 @@ const FLOCK = 34;
 export function commandArmy(t: Turn): void {
   const { world, p, ai, D, home } = t;
   const military = t.units.filter((u) => isMilitary(u) && !u.inside);
-  const fleet = military.filter((u) => UNITS[u.type].domain === 'water');
-  const army = military.filter((u) => UNITS[u.type].domain !== 'water');
+  const away = helpers(ai);
+  const here = military.filter((u) => !away.has(u.id));
+  const fleet = here.filter((u) => UNITS[u.type].domain === 'water');
+  const army = here.filter((u) => UNITS[u.type].domain !== 'water');
   if (ai.ferries?.length || t.abroad.length) {
     // the price of a camp on the next island
     t.reserved = { ...t.reserved, w: amount(t.reserved, 'w') + 120 };

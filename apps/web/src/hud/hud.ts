@@ -8,6 +8,7 @@ import { svg } from '../page/glyphs.ts';
 import { theme } from '../page/theme.ts';
 import { does } from '../watch/names.ts';
 import { Advice } from './advice.ts';
+import { CallButton } from './call.ts';
 import type { Slot, Slots } from './commands.ts';
 import { commandsOf, KEYS } from './commands.ts';
 import { listenToPanels } from './listen.ts';
@@ -34,6 +35,7 @@ export class Hud {
   private readonly minimap: Minimap;
   private readonly advice: Advice;
   private readonly watch: WatchPanels;
+  private readonly call: CallButton;
   private readonly res = new Slate($('#res'));
   private readonly age = new Slate($('#age'));
   private readonly info = new Slate($('#info'));
@@ -50,6 +52,7 @@ export class Hud {
     this.minimap = new Minimap(g);
     this.advice = new Advice(g);
     this.watch = new WatchPanels(g, this);
+    this.call = new CallButton(g, this);
   }
 
   start(): void {
@@ -112,6 +115,7 @@ export class Hud {
         }
       }
     }
+    this.call.refresh();
     if (g.show) {
       this.info.write(selectionPanel(g));
       this.hold.write(countdowns(w, true));

@@ -19,6 +19,7 @@ const KEYS_AND_CLICKS: readonly [what: string, how: string][] = [
   ['Next idle villager / soldier', '. and ,'],
   ['All idle villagers / soldiers', 'Shift + . and ,'],
   ['Whole army', 'M'],
+  ['Call your allies when you are attacked', 'N'],
   ['Town center', 'H'],
   ['Go to barracks, range, pens, aerie, siege, castle', 'Ctrl + B A L J K V'],
   ['Go to dock, smith, market, shrine, scriptorium', 'Ctrl + D S M Y U'],

@@ -8,6 +8,15 @@
     height: 122px;
     margin-top: 34px;
   }
+  /* above the map there is room for a button as large as a thumb */
+  #hud.allied #mini {
+    margin-top: 46px;
+  }
+  #call {
+    height: 44px;
+    min-width: 108px;
+    font-size: 18px;
+  }
   #cmd {
     grid-template-columns: repeat(5, 48px);
     grid-auto-rows: 52px;
@@ -156,6 +165,33 @@
     height: 27px;
     padding: 0 5px 0 3px;
   }
+  /* beside the map, in a place of its own */
+  #hud.allied #bar {
+    grid-template-columns: minmax(0, 1fr) 206px;
+  }
+  #hud.allied #mapbox {
+    width: 206px;
+    padding-left: 59px;
+  }
+  #hud.allied #mini {
+    margin-top: 0;
+  }
+  #hud.allied #idle {
+    left: 54px;
+  }
+  #call {
+    left: 2px;
+    right: auto;
+    top: 5px;
+    width: 50px;
+    min-width: 0;
+    height: 72px;
+    padding: 0 2px;
+    flex-direction: column;
+    font-size: 15px;
+    line-height: 1;
+    white-space: normal;
+  }
   #log,
   #scores {
     bottom: 196px;
@@ -239,5 +275,8 @@
   .res.bad {
     animation: none;
     background: #7a1c10;
+  }
+  #call.ready {
+    animation: none;
   }
 }

@@ -12,7 +12,7 @@ import { ORDER } from './resources.ts';
 import type { Tip } from './tooltip.ts';
 
 /** Panels are drawn again often, so they act on press. A click without one comes from the keyboard. */
-function onPress(el: HTMLElement, f: (e: MouseEvent) => void): void {
+export function onPress(el: HTMLElement, f: (e: MouseEvent) => void): void {
   el.addEventListener('pointerdown', (e) => {
     if (!e.button) {
       f(e);
@@ -25,7 +25,11 @@ function onPress(el: HTMLElement, f: (e: MouseEvent) => void): void {
   });
 }
 
-function onHover(ui: Hud, el: HTMLElement, f: (e: PointerEvent) => Tip | null | undefined): void {
+export function onHover(
+  ui: Hud,
+  el: HTMLElement,
+  f: (e: PointerEvent) => Tip | null | undefined,
+): void {
   el.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'touch') {
       ui.tip(f(e), e);

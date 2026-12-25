@@ -335,6 +335,18 @@ export interface Ferry {
   t: number;
 }
 
+/** Soldiers a computer player has sent to an ally who called. */
+export interface Aid extends Point {
+  /** The ally. */
+  to: number;
+  ids: number[];
+  step: 'go' | 'stay' | 'home';
+  /** When they last fought there, or, on the way, when an enemy was last there. */
+  seen: number;
+  /** When they give up walking. */
+  until: number;
+}
+
 /** What a computer player has in mind. Saved with the battle. */
 export interface Mind {
   home: Point;
@@ -355,7 +367,12 @@ export interface Mind {
   band?: number[];
   rest?: number;
   ferries?: Ferry[];
+  /** Gone while nobody is away to help. */
+  aid?: Aid[];
 }
+
+/** Where someone was struck, and on which tick. */
+export type Blow = Point & { t: number };
 
 export type Purse = Record<ResourceKey, number>;
 export type TradeKey = 'f' | 'w' | 's';
@@ -381,6 +398,10 @@ export interface Player {
   exp: Uint8Array;
   stat: Stats;
   alarm: number;
+  /** Tick of the last call to the allies. */
+  called?: number;
+  /** The last blow from an enemy player. Kept only for a person with an ally, who may call. */
+  struck?: Blow;
   market: Record<TradeKey, number>;
   /** Units and buildings as this player has them. */
   us: Record<UnitId, UnitStats>;
@@ -399,6 +420,17 @@ export interface Verdict {
   time: number;
 }
 
+/** What a computer ally says to a call. */
+export interface CallAnswer {
+  p: number;
+  /** Soldiers it sends now. */
+  n: number;
+  /** Soldiers who were already helping. */
+  had?: number;
+  /** It is attacked itself, has too few soldiers, no way to get there, or all of them fight elsewhere. */
+  why?: 'attacked' | 'few' | 'way' | 'away';
+}
+
 export type GameEvent =
   | { t: 'gone'; e: Resource }
   | { t: 'age' | 'tech'; p: number; id: TechId }
@@ -414,6 +446,7 @@ export type GameEvent =
   | { t: 'shot'; kind: Missile; x: number; z: number; d: number }
   | { t: 'boom'; kind: Missile; x: number; z: number; r: number }
   | { t: 'alarm'; p: number; x: number; z: number; b: boolean }
+  | { t: 'call'; p: number; x: number; z: number; answers: CallAnswer[] }
   | { t: 'die'; type: UnitId; x: number; z: number; dir: number; owner: number; id: number }
   | { t: 'raise'; x: number; z: number }
   | RuinEvent
@@ -466,6 +499,7 @@ export type Command =
   | [op: 'trade', what: TradeKey, buy: boolean]
   | [op: 'destroy', ids: number[]]
   | [op: 'bell']
+  | [op: 'call']
   | [op: 'eject', from: number]
   | [
       op: 'place',
@@ -508,6 +542,9 @@ export interface SavedPlayer {
   pop?: number;
   cap?: number;
   alarm?: number;
+  /** Only there after a call. */
+  called?: number;
+  struck?: Blow;
   exp: Runs | null;
 }
 /** Terrain is not in here: it is made again from the config. */

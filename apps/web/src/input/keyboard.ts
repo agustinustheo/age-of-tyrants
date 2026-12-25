@@ -1,6 +1,7 @@
 // The keyboard.
 import type { BuildingId } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
+import { callAllies } from '../game/call.ts';
 import type { Battle, Game } from '../game/game.ts';
 import { changePace, destroy } from '../game/orders.ts';
 import { cycle, selectArmy, selectEvery, selectIdle } from '../game/selecting.ts';
@@ -199,6 +200,9 @@ function plainKey(g: Battle, c: string, shift: boolean): void {
       break;
     case 'KeyM':
       selectArmy(g);
+      break;
+    case 'KeyN':
+      callAllies(g);
       break;
     case 'KeyH':
       cycle(g, 'tc');
