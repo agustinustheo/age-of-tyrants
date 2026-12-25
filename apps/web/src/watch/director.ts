@@ -46,7 +46,7 @@ const TIME: Record<Kind, readonly [least: number, most: number]> = {
 };
 /** No shot is shorter, whatever happens. */
 export const SHORTEST = 3.5;
-/** Most changes of picture in a minute, unless something huge happens. */
+/** Most changes of picture in a minute, unless what it shows is over. */
 export const CUTS = 9;
 /** A score from which nothing may be missed. */
 const HUGE = 84;
@@ -206,10 +206,16 @@ export class Director {
       next.heat === 2 &&
       far(story, next) < 40 &&
       next.who.every((p) => story.who.includes(p));
-    if (next.kind === 'end' || (next.score >= HUGE && other > mine + 12 && !same)) {
+    this.changes = this.changes.filter((t) => now - t < 60);
+    if (next.kind === 'end') {
       return true;
     }
-    this.changes = this.changes.filter((t) => now - t < 60);
+    if (this.changes.length >= CUTS && gone === 0) {
+      return false; // enough for one minute
+    }
+    if (next.score >= HUGE && other > mine + 12 && !same) {
+      return true;
+    }
     const tight = this.changes.length >= CUTS - 1;
     if (age < (tight ? least + 5 : least)) {
       // from quiet life to a fight it may go a little sooner

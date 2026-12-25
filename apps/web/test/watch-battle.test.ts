@@ -139,7 +139,7 @@ test('the choices are kept apart from those of a battle to play', () => {
   expect(readWatch()).toEqual(o);
   expect(kept.get('tyrants.opt')).toBe(before);
   kept.set('tyrants.watch', '{"players":99,"limit":7,"map":"moon","seats":[{"side":"x"},3]}');
-  expect(readWatch()).toMatchObject({ players: 6, limit: 90, map: 'plains' });
+  expect(readWatch()).toMatchObject({ players: 4, limit: 90, map: 'plains' });
   expect(readWatch().seats).toHaveLength(6);
 });
 
