@@ -85,12 +85,12 @@ const SOURCE: Record<FactionId, FactionSource> = {
     style: 'ivory',
     motto: 'The city walks when the Sultan walks.',
     perks: [
-      'Gold miners work 15% faster',
+      'Gold miners work 10% faster',
       'Market fee is one third',
       'Dune Runners have 20% more hit points',
     ],
     fx: [
-      ['p', 'gg', '*', 1.15],
+      ['p', 'gg', '*', 1.1],
       ['p', 'fee', '+', -0.2],
       ['u', 'duneRunner', 'hp', '*', 1.2],
     ],
@@ -191,16 +191,16 @@ const SOURCE: Record<FactionId, FactionSource> = {
     style: 'sapphire',
     motto: 'Where the river goes, the Armada has already been.',
     perks: [
-      'Ships cost 15% less and have 10% more hit points',
+      'Ships cost 20% less and have 20% more hit points',
       'Fishing boats work 40% faster',
-      'Marsh Rangers and River Reapers cost 15% less and have 20% more hit points',
+      'Marsh Rangers and River Reapers cost 20% less and have 25% more hit points',
     ],
     fx: [
-      ['u', 'ship', 'cost', '*', 0.85],
-      ['u', 'ship', 'hp', '*', 1.1],
+      ['u', 'ship', 'cost', '*', 0.8],
+      ['u', 'ship', 'hp', '*', 1.2],
       ['p', 'gfish', '*', 1.4],
-      ['u', 'amph', 'cost', '*', 0.85],
-      ['u', 'amph', 'hp', '*', 1.2],
+      ['u', 'amph', 'cost', '*', 0.8],
+      ['u', 'amph', 'hp', '*', 1.25],
     ],
     tech: [
       'Tidal Harness',
