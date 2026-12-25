@@ -6,6 +6,7 @@ import { UNITS } from '../data/units.ts';
 import { atan2, cos, hypot, sin } from '../exact.ts';
 import type { AttackKind, Building, AttackPlan, Point, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { invades } from './invasion.ts';
 import type { Turn } from './turn.ts';
 
 type Range = readonly [from: number, to: number];
@@ -96,7 +97,8 @@ export function planNext(t: Turn, force: readonly Unit[], fleet: readonly Unit[]
     // across the sea a few are soon lost
     raid: !t.noLand && force.length >= PARTY[0] + 1 && seesCamp(t),
     feint: !t.noLand,
-    air: flyers(force).length >= WING,
+    // they strike together with the transports there
+    air: !invades(t) && flyers(force).length >= WING,
     sea: fleet.length >= WING,
   };
   const kinds = (Object.entries(style.likes) as [Chosen, number][]).filter(

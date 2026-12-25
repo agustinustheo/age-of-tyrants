@@ -1,11 +1,18 @@
 // Battles for the tests of exact copies, and a look at every place where two of them differ.
-import type { BattleConfig, FactionId, MapId } from '../../src/index.ts';
+import type { BattleConfig, FactionId, MapId, MapSizeId } from '../../src/index.ts';
 import { FACTIONS, landFor, readCopy, World } from '../../src/index.ts';
+import { freshFields } from '../../src/ways.ts';
 
 const SIDES = Object.keys(FACTIONS) as FactionId[];
-export const battle = (map: MapId, seed: number, players: number, people = 0): BattleConfig => ({
+export const battle = (
+  map: MapId,
+  seed: number,
+  players: number,
+  people = 0,
+  size: MapSizeId = 'small',
+): BattleConfig => ({
   map,
-  ...landFor('small', players - 1),
+  ...landFor(size, players - 1),
   seed,
   popCap: 150,
   start: 'high',
@@ -56,13 +63,16 @@ export function differences(a: unknown, b: unknown, at = 'world'): string[] {
   }
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   const nav = at.endsWith('.nav');
+  const field = at.includes('.nav.fields');
   return [...keys]
-    .filter((k) => !LEFT_OUT.includes(k) && !(nav && SEARCH.includes(k)))
+    .filter((k) => !LEFT_OUT.includes(k) && !(nav && SEARCH.includes(k)) && !(field && k === 'nav'))
     .flatMap((k) => differences((a as never)[k], (b as never)[k], `${at}.${k}`).slice(0, 5));
 }
 
 /** Someone else's world, from a copy that was sent as text. */
 export const viaText = (w: World): World => {
+  w.nav.fields = freshFields(w.nav, w.tick); // as before every search
+
   const again = new World(w.cfg);
   const copy = readCopy(JSON.parse(JSON.stringify(w.copy())), again);
   if (!copy) {

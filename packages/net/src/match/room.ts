@@ -3,12 +3,13 @@ import type { BattleConfig, FactionId, World } from '@tyrants/sim';
 import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { clean, pick, whole } from '../messages/check.ts';
 import type { HeardLobby, Hello, Lobby, RoomSettings, Seat } from '../messages/match.ts';
+import { NEWEST_LAND } from '../messages/field.ts';
 import { isSpeed, isStart, SEATS } from '../messages/match.ts';
 import { dropAhead } from './log.ts';
 import type { Match, Who } from './match.ts';
 import { opens } from './proof.ts';
 import { present, showLock } from './seats.ts';
-import { newLand, setupOf } from './setup.ts';
+import { behind, newLand, setupOf } from './setup.ts';
 
 export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown>>): Lobby {
   const id = m.link.id ?? '';
@@ -32,6 +33,7 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
         f: pick(FACTIONS, m.who.faction, 'iron'),
         m: 1,
         r: true,
+        v: NEWEST_LAND,
       },
     ],
     out: [],
@@ -45,7 +47,7 @@ export function openRoom(m: Match, o: Partial<Record<keyof RoomSettings, unknown
 export function hail(m: Match): void {
   const { name, faction, team, ready } = m.who;
   m.shown = showLock(m);
-  m.send({ t: 'hi', n: name, g: m.tag, x: m.shown, f: faction, m: team, r: ready });
+  m.send({ t: 'hi', n: name, g: m.tag, x: m.shown, f: faction, m: team, r: ready, v: NEWEST_LAND });
 }
 
 export function updateMe(
@@ -145,7 +147,12 @@ export function removeSeat(m: Match, i: number): void {
   m.changed();
 }
 
-export function whyNotStart(seats: readonly Seat[]): string | null {
+export function whyNotStart(l: Pick<Lobby, 'size' | 'seats'>): string | null {
+  const { seats } = l;
+  const old = behind(l);
+  if (old) {
+    return `${old.n || 'One player'} has an older version of the game. They have to load the page again, or you can choose a small map.`;
+  }
   return seats.length < 2
     ? 'Wait for a friend to join, or add a computer player.'
     : new Set(seats.map((s) => s.m)).size < 2
@@ -242,6 +249,10 @@ export function greet(m: Match, l: Lobby, from: string, hi: Hello): void {
       delete m.st[i + 1];
     }
     if (l.cfg) {
+      if (hi.v < (l.cfg.land ?? 0)) {
+        // an old copy of the page cannot show this battle
+        return;
+      }
       present(m, i + 1);
       m.t.lob = Math.min(m.t.lob ?? -1e9, m.now - 1.6);
       return;
@@ -269,6 +280,7 @@ export function greet(m: Match, l: Lobby, from: string, hi: Hello): void {
   s.f = pick(FACTIONS, hi.f, s.f);
   s.m = whole(hi.m, 1, SEATS, s.m);
   s.r = hi.r;
+  s.v = hi.v;
   if (was !== JSON.stringify(s) || !s.told) {
     s.told = 1;
     m.changed();
@@ -308,12 +320,14 @@ function newHost(m: Match, l: Lobby, from: string, another: boolean | null | und
   dropAhead(m);
 }
 
+const NEWER = 'The host has a newer version of the game. Load this page again to';
+
 /** The host's word on the room. */
 export function heed(m: Match, from: string, heard: HeardLobby): void {
   if (!mayHost(m, from, heard)) {
     return;
   }
-  const { begun, land, ...said } = heard;
+  const { begun, field, strange, ...said } = heard;
   const room = { ...said, w: said.w ?? [] };
   const moved = m.lob && m.lob.h !== from;
   const hostTag = (r: { h: string; seats: Seat[] } | null) => r?.seats.find((s) => s.p === r.h)?.g;
@@ -331,9 +345,15 @@ export function heed(m: Match, from: string, heard: HeardLobby): void {
   }
   const l: Lobby = {
     ...room,
-    cfg: begun ? setupOf(room, { size: newLand(room).size, land }) : null,
+    cfg: begun ? setupOf(room, { size: field.size ?? newLand(room).size, land: field.land }) : null,
   };
   m.lob = l;
+  m.outdated = strange;
+  if (strange) {
+    m.refused = `${NEWER} ${m.watches ? 'watch' : 'play'}.`;
+    m.on.room?.(m);
+    return;
+  }
   if (m.watches) {
     if (moved) {
       newHost(m, l, from, another);

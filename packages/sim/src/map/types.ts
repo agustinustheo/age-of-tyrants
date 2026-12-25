@@ -64,6 +64,8 @@ export interface Draft extends Omit<GameMap, 'hgt'> {
   wide: boolean;
   /** With fish along the shores, and ponds near home. */
   fish: boolean;
+  /** Laid out by the rules for the largest maps. */
+  vast: boolean;
 }
 
 export const inside = (m: Draft, x: number, z: number): boolean =>

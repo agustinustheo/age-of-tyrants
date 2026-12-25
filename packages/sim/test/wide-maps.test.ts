@@ -40,12 +40,12 @@ const at = (nav: Nav, t: { x: number; z: number }): number => nav.compAt(t.x, t.
 const beside = (nav: Nav, t: Thing, region: number): boolean =>
   nav.touches({ x0: t.x, z0: t.z, x1: t.x + 1, z1: t.z + 1 }, 0, region);
 
-test('small is the size there always was, and the others have 1.5 and 2 times the land', () => {
+test('small is the size there always was, and the others have 3 and 4 times the land', () => {
   expect(landFor('small', 3)).toEqual({ size: MAP_SIZE[3], land: 3 });
   for (const foes of FOES) {
     const small = MAP_SIZE[foes] ** 2;
-    expect(MAP_SIZES.standard.tiles[foes] ** 2 / small).toBeCloseTo(1.5, 1);
-    expect(MAP_SIZES.large.tiles[foes] ** 2 / small).toBeCloseTo(2, 1);
+    expect(MAP_SIZES.standard.tiles[foes] ** 2 / small).toBeCloseTo(3, 1);
+    expect(MAP_SIZES.large.tiles[foes] ** 2 / small).toBeCloseTo(4, 1);
   }
 });
 
@@ -60,8 +60,13 @@ test.each(KINDS)('%s: nobody is cut off, and everyone has as much to find', (map
         const homes = m.starts.map((s) => at(nav, s));
         expect(homes.every(Boolean), `${name}: everyone stands on open ground`).toBe(true);
         const apart = new Set(homes).size;
-        // two or three players have an island each. For more of them a ring of shallows joins the isles
-        expect(apart, `${name}: lands`).toBe(map === 'isles' && foes < 3 ? foes + 1 : 1);
+        // an island for each, or one for two, or all of them joined by shallows
+        const lands = map === 'isles' ? [1, (foes + 1) / 2, foes + 1] : [1];
+        expect(lands, `${name}: lands`).toContain(apart);
+        expect(
+          homes.every((h) => homes.filter((o) => o === h).length === homes.length / apart),
+          `${name}: as many on each`,
+        ).toBe(true);
 
         // what is closer to home than to anyone else and within walking distance
         const own = m.starts.map(() => ({ gold: 0, stone: 0, berry: 0, food: 0 }));
@@ -94,40 +99,13 @@ test.each(KINDS)('%s: nobody is cut off, and everyone has as much to find', (map
   );
 });
 
-test('isles: a ring of equal shallows joins four players and more, and leaves the sea in one piece', () => {
+test('isles: where shallows join the islands, the sea is still in one piece', () => {
   for (const size of WIDE) {
-    for (const foes of [3, 4, 5]) {
+    for (const foes of FOES) {
       for (const seed of SEEDS) {
         const name = `${size} ${foes + 1} players seed ${seed}`;
-        const m = make('isles', size, foes, seed);
-        const { N } = m;
-        // walking without the island of any one player still leads to all the others: it is a ring, not a chain
-        m.starts.forEach((gone, i) => {
-          const dry = m.ter.map((t, k) =>
-            Math.hypot((k % N) - gone.x, Math.floor(k / N) - gone.z) < N * 0.2 ? 4 : t,
-          );
-          const nav = new Nav(N, dry);
-          nav.regions();
-          const rest = m.starts.filter((_, k) => k !== i).map((s) => at(nav, s));
-          expect(new Set(rest).size, `${name}: without player ${i + 1}`).toBe(1);
-        });
-        const nav = walk(m);
-        const steps = m.starts.map((s, i) => {
-          const to = m.starts[(i + 1) % m.starts.length];
-          const goal = { x0: to.x, z0: to.z, x1: to.x + 1, z1: to.z + 1 };
-          const way = nav.find(s.x, s.z, goal, 0, 0, -1, N * N) ?? [];
-          expect(nav.partial, name).toBe(false);
-          let from = [s.x, s.z];
-          let far = 0;
-          for (const next of way) {
-            far += Math.hypot(next[0] - from[0], next[1] - from[1]);
-            from = next;
-          }
-          return far;
-        });
-        expect(Math.max(...steps) / Math.min(...steps), `${name}: ${steps}`).toBeLessThan(1.5);
         // ships sail over shallows, so every coast is on the same sea
-        const seas = nav.size[1].filter((tiles) => tiles > 40);
+        const seas = walk(make('isles', size, foes, seed)).size[1].filter((tiles) => tiles > 40);
         expect(seas.length, `${name}: seas`).toBe(1);
       }
     }
@@ -145,8 +123,8 @@ test.each(KINDS)('%s: more land means more to find', (kind) => {
     const small = count('small', foes);
     count('standard', foes).forEach((n, i) => {
       const what = FINDS[i].join();
-      // six islands that lie apart leave no more room for trees than one land they all share
-      const least = kind === 'isles' && foes === 5 && what === 'tree' ? 1 : 1.15;
+      // islands that lie apart leave no more room for trees than one land they all share
+      const least = kind === 'isles' && what === 'tree' ? 1 : 1.15;
       expect(n / small[i], `${what} with ${foes + 1} players`).toBeGreaterThan(least);
     });
   }

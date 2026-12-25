@@ -27,7 +27,7 @@ const FRESH = 10;
 const AGAIN = 10;
 const SAME = 30;
 /** Seconds between two pieces, so that the turns find their way in between, and between two rounds. */
-const PIECE = 0.2;
+const PIECE = 0.1;
 const REST = 5;
 
 /** What the host does for those who watch. */
@@ -246,6 +246,9 @@ export function lookOn(m: Match): void {
     return; // it is on its way
   }
   if (at !== o.what) {
+    if (o.what === null && at === -1) {
+      o.at = -1e9; // until now it only said that it is here
+    }
     o.asked = 0;
     o.what = at;
   }

@@ -122,6 +122,8 @@ export class Match {
   lob: Lobby | null = null;
   /** Why there is no seat here for this player. */
   refused: string | null = null;
+  /** This page is too old for the map of the room. */
+  outdated = false;
   /** They left for good. */
   dead = false;
   /** Seconds, from the last tick. */
@@ -323,7 +325,7 @@ export class Match {
 
   /** Why the battle cannot start yet, or null. */
   why(): string | null {
-    return whyNotStart(this.lob?.seats ?? []);
+    return this.lob && whyNotStart(this.lob);
   }
 
   start(): void {

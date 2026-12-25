@@ -60,22 +60,22 @@ export const MAPS: Record<MapId, MapDef> = {
   },
   river: {
     name: 'The Long River',
-    desc: 'A river with shallow fords splits the land. Boats and crocodiles matter.',
+    desc: 'A winding river with shallow fords splits the land. Boats and crocodiles matter.',
     biome: 'forest',
   },
   isles: {
     name: 'Shattered Isles',
-    desc: 'Everyone starts on an island. Win by sea, by swimming, or from the sky.',
+    desc: 'Islands in an open sea. Win with ships, by swimming, or from the sky.',
     biome: 'forest',
   },
   dunes: {
     name: 'Dune Sea',
-    desc: 'Desert with oases and little wood. Gold is plentiful.',
+    desc: 'Desert with little water and little wood. Gold is plentiful.',
     biome: 'desert',
   },
   fjord: {
     name: 'Frostfjord',
-    desc: 'Snowbound pine forest around a frozen-edged lake.',
+    desc: 'Snowbound pine forest along deep, cold water. Ships matter here.',
     biome: 'snow',
   },
 };

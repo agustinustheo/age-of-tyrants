@@ -291,3 +291,16 @@ test('a host from before anyone could watch is no trouble', async () => {
   expect(v.m.refused).toContain('older version');
   expect(same(P[0], P[1])).toBe(true);
 }, 60_000);
+
+test('a page that is too old for the map is told to load again', async () => {
+  const [table, P] = await battle();
+  const send = P[0].link.send.bind(P[0].link);
+  P[0].link.send = (m, low, to) =>
+    send(m.t === 'lob' && m.cfg ? { ...m, cfg: { ...m.cfg, land: 99 as never } } : m, low, to);
+  const v = viewer(table);
+  await table.go(5);
+  expect(v.m.playing).toBe(false);
+  expect(v.m.refused).toBe(
+    'The host has a newer version of the game. Load this page again to watch.',
+  );
+}, 60_000);

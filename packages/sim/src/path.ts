@@ -3,6 +3,7 @@
 import type { Domain } from './data/ids.ts';
 import { hypot } from './exact.ts';
 import type { Rect, Spot } from './types.ts';
+import type { Field } from './ways.ts';
 
 export type DomainIndex = 0 | 1 | 2;
 export const DOM: Record<Exclude<Domain, 'air'>, DomainIndex> = { land: 0, water: 1, amph: 2 };
@@ -35,6 +36,13 @@ export class Nav {
   readonly size: number[][] = [[0], [0], [0]];
   /** The regions are out of date. */
   dirty = true;
+  /** Goes up with every building that is put down: what was known about ways may no longer hold. */
+  shut = 0;
+  /** Ways for many to the same place: see ways.ts. The newest first. */
+  fields: Field[] = [];
+  /** More has changed than the tiles in `opened`, so all regions have to be found again. */
+  changed = true;
+  opened: number[] = [];
   /** Tiles the last search looked at, and whether it fell short of the goal. */
   exp = 0;
   partial = false;
@@ -85,8 +93,59 @@ export class Nav {
     return this.gate[i] > 0 && (team === -1 || this.gate[i] === team + 1);
   }
 
+  /** Something solid is gone from tile i. */
+  open(i: number): void {
+    this.block[i] = 0;
+    this.opened.push(i);
+    this.dirty = true;
+  }
+
+  /** Tiles have been built on, or cleared of a building. */
+  change(): void {
+    this.changed = true;
+    this.dirty = true;
+  }
+
+  /** Joins the opened tiles to the regions around them. False when that joins two regions, or is too much. */
+  private grow(): boolean {
+    const { N, opened } = this;
+    if (this.changed || opened.length > 200) {
+      return false;
+    }
+    for (const i of opened) {
+      const x = i % N;
+      for (const d of [0, 1, 2] as const) {
+        const c = this.comp[d];
+        if (c[i] || !this.passI(i, d, -1)) {
+          continue;
+        }
+        let near = 0;
+        for (const j of [x > 0 ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) {
+          const k = j >= 0 && j < N * N ? c[j] : 0;
+          if (k && near && k !== near) {
+            return false;
+          }
+          near ||= k;
+        }
+        if (near) {
+          this.size[d][near]++;
+        } else {
+          near = this.size[d].push(1) - 1;
+        }
+        c[i] = near;
+      }
+    }
+    return true;
+  }
+
   regions(): void {
     this.dirty = false;
+    const grown = this.grow();
+    this.changed = false;
+    this.opened = [];
+    if (grown) {
+      return;
+    }
     const { N, stack } = this;
     const S = N * N;
     for (const d of [0, 1, 2] as const) {
@@ -390,9 +449,11 @@ export class Nav {
       pts.push([(i % N) + 0.5, ((i / N) | 0) + 0.5]);
     }
     pts.reverse();
-    if (!pts.length) {
-      return [];
-    }
+    return this.pull(sx, sz, pts, dom, team);
+  }
+
+  /** Leaves out the tiles that a straight walk passes anyway. */
+  pull(sx: number, sz: number, pts: readonly Spot[], dom: DomainIndex, team: number): Spot[] {
     const out: Spot[] = [];
     let cx = sx;
     let cz = sz;

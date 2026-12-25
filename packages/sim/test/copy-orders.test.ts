@@ -3,8 +3,8 @@ import { expect, test } from 'vitest';
 import { readCopy, World } from '../src/index.ts';
 import { battle, steps, viaText } from './support/copies.ts';
 
-test('orders of a person do the same in both', () => {
-  const w = new World(battle('river', 9, 3, 1));
+test.each(['small', 'standard'] as const)('orders of a person do the same in both, %s', (size) => {
+  const w = new World(battle('river', 9, 3, 1, size));
   let c = viaText(w);
   let s = 5;
   const R = () => (s = (s * 16807) % 2147483647) / 2147483647;
@@ -54,7 +54,9 @@ test('what is no copy of this battle is refused', () => {
     (c) => ({ ...c, units: [{ ...c.units[0], type: '<img src=x onerror=alert(1)>' }] }),
     (c) => ({ ...c, more: { ...c.more, vis: [[], [], [0, 5]] } }),
     (c) => ({ ...c, more: { ...c.more, paths: [[1, [[null, 2]]]] } }),
-    (c) => ({ ...c, more: { ...c.more, comp: [[1, 2]] } }),
+    (c) => ({ ...c, more: { ...c.more, names: [[1, 2]] } }),
+    (c) => ({ ...c, more: { ...c.more, old: { comp: [[1, 2]], changed: true, opened: [] } } }),
+    (c) => ({ ...c, more: { ...c.more, fields: [{ goal: 1, steps: '9' }] } }),
   ];
   for (const f of bad) {
     expect(readCopy(f(good()), w), String(f)).toBeNull();

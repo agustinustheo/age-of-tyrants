@@ -504,7 +504,7 @@ export class Friends {
   }
 
   private changed(m: Match): void {
-    if (m.refused && !m.playing && !m.watches && !m.twin && noSeat(m)) {
+    if (m.refused && !m.playing && !m.watches && !m.twin && !m.outdated && noSeat(m)) {
       // the last seat went, or the battle began, while they were on their way
       if (readSeat()?.code === this.code) {
         this.forget();
@@ -515,8 +515,8 @@ export class Friends {
     watchRoom(m);
     if (m.refused && !m.playing) {
       const text = m.refused;
-      // a seat that is taken by another tab stays theirs
-      if (m.twin) {
+      // a seat that is taken by another tab stays theirs, and so does one for which this page is too old
+      if (m.twin || (m.outdated && !m.watches)) {
         setSeatAside();
       } else {
         this.forget();

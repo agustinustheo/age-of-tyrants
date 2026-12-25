@@ -6,7 +6,10 @@ import * as THREE from 'three';
 import { BIOME } from './biomes.ts';
 import { SUN, TOS } from './projection.ts';
 
-export function paintGround(w: World, biome: Biome): THREE.Mesh {
+/** Tiles along one side of a piece of the ground. Pieces outside the picture are not drawn. */
+const PIECE = 24;
+
+export function paintGround(w: World, biome: Biome): THREE.Group {
   const B = BIOME[biome];
   const N = w.N;
   const S = 2;
@@ -36,6 +39,9 @@ export function paintGround(w: World, biome: Biome): THREE.Mesh {
       pos[k + 2] = z;
       const o = [0, 0, 0];
       let W = 0;
+      const du = (Fz(x * 0.8 + 9, z * 0.8, 2) - 0.5) * 1.5;
+      const dv = (Fz(x * 0.8, z * 0.8 + 9, 2) - 0.5) * 1.5;
+      const m = Fz(x * 0.16, z * 0.16, 3);
       for (const [a, b] of [
         [-0.4, -0.4],
         [0.4, -0.4],
@@ -43,13 +49,12 @@ export function paintGround(w: World, biome: Biome): THREE.Mesh {
         [0.4, 0.4],
         [0, 0],
       ]) {
-        const u = x + a + (Fz(x * 0.8 + 9, z * 0.8, 2) - 0.5) * 1.5;
-        const v = z + b + (Fz(x * 0.8, z * 0.8 + 9, 2) - 0.5) * 1.5;
+        const u = x + a + du;
+        const v = z + b + dv;
         const q = Math.max(0, Math.min(N - 1, u | 0));
         const p = Math.max(0, Math.min(N - 1, v | 0));
         const t = ter[p * N + q];
         const P = pal[t];
-        const m = t === 0 ? Fz(x * 0.16, z * 0.16, 3) : 0;
         for (let d = 0; d < 3; d++) {
           o[d] += t === 0 ? P[d] + (g2[d] - P[d]) * Math.min(1, Math.max(0, (m - 0.35) * 3)) : P[d];
         }
@@ -99,10 +104,34 @@ export function paintGround(w: World, biome: Biome): THREE.Mesh {
       if(uKind==0) c*=.52+.22*a+.30*b+.34*s+.16*(p-.5)+.16*step(.93,p); else if(uKind==1){ float r=sin((q.x*.8+q.y*2.2+n3(vec3(q*.5,2.))*5.)*4.); c*=.80+.14*a+.12*b+.08*s+.055*r+.08*(p-.5); } else { c*=.84+.12*b+.08*s+.05*(p-.5); c=mix(c,c*vec3(.8,.9,1.05),(1.-a)*.7); }
       c*=mix(1.,.6,smoothstep(.02,-.24,vW.y)); float l=max(0.,dot(normalize(vN),uS))/uS.y; c*=.32+.68*pow(l,1.7); c=toS(c*1.05); c=floor(c*36.+.5)/36.; gl_FragColor=vec4(fow(c,q),1.); }`,
   });
-  const mesh = new THREE.Mesh(g, m);
-  mesh.frustumCulled = false;
-  mesh.renderOrder = 0;
-  return mesh;
+  const all = new THREE.Group();
+  const P = PIECE * S;
+  for (let j = 0; j < V - 1; j += P) {
+    for (let i = 0; i < V - 1; i += P) {
+      const piece = new THREE.BufferGeometry();
+      piece.setAttribute('position', g.getAttribute('position'));
+      piece.setAttribute('normal', g.getAttribute('normal'));
+      piece.setAttribute('color', g.getAttribute('color'));
+      const own: number[] = [];
+      for (let v = j; v < Math.min(V - 1, j + P); v++) {
+        const row = v * (V - 1) * 6;
+        for (let k = row + i * 6; k < row + Math.min(V - 1, i + P) * 6; k++) {
+          own.push(idx[k]);
+        }
+      }
+      piece.setIndex(new THREE.BufferAttribute(new Uint32Array(own), 1));
+      const r = PIECE / 2;
+      // the ground is never more than a few tiles high or deep
+      piece.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(i / S + r, 0, j / S + r),
+        Math.hypot(r, r) + 6,
+      );
+      const mesh = new THREE.Mesh(piece, m);
+      mesh.renderOrder = 0;
+      all.add(mesh);
+    }
+  }
+  return all;
 }
 
 /** The water, or null on a dry map. */

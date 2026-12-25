@@ -94,7 +94,22 @@
   "fjord-132-6-4711-3": "kt8i0o",
   "fjord-98-2-1-4": "10tdtrp",
   "fjord-132-4-12345-4": "of0zns",
-  "fjord-187-6-4711-4": "ca02jk"
+  "fjord-187-6-4711-4": "ca02jk",
+  "plains-139-2-1-5": "a0ls7v",
+  "plains-187-4-12345-5": "yq3f9n",
+  "plains-264-6-4711-5": "1nlll6w",
+  "river-139-2-1-5": "3ump1y",
+  "river-187-4-12345-5": "1xbs94n",
+  "river-264-6-4711-5": "1ttda5a",
+  "isles-139-2-1-5": "1dzgtcy",
+  "isles-187-4-12345-5": "98a2gw",
+  "isles-264-6-4711-5": "dhkne4",
+  "dunes-139-2-1-5": "8gf05",
+  "dunes-187-4-12345-5": "1ojggv9",
+  "dunes-264-6-4711-5": "1444373",
+  "fjord-139-2-1-5": "1lmazye",
+  "fjord-187-4-12345-5": "1h2ir2m",
+  "fjord-264-6-4711-5": "17cjitx"
  },
  "data": {
   "AGES": "1ath66o",
@@ -104,14 +119,14 @@
   "FACTIONS": "1ws0uh7",
   "FORMATIONS": "1xjn786",
   "LEADERS": "d4wqo",
-  "MAPS": "1ncv616",
+  "MAPS": "kacyyo",
   "MAP_SIZE": "whxtx",
   "PLAYER_COLORS": "nmy4np",
   "RES": "636x9y",
   "STANCES": "1mjyl54",
   "TECHS": "d826zk",
   "TRAINS": "8ztk3m",
-  "UNITS": "16ssdsz",
-  "MAP_SIZES": "19ew4ms"
+  "UNITS": "1adgnc5",
+  "MAP_SIZES": "vy70n6"
  }
 }

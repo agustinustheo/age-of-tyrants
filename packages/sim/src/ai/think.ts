@@ -5,6 +5,7 @@ import type { Mind, Player, Point, Unit } from '../types.ts';
 import { DT } from '../time.ts';
 import type { World } from '../world.ts';
 import { commandArmy, fetchRelics, pickFoe, raiseArmy } from './army.ts';
+import { endDraw, saveForWonder } from './draw.ts';
 import {
   balanceMarket,
   buildHouse,
@@ -14,6 +15,7 @@ import {
   trainVillagers,
 } from './economy.ts';
 import { employFishers, employSettlers, employVillagers } from './gatherers.ts';
+import { manageFleet } from './fleet.ts';
 import type { JobId } from './hands.ts';
 import { doJobs, rest } from './hands.ts';
 import { QUIET } from './mind.ts';
@@ -28,6 +30,7 @@ const JOBS: readonly (readonly [JobId, (t: Turn) => void])[] = [
   ['villagers', trainVillagers],
   ['houses', buildHouse],
   ['age', planNextAge],
+  ['wonder', endDraw],
   ['town', buildTown],
   ['sites', sendBuildersToSites],
   ['work', employVillagers],
@@ -37,6 +40,7 @@ const JOBS: readonly (readonly [JobId, (t: Turn) => void])[] = [
   ['research', researchSomething],
   ['train', raiseArmy],
   ['army', commandArmy],
+  ['fleet', manageFleet],
   ['relics', fetchRelics],
   ['ferries', manageFerries],
 ];
@@ -49,6 +53,7 @@ export function think(world: World, p: Player): void {
   }
   const t = look(world, p, ai);
   saveForAge(t);
+  saveForWonder(t);
   doJobs(t, JOBS);
 }
 

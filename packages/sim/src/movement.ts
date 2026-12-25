@@ -7,6 +7,7 @@ import { rectDist } from './path.ts';
 import { shift } from './space.ts';
 import { DT } from './time.ts';
 import type { Entity, Fighter, Rect, Unit } from './types.ts';
+import { findWay } from './ways.ts';
 import type { World } from './world.ts';
 
 /** 1 arrived, 0 on the way, -1 cannot get there. */
@@ -112,16 +113,13 @@ export function go(world: World, u: Unit, rect: Rect, reach: number): Progress {
         const shore = world.limits.wide
           ? shoreTowards(world, u, rect, Math.max(reach, 0.72), D)
           : null;
-        u.path =
-          world.nav.find(
-            u.x,
-            u.z,
-            shore ?? rect,
-            shore ? 0.72 : Math.max(reach, 0.72),
-            D,
-            team,
-            world.limits.way,
-          ) || [];
+        const way = findWay(world, u, shore ?? rect, shore ? 0.72 : Math.max(reach, 0.72), D, team);
+        if (way === 'wait') {
+          world.budget = 0;
+          u.path = null;
+          return 0;
+        }
+        u.path = way || [];
         u.part = world.nav.partial || !!shore;
         world.budget -= world.nav.exp + 40;
       }

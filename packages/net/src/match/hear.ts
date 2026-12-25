@@ -17,7 +17,7 @@ export function hear(m: Match, from: string, raw: unknown): void {
   if (h.t === 'lob') {
     const known = m.lob;
     heed(m, from, h);
-    if (m.watches && m.lob && m.lob !== known) {
+    if (m.watches && m.lob && m.lob !== known && !m.outdated) {
       seeRoom(m, m.lob, h.w, h.s ?? null);
       m.on.room?.(m);
     }
