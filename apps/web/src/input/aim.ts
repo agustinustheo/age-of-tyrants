@@ -4,14 +4,16 @@ import { UNITS } from '@tyrants/sim';
 import type { Battle } from '../game/game.ts';
 import { $ } from '../page/dom.ts';
 import { cursor } from '../page/glyphs.ts';
+import { NEAR_MISS } from '../view/picking.ts';
 
 const field = $<HTMLCanvasElement>('#gl');
 
 /** Milliseconds after which a resting cursor leaves a clean picture. */
 const REST = 1200;
 
-export const pickAt = (g: Battle, x: number, y: number): Entity | null =>
-  g.v.pick(x, y) || g.v.pick(x, y, 0.22);
+/** Everything at this spot, what a click takes first at the front. */
+export const allAt = (g: Battle, x: number, y: number): Entity[] => g.v.under(x, y, NEAR_MISS);
+export const pickAt = (g: Battle, x: number, y: number): Entity | null => allAt(g, x, y)[0] ?? null;
 
 /** What an order at this spot would be. */
 export const wouldBe = (g: Battle, t: Entity): Answer => {
@@ -21,13 +23,20 @@ export const wouldBe = (g: Battle, t: Entity): Answer => {
     : 'move';
 };
 
-/** What an order at this spot is about. One of your own people hidden behind an enemy tower must not shield it. */
+/**
+ * What an order at this spot is about. One of your own people must not shield an enemy tower, and a wall not the
+ * building site behind it: when the first thing is your own and there is nothing to do with it, the next one counts.
+ */
 export function aimAt(g: Battle, x: number, y: number): Entity | null {
-  const t = pickAt(g, x, y);
-  if (!t || t.k !== 'u' || g.w.foe(g.me, t.owner) || wouldBe(g, t) !== 'move') {
-    return t;
+  const all = allAt(g, x, y);
+  const [t] = all;
+  if (!t || t.k === 'r' || g.w.foe(g.me, t.owner) || wouldBe(g, t) !== 'move') {
+    return t ?? null;
   }
-  return g.v.pick(x, y, 0, (e) => e.k === 'u' && !g.w.foe(g.me, e.owner));
+  if (t.k === 'u') {
+    return all.find((e) => e.k !== 'u' || g.w.foe(g.me, e.owner)) ?? null;
+  }
+  return all.find((e) => e.k === 'b' && e.owner === g.me && !e.done) ?? t;
 }
 
 const CURSOR = {
@@ -72,7 +81,7 @@ export function updateCursor(g: Battle): void {
     c = 'grabbing';
   } else if (p.inside && !p.drag) {
     const t = (g.sel.size && !g.show ? aimAt : pickAt)(g, p.x, p.y);
-    g.hover = t;
+    g.hover = mode?.t === 'build' ? null : t; // a building to be placed needs no other mark beside it
     if (mode?.t === 'build') {
       c = 'none';
     } else if (mode) {

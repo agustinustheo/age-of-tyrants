@@ -4,13 +4,14 @@ import { FACTIONS } from '@tyrants/sim';
 import type { Glyph } from '../page/glyphs.ts';
 import { svg } from '../page/glyphs.ts';
 import { buildingIcon, unitIcon } from '../view/sprites/icons.ts';
+import { modelFor } from '../view/women.ts';
 import { ORDER, symbol } from './resources.ts';
 
 /** A unit or building as the panels show it. */
 export const portrait = (w: World, e: Fighter): string => {
   const { color, faction } = w.players[e.owner];
   return e.k === 'u'
-    ? unitIcon(e.type, color)
+    ? unitIcon(modelFor(e.type, e.id), color)
     : buildingIcon(e.type, color, FACTIONS[faction].style);
 };
 

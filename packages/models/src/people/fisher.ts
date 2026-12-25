@@ -6,8 +6,24 @@ import type { Geo } from '../shape/geo.ts';
 import type { Joint, Surface, TubeOptions, Vec } from '../shape/types.ts';
 import { skirt } from './cloth.ts';
 import { cos, LEATHER, sin, TEAM } from './colours.ts';
+import { gown, sash } from './gown.ts';
+import { plaitInFront } from './hair.ts';
 import { helmet, humanHead } from './head.ts';
-import { arm, BARE, belt, foot, pouch, shin, thigh, TRUNK } from './human.ts';
+import {
+  arm,
+  BARE,
+  belt,
+  CLOSED,
+  foot,
+  pouch,
+  shin,
+  thigh,
+  TRUNK,
+  WOMAN_TRUNK,
+  womanHead,
+} from './human.ts';
+import type { Wears } from './villagers.ts';
+import { MAN } from './villagers.ts';
 
 /** The variants of the model. The thrust: drawn back, on the way, in the water, held there, drawn out, nearly ready. */
 export const FISHER = { walk: 1, ready: 2, thrust: [3, 4, 5, 5, 4, 6] };
@@ -154,11 +170,11 @@ function elbow(from: Vec, hand: Vec, pole: Vec): Vec {
 const turned = (g: Geo, [x, y, z]: Vec, rx: number, ry: number, f: (g: Geo) => void): Geo =>
   g.at(x, y, z, (k) => k.at(-x, -y, -z, f), { rx, ry });
 
-const HOSE: TubeOptions = { cell: 'hose', c: '#7a6248' };
+const hose = (who: Wears): TubeOptions => ({ cell: 'hose', c: who.legs });
 const BOOT: TubeOptions = { cell: 'boot' };
 
 /** Planted legs: the left foot in front, the right one behind with its heel up. Gives how far each thigh turns. */
-function planted(g: Geo, [forward, down]: Pose['hips']): Record<number, number> {
+function planted(g: Geo, [forward, down]: Pose['hips'], who: Wears): Record<number, number> {
   const turns: Record<number, number> = {};
   for (const [s, z, lift, tip] of [
     [1, 0.1, 0, 0],
@@ -178,7 +194,7 @@ function planted(g: Geo, [forward, down]: Pose['hips']): Record<number, number> 
     const low =
       Math.atan2(-(z - 0.006 - knee[1]), -(0.035 + lift - knee[0])) + Math.atan2(-0.016, 0.165);
     turns[s] = up;
-    g.at(hip[0], hip[1], hip[2], (k) => k.at(-hip[0], -0.38, 0, (q) => thigh(q, s, HOSE)), {
+    g.at(hip[0], hip[1], hip[2], (k) => k.at(-hip[0], -0.38, 0, (q) => thigh(q, s, hose(who))), {
       rx: up,
     });
     g.at(0, knee[0], knee[1], (k) => k.at(0, -0.2, -0.01, (q) => shin(q, s, BOOT)), { rx: low });
@@ -190,42 +206,56 @@ function planted(g: Geo, [forward, down]: Pose['hips']): Record<number, number> 
 }
 
 /** Walking legs, as everybody has them. */
-function walking(g: Geo): void {
+function walking(g: Geo, who: Wears): void {
   for (const [s, l, k] of [
     [1, A.LEGL, A.SHINL],
     [-1, A.LEGR, A.SHINR],
   ]) {
-    const a = [l, s * 0.07, 0.38, 0];
-    const b = { a: [k, s * 0.075, 0.2, 0.01], b: a };
-    thigh(g, s, { ...HOSE, a });
+    const a = [l, s * 0.07, 0.38, 0, who.cut?.step ?? 1];
+    const b = { a: [k, s * 0.075, 0.2, 0.01, who.cut?.bend ?? 1], b: a };
+    thigh(g, s, { ...hose(who), a });
     shin(g, s, { ...BOOT, ...b });
     foot(g, s, s * 0.078, 0, 0, { ...BOOT, ...b });
   }
 }
 
-function hips(g: Geo, legs?: Record<number, number>): void {
+function hips(g: Geo, who: Wears, legs?: Record<number, number>): void {
+  if (who.cut) {
+    gown(g, { ...who.cut, hem: 0.15 }, { ...TEAM, legs }); // tucked up, out of the water
+    sash(g, who.cut.apron ?? LEATHER);
+    return;
+  }
   skirt(g, 0.215, 0.39, 0.16, 0.108, { ...TEAM, ...(legs ? { still: 1, legs } : {}) });
   belt(g);
   pouch(g);
 }
-const chest = (g: Geo): Geo =>
-  g.mark('trunk').tube(TRUNK, { ...TEAM, cell: 'tunic', s: 16, vy: [0.36, 0.655] });
-function head(g: Geo): void {
+function chest(g: Geo, { woman, plait }: Wears): void {
+  const look: TubeOptions = { ...TEAM, cell: 'tunic', s: 16, vy: woman ? CLOSED : [0.36, 0.655] };
+  g.mark('trunk').tube(woman ? WOMAN_TRUNK : TRUNK, look);
+  if (plait) {
+    plaitInFront(g);
+  }
+}
+function head(g: Geo, { woman, helm }: Wears): void {
   g.mark('head');
-  humanHead(g);
-  helmet(g, { helm: 'straw' });
+  if (woman) {
+    womanHead(g, { helm });
+  } else {
+    humanHead(g);
+    helmet(g, { helm });
+  }
 }
 const SLEEVE: TubeOptions = { ...TEAM, cell: 'bare' };
 
 /** On the way to the shoal, with the spear upright in the fist. */
-function walk(g: Geo): void {
+function walk(g: Geo, who: Wears): void {
   const R: Joint = [A.ARM, -0.155, 0.6, 0, 0.12];
   const L: Joint = [A.ARMB, 0.155, 0.6, 0];
   g.mark('leg');
-  walking(g);
-  chest(g);
-  hips(g);
-  head(g);
+  walking(g, who);
+  chest(g, who);
+  hips(g, who);
+  head(g, who);
   const h = [-0.235, 0.44, 0.15];
   g.mark('arm');
   arm(g, -1, h, [-0.215, 0.485, 0.02], { ...SLEEVE, a: R }, { ...BARE, a: R });
@@ -234,16 +264,16 @@ function walk(g: Geo): void {
   g.mark('gear').at(h[0], h[1], h[2], (k) => fishSpear(k, { a }), { rx: 0.12 - Math.PI / 2 });
 }
 
-function stand(g: Geo, p: Pose): void {
+function stand(g: Geo, p: Pose, who: Wears): void {
   const here = g.m.clone();
   g.mark('leg');
-  const legs = planted(g, p.hips);
+  const legs = planted(g, p.hips, who);
   g.at(0, -p.hips[1], p.hips[0], (k) => {
-    hips(k, legs);
+    hips(k, who, legs);
     turned(k, [0, 0.39, 0], p.lean, 0, (b) => {
-      turned(b, [0, 0.655, 0], p.nod, 0, head);
+      turned(b, [0, 0.655, 0], p.nod, 0, (h) => head(h, who));
       turned(b, [0, 0.39, 0], 0, p.twist, (t) => {
-        chest(t);
+        chest(t, who);
         const back = t.m.clone().invert().multiply(here);
         const inside = (v: Vec) => new Vector3(...v).applyMatrix4(back).toArray();
         t.mark('arm');
@@ -261,10 +291,10 @@ function stand(g: Geo, p: Pose): void {
   g.mark('gear').at(x, y, z, (k) => fishSpear(k), { rx: p.dip, ry: p.across });
 }
 
-export function fisher(g: Geo): void {
+export function fisher(g: Geo, who: Wears = MAN): void {
   const pose = (v: number, f: (g: Geo) => void) => g.at(0, 0, 0, f, { v });
-  pose(FISHER.walk, walk);
-  pose(FISHER.ready, (k) => stand(k, READY));
-  THRUST.forEach((p, i) => pose(3 + i, (k) => stand(k, p)));
+  pose(FISHER.walk, (k) => walk(k, who));
+  pose(FISHER.ready, (k) => stand(k, READY, who));
+  THRUST.forEach((p, i) => pose(3 + i, (k) => stand(k, p, who)));
   g.mark('');
 }

@@ -71,7 +71,11 @@ const rivet = (u: number, v: number, nu: number, v0: number, r = 0.012): [number
   return [dab(x / nu, v, 0, v0, r, r * 1.3), dab(x / nu, v, -r * 0.3, v0 + r * 0.4, r * 0.45)];
 };
 
-function face(u: number, v: number, o: { hair?: Rgb; beard?: Rgb } = {}): number[] {
+function face(
+  u: number,
+  v: number,
+  o: { hair?: Rgb; beard?: Rgb; woman?: boolean } = {},
+): number[] {
   const x = u - 0.5;
   const ax = abs(x);
   const n = noise(u * 26, v * 26, 2);
@@ -91,9 +95,12 @@ function face(u: number, v: number, o: { hair?: Rgb; beard?: Rgb } = {}): number
   c = mx(
     c,
     o.hair || HAIR,
-    bump(v - 0.635 + abs(ax - 0.06) * 0.5, 0.02) * smooth(0.048, 0.036, abs(ax - 0.064)),
+    bump(v - 0.635 + abs(ax - 0.06) * 0.5, o.woman ? 0.013 : 0.02) *
+      smooth(0.048, 0.036, abs(ax - 0.064)),
   );
-  c = mx(c, L('#7a2f24'), bump(v - 0.3 - ax * 0.15, 0.014) * smooth(0.052, 0.04, ax));
+  c = o.woman
+    ? mx(c, L('#a8483a'), bump(v - 0.3 - ax * 0.1, 0.02) * smooth(0.046, 0.034, ax))
+    : mx(c, L('#7a2f24'), bump(v - 0.3 - ax * 0.15, 0.014) * smooth(0.052, 0.04, ax));
   c = mx(c, SKL, dab(x, v, 0, 0.225, 0.03, 0.03) * 0.3); // brows, mouth, chin
   c = mx(c, SKD, dab(ax, v, 0.25, 0.5, 0.035, 0.1) * 0.6);
   c = mx(c, SKL, dab(ax, v, 0.24, 0.5, 0.018, 0.06) * 0.5); // ears
@@ -103,7 +110,7 @@ function face(u: number, v: number, o: { hair?: Rgb; beard?: Rgb } = {}): number
       smooth(0.24, 0.2, ax) *
       (1 - smooth(0.035, 0.025, ax) * smooth(0.285, 0.3, v) * smooth(0.33, 0.315, v));
     c = mx(c, sh(o.beard, 0.55 + 0.9 * m), b);
-  } else {
+  } else if (!o.woman) {
     c = mx(c, SKD, smooth(0.4, 0.3, v) * smooth(0.22, 0.16, ax) * m * 0.35);
   }
   const hl = 0.79 - smooth(0.13, 0.26, ax) * 0.62 + (m - 0.5) * 0.08;
@@ -540,6 +547,7 @@ const PAINT: Record<Cell, (u: number, v: number) => number[]> = {
       0,
     ];
   },
+  woman: (u, v) => face(u, v, { woman: true, hair: L('#6b3a1c') }),
 };
 
 export function paintLivery(): Picture {

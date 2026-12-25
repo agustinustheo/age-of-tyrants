@@ -39,6 +39,8 @@ export interface BakeOptions {
   deep?: boolean;
   /** It has leaves. */
   leaf?: boolean;
+  /** Pixels for each pixel of a sheet at its normal size. */
+  scale?: number;
 }
 /** Width, height and anchor of a frame, in pixels. */
 export interface Box {
@@ -113,7 +115,8 @@ function cornersOf(g: ModelGeometry, vr: number): [from: number, to: number] {
 
 /** Every frame keeps only the room its pose needs. */
 export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions): Box[] {
-  const pad = 2 + Math.ceil((o.margin ?? 0.08) * PPU);
+  const P1 = PPU * (o.scale ?? 1);
+  const pad = 2 + Math.ceil((o.margin ?? 0.08) * P1);
   const memo: Record<string, Box> = {};
   const hull = (f: Frame): Box => {
     const key = [
@@ -175,10 +178,10 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       }
     }
     return (memo[key] = {
-      w: Math.ceil((x1 - x0) * PPU) + pad * 2,
-      h: Math.ceil((y1 - y0) * PPU) + pad * 2,
-      ax: Math.round(-x0 * PPU) + pad,
-      ay: Math.round(-y0 * PPU) + pad,
+      w: Math.ceil((x1 - x0) * P1) + pad * 2,
+      h: Math.ceil((y1 - y0) * P1) + pad * 2,
+      ax: Math.round(-x0 * P1) + pad,
+      ay: Math.round(-y0 * P1) + pad,
     });
   };
   return frames.map(hull);

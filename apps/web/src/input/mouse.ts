@@ -7,15 +7,16 @@ import { isLine, place, plan } from '../game/placing.ts';
 import { selectAlike, selectBox } from '../game/selecting.ts';
 import { hidePanels } from '../hud/watch.ts';
 import { $ } from '../page/dom.ts';
-import { aimAt, pickAt, wouldBe } from './aim.ts';
-import { pan, zoomStep, zoomTo } from './camera.ts';
+import { nextUnder } from '../view/picking.ts';
+import { aimAt, allAt, pickAt, wouldBe } from './aim.ts';
+import { pan, zoomRange, zoomTo } from './camera.ts';
 import type { BoxDrag } from './pointer.ts';
 import { listenToWheel } from './wheel.ts';
 
 const field = $<HTMLCanvasElement>('#gl');
 /** Fingers on the screen, with the place of each. */
 const touches = new Map<number, Spot>();
-/** Two fingers: how far apart they began, and the zoom step then. */
+/** Two fingers: how far apart they began, and the zoom then. */
 let pinch: { d: number; z: number } | null = null;
 /** Runs while a finger rests, until it means a box. */
 let press = 0;
@@ -23,6 +24,11 @@ let press = 0;
 const between = (): number => {
   const [a, b] = [...touches.values()];
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
+};
+/** The point in the middle of them. */
+const middle = (): Spot => {
+  const [a, b] = [...touches.values()];
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 };
 
 /** The first tile of a wall. */
@@ -36,7 +42,7 @@ function startWall(g: Battle, x: number, y: number): void {
 function touchDown(g: Battle, e: PointerEvent): void {
   touches.set(e.pointerId, [e.clientX, e.clientY]);
   if (touches.size === 2) {
-    pinch = { d: between(), z: zoomStep(g.v) };
+    pinch = { d: between(), z: g.v.zoom };
     g.pointer.drag = null;
     clearTimeout(press);
     return;
@@ -126,8 +132,8 @@ function touchMove(g: Battle, e: PointerEvent, was: Spot): boolean {
   const [x, y]: Spot = [e.clientX, e.clientY];
   touches.set(e.pointerId, [x, y]);
   if (touches.size === 2 && pinch) {
-    zoomTo(g.v, pinch.z + Math.round(Math.log2(between() / pinch.d) * 2.4));
     pan(g.v, (was[0] - x) / 2, (was[1] - y) / 2);
+    zoomTo(g.v, (pinch.z * between()) / pinch.d, ...middle(), zoomRange());
     return true;
   }
   const d = g.pointer.drag;
@@ -226,18 +232,17 @@ function click(g: Battle, e: PointerEvent, d: BoxDrag, more: boolean): void {
     }
   }
   const { last } = pointer;
-  if (
-    t &&
-    last?.type === t.type &&
-    now - last.t < 400 &&
-    Math.hypot(x - last.x, y - last.y) < 14 &&
-    t.owner === g.me
-  ) {
-    selectAlike(g, t, more);
+  const here = !!last && Math.hypot(x - last.x, y - last.y) < 14;
+  const all = here ? allAt(g, x, y) : [];
+  /** What the last click took, or the first thing here. */
+  const same = (g.sel.size === 1 && all.find((e) => g.sel.has(e.id))) || t;
+  if (same && here && last.type === same.type && now - last.t < 400 && same.owner === g.me) {
+    selectAlike(g, same, more);
     last.t = now;
     return;
   }
-  pointer.last = t && { type: t.type, t: now, x, y };
+  const chosen = here && !more ? nextUnder(all, g.sel) : t;
+  pointer.last = chosen && { type: chosen.type, t: now, x, y };
   const [first] = g.mineSel();
   if (t && more && t.owner === g.me && first?.k === t.k) {
     if (g.sel.has(t.id)) {
@@ -247,7 +252,7 @@ function click(g: Battle, e: PointerEvent, d: BoxDrag, more: boolean): void {
     }
     g.ui.refresh(true);
   } else {
-    g.select(t ? [t] : []);
+    g.select(chosen ? [chosen] : []);
   }
 }
 
