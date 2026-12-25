@@ -62,7 +62,9 @@ export const toGround = (a: number, b: number): Point => {
  * square or tall.
  */
 export function zoomFor({ r, kind, n, close }: Aim, { w, h }: Frame): number {
-  const wide = (w * 0.38) / ((r + 0.8) * PPU);
+  /** In a tall picture a crowd may fill the whole width. There is room above and below to see where it is. */
+  const tall = h > w * 1.3;
+  const wide = (w * (tall ? 0.48 : 0.38)) / ((r + 0.8) * PPU);
   const high = (Math.min(h, w * 1.25) * 0.38) / ((r * TILT + 1.2) * PPU);
   const short = Math.min(w, h);
   /** A small window comes closer to nothing: it would lose sight of where it is. */
@@ -77,7 +79,7 @@ export function zoomFor({ r, kind, n, close }: Aim, { w, h }: Frame): number {
           : roomy;
   const want = Math.min(wide, high, most) + 1e-6;
   /** From further away nobody would see who fights. Then the middle of it is enough. */
-  const least = short >= 560 ? 1 : 0;
+  const least = tall && short >= 900 ? 2 : short >= 560 ? 1 : 0;
   const i = Math.max(
     least,
     LEVELS.findLastIndex((z) => z <= want),

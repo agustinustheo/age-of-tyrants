@@ -103,6 +103,15 @@ test('an army is followed into its fight without a change of picture', () => {
   expect(shots.map((s) => s.key)).toEqual(['march']);
 });
 
+test('it does not turn away from an army that is about to strike', () => {
+  const army = (eta: number) => (t: number) => [
+    story('march', { kind: 'march', heat: 1, score: 50, who: [1, 2], eta: eta - t }),
+    story('wood', { who: [3], x: 120 }),
+  ];
+  expect(run(new Director(), 24, army(30)).map((s) => s.key)).toEqual(['march']);
+  expect(run(new Director(), 24, army(200)).map((s) => s.key)).toContain('wood');
+});
+
 test('it can follow one player', () => {
   const d = new Director();
   d.only = 3;
@@ -127,8 +136,9 @@ test('the subject is in the middle part of every window', () => {
     for (const r of [2, 5, 8, 12]) {
       const zoom = zoomFor(aim({ r }), f);
       expect(LEVELS).toContain(zoom);
-      if (zoom > LEVELS[0]) {
-        expect(r * 56 * zoom).toBeLessThan(f.w * 0.4);
+      // a very large crowd is shown from as far away as people can still be told apart
+      if (zoom > 1) {
+        expect(r * 56 * zoom).toBeLessThan(f.w * 0.5);
         expect(r * 28 * zoom).toBeLessThan(f.h * 0.4);
       }
     }

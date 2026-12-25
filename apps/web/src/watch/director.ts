@@ -193,7 +193,9 @@ export class Director {
     const { now } = this;
     const { story } = shot;
     const age = now - shot.start;
-    const [least, most] = TIME[story.kind];
+    const [least, long] = TIME[story.kind];
+    // nobody turns away from an army that is about to strike
+    const most = story.kind === 'march' && (story.eta ?? 99) < 25 ? long * 2 : long;
     const gone = now - shot.seen;
     const mine = this.worth(story) - gone * 12;
     const other = this.worth(next);
