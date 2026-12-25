@@ -42,6 +42,15 @@ Cloudflare counts 20 messages to a room as one request, and allows 100,000 reque
 
 These hours are for all rooms together. Reckon with 28 to be safe: that is how long rooms may be awake in a day, and Cloudflare could count a room as awake for the whole battle. By its documentation it does not count the time between two messages, which is nearly all of it.
 
+People who only watch cost next to nothing. A watcher sends about one message every eight seconds, and the battle comes to them in messages that are not counted. Measured in rooms with as many watchers as fit:
+
+| Battle on a large map | Without watchers       | With six watchers                       |
+| --------------------- | ---------------------- | --------------------------------------- |
+| Two players           | 9.7 messages a second  | 9.8 from the players, 0.8 from all six  |
+| Six players           | 16.4 messages a second | 16.8 from the players, 0.8 from all six |
+
+So six people who watch take about 7 to 9 percent of the hours above. They do not keep a room open: when the last player has left, it closes.
+
 When the day's share is used up, players read that online play is full for today and when it opens again. That is at midnight UTC. Battles against the computer go on. The paid plan of Cloudflare has no daily limit.
 
 ### What is different there
@@ -59,6 +68,17 @@ After `pnpm build`:
 cd apps/cloudflare
 node node_modules/wrangler/bin/wrangler.js dev --port 8787
 ```
+
+## People who watch
+
+The link of a room lets anyone watch who has no seat in it. They get an exact copy of the battle from the host's page and then play the same turns by themselves, so nobody waits for them. The server only passes the copy on.
+
+Measured in a battle of six on a large map with about 600 units:
+
+- The copy is 960 kB, or 220 kB as it is sent, in 14 pieces over a second and a half.
+- Making it takes the host's page about 20 thousandths of a second, on a fast computer. The longest time between two pictures there went from 12 to about 40 thousandths of a second. All who come within ten seconds share one copy, and nobody gets a new one more than once in ten seconds.
+- With the page at hand, a watcher is in the battle after 3 seconds on a fast computer, 8 on a slow phone with a good network, and 10 on a slow phone with 100 kB a second.
+- After that a watcher hears less than 10 kB a second.
 
 ## Your own server
 
@@ -169,7 +189,7 @@ Some websites do not let their pages connect anywhere else. Pages on claude.ai a
 
 - **Restarts.** On `SIGTERM` it tells every page and stops within two seconds. The pages come back to the new server with their pass, and a battle goes on after a few seconds. So deploying during a battle costs a short pause.
 - **Short drops.** Every four seconds it looks whether everyone is still there. A page that has lost its connection comes back by itself, and its seat is kept. A room in which everyone has dropped out waits 90 seconds.
-- **Limits.** For each address: 100 connections at once, 12 new rooms and then 3 a minute, 20 wrong codes and then 10 a minute. For each connection: 90 messages and 256 kB a second, and 64 kB in one message. For each room: 12 connections, of which six have a seat.
+- **Limits.** For each address: 100 connections at once, 12 new rooms and then 3 a minute, 20 wrong codes and then 10 a minute. For each connection: 90 messages and 256 kB a second, and 64 kB in one message. For each room: 12 connections of players, of which six have a seat, and 6 of people who only watch. A watcher may send 30 messages and then one a second, and only the host hears them. Whoever comes after the sixth reads that as many people watch as may, and can try again later.
 - **Logs.** Starts, stops, how many rooms and players there are when that changes, and what was refused. No names, addresses, codes or messages.
 
 ## Charging for rooms, some day

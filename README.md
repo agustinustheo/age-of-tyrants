@@ -42,6 +42,8 @@ One person runs that and shares an address with everyone on the same network. To
 
 During a battle anyone can pause, and only the host sets the speed. A player who drops out, reloads or closes the page can come back to the same town. Until then the others play on, and after 20 seconds a computer looks after it. If the host leaves, the next player takes over.
 
+The same link lets others watch, on a phone too. When the seats are taken or the battle has begun, it opens the battle as it is at that moment, and the camera finds the action by itself. While there is a free seat, **Only watch** in the room does the same. Up to six people can watch, and the players see who they are.
+
 The game also plays inside a claude.ai artifact that has the `room` capability. There it needs no server, but only signed-in people from the owner's organization and invited guests can join each other.
 
 ## What is in it
