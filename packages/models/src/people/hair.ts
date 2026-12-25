@@ -125,16 +125,16 @@ export const plaitInFront = (g: Geo, c: Colour = HAIR): void => {
 /** From the back of the head. It swings with the stride, beside the quiver. */
 export const plaitBehind = (g: Geo, c: Colour = HAIR): void => {
   g.mark('hair');
-  const a: Joint = [A.CAPE, 0, 0.77, -0.09];
+  const a: Joint = [A.CAPE, 0, 0.76, -0.09, 0.6];
   plait(
     g,
     [
-      [0, 0.76, -0.08, 0.026],
-      [-0.008, 0.764, -0.122, 0.034],
-      [-0.026, 0.73, -0.16, 0.036],
-      [-0.05, 0.67, -0.18, 0.034],
-      [-0.068, 0.585, -0.178, 0.03],
-      [-0.074, 0.51, -0.166, 0.015],
+      [0, 0.762, -0.08, 0.026],
+      [-0.008, 0.752, -0.112, 0.032],
+      [-0.028, 0.708, -0.14, 0.033],
+      [-0.05, 0.65, -0.156, 0.031],
+      [-0.066, 0.585, -0.156, 0.027],
+      [-0.072, 0.525, -0.148, 0.014],
     ],
     c,
     a,

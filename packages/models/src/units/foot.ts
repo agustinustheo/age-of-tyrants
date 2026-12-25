@@ -146,7 +146,7 @@ export const foot = {
       legs: '#6b5638',
       woman: 1,
       cut: COAT,
-      hair: '#a56a2a',
+      hair: '#9c6a34',
       plait: 'back',
       mantle: '#5d7a48',
     }),
