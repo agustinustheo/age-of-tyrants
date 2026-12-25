@@ -21,6 +21,7 @@ import { Closeups, SHARPER } from './closeups.ts';
 import { Fog } from './fog.ts';
 import { Hidden } from './hidden.ts';
 import { paintGround, paintWater } from './ground.ts';
+import { letGo } from './let-go.ts';
 import type { Ghost, OrderMark, Reach } from './marks.ts';
 import { drawFlag, drawGhosts, drawOrderMarks } from './marks.ts';
 import { drawMissiles } from './missiles.ts';
@@ -169,10 +170,7 @@ export class View {
 
   stopWorld(): void {
     if (this.land) {
-      for (const o of this.land.children as THREE.Mesh<THREE.BufferGeometry, THREE.Material>[]) {
-        o.geometry.dispose();
-        o.material.dispose();
-      }
+      letGo(this.land);
       this.scene.remove(this.land);
       this.land = null;
     }
