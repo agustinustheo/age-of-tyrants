@@ -387,7 +387,7 @@ test.each<[MapId, 'small' | 'standard', DifficultyId]>([
   const w = new World({
     map,
     ...landFor(size, 1),
-    seed: 23,
+    seed: 22,
     players: ['One', 'Two'].map((name) => ({ name, faction: 'iron', color: '#fff', ai: level })),
   });
   const caught = [0, 0, 0];
