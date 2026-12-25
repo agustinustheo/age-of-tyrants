@@ -248,8 +248,8 @@ test('weaker levels send less, and more come against more', () => {
     raid(w, 1, foes);
     return call(w)[0].n;
   };
-  expect(sends('easy', 12, 5)).toBe(4);
-  expect(sends('normal', 12, 5)).toBe(6);
+  expect(sends('easy', 12, 5)).toBe(6);
+  expect(sends('normal', 12, 5)).toBe(7);
   // too few to change anything stay at home
   expect(sends('normal', 12, 20)).toBe(0);
   expect(sends('hard', 40, 2)).toBe(6);
@@ -259,14 +259,14 @@ test('weaker levels send less, and more come against more', () => {
 test('an ally says no when it is attacked itself or has hardly any army', () => {
   const w = battle('plains', ['normal', 'normal', 'normal']);
   put(w, 'militia', 2, 10, town(w, 2));
-  raid(w, 2, 6);
-  put(w, 'militia', 3, 4, town(w, 3));
+  raid(w, 2, 12);
+  put(w, 'militia', 3, 3, town(w, 3));
   put(w, 'militia', 4, 10, town(w, 4));
   raid(w, 1);
   expect(call(w)).toEqual([
     { p: 2, n: 0, why: 'attacked' },
     { p: 3, n: 0, why: 'few' },
-    { p: 4, n: 5 },
+    { p: 4, n: 6 },
   ]);
   expect(aidOf(w, 2) ?? aidOf(w, 3)).toBeUndefined();
 });
@@ -305,7 +305,8 @@ test('on Isles only those come who can cross the sea', () => {
   expect(sends('militia').answer).toEqual({ p: 2, n: 0, why: 'way' });
   for (const type of ['skylancer', 'marshRanger', 'galley'] as const) {
     const { w, us, answer } = sends(type);
-    expect(answer.n, type).toBe(6);
+    // against the one galley fewer are enough
+    expect(answer.n, type).toBe(type === 'galley' ? 6 : 7);
     const ids = aidOf(w)?.ids ?? [];
     const sent = us.filter((u) => ids.includes(u.id));
     const goal = { x: aidOf(w)?.x ?? 0, z: aidOf(w)?.z ?? 0 };
@@ -390,9 +391,9 @@ test('a second call brings more, and says so when all who can come are there', (
   expect(call(w)).toEqual([{ p: 2, n: 6 }]);
   w.players[1].called = undefined;
   raid(w, 1, 6);
-  expect(call(w)).toEqual([{ p: 2, n: 6, had: 6 }]);
+  expect(call(w)).toEqual([{ p: 2, n: 9, had: 6 }]);
   w.players[1].called = undefined;
-  expect(call(w)).toEqual([{ p: 2, n: 0, had: 12 }]);
+  expect(call(w)).toEqual([{ p: 2, n: 0, had: 15 }]);
   expect(w.players[2].ai?.aid).toHaveLength(1);
 });
 
@@ -402,7 +403,7 @@ test('two callers get help from the same ally, which never sends more than its s
   raid(w, 1, 4);
   raid(w, 2, 4);
   expect(call(w, 1)).toEqual([{ p: 3, n: 9 }]);
-  expect(call(w, 2)[0]).toEqual({ p: 3, n: 0, why: 'few' });
+  expect(call(w, 2)[0]).toEqual({ p: 3, n: 4 });
   expect(w.exec(1, CALL)).toMatch(/again in 40/);
 });
 
@@ -505,7 +506,7 @@ test('an ally whose own town falls calls its soldiers back', () => {
   const w = battle();
   put(w, 'militia', 2, 12, town(w, 2));
   raid(w);
-  expect(call(w)[0].n).toBe(6);
+  expect(call(w)[0].n).toBe(7);
   run(w, 3);
   raid(w, 2, 25);
   run(w, 3);

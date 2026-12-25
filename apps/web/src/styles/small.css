@@ -212,6 +212,10 @@
   #hud.allied #mini {
     margin-top: 0;
   }
+  /* the sign alone, or the words would hide a corner of the map */
+  #idle b {
+    display: none;
+  }
   #hud.allied #idle {
     left: 54px;
   }

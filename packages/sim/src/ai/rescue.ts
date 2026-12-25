@@ -15,17 +15,15 @@ import type { Turn } from './turn.ts';
 import { idsOf, isMilitary } from './turn.ts';
 
 /** The most of its soldiers that are away to help at one time. */
-const SHARE: Record<DifficultyId, number> = { easy: 0.4, normal: 0.5, hard: 0.5, brutal: 0.5 };
+const SHARE: Record<DifficultyId, number> = { easy: 0.5, normal: 0.65, hard: 0.65, brutal: 0.65 };
 /** Of those at home this part stays, and of those marching to an attack this part goes on. */
 const GUARD = 0.4;
 const MARCH = 0.5;
 /** With fewer soldiers than this it sends nobody, and fewer than PARTY are no help. */
-const ARMY = 5;
-const PARTY = 3;
+const ARMY = 4;
+const PARTY = 2;
 /** Against more enemies than this for each friend soldiers would only be lost, so nobody goes there or stays. */
 const HOPELESS = 1.5;
-/** It has no time for others when its own town is attacked by more than this part of the guard. */
-const TROUBLE = 1 / 3;
 /** Tiles around its town center that count as home. */
 const TOWN = 30;
 /** Tiles from the fight at which they stop marching and look for enemies, and at which they are called back to it. */
@@ -73,7 +71,8 @@ export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: 
   const own = raidOn(world, p);
   if (own && far(own, ai.home) < TOWN) {
     const guard = army.filter((u) => !u.inside && far(u, ai.home) < TOWN).length;
-    if (own.foes.length > guard * TROUBLE) {
+    // no time for others when the enemies outnumber the guard
+    if (own.foes.length > guard) {
       return say(0, 'attacked');
     }
   }
