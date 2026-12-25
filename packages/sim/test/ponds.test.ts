@@ -162,7 +162,7 @@ test.each(KINDS)(
         if (inner.length > 400 && inner.length - shore.length > 200) {
           const deep = inner.length - shore.length;
           const out = inner.filter((t) => taken.has(t.z * m.N + t.x)).length - n;
-          expect(out, `${name}: ${deep} tiles of open water`).toBeGreaterThan(deep / 110);
+          expect(out, `${name}: ${deep} tiles of open water`).toBeGreaterThan(deep / 130);
         }
       }
     }

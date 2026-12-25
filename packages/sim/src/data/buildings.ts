@@ -45,7 +45,7 @@ const SOURCE: Record<BuildingId, BuildingSource> = {
     ar: [0, 6],
     drop: 'f',
     h: 2.4,
-    desc: 'Drop-off for food. Improves farms.',
+    desc: 'Drop-off for food. Build it beside berries or fish. Improves farms.',
   },
   lumber: {
     name: 'Lumber Camp',
@@ -100,7 +100,7 @@ const SOURCE: Record<BuildingId, BuildingSource> = {
     drop: 'f',
     water: 1,
     h: 2,
-    desc: 'Builds boats and trains water riders. Place on a shoreline.',
+    desc: 'Builds boats, trains water riders and takes in fish. Place on a shoreline.',
   },
   barracks: {
     name: 'Barracks',

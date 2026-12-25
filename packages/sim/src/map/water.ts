@@ -61,7 +61,7 @@ export function digHomePonds(m: Draft): void {
   m.oases.push(...m.homes);
 }
 
-/** Tiles of a pond around a middle at 0, 0: the first DEEP of them are deep. */
+/** The tiles of a pond somewhere around 0, 0: the first DEEP of them are deep. */
 function shapePond(m: Draft): Spot[] {
   // three basins in a bent row
   const a = m.R() * Math.PI * 2;
@@ -102,17 +102,16 @@ function shapePond(m: Draft): Spot[] {
       }
     }
   }
-  const mean = (k: 0 | 1): number =>
-    Math.round(wet.slice(0, DEEP).reduce((n, at) => n + at[k], 0) / DEEP);
-  const [x0, z0] = [mean(0), mean(1)];
-  return wet.map(([x, z]) => [x - x0, z - z0]);
+  return wet;
 }
 
 function dig(m: Draft, h: Disc, home: Point): void {
   const { N } = m;
-  // no other water here, so that the pond keeps its size
+  const shape = shapePond(m);
+  const middle = (k: 0 | 1): number => shape.slice(0, DEEP).reduce((n, at) => n + at[k], 0) / DEEP;
   const x0 = Math.round(h.x);
   const z0 = Math.round(h.z);
+  // no other water here, so that the pond keeps its size
   for (let z = z0 - 11; z <= z0 + 11; z++) {
     for (let x = x0 - 11; x <= x0 + 11; x++) {
       if (inside(m, x, z) && hypot(x - h.x, z - h.z) < 11 && m.ter[z * N + x] >= TER.SAND) {
@@ -121,9 +120,11 @@ function dig(m: Draft, h: Disc, home: Point): void {
     }
   }
 
+  const dx = Math.round(h.x - middle(0));
+  const dz = Math.round(h.z - middle(1));
   const wet = new Set<number>();
-  shapePond(m).forEach(([x, z], n) => {
-    const i = (z0 + z) * N + x0 + x;
+  shape.forEach(([x, z], n) => {
+    const i = (dz + z) * N + dx + x;
     wet.add(i);
     m.ter[i] = n < DEEP ? TER.WATER : TER.SHALLOW;
   });

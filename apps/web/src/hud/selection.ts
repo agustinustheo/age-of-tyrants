@@ -11,7 +11,7 @@ import type {
   ResourceType,
   Unit,
 } from '@tyrants/sim';
-import { BUILDINGS, FACTIONS, MAPS, RES, TECHS, UNITS } from '@tyrants/sim';
+import { BUILDINGS, DOM, FACTIONS, MAPS, RES, TECHS, UNITS } from '@tyrants/sim';
 import type { Battle } from '../game/game.ts';
 import { esc, readable } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
@@ -53,13 +53,26 @@ export function selectionPanel(g: Battle): string {
 const small = (g: Battle, e: Fighter): string =>
   `<button type="button" class="c" data-u="${e.id}" data-tip="${esc(g.w.S(e).name)}"><img alt="" src="${portrait(g.w, e)}"><u><i style="width:${Math.round((e.hp / e.max) * 20) * 5}%"></i></u></button>`;
 
+/** Who can fish it. */
+function shoal(g: Battle, e: Resource): string {
+  for (let z = -1; z <= 1; z++) {
+    for (let x = -1; x <= 1; x++) {
+      if (g.w.nav.pass(e.x + x, e.z + z, DOM.land, -1)) {
+        return 'Villagers can fish here from the shore. So can fishing boats.';
+      }
+    }
+  }
+  return 'Too far from the shore for villagers. It needs a fishing boat.';
+}
+
 function resource(g: Battle, e: Resource): string {
   let picture: string;
-  let note: string;
+  let about: string;
   if (e.type === 'relic') {
     picture = natureIcon('relic');
-    note =
-      '<p class="note">A shaman can carry it to a shrine, where it yields gold. Hold every relic for 200 seconds to win.</p>';
+    about = note(
+      'A shaman can carry it to a shrine, where it yields gold. Hold every relic for 200 seconds to win.',
+    );
   } else {
     const k = GIVES[e.type];
     picture =
@@ -72,9 +85,9 @@ function resource(g: Battle, e: Resource): string {
                 ? 'bush'
                 : e.type,
           );
-    note = `<div class="stats"><span>${symbol(k)}${Math.ceil(e.amt)} ${RES[k].toLowerCase()} left</span></div>`;
+    about = `<div class="stats"><span>${symbol(k)}${Math.ceil(e.amt)} ${RES[k].toLowerCase()} left</span></div>${e.type === 'fish' ? note(shoal(g, e)) : ''}`;
   }
-  return `<div class="face"><div><img alt="" src="${picture}"></div></div><div class="about"><h3>${NAME[e.type]}</h3>${note}</div>`;
+  return `<div class="face"><div><img alt="" src="${picture}"></div></div><div class="about"><h3>${NAME[e.type]}</h3>${about}</div>`;
 }
 
 function healthBar(e: Fighter): string {

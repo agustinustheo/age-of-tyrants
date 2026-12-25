@@ -147,7 +147,7 @@ const FISHING = { home: 21, site: 8, most: 6 };
 const UNSAFE = 13;
 
 /** Sends a villager to a shoal near home, or to build a mill beside one. */
-function goFishing(t: Turn, v: Unit): boolean {
+function goFishing(t: Turn, v: Unit): boolean | 'save' {
   const { world, p, home } = t;
   if (t.villagers.filter((u) => gathers(u, 'fish')).length >= FISHING.most) {
     return false;
@@ -179,15 +179,15 @@ function goFishing(t: Turn, v: Unit): boolean {
   if (shoal) {
     return send(t, v, shoal, 'fish');
   }
-  return (
-    safe(first) &&
-    t.villagers.length > 7 &&
-    !t.building.some((b) => b.type === 'mill') &&
-    !!startBuilding(t, 'mill', first, 1, 5, [v])
-  );
+  if (!safe(first) || t.villagers.length <= 7 || t.building.some((b) => b.type === 'mill')) {
+    return false;
+  }
+  if (!can(p, bCost(p, 'mill'))) {
+    return 'save';
+  }
+  return !!startBuilding(t, 'mill', first, 1, 5, [v]);
 }
 
-/** Berries, then carcasses, then hunting, then fish, then farms. */
 function findFood(t: Turn, v: Unit): boolean {
   const { world, p, home, villagers: V, blds: B } = t;
   const berries = findRes(world, v, 'berry', home.x, home.z, 17);
@@ -203,18 +203,20 @@ function findFood(t: Turn, v: Unit): boolean {
       (u) =>
         u.type === 'pachy' &&
         hypot(u.x - home.x, u.z - home.z) < 17 &&
-        p.exp[(u.z | 0) * world.N + (u.x | 0)],
+        p.exp[(u.z | 0) * world.N + (u.x | 0)] &&
+        (!world.limits.fish || world.nav.compAt(u.x, u.z, 0) === world.nav.compAt(v.x, v.z, 0)),
     );
     if (prey) {
       return send(t, v, prey, 'carcass');
     }
   }
   const farm = findRes(world, v, 'farm', home.x, home.z, 26);
-  if (!farm && world.limits.fish && goFishing(t, v)) {
-    return true;
-  }
   if (farm) {
     return send(t, v, farm, 'farm');
+  }
+  const fishing = world.limits.fish && goFishing(t, v);
+  if (fishing) {
+    return fishing !== 'save'; // farms wait until there is wood for the mill
   }
   if (!B.some((b) => b.type === 'mill') && can(p, bCost(p, 'mill'))) {
     return !!startBuilding(t, 'mill', home, 5, 13, [v]);

@@ -47,6 +47,9 @@ export function giveOrder(g: Battle, x: number, z: number, t: Entity | null, que
   if (m) {
     g.setMode(null);
   }
+  if (k === 'refused') {
+    return; // the news says why
+  }
   const at = t && k !== 'move' ? t : { x, z };
   g.mark(at.x, at.z, k === 'attack' || k === 'convert' ? RED : k === 'move' ? GREEN : YELLOW);
   play('order');

@@ -72,7 +72,7 @@ function goals(g: Battle, workers: Workers): Goal[] {
     ],
     [
       'Build two camps',
-      'A lumber camp beside trees and a mill beside food shorten every trip.',
+      'A lumber camp beside trees and a mill beside berries or fish shorten every trip.',
       p.age > 0 || (own('mill') && own('lumber')),
     ],
     [

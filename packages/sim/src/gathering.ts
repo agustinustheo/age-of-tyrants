@@ -141,7 +141,9 @@ export function findRes(
     for (const v of world.units) {
       if (UNITS[v.type].food && ((v.owner === 0 && !UNITS[v.type].atk) || v.owner === u.owner)) {
         const D = hypot(v.x - x, v.z - z) + 2;
-        if (D < m && D < R) {
+        // an animal between trees that have closed in on it is out of reach
+        const reach = !world.limits.fish || world.nav.compAt(v.x, v.z, 0) === c;
+        if (D < m && D < R && reach) {
           m = D;
           b = v;
         }
