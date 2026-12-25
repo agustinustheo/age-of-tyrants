@@ -47,6 +47,13 @@ export interface Seat {
   told?: 1;
 }
 
+/** Someone who only watches. */
+export interface Viewer {
+  /** Connection id and name. */
+  p: string;
+  n: string;
+}
+
 export interface RoomSettings {
   map: MapId;
   size: MapSizeId;
@@ -71,6 +78,10 @@ export interface Lobby extends RoomSettings {
   n: number;
   /** The last order number the host has from each seat. */
   q: number[];
+  /** Who watches. A host from before anyone could does not say. */
+  w: Viewer[];
+  /** The host's last checksum, for those who watch. */
+  s?: readonly [turn: number, sum: number];
 }
 
 /** What the players tell each other beside orders to units. */
@@ -124,7 +135,11 @@ export type Message =
   /** Pieces of the state that are missing, or null for all of it. */
   | { t: 'SN'; n: number; miss: number[] | null }
   /** Piece i of z of the state after turn n, for the seats in `to`. */
-  | { t: 'S'; n: number; to: number[]; i: number; z: number; d: string };
+  | { t: 'S'; n: number; to: number[]; i: number; z: number; d: string }
+  /** From someone who watches. They need the turns from `at`, the whole battle when it is -1, or nothing for now. */
+  | { t: 'W'; n: string; at: number | null }
+  /** Piece i of z of an exact copy of the battle in which turn n is the next. */
+  | { t: 'V'; n: number; i: number; z: number; d: string };
 
 const LONG = 1e9;
 
@@ -173,7 +188,7 @@ function readLand(cfg: unknown): LandRules | undefined {
 /** Of the battle in it only the rules of the land are read: every player sets the rest up again from the room. */
 function readLobby(
   m: Record<string, unknown>,
-): (Omit<Lobby, 'cfg'> & { begun: boolean; land?: LandRules }) | null {
+): (Omit<Lobby, 'cfg' | 'w'> & { w: Viewer[] | null; begun: boolean; land?: LandRules }) | null {
   if (!Array.isArray(m.seats) || m.seats.length > SEATS || !Number.isInteger(m.e)) {
     return null;
   }
@@ -193,8 +208,26 @@ function readLobby(
     land: readLand(m.cfg),
     n: whole(m.n, 0, LONG, 0),
     q: Array.isArray(m.q) ? m.q.map((q) => Number(q) || 0) : [],
+    w: Array.isArray(m.w) ? m.w.slice(0, 12).filter(isRecord).map(readViewer) : null,
+    s: Array.isArray(m.s) ? [Number(m.s[0]), Number(m.s[1])] : undefined,
   };
 }
+
+const readViewer = (v: Record<string, unknown>): Viewer => ({
+  p: String(v.p || '').slice(0, 64),
+  n: clean(v.n),
+});
+
+/** Is this piece i of z of something that comes in so many pieces? */
+const isPiece = (m: Record<string, unknown>): boolean =>
+  Number.isInteger(m.n) &&
+  Number.isInteger(m.z) &&
+  Number.isInteger(m.i) &&
+  (m.z as number) > 0 &&
+  (m.z as number) < 400 &&
+  (m.i as number) >= 0 &&
+  (m.i as number) < (m.z as number) &&
+  typeof m.d === 'string';
 
 export type HeardLobby = NonNullable<ReturnType<typeof readLobby>>;
 export type Heard = Exclude<Message, Lobby> | HeardLobby;
@@ -243,23 +276,25 @@ export function readMessage(m: unknown): Heard | null {
     case 'T':
       return readTurn(m);
     case 'S':
-      return Array.isArray(m.to) &&
-        Number.isInteger(m.n) &&
-        Number.isInteger(m.z) &&
-        Number.isInteger(m.i) &&
-        (m.z as number) > 0 &&
-        (m.z as number) < 400 &&
-        (m.i as number) >= 0 &&
-        (m.i as number) < (m.z as number) &&
-        typeof m.d === 'string'
+      return Array.isArray(m.to) && isPiece(m)
         ? {
             t: 'S',
             n: m.n as number,
             to: m.to.filter((s): s is number => Number.isInteger(s)),
             i: m.i as number,
             z: m.z as number,
-            d: m.d,
+            d: m.d as string,
           }
+        : null;
+    case 'W':
+      return {
+        t: 'W',
+        n: clean(m.n),
+        at: Number.isInteger(m.at) ? Math.max(-1, m.at as number) : null,
+      };
+    case 'V':
+      return isPiece(m)
+        ? { t: 'V', n: m.n as number, i: m.i as number, z: m.z as number, d: m.d as string }
         : null;
     default:
       return null;

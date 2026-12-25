@@ -29,7 +29,8 @@ interface Client extends Guest {
   socket: Duplex;
   address: string;
   room: Room<Client> | null;
-  watching: boolean;
+  /** They want the list of open rooms. */
+  listens: boolean;
   /** They have said why they have come. */
   known: boolean;
   allowance: Allowance;
@@ -87,7 +88,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
         listDue = null;
         const bytes = pack(list());
         for (const c of clients) {
-          if (c.watching) {
+          if (c.listens) {
             put(c, bytes);
           }
         }
@@ -123,11 +124,20 @@ export function relay(server: Server, o: RelayOptions): Relay {
     }
     const r = c.room;
     if (r) {
-      rooms.leave(r, c, left);
+      c.room = null;
+      const rest = rooms.leave(r, c, left);
+      dismiss(rest);
       listChanged();
-      if (!quiet) {
+      if (!quiet && !rest.length) {
         peersChanged(r);
       }
+    }
+  };
+  /** The last player has gone, so there is nothing left to watch. */
+  const dismiss = (rest: Client[]) => {
+    for (const c of rest) {
+      c.room = null;
+      refuse(c, 'over');
     }
   };
   const refuse = (c: Client, no: Refusal) => {
@@ -139,7 +149,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
   const greet = (c: Client, m: ToRelay) => {
     c.known = true;
     if ('list' in m) {
-      c.watching = true;
+      c.listens = true;
       tell(c, list());
       return;
     }
@@ -179,6 +189,10 @@ export function relay(server: Server, o: RelayOptions): Relay {
       return;
     }
     c.room = r;
+    if ('join' in m && m.watch) {
+      c.watches = true;
+      c.allowance = new Allowance(true);
+    }
     r.guests.add(c);
     tell(c, r.greeting(c, rooms.passTo(r.code), o.urls));
     peersChanged(r);
@@ -211,10 +225,8 @@ export function relay(server: Server, o: RelayOptions): Relay {
       }
     } else if ('d' in m) {
       const bytes = pack({ f: c.id, d: m.d });
-      for (const other of r.guests) {
-        if (other !== c) {
-          put(other, bytes);
-        }
+      for (const other of r.hearers(c, m.to)) {
+        put(other, bytes);
       }
     }
   };
@@ -234,7 +246,8 @@ export function relay(server: Server, o: RelayOptions): Relay {
       secret: randomBytes(12).toString('base64url'),
       address: addressOf(q, o.proxies),
       room: null,
-      watching: false,
+      watches: false,
+      listens: false,
       known: false,
       allowance: new Allowance(),
       since: now,
@@ -306,7 +319,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
         put(c, life);
       }
     }
-    rooms.sweep(now);
+    dismiss(rooms.sweep(now));
     for (const b of [connects, openings, wrong]) {
       b.sweep();
     }

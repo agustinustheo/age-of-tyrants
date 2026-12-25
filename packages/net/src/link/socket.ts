@@ -14,6 +14,11 @@ const TRIES = [250, 600, 1200, 2000, 3000];
 /** Reasons that pass by themselves. */
 const PASSING: readonly Refusal[] = ['stopping', 'many', 'busy', 'full'];
 
+/** Milliseconds someone who watches waits for the players to come back, or for a place. */
+const HOPE = 100_000;
+/** Characters of a piece. More would keep the turns waiting on a slow line. */
+const PIECE = 16_000;
+
 /** After so many failed tries, and again after as many more, the page asks whether the server is full for today. */
 const ENOUGH = 4;
 
@@ -75,6 +80,12 @@ class SocketLink implements RoomConnection {
   private secret = '';
   private pass = '';
   private inRoom: string[] = [];
+  private watchers: string[] = [];
+  readonly piece = PIECE;
+  /** This page only watches. */
+  private readonly watch: boolean;
+  /** When the connection broke. */
+  private broke = 0;
   private said: Ad | null = null;
   private socket: WebSocket | null = null;
   /** performance.now() of the last word from the server, and of the next try. */
@@ -94,6 +105,7 @@ class SocketLink implements RoomConnection {
     this.server = server;
     this.hub = hub;
     this.entered = entered;
+    this.watch = 'join' in hello && !!hello.watch;
     this.join(hello);
     setTimeout(() => this.settle('lost'), PATIENCE);
   }
@@ -138,6 +150,9 @@ class SocketLink implements RoomConnection {
     if (!this.id) {
       this.settle('lost');
     } else if (!this.gone) {
+      if (!this.tries) {
+        this.broke = performance.now();
+      }
       const after = TRIES[Math.min(this.tries++, TRIES.length - 1)];
       this.retryAt = performance.now() + after * (0.8 + Math.random() * 0.4);
       if (this.tries % ENOUGH === 0) {
@@ -156,7 +171,7 @@ class SocketLink implements RoomConnection {
     if (m.no) {
       if (!this.id) {
         this.settle(m.no);
-      } else if (!PASSING.includes(m.no)) {
+      } else if (!PASSING.includes(m.no) && !this.waitsFor(m.no)) {
         this.gone = m.no;
         this.end();
       }
@@ -176,22 +191,36 @@ class SocketLink implements RoomConnection {
     }
     if (m.p) {
       this.inRoom = m.p;
+      this.watchers = m.w ?? [];
     }
     if (m.f) {
       this.hear?.(m.f, m.d);
     }
   }
 
+  /** Players who come back at the same time may be later than those who watch them. */
+  private waitsFor(no: Refusal): boolean {
+    return (
+      this.watch && (no === 'away' || no === 'crowded') && performance.now() - this.broke < HOPE
+    );
+  }
+
   pump(now: number): void {
     if (this.socket) {
+      // whoever watches says nothing else, and each of these counts too
+      const quiet = this.watch ? now - Math.max(this.spoke, this.signed) > BEAT * 2 : false;
       // a dead network does not close a socket by itself
       if (this.id && now - this.heard > SILENCE) {
         this.broken();
-      } else if (this.id && now - Math.min(this.heard, this.spoke) > BEAT) {
+      } else if (
+        this.id &&
+        (quiet || now - (this.watch ? this.heard : Math.min(this.heard, this.spoke)) > BEAT)
+      ) {
         this.sign(now);
       }
     } else if (this.id && !this.gone && now >= this.retryAt) {
-      this.join({ join: this.code, back: true, was: this.secret, pass: this.pass });
+      const { watch } = this;
+      this.join({ join: this.code, back: !watch, watch, was: this.secret, pass: this.pass });
     }
   }
 
@@ -211,10 +240,14 @@ class SocketLink implements RoomConnection {
     return this.inRoom;
   }
 
+  players(): string[] {
+    return this.inRoom.filter((id) => !this.watchers.includes(id));
+  }
+
   /** With nobody else in the room it stays unsaid. The match repeats what a newcomer needs. */
-  send(d: Message): void {
+  send(d: Message, _low = false, to?: readonly string[]): void {
     if (this.inRoom.length > 1) {
-      this.tell({ d });
+      this.tell({ d, ...(to && { to: [...to] }) });
     }
   }
 
@@ -329,8 +362,8 @@ class ServerHub implements Hub {
     return this.go({ open: 1 });
   }
 
-  enter(code: string, back = false): Promise<Entry> {
-    return this.go({ join: code, back });
+  enter(code: string, as?: 'back' | 'watch'): Promise<Entry> {
+    return this.go({ join: code, back: as === 'back', watch: as === 'watch' });
   }
 
   ask(code: string): Promise<'open' | Refusal | null> {

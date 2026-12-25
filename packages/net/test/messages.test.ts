@@ -86,12 +86,15 @@ test('what a page says to the relay', () => {
   expect(readToRelay('{"join":"f7k3m","back":1,"was":7,"pass":"p"}')).toEqual({
     join: 'f7k3m',
     back: true,
+    watch: false,
     was: undefined,
     pass: 'p',
   });
   expect(readToRelay('{"join":"../x"}')).toBeNull();
   expect(readToRelay('{"ask":"nonsense"}')).toBeNull();
   expect(readToRelay('{"d":0}')).toEqual({ d: 0 });
+  expect(readToRelay('{"d":0,"to":["a",7]}')).toEqual({ d: 0, to: ['a'] });
+  expect(readToRelay('{"join":"f7k3m","watch":1}')).toMatchObject({ back: false, watch: true });
   expect(readFromRelay('{"no":"nonsense"}')?.no).toBeUndefined();
   expect(readFromRelay('{"no":"today"}')?.no).toBe('today');
   const ad = { host: 'Ana', map: 'river', n: 2, now: 'begun' };

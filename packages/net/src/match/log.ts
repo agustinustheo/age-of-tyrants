@@ -1,10 +1,19 @@
 // The turns that have come in.
 import { clean } from '../messages/check.ts';
 import type { Turn } from '../messages/match.ts';
+import { CHUNK } from '../messages/match.ts';
 import type { Match } from './match.ts';
 
 /** A turn has come in. */
 export function takeTurn(m: Match, t: Turn | null): void {
+  if (t && m.watches && !m.w) {
+    // they are kept until the battle itself is here
+    if (m.log.size > 5000) {
+      m.log.clear();
+    }
+    m.log.set(t.n, t);
+    return;
+  }
   if (!t || t.n > m.top + 20000) {
     return;
   }
@@ -60,5 +69,28 @@ export function sweep(m: Match): void {
       }
     }
     m.top++;
+  }
+}
+
+/** Sends turns a up to b, a few to a message. `to`: only to these. */
+export function sendTurns(m: Match, a: number, b: number, to?: readonly string[]): void {
+  let some: Turn[] = [];
+  let n = 0;
+  for (let i = Math.max(a, m.base); i < Math.min(b, m.top); i++) {
+    const t = m.log.get(i);
+    if (!t) {
+      continue;
+    }
+    const s = JSON.stringify(t).length;
+    if (n + s > CHUNK && some.length) {
+      m.link.send({ t: 'L', c: some }, false, to);
+      some = [];
+      n = 0;
+    }
+    some.push(t);
+    n += s;
+  }
+  if (some.length) {
+    m.link.send({ t: 'L', c: some }, false, to);
   }
 }

@@ -7,6 +7,9 @@ import type { Match } from './match.ts';
 import { reloadAll } from './repair.ts';
 
 export function giveOrder(m: Match, c: MatchCommand): void {
+  if (m.watches) {
+    return;
+  }
   const [op, ...args] = c.map((v: unknown) =>
     typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : (v ?? 0),
   );

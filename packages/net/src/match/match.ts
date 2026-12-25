@@ -8,7 +8,8 @@
 //   until they return, even from a reloaded page.
 //
 // This file holds the state and what the page calls. The rules are beside it: room.ts (before the battle), seats.ts
-// (who comes and goes), turns.ts (orders), repair.ts (putting someone back in step) and clock.ts (time).
+// (who comes and goes), turns.ts (orders), repair.ts (putting someone back in step), clock.ts (time)
+// and watching.ts (those who only watch).
 import type { BattleConfig, FactionId, World } from '@tyrants/sim';
 import { DT } from '@tyrants/sim';
 import type { Link } from '../link/types.ts';
@@ -38,6 +39,8 @@ import {
 } from './room.ts';
 import { locksOf, tagOf } from './proof.ts';
 import { giveOrder } from './turns.ts';
+import type { Lookout, Service } from './watching.ts';
+import { newLookout, newService } from './watching.ts';
 
 /** The player at this page. */
 export interface Who {
@@ -48,14 +51,16 @@ export interface Who {
   /** Side, 0 for the first free one. */
   team: number;
   ready: boolean;
+  /** They only watch: see watching.ts. */
+  watches?: boolean;
 }
 
 /** What the match tells the page. */
 export interface MatchEvents {
   /** The room has changed. */
   room?(m: Match): void;
-  /** The battle begins: make its world. */
-  begin(cfg: BattleConfig, slot: number): World;
+  /** The battle begins: make its world. Someone who comes to watch has slot 0, and maybe a world that is `ready`. */
+  begin(cfg: BattleConfig, slot: number, ready?: World): World;
   note?(text: string, warn?: boolean): void;
   say?(player: number, text: string): void;
   /** Why nothing moves, or null. */
@@ -71,8 +76,8 @@ export interface MatchEvents {
 }
 
 export interface Drift {
-  /** 'found' for the host who noticed, 'repaired' for the player who got the host's state. */
-  what: 'found' | 'repaired';
+  /** 'found' for the host who noticed, 'repaired' for the player who got the host's state, 'watched' for a viewer. */
+  what: 'found' | 'repaired' | 'watched';
   turn: number;
   /** Turns the repair skipped for this player. None or a few mean that the battles really differed. */
   behind: number;
@@ -97,7 +102,7 @@ export interface Progress {
   t: number;
 }
 
-type Timer = 'lob' | 'hi' | 'pend' | 'need' | 'ack' | 'snap';
+type Timer = 'lob' | 'hi' | 'pend' | 'need' | 'ack' | 'snap' | 'piece';
 
 export class Match {
   readonly link: Link;
@@ -106,6 +111,9 @@ export class Match {
   /** See proof.ts. The last one is the first to be used. */
   readonly locks: readonly string[];
   readonly on: MatchEvents;
+  /** This page only watches. */
+  readonly watches: boolean;
+  readonly lookout: Lookout = newLookout();
   host: boolean;
   /** The world while a battle runs. */
   w: World | null = null;
@@ -192,10 +200,12 @@ export class Match {
   hush!: boolean;
   /** When each player was last repaired. */
   cool!: Record<number, number>;
+  /** Host: what goes to those who watch. */
+  service!: Service;
 
   constructor(
     link: Link,
-    who: Pick<Who, 'name' | 'key' | 'faction'>,
+    who: Pick<Who, 'name' | 'key' | 'faction' | 'watches'>,
     on: MatchEvents,
     host?: Partial<Record<keyof RoomSettings, unknown>> | null,
   ) {
@@ -204,7 +214,8 @@ export class Match {
     this.tag = tagOf(who.key);
     this.locks = locksOf(who.key);
     this.on = on;
-    this.host = !!host;
+    this.watches = !!who.watches;
+    this.host = !!host && !this.watches;
     this.fresh();
     link.hear = (from, m) => {
       try {
@@ -213,7 +224,7 @@ export class Match {
         this.fault(e, 'a message from another player');
       }
     };
-    if (host) {
+    if (host && this.host) {
       this.lob = openRoom(this, host);
     }
   }
@@ -246,6 +257,7 @@ export class Match {
     this.pace = 0;
     this.hush = false;
     this.cool = {};
+    this.service = newService();
   }
 
   get playing(): boolean {
@@ -324,7 +336,9 @@ export class Match {
   }
 
   leave(): void {
-    this.send({ t: 'bye' });
+    if (!this.watches) {
+      this.send({ t: 'bye' });
+    }
     const l = this.link;
     setTimeout(() => l.close(), 250);
     this.w = null;

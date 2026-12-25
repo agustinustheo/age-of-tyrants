@@ -1,15 +1,13 @@
 // A message has come in: who may say what.
-import type { Heard, Lobby, Turn } from '../messages/match.ts';
-import { CHUNK, readMessage, readTurn } from '../messages/match.ts';
-import { takeTurn } from './log.ts';
+import type { Heard, Lobby } from '../messages/match.ts';
+import { readMessage, readTurn } from '../messages/match.ts';
+import { sendTurns, takeTurn } from './log.ts';
 import type { Match } from './match.ts';
 import { resync, ship, takePiece } from './repair.ts';
 import { greet, heed } from './room.ts';
 import { absent } from './seats.ts';
 import { accept } from './turns.ts';
-
-/** Turns behind after which a player is sent the state instead. */
-const FAR = 400;
+import { FAR, hearViewer, seeRoom, takeCopy } from './watching.ts';
 
 export function hear(m: Match, from: string, raw: unknown): void {
   const h = m.dead ? null : readMessage(raw);
@@ -17,7 +15,12 @@ export function hear(m: Match, from: string, raw: unknown): void {
     return;
   }
   if (h.t === 'lob') {
+    const known = m.lob;
     heed(m, from, h);
+    if (m.watches && m.lob && m.lob !== known) {
+      seeRoom(m, m.lob, h.w, h.s ?? null);
+      m.on.room?.(m);
+    }
     return;
   }
   const l = m.lob;
@@ -26,15 +29,16 @@ export function hear(m: Match, from: string, raw: unknown): void {
   }
   const slot = l.seats.findIndex((s) => s.k === 'h' && s.p === from) + 1;
   if (h.t === 'N') {
-    if (m.host || from === l.h) {
-      if (m.host && slot && (h.a < m.base || m.top - h.a > FAR)) {
+    // whoever only watches asks with a W, and has no turns to give
+    if (m.host ? slot : from === l.h && !m.watches) {
+      if (m.host && (h.a < m.base || m.top - h.a > FAR)) {
         resync(m, slot);
       } else {
         sendTurns(m, h.a, h.b);
       }
     }
   } else if (h.t === 'L') {
-    if (from === l.h || m.elect) {
+    if (from === l.h || (m.elect && slot)) {
       for (const t of h.c) {
         takeTurn(m, readTurn(t));
       }
@@ -46,13 +50,21 @@ export function hear(m: Match, from: string, raw: unknown): void {
       takeTurn(m, h);
     } else if (h.t === 'S') {
       takePiece(m, h).catch((e: unknown) => m.fault(e, 'the state from the host'));
+    } else if (h.t === 'V' && m.watches) {
+      takeCopy(m, h).catch((e: unknown) => m.fault(e, 'the battle from the host'));
     }
   }
 }
 
 function hearAsHost(m: Match, l: Lobby, from: string, slot: number, h: Heard): void {
+  if (h.t === 'W') {
+    hearViewer(m, l, from, h);
+    return;
+  }
   if (h.t === 'hi') {
-    greet(m, l, from, h);
+    if (!l.w.some((v) => v.p === from)) {
+      greet(m, l, from, h);
+    }
     return;
   }
   if (!slot) {
@@ -94,28 +106,5 @@ function hearAsHost(m: Match, l: Lobby, from: string, slot: number, h: Heard): v
         resync(m, slot);
       }
       break;
-  }
-}
-
-/** Sends turns a up to b, a few to a message. */
-function sendTurns(m: Match, a: number, b: number): void {
-  let some: Turn[] = [];
-  let n = 0;
-  for (let i = Math.max(a, m.base); i < Math.min(b, m.top); i++) {
-    const t = m.log.get(i);
-    if (!t) {
-      continue;
-    }
-    const s = JSON.stringify(t).length;
-    if (n + s > CHUNK && some.length) {
-      m.send({ t: 'L', c: some });
-      some = [];
-      n = 0;
-    }
-    some.push(t);
-    n += s;
-  }
-  if (some.length) {
-    m.send({ t: 'L', c: some });
   }
 }
