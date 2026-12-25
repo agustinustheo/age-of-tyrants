@@ -10,6 +10,7 @@ import { removeRes } from './entities.ts';
 import { atan2, hypot, sin } from './exact.ts';
 import { eject } from './garrison.ts';
 import { gather, unloadRes } from './gathering.ts';
+import { march } from './march.ts';
 import { angLerp, dist, go, goTo, reachFor } from './movement.ts';
 import { canHit, dropOrder, give, nextOrder } from './orders.ts';
 import { sees } from './sight.ts';
@@ -68,8 +69,8 @@ export function updateUnit(world: World, u: Unit): void {
   }
   switch (o.t) {
     case 'move': {
-      const a = go(world, u, { x0: o.x, z0: o.z, x1: o.x, z1: o.z }, 0.15);
-      if (a || (u.sn > 1 && hypot(u.x - o.x, u.z - o.z) < 2.5)) {
+      const a = march(world, u, o, 0.15);
+      if (a || (!o.way && u.sn > 1 && hypot(u.x - o.x, u.z - o.z) < 2.5)) {
         if (o.dir !== undefined && !u.q.length && d.domain !== 'air') {
           u.face = o.dir;
         }
@@ -93,6 +94,10 @@ export function updateUnit(world: World, u: Unit): void {
           u.path = null;
         }
       }
+      if (t && u.spot?.far) {
+        t = instead(world, u, d, t);
+        u.tgt = t.id;
+      }
       if (t) {
         if (fight(world, u, d, t) < 0) {
           u.tgt = 0;
@@ -101,8 +106,8 @@ export function updateUnit(world: World, u: Unit): void {
         }
         break;
       }
-      const a = go(world, u, { x0: o.x, z0: o.z, x1: o.x, z1: o.z }, 0.3);
-      if (a || (u.sn > 1 && hypot(u.x - o.x, u.z - o.z) < 3)) {
+      const a = march(world, u, o, 0.3);
+      if (a || (!o.way && u.sn > 1 && hypot(u.x - o.x, u.z - o.z) < 3)) {
         if (o.t === 'patrol') {
           [o.x, o.z, o.ax, o.az] = [o.ax ?? o.x, o.az ?? o.z, o.x, o.z];
           u.path = null;
@@ -142,6 +147,8 @@ export function updateUnit(world: World, u: Unit): void {
           if (n && n.k === 'u') {
             o.id = n.id;
             u.path = null;
+          } else if (u.spot?.far) {
+            o.id = instead(world, u, d, t).id;
           }
         }
       }
@@ -300,6 +307,22 @@ export function updateUnit(world: World, u: Unit): void {
     default:
       nextOrder(world, u);
   }
+}
+
+/** For a unit that waits behind others: something else to fight in the meantime, or the same as before. */
+function instead(world: World, u: Unit, d: UnitStats, t: Fighter): Fighter {
+  if ((world.tick + u.id) % 30) {
+    return t;
+  }
+  const { skip } = u;
+  u.skip = t.id;
+  const n = acquire(world, u, d, d.los);
+  if (n) {
+    u.path = null;
+    return n;
+  }
+  u.skip = skip;
+  return t;
 }
 
 export function convert(world: World, t: Unit, owner: number): void {

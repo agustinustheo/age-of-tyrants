@@ -105,6 +105,7 @@ export function smart(
       sent++;
       kind = o.t;
       if (!dry) {
+        u.loose = form === 'stagger' ? 1 : undefined;
         give(world, u, o, queue);
       }
     } else {

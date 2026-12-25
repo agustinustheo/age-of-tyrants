@@ -3,7 +3,7 @@ import { UNITS } from './data/units.ts';
 import { domainIndex } from './entities.ts';
 import { cos, hypot, sin, sq } from './exact.ts';
 import { DT } from './time.ts';
-import type { Unit } from './types.ts';
+import type { Point, Unit } from './types.ts';
 import type { World } from './world.ts';
 
 export function rebuildGrid(world: World): void {
@@ -40,6 +40,37 @@ export function forNear(world: World, x: number, z: number, r: number, f: (u: Un
   }
 }
 
+/** The point a unit walks to in the end, or null when it goes after something. */
+function goalOf(u: Unit): Point | null {
+  const o = u.ord;
+  if (u.spot) {
+    return u.spot;
+  }
+  return o && (o.t === 'move' || o.t === 'amove' || o.t === 'patrol') && !u.tgt ? o : null;
+}
+
+/**
+ * Whether u walks past its friend v and does not push it out of the way. Friends who stand or come the other way make
+ * room, so an army gets through its own lines: soldiers between and under the large beasts, and the beasts around
+ * each other. Only whoever goes for an enemy keeps its place behind those who fight it already.
+ */
+function slips(world: World, u: Unit, v: Unit): boolean {
+  if (!u.mv || !u.owner || !v.owner || world.foe(u.owner, v.owner)) {
+    return false;
+  }
+  if (v.mv && (u.x - u.px) * (v.x - v.px) + (u.z - u.pz) * (v.z - v.pz) > 0) {
+    return false; // the same way: they keep apart
+  }
+  const e = UNITS[v.type];
+  const goal = goalOf(u);
+  if (goal) {
+    return hypot(goal.x - v.x, goal.z - v.z) > (u.r + v.r) * 0.8;
+  }
+  const fights = u.tgt || u.ord?.t === 'attack';
+  return !fights || e.cat === 'siege' || (e.range > 1.5 && UNITS[u.type].range <= 1.5);
+}
+
+/** Units keep out of each other. */
 export function separate(world: World): void {
   for (const u of world.units) {
     if (u.dead || u.inside) {
@@ -50,9 +81,15 @@ export function separate(world: World): void {
     const busy = u.busy;
     let px = 0;
     let pz = 0;
+    u.still = u.mv ? 0 : Math.min(9, (u.still ?? 0) + 1);
     if (busy && d.cat === 'villager') {
       continue;
     }
+    // where it goes, for stepping aside
+    const hx = u.x - u.px;
+    const hz = u.z - u.pz;
+    const step = hypot(hx, hz);
+    let side = 0;
     forNear(world, u.x, u.z, u.r + 1.3, (v) => {
       if (v === u) {
         return;
@@ -68,7 +105,26 @@ export function separate(world: World): void {
       if (D >= m) {
         return;
       }
-      const w = (m - D) * 0.32 * Math.min(1.6, v.r / u.r) * (busy ? 0.25 : 1);
+      if (!air && step > 0 && slips(world, u, v)) {
+        if (dx * hx + dz * hz < 0) {
+          const s = (dz * hx - dx * hz) / step;
+          side += (Math.abs(s) > 0.02 ? Math.sign(s) : u.id % 2 ? 1 : -1) * (m - D) * 0.3;
+        }
+        return;
+      }
+      if (!air && slips(world, v, u)) {
+        return;
+      }
+      const friends = u.owner && v.owner && !world.foe(u.owner, v.owner);
+      let k = busy ? 0.08 : 0.32;
+      if (friends) {
+        // a friend who stops among those who fight is the one who moves
+        k = busy && !v.busy && !v.mv ? 0.016 : k;
+      } else if (u.owner && v.owner && u.mv !== v.mv) {
+        // a line of enemies holds: whoever walks into it stops, and does not shove it aside
+        k = u.mv ? 1.1 : 0;
+      }
+      const w = (m - D) * k * Math.min(1.6, v.r / u.r);
       if (D < 0.01) {
         px += sin(u.id) * 0.05;
         pz += cos(u.id) * 0.05;
@@ -77,6 +133,17 @@ export function separate(world: World): void {
         pz += (dz / D) * w;
       }
     });
+    if (side) {
+      // never as fast aside as ahead, and in a narrow place straight on
+      side = Math.max(-0.7, Math.min(0.7, side / step));
+      const to = Math.sign(side) * (u.r + 0.3);
+      const D = domainIndex(u.type) ?? 0;
+      const team = world.players[u.owner].team;
+      if (world.nav.pass(u.x - (hz / step) * to, u.z + (hx / step) * to, D, team)) {
+        px -= hz * side;
+        pz += hx * side;
+      }
+    }
     if (px || pz) {
       const L = hypot(px, pz);
       const m = Math.min(1, 0.09 / L);

@@ -72,6 +72,14 @@ export interface MoveOrder {
   /** The other end of a patrol. */
   ax?: number;
   az?: number;
+  /** Speed of the group. */
+  v?: number;
+  /** While the group lines up: speed of this unit, ticks that it takes, and the tick on which they go on. */
+  v0?: number;
+  wait?: number;
+  go?: number;
+  /** Points to pass before the goal, the same for a whole group but for the place each unit has in it. */
+  way?: Spot[];
 }
 export interface AttackOrder {
   t: 'attack';
@@ -123,6 +131,18 @@ export interface Load {
   r?: GatherType;
 }
 
+/** The place from which a unit attacks a building. */
+export interface Stand {
+  x: number;
+  z: number;
+  /** The building. */
+  id: number;
+  /** Behind the others, waiting for a better one. */
+  far?: 1;
+  /** It is there. */
+  at?: 1;
+}
+
 export interface Unit {
   id: number;
   k: 'u';
@@ -163,6 +183,11 @@ export interface Unit {
   /** Speed of the slowest in its group. */
   vcap?: number;
   tgt?: number;
+  spot?: Stand;
+  /** It was sent in a spread formation and keeps away from its friends. */
+  loose?: 1;
+  /** Ticks since its last step, up to 9. */
+  still?: number;
   /** A target it could not reach. */
   skip?: number;
   carry?: Load | null;

@@ -6,6 +6,7 @@ import { domainIndex } from './entities.ts';
 import { atan2, hypot } from './exact.ts';
 import type { Slot } from './formation.ts';
 import { formationSlots } from './formation.ts';
+import { endOf, settle, ways } from './march.ts';
 import type { Entity, MoveKind, Order, Spot, Unit } from './types.ts';
 import type { World } from './world.ts';
 
@@ -45,6 +46,7 @@ export function dropOrder(world: World, u: Unit): void {
     }
   }
   u.tgt = 0;
+  u.spot = undefined;
 }
 
 export function nextOrder(world: World, u: Unit): void {
@@ -65,57 +67,74 @@ export function moveGroup(
   form: FormationId = 'line',
   queue = false,
 ): void {
-  if (!us.length) {
-    return;
-  }
   const layers = new Map<Domain, Unit[]>();
   for (const u of us) {
     const dom = UNITS[u.type].domain;
     layers.set(dom, [...(layers.get(dom) ?? []), u]);
   }
-  for (const g of layers.values()) {
-    const D = domainIndex(g[0].type);
+  for (const layer of layers.values()) {
+    const at = (u: Unit): Spot => (queue ? endOf(u) : [u.x, u.z]);
     let cx = 0;
     let cz = 0;
-    for (const u of g) {
-      cx += u.x;
-      cz += u.z;
+    for (const u of layer) {
+      const [a, b] = at(u);
+      cx += a / layer.length;
+      cz += b / layer.length;
     }
-    cx /= g.length;
-    cz /= g.length;
-    const dir = hypot(x - cx, z - cz) > 0.5 ? atan2(x - cx, z - cz) : g[0].dir;
-    const sp = Math.min(...g.map((u) => world.S(u).speed));
-    const team = world.players[g[0].owner].team;
-    /** The end of the land towards a goal that is far across the water, by region. */
-    const ends = new Map<number, Spot | null>();
-    const S: Slot[] = g.length > 1 ? formationSlots(g, x, z, form, dir) : [[g[0], x, z]];
-    for (let [u, a, b] of S) {
-      a = Math.max(0.5, Math.min(world.N - 0.5, a));
-      b = Math.max(0.5, Math.min(world.N - 0.5, b));
-      if (D !== undefined) {
-        const c = world.nav.compAt(u.x, u.z, D);
-        let q = ends.has(c) ? null : world.nav.nearest(a, b, D, c, team);
-        if (!q && world.limits.wide) {
-          const end = ends.get(c) ?? world.nav.closest(x, z, D, c, team);
-          ends.set(c, end);
-          q = end && (world.nav.nearest(end[0] + a - x, end[1] + b - z, D, c, team, 12) ?? end);
+    const dir = hypot(x - cx, z - cz) > 0.5 ? atan2(x - cx, z - cz) : layer[0].dir;
+    const v = Math.min(...layer.map((u) => world.S(u).speed));
+    const slots: Slot[] =
+      layer.length > 1 ? formationSlots(layer, x, z, form, dir, at) : [[layer[0], x, z]];
+    for (const [u] of slots) {
+      u.loose = form === 'stagger' ? 1 : undefined;
+    }
+    for (const g of standable(world, slots, x, z, form)) {
+      const way = g.length > 1 && t !== 'patrol' ? ways(world, g, at, v) : null;
+      for (const [u, a, b] of g) {
+        const o: Order = { t, x: a, z: b, dir };
+        if (t === 'patrol') {
+          [o.ax, o.az] = [u.x, u.z];
         }
-        if (!q) {
-          continue;
+        if (layer.length > 1) {
+          Object.assign(o, { v }, way?.get(u));
         }
-        [a, b] = q;
-      }
-      give(
-        world,
-        u,
-        { t, x: a, z: b, dir, ...(t === 'patrol' ? { ax: u.x, az: u.z } : {}) },
-        queue,
-      );
-      if (g.length > 1) {
-        u.vcap = sp;
+        give(world, u, o, queue);
       }
     }
   }
+}
+
+/** The places of a formation moved to where its units can get to, by the land they are on. */
+function standable(world: World, slots: Slot[], x: number, z: number, form: FormationId): Slot[][] {
+  const first = slots[0][0];
+  const D = domainIndex(first.type);
+  const max = world.N - 0.5;
+  const inside = (v: number) => Math.max(0.5, Math.min(max, v));
+  if (D === undefined) {
+    return [slots.map(([u, a, b]) => [u, inside(a), inside(b)])];
+  }
+  const { nav } = world;
+  const team = world.players[first.owner].team;
+  const lands = new Map<number, Slot[]>();
+  for (const s of slots) {
+    const c = nav.compAt(s[0].x, s[0].z, D);
+    lands.set(c, [...(lands.get(c) ?? []), s]);
+  }
+  const out: Slot[][] = [];
+  for (const [c, g] of lands) {
+    let to = nav.nearest(inside(x), inside(z), D, c, team);
+    let shift: Spot = [0, 0];
+    if (!to && world.limits.wide) {
+      // the goal is far across the water: the end of the land towards it
+      to = nav.closest(x, z, D, c, team);
+      shift = to ? [to[0] - x, to[1] - z] : shift;
+    }
+    if (to) {
+      const moved = g.map(([u, a, b]): Slot => [u, inside(a + shift[0]), inside(b + shift[1])]);
+      out.push(settle(world, moved, to[0], to[1], D, form));
+    }
+  }
+  return out;
 }
 
 /** Can this unit harm that? */
