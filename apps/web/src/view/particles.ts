@@ -10,6 +10,7 @@ export type Puff =
   | 'fire'
   | 'blast'
   | 'foam'
+  | 'drop'
   | 'spark'
   | 'chip'
   | 'heal'
@@ -33,6 +34,7 @@ const LOOK: Record<Puff, PuffLook> = {
   fire: [0.55, 0.2, 0.05, '#ff9a2e', 1, 0.15, 1.2, 0],
   blast: [0.35, 0.3, 0.8, '#ffd26a', 1, 0.4, 0.5, 0],
   foam: [0.9, 0.1, 0.26, '#e8f1ee', 0.6, 0.2, 0.05, 0],
+  drop: [0.5, 0.05, 0.03, '#eaf6fa', 0.95, 0.45, 1.25, -5],
   spark: [0.28, 0.04, 0.02, '#fff0a8', 1, 1.6, 1.4, -5],
   chip: [0.6, 0.045, 0.035, '#c69a63', 1, 1.5, 2.2, -7],
   heal: [1, 0.08, 0.03, '#fff0a0', 1, 0.2, 0.9, 0],
@@ -137,6 +139,17 @@ export class Particles {
       o: T[4],
       g: T[7],
     });
+  }
+
+  /** A spear or a stone breaks the water: a ring of foam and a few drops. */
+  splash(x: number, y: number, z: number): void {
+    for (let i = 0; i < 4; i++) {
+      const a = i * 1.571 + Math.random();
+      this.puff(x + Math.sin(a) * 0.05, y, z + Math.cos(a) * 0.05, 'foam', 0.55);
+    }
+    for (let i = 0; i < 5; i++) {
+      this.puff(x, y + 0.03, z, 'drop');
+    }
   }
 
   /** Moves everything on and draws it. Dots and lines last one frame. */

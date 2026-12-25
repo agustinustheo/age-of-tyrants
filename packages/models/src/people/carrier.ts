@@ -1,10 +1,11 @@
 // what villagers bring home. Berries and grain ride in a basket on the hip, logs and meat lie across the shoulders,
-// gold and stone hang from a yoke, so every load shows from every side
+// gold and stone hang from a yoke and fish from the spear that caught them, so every load shows from every side
 import { A, M } from '../shape/channels.ts';
 import { col } from '../shape/colour.ts';
 import type { Geo } from '../shape/geo.ts';
-import type { BallOptions, TubeOptions } from '../shape/types.ts';
+import type { BallOptions, Surface, TubeOptions } from '../shape/types.ts';
 import { BONE, cos, sin } from './colours.ts';
+import { fishSpear } from './fisher.ts';
 import { human } from './human.ts';
 
 const wicker = (
@@ -54,6 +55,65 @@ const lumps = (
       ...o,
     }),
   );
+
+/** A fish that hangs from its mouth at 0, with the tail down. */
+function hung(g: Geo, n: number, o: Surface): void {
+  const back = '#5f7d92';
+  const side = '#d9e8f0';
+  const belly = '#ffffff';
+  g.tube(
+    [
+      [0, 0, 0, 0.01, 0.012],
+      [0, -0.12 * n, 0.002, 0.024, 0.04],
+      [0, -0.36 * n, 0.004, 0.032, 0.056],
+      [0, -0.62 * n, 0.002, 0.022, 0.04],
+      [0, -0.84 * n, 0, 0.009, 0.015],
+    ],
+    {
+      c: (_, a) => (cos(a) > 0.45 ? back : cos(a) < -0.45 ? belly : side),
+      s: 10,
+      ...o,
+    },
+  );
+  const fin = { c: back, ...o };
+  g.two(
+    [
+      [0, -0.8 * n, 0],
+      [0, -n, -0.055],
+      [0, -0.93 * n, 0],
+      [0, -n, 0.055],
+    ],
+    fin,
+  );
+  g.two(
+    [
+      [0, -0.28 * n, -0.05],
+      [0, -0.56 * n, -0.075],
+      [0, -0.56 * n, -0.035],
+    ],
+    fin,
+  );
+  for (const s of [1, -1]) {
+    g.ball(s * 0.02, -0.12 * n, 0.012, 0.006, 0.009, 0.009, { c: '#1c2226', s: 5, k: 4, ...o });
+  }
+}
+
+/** The spear across the shoulders, with fish on both ends. */
+function catchOf(g: Geo): void {
+  const y = 0.668;
+  const z = -0.1;
+  g.at(0, y, z, (k) => fishSpear(k, {}, 0.64, 0.52), { ry: Math.PI / 2 });
+  for (const e of [-1, 1]) {
+    const { a } = g.joints({ a: [e > 0 ? A.ARM : A.ARMB, e * 0.42, y, z, 0.25] });
+    for (const [x, dz, turn, n, low] of [
+      [0.365, 0.01, 1.05, 0.33, 0.035],
+      [0.485, -0.01, 2.1, 0.3, 0.05],
+    ]) {
+      g.rod([e * x, y, z], [e * x, y - low, z + dz], 0.0045, { c: '#d6bd8a', s: 4, a });
+      g.at(e * x, y - low, z + dz, (k) => hung(k, n, { a }), { ry: e * turn });
+    }
+  }
+}
 
 export function carrier(g: Geo, load: Load): void {
   const hip = load === 'berries' || load === 'grain';
@@ -158,6 +218,8 @@ export function carrier(g: Geo, load: Load): void {
     }
     g.rod([-0.25, y, z], [-0.33, y, z], 0.015, { c: BONE, s: 6 });
     g.ball(-0.335, y, z, 0.022, 0.024, 0.022, { c: BONE, s: 6, k: 4 });
+  } else if (load === 'fish') {
+    catchOf(g);
   } else {
     const y = 0.665;
     const z = -0.1;
@@ -215,6 +277,6 @@ export function carrier(g: Geo, load: Load): void {
   g.mark('');
 }
 
-export type Load = 'berries' | 'grain' | 'meat' | 'wood' | 'gold' | 'stone';
+export type Load = 'berries' | 'grain' | 'meat' | 'wood' | 'gold' | 'stone' | 'fish';
 /** Angle, distance from the middle, height, size, colour, and how flat it is. */
 type Lump = [angle: number, out: number, up: number, size: number, c: string, flat?: number];

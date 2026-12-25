@@ -18,6 +18,7 @@ const GAP: Partial<Record<SoundName, number>> = {
   gold: 130,
   build: 130,
   farm: 200,
+  fish: 380,
   thud: 70,
   die: 70,
   boom: 80,
@@ -29,7 +30,8 @@ const GAP: Partial<Record<SoundName, number>> = {
 };
 const last: Partial<Record<SoundName, number>> = {};
 
-export function play(k: SoundName, pan = 0, size?: number): void {
+/** `at` is in seconds from now. */
+export function play(k: SoundName, pan = 0, size?: number, at = 0): void {
   const tune = k === 'win' || k === 'lose';
   if (tune) {
     scene(k);
@@ -43,7 +45,7 @@ export function play(k: SoundName, pan = 0, size?: number): void {
     return;
   }
   last[k] = t;
-  if (!playRecording(m, k, pan, size) && !(tune && tunesWork())) {
-    EFFECTS[k](m, pan, size);
+  if (!playRecording(m, k, pan, size, at) && !(tune && tunesWork())) {
+    EFFECTS[k](m, pan, size, at);
   }
 }

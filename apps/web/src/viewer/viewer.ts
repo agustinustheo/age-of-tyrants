@@ -6,6 +6,7 @@ import {
   buildingGeo,
   col,
   depthMaterial,
+  FISHER,
   NATURES,
   natureGeo,
   U as UNI,
@@ -31,14 +32,14 @@ const LOADS: [UnitModel, string][] = [
   ['haulWood', 'wood'],
   ['haulGold', 'gold'],
   ['haulStone', 'stone'],
+  ['haulFish', 'fish'],
 ];
 const GROUPS: Record<string, Entry[]> = {
   Units: (Object.keys(UNITS) as UnitId[]).map((id) => ({ k: 'u', id, name: UNITS[id].name })),
-  'Villagers with a load': LOADS.map(([id, what]) => ({
-    k: 'u',
-    id,
-    name: `Villager with ${what}`,
-  })),
+  'Villagers at work': [
+    { k: 'u', id: 'fisher', name: 'Villager who fishes' },
+    ...LOADS.map(([id, what]): Entry => ({ k: 'u', id, name: `Villager with ${what}` })),
+  ],
   Buildings: (Object.keys(BUILDINGS) as BuildingId[]).map((id) => ({
     k: 'b',
     id,
@@ -212,9 +213,17 @@ function loop(now: number): void {
   const color = col(FACTIONS[faction.value as FactionId].color);
   const moves = unit && (pose.value === 'walk' || air) ? 1 : 0;
   const strikes = unit && pose.value === 'atk' ? (t * 1.2) % 1 : 0;
+  const variant =
+    entry.id !== 'fisher'
+      ? 0
+      : moves
+        ? FISHER.walk
+        : strikes
+          ? FISHER.thrust[(strikes * 6) | 0]
+          : FISHER.ready;
   const y = lift - Math.min(0, unit && !air ? box.min.y : 0);
   shown.begin();
-  shown.add(0, y, 0, 0, 1, t * (air ? 5 : 6), moves, strikes, 0, color, 1e3, 1.5);
+  shown.add(0, y, 0, 0, 1, t * (air ? 5 : 6), moves, strikes, variant, color, 1e3, 1.5);
   shown.end();
   const side = withMan.checked && box.max.z - box.min.z > 1.2 ? 0.5 : 0;
   man.begin();

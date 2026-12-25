@@ -7,6 +7,8 @@
   "haulWood": {"fingerprint":"f88c8ec3a891","triangles":2352,"inverted":6},
   "haulGold": {"fingerprint":"40c01d96bd3e","triangles":2846,"inverted":6},
   "haulStone": {"fingerprint":"9ee9e31db145","triangles":2542,"inverted":6},
+  "haulFish": {"fingerprint":"debf5514cdf0","triangles":2672,"inverted":10},
+  "fisher": {"fingerprint":"2c55e9adc888","triangles":12336,"inverted":38},
   "militia": {"fingerprint":"44b5f22acd46","triangles":2568,"inverted":4},
   "spearman": {"fingerprint":"b19339da5d56","triangles":2036,"inverted":4},
   "archer": {"fingerprint":"6f5786b16e1b","triangles":1818,"inverted":4},

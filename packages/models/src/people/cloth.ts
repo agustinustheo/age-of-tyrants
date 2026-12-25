@@ -3,7 +3,7 @@ import { A, M } from '../shape/channels.ts';
 import { shade } from '../shape/colour.ts';
 import type { Geo } from '../shape/geo.ts';
 import type { Colour, Flag, GridOptions } from '../shape/types.ts';
-import { around, GOLD, mid, sin, TAU } from './colours.ts';
+import { around, cos, GOLD, mid, sin, TAU } from './colours.ts';
 
 export function skirt(
   g: Geo,
@@ -18,18 +18,18 @@ export function skirt(
   const step = o.step ?? 1;
   const dz = o.dz || 0;
   const nu = (o.nu || 20) / 2;
+  const { legs, ...look } = o;
   // each half follows its own leg, so a stride lifts the cloth and never pokes through it
   for (const h of [0, 0.5]) {
+    const W = (u: number, v: number): number =>
+      Math.min(1, Math.abs(sin((h + u / 2) * TAU)) * 1.7) *
+      Math.min(1, (1 - v) * 1.25) *
+      0.95 *
+      step;
     const leg: GridOptions = o.still
       ? {}
-      : {
-          a: [h ? A.LEGR : A.LEGL, h ? -0.07 : 0.07, 0.38, 0],
-          W: (u, v) =>
-            Math.min(1, Math.abs(sin((h + u / 2) * TAU)) * 1.7) *
-            Math.min(1, (1 - v) * 1.25) *
-            0.95 *
-            step,
-        };
+      : { a: [h ? A.LEGR : A.LEGL, h ? -0.07 : 0.07, 0.38, 0], W };
+    const bent = legs?.[h ? -1 : 1];
     g.grid(
       nu,
       4,
@@ -38,9 +38,14 @@ export function skirt(
         const w = 1 - v;
         const r = mid(r0, r1, Math.pow(v, 1.3)) + sin(u * TAU * n + 1) * 0.011 * w;
         const [x, z] = around(u, r, r * 0.86);
-        return [x, mid(y0, y1, v) + sin(u * TAU * n + 2) * 0.006 * w, z + dz * w];
+        const y = mid(y0, y1, v) + sin(u * TAU * n + 2) * 0.006 * w;
+        if (bent) {
+          const a = bent * W(t, v);
+          return [x, 0.38 + (y - 0.38) * cos(a) - z * sin(a), (y - 0.38) * sin(a) + z * cos(a)];
+        }
+        return [x, y, z + dz * w];
       },
-      { flip: 1, cell: 'skirt', ...o, ...leg, at: (t, v) => [h + t / 2, v] },
+      { flip: 1, cell: 'skirt', ...look, ...leg, at: (t, v) => [h + t / 2, v] },
     );
   }
   return g;
@@ -86,6 +91,8 @@ export interface SkirtOptions extends GridOptions {
   nu?: number;
   /** Does not move with the legs. */
   still?: Flag;
+  /** Lies over legs that stand turned by this much, the left one at 1 and the right one at -1. */
+  legs?: Record<number, number>;
 }
 export interface CloakOptions extends Omit<GridOptions, 'c'> {
   c?: Colour;

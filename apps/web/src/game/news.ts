@@ -4,6 +4,7 @@ import { AGES, BUILDINGS, TECHS, UNITS } from '@tyrants/sim';
 import type { SoundName } from '../audio/effects.ts';
 import { heat } from '../audio/music.ts';
 import { play } from '../audio/play.ts';
+import { STRIKES_AFTER } from '../view/units.ts';
 import type { Battle } from './game.ts';
 
 export type Alarm = EventOf<'alarm'> & {
@@ -29,14 +30,14 @@ export function tellNews(g: Battle): void {
   for (const e of news) {
     g.v.event(e);
     if ('x' in e && g.v.inView(e.x, e.z, 2) && g.v.seesSpot(e.x, e.z)) {
-      sound(e, (g.v.screen(e.x, 0, e.z)[0] / innerWidth) * 1.6 - 0.8);
+      sound(g, e, (g.v.screen(e.x, 0, e.z)[0] / innerWidth) * 1.6 - 0.8);
     }
     tell(g, e);
   }
 }
 
 /** What is heard near the camera. */
-function sound(e: GameEvent, pan: number): void {
+function sound(g: Battle, e: GameEvent, pan: number): void {
   switch (e.t) {
     case 'clash':
       play(e.b ? 'thud' : 'clash', pan);
@@ -50,7 +51,11 @@ function sound(e: GameEvent, pan: number): void {
       play('boom', pan);
       break;
     case 'work':
-      play(WORK[e.k] ?? 'farm', pan);
+      if (e.k === 'fish') {
+        play('fish', pan, 1, STRIKES_AFTER / g.speed);
+      } else {
+        play(WORK[e.k] ?? 'farm', pan);
+      }
       break;
     case 'die': {
       const d = UNITS[e.type];

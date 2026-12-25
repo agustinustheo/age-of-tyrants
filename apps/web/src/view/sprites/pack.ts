@@ -33,6 +33,8 @@ export interface BakeOptions {
   shadow?: boolean;
   /** Its wings move, so every frame has its own outline. */
   flap?: boolean;
+  /** Its variants are poses, so every frame only has the room of its own. */
+  poses?: boolean;
   /** It reaches below the ground. */
   deep?: boolean;
   /** It has leaves. */
@@ -95,6 +97,20 @@ const flapped = (g: ModelGeometry, ph: number) => {
   return Q;
 };
 
+/** Where the corners of one variant begin and end. They lie together. */
+function cornersOf(g: ModelGeometry, vr: number): [from: number, to: number] {
+  const { array } = g.attributes.aV;
+  let a = 0;
+  while (a < array.length && array[a] !== vr) {
+    a += 2;
+  }
+  let b = a;
+  while (b < array.length && array[b] === vr) {
+    b += 2;
+  }
+  return [(a / 2) * 3, (b / 2) * 3];
+}
+
 /** Every frame keeps only the room its pose needs. */
 export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions): Box[] {
   const pad = 2 + Math.ceil((o.margin ?? 0.08) * PPU);
@@ -106,6 +122,7 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       f.y || 0,
       f.extra ? 1 : 0,
       o.flap ? f.phase || 0 : 0,
+      o.poses ? f.vr || 0 : 0,
     ].join();
     if (memo[key]) {
       return memo[key];
@@ -126,7 +143,9 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       const q = Math.sin(f.yaw || 0);
       const cr = Math.cos(f.roll || 0);
       const sr = Math.sin(f.roll || 0);
-      for (let i = 0; i < P.length; i += 9) {
+      const [from, to] = o.poses ? cornersOf(geos[gi], f.vr || 0) : [0, P.length];
+      const step = o.poses ? 3 : 9; // a pose is exact: count every corner, and little room is needed beside it
+      for (let i = from; i < to; i += step) {
         const a = P[i] * s;
         const b = P[i + 1] * s * sy;
         const z = P[i + 2] * s;

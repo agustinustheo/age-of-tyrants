@@ -19,6 +19,7 @@ export type SoundName =
   | 'gold'
   | 'build'
   | 'farm'
+  | 'fish'
   | 'die'
   | 'ruin'
   | 'roar'
@@ -37,8 +38,8 @@ export type SoundName =
   | 'coin'
   | 'win'
   | 'lose';
-/** `pan` is from the left (-1) to the right (1). `size` is how big the one who makes it is. */
-type Effect = (m: Mixer, pan: number, size?: number) => void;
+/** `pan` is from the left (-1) to the right (1). `size` is how big the one who makes it is. `at` is in seconds from now. */
+type Effect = (m: Mixer, pan: number, size?: number, at?: number) => void;
 
 export const EFFECTS: Record<SoundName, Effect> = {
   steel: (m) => EFFECTS.yes(m, 0),
@@ -83,6 +84,10 @@ export const EFFECTS: Record<SoundName, Effect> = {
     hiss(m, 1400, 2, 0.04, 0.14, { pan: p });
   },
   farm: (m, p) => hiss(m, 1500, 1, 0.1, 0.06, { pan: p }),
+  fish: (m, p, _size, at = 0) => {
+    hiss(m, 1100, 0.8, 0.16, 0.05, { f1: 420, at, pan: p });
+    tone(m, 320, 520, 0.06, 0.02, { at: at + 0.05, pan: p });
+  },
   die: (m, p) => {
     tone(m, 230, 90, 0.26, 0.13, { type: 'sawtooth', lp: 700, pan: p });
     hiss(m, 300, 1, 0.2, 0.12, { type: 'lowpass', at: 0.1, pan: p });

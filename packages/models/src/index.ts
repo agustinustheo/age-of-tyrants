@@ -1,3 +1,4 @@
+export { FISHER, STRIKE } from './people/fisher.ts';
 export { BEASTS, warm } from './worker/warm.ts';
 export type { BuildingModel, NatureModel, ShotModel, UnitModel } from './library.ts';
 export {
