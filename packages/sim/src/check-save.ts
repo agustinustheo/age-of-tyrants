@@ -123,6 +123,12 @@ const PLAYER: Record<string, Check> = {
       ferries: maybe(
         list(shape({ ship: id, crew: list(id), x: num, z: num, step: isText, t: num })),
       ),
+      hands: maybe(shape({ left: num, t: num, next: maybe(isText) })),
+      began: maybe(num),
+      plan: maybe(
+        shape({ kind: isText, size: num, x: maybe(num), z: maybe(num), until: maybe(num) }),
+      ),
+      raider: maybe(num),
       aid: maybe(
         list(
           shape({

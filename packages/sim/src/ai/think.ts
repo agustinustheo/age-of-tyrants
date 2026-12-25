@@ -2,20 +2,44 @@
 import { DIFFICULTY } from '../data/rules.ts';
 import { hypot } from '../exact.ts';
 import type { Mind, Player, Point, Unit } from '../types.ts';
+import { DT } from '../time.ts';
 import type { World } from '../world.ts';
-import { commandArmy, fetchRelics, pickFoe } from './army.ts';
+import { commandArmy, fetchRelics, pickFoe, raiseArmy } from './army.ts';
 import {
   balanceMarket,
   buildHouse,
   planNextAge,
+  saveForAge,
   researchSomething,
   trainVillagers,
 } from './economy.ts';
 import { employFishers, employSettlers, employVillagers } from './gatherers.ts';
+import type { JobId } from './hands.ts';
+import { doJobs, rest } from './hands.ts';
+import { QUIET } from './mind.ts';
 import { manageFerries } from './overseas.ts';
 import { helpAllies } from './rescue.ts';
 import { buildTown, sendBuildersToSites } from './town.ts';
 import type { Turn } from './turn.ts';
+
+/** Everything it does, most wanted first. An attack on its town goes before all of it. */
+const JOBS: readonly (readonly [JobId, (t: Turn) => void])[] = [
+  ['aid', helpAllies],
+  ['villagers', trainVillagers],
+  ['houses', buildHouse],
+  ['age', planNextAge],
+  ['town', buildTown],
+  ['sites', sendBuildersToSites],
+  ['work', employVillagers],
+  ['settlers', employSettlers],
+  ['boats', employFishers],
+  ['market', balanceMarket],
+  ['research', researchSomething],
+  ['train', raiseArmy],
+  ['army', commandArmy],
+  ['relics', fetchRelics],
+  ['ferries', manageFerries],
+];
 
 /** One decision. How often it comes depends on the difficulty. */
 export function think(world: World, p: Player): void {
@@ -24,20 +48,8 @@ export function think(world: World, p: Player): void {
     return;
   }
   const t = look(world, p, ai);
-  trainVillagers(t);
-  buildHouse(t);
-  planNextAge(t);
-  buildTown(t);
-  sendBuildersToSites(t);
-  employVillagers(t);
-  employSettlers(t);
-  employFishers(t);
-  balanceMarket(t);
-  researchSomething(t);
-  helpAllies(t);
-  commandArmy(t);
-  fetchRelics(t);
-  manageFerries(t);
+  saveForAge(t);
+  doJobs(t, JOBS);
 }
 
 function look(world: World, p: Player, ai: Mind): Turn {
@@ -53,8 +65,13 @@ function look(world: World, p: Player, ai: Mind): Turn {
     pickFoe(world, p, ai);
   }
   const { home, threat } = ai;
+  const D = DIFFICULTY[p.aiLevel ?? 'normal'];
+  // it takes a moment to see the alarm, to look there and to choose who goes
   const close =
-    threat && world.tick - threat.t < 200 && hypot(threat.x - home.x, threat.z - home.z) < 30;
+    threat &&
+    world.tick - threat.t < QUIET &&
+    (world.tick - (threat.since ?? threat.t)) * DT >= D.react &&
+    hypot(threat.x - home.x, threat.z - home.z) < 30;
   const kind = world.map.kind;
   const workers = units.filter((u) => u.type === 'villager' && !u.inside);
   const abroad = new Set(world.limits.wide && !ai.reach ? awayFrom(world, home, workers) : []);
@@ -62,7 +79,8 @@ function look(world: World, p: Player, ai: Mind): Turn {
     world,
     p,
     ai,
-    D: DIFFICULTY[p.aiLevel ?? 'normal'],
+    D,
+    hands: rest(world, ai, D),
     units,
     blds,
     done,

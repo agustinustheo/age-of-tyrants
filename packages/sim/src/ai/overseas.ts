@@ -9,6 +9,7 @@ import { moveGroup } from '../orders.ts';
 import { smart } from '../smart.ts';
 import type { Ferry, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { act, due, SEND } from './hands.ts';
 import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { idsOf, isMilitary } from './turn.ts';
@@ -41,7 +42,7 @@ export function manageFerries(t: Turn): void {
     return;
   }
   ai.ferries = (ai.ferries ?? []).filter((f) => carryOn(t, f));
-  if (ai.n % 5 !== 0) {
+  if (!due(t, 5)) {
     return;
   }
   const ships = t.units.filter((u) => u.type === 'transport');
@@ -56,7 +57,7 @@ export function manageFerries(t: Turn): void {
   }
   const [crew, to] = trip;
   const quay = world.nav.nearest(crew[0].x, crew[0].z, 1, world.nav.compAt(ship.x, ship.z, 1));
-  if (!quay) {
+  if (!quay || !act(t, SEND)) {
     return;
   }
   moveGroup(world, [ship], quay[0], quay[1], 'move');
@@ -87,7 +88,7 @@ function carryOn(t: Turn, f: Ferry): boolean {
     f.t = world.time;
   };
   if (f.step === 'call') {
-    if (!ship.ord || late > BOARDING) {
+    if ((!ship.ord || late > BOARDING) && act(t, SEND)) {
       smart(world, p.id, idsOf(crew), ship.x, ship.z, ship.id);
       next('board');
     }
@@ -99,10 +100,16 @@ function carryOn(t: Turn, f: Ferry): boolean {
       if (!aboard) {
         return false;
       }
+      if (!act(t, SEND)) {
+        return true;
+      }
       smart(world, p.id, [ship.id], f.x, f.z, 0);
       next('sail');
     } else if (t.ai.n % 4 === 0) {
       const slow = crew.filter((u) => !u.inside && u.ord?.t !== 'garrison');
+      if (!slow.length || !act(t, SEND)) {
+        return true;
+      }
       smart(world, p.id, idsOf(slow), ship.x, ship.z, ship.id);
     }
     return true;
@@ -110,13 +117,16 @@ function carryOn(t: Turn, f: Ferry): boolean {
   if (!aboard) {
     // landed. Soldiers go on to the enemy, and villagers find their own work
     const soldiers = crew.filter((u) => isMilitary(u) && !u.inside);
+    if (soldiers.length && !act(t, SEND)) {
+      return true;
+    }
     moveGroup(world, soldiers, f.x, f.z, 'amove');
     return false;
   }
-  if (!ship.ord) {
+  if (!ship.ord && late <= CROSSING && act(t, SEND)) {
     smart(world, p.id, [ship.id], f.x, f.z, 0);
   }
-  if (late > CROSSING) {
+  if (late > CROSSING && act(t, SEND)) {
     smart(world, p.id, [ship.id], t.home.x, t.home.z, 0);
     return false;
   }

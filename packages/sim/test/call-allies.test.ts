@@ -343,8 +343,8 @@ test('a ship is home where it cannot sail any nearer', () => {
     // nobody has been there for a while, so it turns back
     ai.aid = [{ ...here, to: 1, ids: [ship.id], step: 'stay', seen: w.time - 99, until: 9999 }];
   }
-  expect(run(w, 1)).toBe(false);
-  expect(aidOf(w)?.step).toBe('home');
+  // it has other work for its hands too, so this takes a moment
+  expect(run(w, 8, () => aidOf(w)?.step === 'home')).toBe(true);
   expect(run(w, 60, () => !aidOf(w))).toBe(true);
   expect(far(ship, home)).toBeLessThan(far(here, home) / 2);
 });
@@ -443,8 +443,7 @@ test('they go home when the caller is defeated, and vanish with an ally who is',
   expect(third.every((u) => u.dead)).toBe(true);
   run(w, 5);
   w.exec(1, ['resign']);
-  run(w, 3);
-  expect(aidOf(w)?.step ?? 'home').toBe('home');
+  expect(run(w, 8, () => (aidOf(w)?.step ?? 'home') === 'home')).toBe(true);
   expect(run(w, 200, () => !aidOf(w))).toBe(true);
   expect(copy(w).players[2].ai?.aid).toBeUndefined();
 });
@@ -509,8 +508,7 @@ test('an ally whose own town falls calls its soldiers back', () => {
   expect(call(w)[0].n).toBe(7);
   run(w, 3);
   raid(w, 2, 25);
-  run(w, 3);
-  expect(aidOf(w)?.step ?? 'home').toBe('home');
+  expect(run(w, 8, () => (aidOf(w)?.step ?? 'home') === 'home')).toBe(true);
 });
 
 test('nobody waits for ever for an enemy they cannot get at', () => {

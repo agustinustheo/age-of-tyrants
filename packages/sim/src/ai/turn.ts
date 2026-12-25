@@ -6,6 +6,7 @@ import { UNITS } from '../data/units.ts';
 import { hypot } from '../exact.ts';
 import type { Building, Mind, Player, Point, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import type { Hands } from './hands.ts';
 
 export interface Turn {
   world: World;
@@ -13,6 +14,7 @@ export interface Turn {
   ai: Mind;
   /** How good it is. */
   D: DifficultyDef;
+  hands: Hands;
   units: Unit[];
   /** Finished or not. */
   blds: Building[];

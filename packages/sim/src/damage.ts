@@ -1,4 +1,5 @@
 // How much a blow takes off, and what the one who is hit does about it.
+import { alarm } from './ai/mind.ts';
 import { BUILDINGS } from './data/buildings.ts';
 import { UNITS } from './data/units.ts';
 import { kill, removeBuilding } from './death.ts';
@@ -72,7 +73,7 @@ export function hurt(world: World, t: Fighter, m: Damage): void {
     rememberBlow(world, p, t);
   }
   if (t.owner && by && p.ai && world.foe(t.owner, m.owner)) {
-    p.ai.threat = { x: t.x, z: t.z, t: world.tick, id: by.id };
+    alarm(p.ai, t, world.tick, by.id, m.owner);
   }
   if (p.plan && t.owner !== m.owner) {
     noteDanger(world, p, t);

@@ -4,7 +4,9 @@ import type { Age, TechId } from '../data/ids.ts';
 import { NEXT_AGE } from '../data/rules.ts';
 import { TECHS } from '../data/techs.ts';
 import { cancel, research, trade, train } from '../production.ts';
+import type { TradeKey } from '../types.ts';
 import { can, researching, tCost, techOk } from '../rules.ts';
+import { act, CLICK, due, SEND } from './hands.ts';
 import { startBuilding } from './town.ts';
 import type { Turn } from './turn.ts';
 import { afford, isMilitary } from './turn.ts';
@@ -87,10 +89,12 @@ export function trainVillagers(t: Turn): void {
       V.length + t.abroad.length + queued() < t.D.vills &&
       !(
         next &&
-        V.length >= villagersForAge(t) + 3 &&
+        V.length >= villagersForAge(t) + (t.D.keen ? 9 : 3) &&
         techOk(world, p, next) === null &&
         !researching(world, p, next)
-      )
+      ) &&
+      can(p, p.us.villager.cost) &&
+      act(t, CLICK)
     ) {
       train(world, p.id, b.id, 'villager');
     }
@@ -108,22 +112,45 @@ export function buildHouse(t: Turn): void {
   }
 }
 
-/** Moves on to the next age, or starts to save for it. */
-export function planNextAge(t: Turn): void {
+/** The age it could move on to now if it had the price, or null. */
+function ageAhead(t: Turn): TechId | null {
   const { world, p, tc } = t;
   const next = NEXT_AGE[p.age];
-  if (!next || researching(world, p, next)) {
+  return next &&
+    tc &&
+    !researching(world, p, next) &&
+    t.villagers.length >= villagersForAge(t) &&
+    !techOk(world, p, next)
+    ? next
+    : null;
+}
+
+/** Moves on to the next age. */
+export function planNextAge(t: Turn): void {
+  const { world, p, tc } = t;
+  const next = ageAhead(t);
+  if (!next || !tc || !can(p, tCost(p, next)) || !act(t, SEND)) {
     return;
   }
-  if (tc && t.villagers.length >= villagersForAge(t) && !techOk(world, p, next)) {
-    // the next age goes before villagers
-    if (tc.q.length && !tc.q.some((q) => q.k === 't') && can(p, tCost(p, next))) {
-      while (tc.q.length) {
-        cancel(world, p.id, tc.id, tc.q.length - 1);
-      }
+  // the next age goes before villagers
+  if (!tc.q.some((q) => q.k === 't')) {
+    while (tc.q.length) {
+      cancel(world, p.id, tc.id, tc.q.length - 1);
     }
-    t.saving = !!research(world, p.id, tc.id, next);
   }
+  research(world, p.id, tc.id, next);
+  t.saving = false;
+  t.reserved = {};
+}
+
+/** Whether it saves for the next age, so that nothing else uses up the price. */
+export function saveForAge(t: Turn): void {
+  const { p } = t;
+  const next = ageAhead(t);
+  if (!next) {
+    return;
+  }
+  t.saving = true;
   if (t.threat && t.units.filter(isMilitary).length < 8 + p.age * 6) {
     t.saving = false;
   }
@@ -132,9 +159,15 @@ export function planNextAge(t: Turn): void {
   }
 }
 
+function deal(t: Turn, k: TradeKey, buy: boolean): void {
+  if (!trade(t.world, t.p.id, k, buy, true) && act(t, CLICK)) {
+    trade(t.world, t.p.id, k, buy);
+  }
+}
+
 export function balanceMarket(t: Turn): void {
   const { world, p, reserved } = t;
-  if (!t.done.some((b) => b.type === 'market') || t.ai.n % 4 !== 0) {
+  if (!t.done.some((b) => b.type === 'market') || !due(t, 4)) {
     return;
   }
   /** Too poor for a camp where there is still wood and gold: it sells what lies around. */
@@ -142,28 +175,28 @@ export function balanceMarket(t: Turn): void {
   if (broke) {
     for (const k of ['s', 'f'] as const) {
       if (p.res[k] > 300 && p.res.g < 300) {
-        trade(world, p.id, k, false);
+        deal(t, k, false);
       }
     }
     if (p.res.w < 120) {
-      trade(world, p.id, 'w', true);
+      deal(t, 'w', true);
     }
   }
   for (const k of ['f', 'w', 's'] as const) {
     if (p.res[k] > 1100 + amount(reserved, k) && p.res.g < 900) {
-      trade(world, p.id, k, false);
+      deal(t, k, false);
     }
     // with much gold and nothing left to cut or dig nearby, it lives off the market
     const low = world.limits.wide && k !== 's' && p.res.g > 1500 ? 500 : 100;
     if (p.res[k] < low + amount(reserved, k) && p.res.g > 420 + amount(reserved, 'g')) {
-      trade(world, p.id, k, true);
+      deal(t, k, true);
     }
   }
 }
 
 export function researchSomething(t: Turn): void {
   const { world, p } = t;
-  if (t.saving || t.ai.n % 3 !== 0 || t.villagers.length <= 12) {
+  if (t.saving || !due(t, 3) || t.villagers.length <= 12) {
     return;
   }
   const own: TechId[] = [`ut_${p.faction}`, `elite_${p.faction}`];
@@ -177,7 +210,14 @@ export function researchSomething(t: Turn): void {
       continue;
     }
     const b = t.done.find((b) => b.type === T.at && b.q.length < 1);
-    if (b && afford(t, tCost(p, id), 1.35) && !research(world, p.id, b.id, id)) {
+    if (
+      b &&
+      afford(t, tCost(p, id), t.D.keen ? 1.15 : 1.35) &&
+      !research(world, p.id, b.id, id, true)
+    ) {
+      if (act(t, CLICK)) {
+        research(world, p.id, b.id, id);
+      }
       break;
     }
   }
