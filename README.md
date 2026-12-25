@@ -53,7 +53,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 
 **Buildings can keep training.** Right-click a unit's button, or hold it on a phone, and the building orders the next one whenever you can pay and have room. The same again stops it. Click the next age before you can pay for it, and repeat training leaves its price alone.
 
-Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
+Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, another click at the same spot takes what stands behind, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 

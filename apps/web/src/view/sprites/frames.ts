@@ -25,8 +25,8 @@ function thrust(i: number, rest: number): Frame {
   return { vr, ...(first < i ? { as: rest + F.atk + first } : {}) };
 }
 
-/** `vr` picks the tools a villager holds. */
-export function bakeUnit(type: UnitModel, vr = 0): Sheet {
+/** `vr` picks the tools a villager holds. `only` leaves out all but one of the 8 directions. */
+export function bakeUnit(type: UnitModel, vr = 0, scale = 1, only?: number): Sheet {
   const known = unitOf(type);
   const fisher = plainName(type) === 'fisher';
   const load = !known && !fisher;
@@ -34,7 +34,7 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
   const air = d.domain === 'air';
   const sea = d.domain === 'water';
   const fr: Frame[] = [];
-  for (let k = 0; k < DIRS; k++) {
+  for (let k = only ?? 0; k < (only === undefined ? DIRS : only + 1); k++) {
     const yaw = (k * Math.PI) / 4;
     const b = { yaw, vr: fisher ? FISHER.walk : vr };
     const rest = fr.length;
@@ -75,13 +75,14 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
     flap: air,
     margin: fisher ? 0.14 : air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
     poses: fisher,
+    scale,
   });
 }
 
 /** Frames of a building: finished, three stages of work, rubble, and the turning mill. */
 export const BF = { full: 0, s1: 1, s2: 2, s3: 3, rubble: 4, spin: 5 };
 
-export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0): Sheet {
+export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0, scale = 1): Sheet {
   const d = BUILDINGS[type];
   const yaw = rot ? Math.PI / 2 : 0;
   const size = Math.max(d.w, d.d);
@@ -103,12 +104,13 @@ export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0)
     margin: 0.08,
     deep: type === 'dock',
     shadow: type !== 'dock',
+    scale,
   });
 }
 
 const TREES: readonly NatureModel[] = ['oak', 'redwood', 'fern', 'palm', 'pine'];
 
-export function bakeNature(kind: NatureModel, v: number): Sheet {
+export function bakeNature(kind: NatureModel, v: number, scale = 1): Sheet {
   const tree = TREES.includes(kind);
   const fr: Frame[] = [{ yaw: v * 2 }];
   if (tree) {
@@ -125,5 +127,6 @@ export function bakeNature(kind: NatureModel, v: number): Sheet {
     shadow: kind !== 'fish' && kind !== 'tuft',
     leaf: tree || kind === 'bush',
     margin: 0.14,
+    scale,
   });
 }

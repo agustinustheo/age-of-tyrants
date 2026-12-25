@@ -21,6 +21,8 @@ export function runLoop(g: Game): void {
   let prev = performance.now();
   /** Seconds since the panels were last refreshed. */
   let stale = 0;
+  /** Seconds since it was last seen what is under the pointer. */
+  let aim = 0;
 
   const frame = (now: number) => {
     requestAnimationFrame(frame);
@@ -56,6 +58,10 @@ export function runLoop(g: Game): void {
     if (stale > 0.12) {
       stale = 0;
       b.ui.refresh(true);
+    }
+    aim += dt;
+    if (aim > 0.05) {
+      aim = 0;
       updateCursor(b);
     }
     if (b.show) {
@@ -103,6 +109,7 @@ function draw(g: Battle, dt: number): void {
   const alpha = net ? net.alpha : g.held ? 1 : Math.min(1, g.acc / DT);
   v.frame(alpha, still ? 0 : dt, {
     sel: g.show?.clean ? NOTHING : g.sel,
+    hover: g.hover?.id,
     clean: g.show?.clean,
     rally: es.flatMap((e) =>
       e.k === 'b' && e.rally ? [[e.rally.x, e.rally.z, color] as const] : [],
