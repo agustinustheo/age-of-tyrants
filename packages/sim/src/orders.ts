@@ -85,9 +85,6 @@ export function moveGroup(
     const v = Math.min(...layer.map((u) => world.S(u).speed));
     const slots: Slot[] =
       layer.length > 1 ? formationSlots(layer, x, z, form, dir, at) : [[layer[0], x, z]];
-    for (const [u] of slots) {
-      u.loose = form === 'stagger' ? 1 : undefined;
-    }
     for (const g of standable(world, slots, x, z, form)) {
       const way = g.length > 1 && t !== 'patrol' ? ways(world, g, at, v) : null;
       for (const [u, a, b] of g) {

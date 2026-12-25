@@ -184,8 +184,6 @@ export interface Unit {
   vcap?: number;
   tgt?: number;
   spot?: Stand;
-  /** It was sent in a spread formation and keeps away from its friends. */
-  loose?: 1;
   /** Ticks since its last step, up to 9. */
   still?: number;
   /** A target it could not reach. */

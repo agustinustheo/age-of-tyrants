@@ -42,7 +42,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Land**: villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans.
 - **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
-- **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
+- **Formations**: line, box, spread (against bombs), flank. A group lines up on its first steps and keeps its shape on the way. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
