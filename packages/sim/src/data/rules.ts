@@ -23,9 +23,15 @@ export const RES: Record<ResourceKey, string> = { f: 'Food', w: 'Wood', g: 'Gold
 
 export const FORMATIONS: Record<FormationId, Named> = {
   line: { name: 'Line', desc: 'Broad ranks: melee in front, ranged behind, siege at the rear.' },
-  box: { name: 'Box', desc: 'Sturdy units form a ring around archers, shamans and siege.' },
-  stagger: { name: 'Staggered', desc: 'Loose ranks that suffer less from bombs and cannon.' },
-  flank: { name: 'Flank', desc: 'Split into two wings that strike from both sides.' },
+  box: { name: 'Box', desc: 'Sturdy units outside, archers, shamans and siege inside.' },
+  stagger: {
+    name: 'Spread',
+    desc: 'Wide gaps. A bomb or rock still hurts whoever it lands on, but few others. Weak against infantry up close.',
+  },
+  flank: {
+    name: 'Flank',
+    desc: 'Two wings with a wide gap between them, to strike from both sides.',
+  },
 };
 
 export const STANCES: Record<StanceId, Named> = {

@@ -75,11 +75,19 @@ const color: Check = (v) => typeof v === 'string' && /^#([0-9a-f]{3}){1,2}$/i.te
 const name: Check = (v) => typeof v === 'string' && v.length <= 40;
 const job: Check = (v) =>
   isFields(v) && num(v.t) && isFields(v.c) && (v.k === 'u' ? unitId : techId)(v.id);
+/** Most points of a way: across the widest map and back. */
+const LONGEST_WAY = 400;
+const spot: Check = (v) => Array.isArray(v) && v.length === 2 && v.every(num);
 const order = shape({
   t: isText,
   id: maybe(id),
   x: maybe(num),
   z: maybe(num),
+  v: maybe(num),
+  v0: maybe(num),
+  wait: maybe(num),
+  go: maybe(num),
+  way: maybe((v) => list(spot)(v) && (v as unknown[]).length <= LONGEST_WAY),
 });
 
 const CONFIG = shape({
@@ -168,6 +176,7 @@ function thingsOf(N: number, players: number) {
     ord: maybe(order),
     q: list(order),
     inside: id,
+    spot: maybe(shape({ x: num, z: num, id })),
     gar: maybe(list(id)),
     carry: maybe(shape({ k: isText, n: num })),
     auto: maybe(num),

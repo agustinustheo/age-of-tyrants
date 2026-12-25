@@ -155,7 +155,9 @@ function march(world: World, us: readonly Unit[], to: Point, kind: MoveKind = 'm
   for (const g of [us.filter(fast), us.filter((u) => !fast(u))]) {
     const pace = Math.min(...g.map((u) => world.S(u).speed));
     for (const u of g) {
-      u.vcap &&= pace;
+      if ((u.ord?.t === 'move' || u.ord?.t === 'amove') && u.ord.v !== undefined) {
+        u.ord.v = pace;
+      }
     }
   }
 }

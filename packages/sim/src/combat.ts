@@ -12,6 +12,7 @@ import { canHit } from './orders.ts';
 import { rectDist } from './path.ts';
 import { sees } from './sight.ts';
 import { forNear } from './space.ts';
+import { takeStand } from './stand.ts';
 import { DT } from './time.ts';
 import type { Damage, Fighter, Unit } from './types.ts';
 import type { World } from './world.ts';
@@ -112,7 +113,9 @@ export function fight(world: World, u: Unit, d: UnitStats, t: Fighter): Progress
       ? dist(u, t) + (t.k === 'u' ? t.r : 0) <= reach
         ? 1
         : 0
-      : goTo(world, u, t, reach);
+      : t.k === 'b' && d.domain !== 'air'
+        ? takeStand(world, u, d, t, reach)
+        : goTo(world, u, t, reach);
   if (a < 0) {
     return -1;
   }
