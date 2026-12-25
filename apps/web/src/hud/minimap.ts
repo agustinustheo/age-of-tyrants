@@ -17,7 +17,7 @@ const RESOURCE: Partial<Record<ResourceType, string>> = {
  * Pixels of the page that a mark is wide at least, so that units on a large map can be seen on a phone as well: units,
  * animals, resources and buildings, and walls.
  */
-const LEAST = { unit: 2.4, animal: 1.5, find: 1.8, building: 3, wall: 0.9 };
+const LEAST = { unit: 2.4, animal: 1.5, find: 1.3, building: 3, wall: 0.9 };
 /** Milliseconds an alarm blinks. */
 const PING = 3500;
 
