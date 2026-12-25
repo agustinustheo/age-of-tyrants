@@ -214,8 +214,8 @@ export interface Taste {
   siege: number;
   air: number;
   ship?: number;
-  /** What it saves for, best first: the unit, the most of its army that may be of that kind, and whether only with ships. */
-  best: readonly (readonly [unit: UnitId, most: number, wet?: 1])[];
+  /** What it saves for, best first: the unit, and the most of its army that may be of that kind. */
+  best: readonly (readonly [unit: UnitId, most: number])[];
 }
 
 export interface FactionSource {

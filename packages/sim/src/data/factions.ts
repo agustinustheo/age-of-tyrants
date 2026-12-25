@@ -51,11 +51,12 @@ const SOURCE: Record<FactionId, FactionSource> = {
     motto: 'You do not find the forest. The forest finds you.',
     perks: [
       'Woodcutters work 25% faster',
-      'Foot archers have +1 range',
+      'Foot archers cost 15% less and have +1 range',
       'Buildings cost 10% less wood',
     ],
     fx: [
       ['p', 'gw', '*', 1.25],
+      ['u', 'archerUnit', 'cost', '*', 0.85],
       ['u', 'archerUnit', 'range', '+', 1],
       ['u', 'skirmisher', 'range', '+', 1],
       ['p', 'bldWood', '*', 0.9],
@@ -218,7 +219,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
       ship: 2,
       best: [
         ['riverReaper', 0.5],
-        ['marshRanger', 0.4, 1],
+        ['marshRanger', 0.5],
       ],
     },
   },

@@ -28,8 +28,8 @@ export function favourite(t: Turn, military: readonly Unit[]): Favourite | null 
     return null;
   }
   const n = (type: UnitId) => military.filter((u) => u.type === type).length;
-  for (const [type, most, wet] of FACTIONS[p.faction].ai.best) {
-    if (unitOk(p, type) || (wet && !t.naval) || n(type) >= most * military.length) {
+  for (const [type, most] of FACTIONS[p.faction].ai.best) {
+    if (unitOk(p, type) || n(type) >= most * military.length) {
       continue;
     }
     if (t.noLand && UNITS[type].domain === 'land') {
