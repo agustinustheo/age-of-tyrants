@@ -365,6 +365,37 @@ export interface Ferry {
   t: number;
 }
 
+/**
+ * push: everyone, straight or from another side. big: the same after a longer wait. counter: right after an attack on
+ * its own town. raid: a few riders to a far camp. feint: a few draw attention, and the others come somewhere else.
+ * air and sea: flyers or ships alone.
+ */
+export type AttackKind = 'push' | 'big' | 'counter' | 'raid' | 'feint' | 'air' | 'sea';
+
+/** The attack a computer player prepares or carries out. */
+export interface AttackPlan {
+  kind: AttackKind;
+  /** Part of its target size it waits for. */
+  size: number;
+  /** While some of it is still to come: a feint before the others go, or the way round to another side. */
+  step?: 'feint' | 'round';
+  /** Where that is, or the camp a raid goes to. */
+  x?: number;
+  z?: number;
+  /** When this part ends at the latest. */
+  until?: number;
+}
+
+/** The hands of a computer player between two decisions. */
+export interface HandsState {
+  /** Actions it could do now. */
+  left: number;
+  /** Tick at which that was so. */
+  t: number;
+  /** The job that had to wait. */
+  next?: string;
+}
+
 /** Soldiers a computer player has sent to an ally who called. */
 export interface Aid extends Point {
   /** The ally. */
@@ -401,7 +432,8 @@ export interface Mind {
   /** Size of army that sets out. */
   target: number;
   attack: 0 | 1;
-  threat: (Point & { t: number; id: number }) | null;
+  /** The last hit near its town. `since` is the tick at which this fight began. */
+  threat: (Point & { t: number; id: number; since?: number; p?: number }) | null;
   scoutT: number;
   n: number;
   foe: number;
@@ -414,6 +446,14 @@ export interface Mind {
   band?: number[];
   rest?: number;
   ferries?: Ferry[];
+  hands?: HandsState;
+  plan?: AttackPlan;
+  /** What its last attack was. */
+  last?: AttackKind;
+  /** Who is attacking its town. */
+  raider?: number;
+  /** When its last attack set out. */
+  began?: number;
   /** Gone while nobody is away to help. */
   aid?: Aid[];
   /** When it called its transports for an attack across the sea. Gone once that sets out. */

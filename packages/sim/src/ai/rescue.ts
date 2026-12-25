@@ -11,6 +11,7 @@ import { sees } from '../sight.ts';
 import { DT } from '../time.ts';
 import type { Aid, CallAnswer, Mind, MoveKind, Player, Point, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { act, SEND } from './hands.ts';
 import type { Turn } from './turn.ts';
 import { idsOf, isMilitary } from './turn.ts';
 
@@ -131,7 +132,13 @@ export function answerCall(world: World, p: Player, ai: Mind, to: Player, raid: 
   };
   // those who are already there or on their way home are called to the new place too
   ai.aid = [...(ai.aid ?? []).filter((a) => a !== old), aid];
-  march(world, all, at);
+  // with no hands for it now, they get their order when it looks again
+  if (!ai.hands || ai.hands.left >= SEND) {
+    march(world, all, at);
+    if (ai.hands) {
+      ai.hands.left -= SEND;
+    }
+  }
   return say(sent.length);
 }
 
@@ -159,6 +166,13 @@ function march(world: World, us: readonly Unit[], to: Point, kind: MoveKind = 'm
         u.ord.v = pace;
       }
     }
+  }
+}
+
+/** The same with the hands of a computer player. Without a hand free they wait for the order. */
+function order(t: Turn, us: readonly Unit[], to: Point, kind?: MoveKind): void {
+  if (us.length && act(t, SEND)) {
+    march(t.world, us, to, kind);
   }
 }
 
@@ -192,9 +206,15 @@ function outnumbered({ world, p, ai, units, home }: Turn): boolean {
 function carryOn(t: Turn, aid: Aid, overrun: boolean): boolean {
   const { world, p, home } = t;
   let us = membersOf(world, p, aid);
+  if (!us.length) {
+    return false;
+  }
   const caller = world.players[aid.to];
   if (aid.step !== 'home') {
-    if (!stays(world, p, aid, us) || overrun || !caller || caller.dead) {
+    if (!stays(t, aid, us) || overrun || !caller || caller.dead) {
+      if (!act(t, SEND)) {
+        return true; // they are called back when it looks again
+      }
       aid.step = 'home';
       aid.until = deadline(world, us, home);
       march(world, us, home);
@@ -204,14 +224,15 @@ function carryOn(t: Turn, aid: Aid, overrun: boolean): boolean {
     // a ship cannot sail up to a town inland, and is home where it stops
     const moored = (u: Unit) => UNITS[u.type].cat === 'ship' && !u.ord;
     us = us.filter((u) => far(u, home) >= NEAR && !moored(u));
-    travel(world, us, home);
+    travel(t, us, home);
   }
   aid.ids = idsOf(us);
   return us.length > 0 && (aid.step !== 'home' || world.time < aid.until);
 }
 
 /** Sends them on to the fight and into it. False when there is nothing left to do. */
-function stays(world: World, p: Player, aid: Aid, us: readonly Unit[]): boolean {
+function stays(t: Turn, aid: Aid, us: readonly Unit[]): boolean {
+  const { world, p } = t;
   const near = us.filter((u) => far(u, aid) < NEAR);
   const foes = world.units.filter(
     (f) =>
@@ -244,12 +265,12 @@ function stays(world: World, p: Player, aid: Aid, us: readonly Unit[]): boolean 
     return false;
   }
   travel(
-    world,
+    t,
     us.filter((u) => far(u, aid) >= (isFighting(u) ? LEASH : NEAR)),
     aid,
   );
-  march(
-    world,
+  order(
+    t,
     near.filter((u) => u.ord?.t === 'move'),
     aid,
     'amove',
@@ -259,13 +280,14 @@ function stays(world: World, p: Player, aid: Aid, us: readonly Unit[]): boolean 
     .filter((f) => idle.some((u) => canHit(u, f) && reachable(world, u, f)))
     .sort((a, b) => far(a, aid) - far(b, aid));
   if (next) {
-    march(world, idle, next, 'amove');
+    order(t, idle, next, 'amove');
   }
   return true;
 }
 
 /** On the way they strike back at soldiers who strike them, and leave towers and towns alone. */
-function travel(world: World, us: readonly Unit[], to: Point): void {
+function travel(t: Turn, us: readonly Unit[], to: Point): void {
+  const { world } = t;
   const beset = (u: Unit): boolean =>
     u.lastHit !== undefined &&
     world.tick - u.lastHit < 3 / DT &&
@@ -273,14 +295,14 @@ function travel(world: World, us: readonly Unit[], to: Point): void {
       (f) => f.owner && world.foe(f.owner, u.owner) && canHit(u, f) && far(f, u) < 6,
     );
   const held = us.filter(beset);
-  march(
-    world,
+  order(
+    t,
     held.filter((u) => u.ord?.t === 'move' || !u.ord),
     to,
     'amove',
   );
-  march(
-    world,
+  order(
+    t,
     us.filter((u) => !held.includes(u) && u.ord?.t !== 'move'),
     to,
   );

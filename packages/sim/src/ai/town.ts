@@ -11,6 +11,7 @@ import type { Building, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
 import { hasFleet } from './fleet.ts';
 import { outpost } from './outpost.ts';
+import { act, free, SEND } from './hands.ts';
 import type { Turn } from './turn.ts';
 import { afford, count, idsOf, nearestVillagers } from './turn.ts';
 
@@ -167,7 +168,7 @@ export function sendBuildersToSites(t: Turn): void {
     );
     if (!taken) {
       const v = nearestVillagers(near, b, b.type === 'castle' || b.type === 'wonder' ? 6 : 2);
-      if (v.length) {
+      if (v.length && act(t, SEND)) {
         sendBuilders(t.world, t.p.id, idsOf(v), b.id);
       }
     }
@@ -188,6 +189,9 @@ export function startBuilding(
   if (bldOk(world, p, type) || !can(p, bCost(p, type)) || (ai.cd[k] || 0) > world.time) {
     return null;
   }
+  if (!free(t, SEND)) {
+    return null;
+  }
   const from = world.limits.wide && crew?.length ? crew[0] : undefined;
   let q = findPlace(world, p, type, near, r0, r1, type === 'farm' ? 0 : 1, from);
   if (!q && world.limits.wide && !from && t.noLand) {
@@ -201,6 +205,7 @@ export function startBuilding(
   if (!b) {
     return null;
   }
+  act(t, SEND);
   const v = crew ?? nearestVillagers(t.villagers, b, CREW[type] ?? 2);
   sendBuilders(world, p.id, idsOf(v), b.id);
   return b;

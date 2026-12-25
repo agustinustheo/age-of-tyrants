@@ -9,6 +9,8 @@ import { isMilitary } from './turn.ts';
 
 /** Fewest who set out, in each age. */
 const LEAST = [14, 20, 28, 36] as const;
+/** Size of the first army of those who wait for all of that. */
+const LARGE = 22;
 /** Part of that which is enough when there is no room for more. */
 export const FULL = 0.6;
 /** Part of them who fight on: who flees across the sea is lost as well. */
@@ -30,7 +32,9 @@ export function strikers(t: Turn, force: readonly Unit[], army: readonly Unit[])
   return force.length + Math.max(0, Math.min(seats, foot));
 }
 
-export const leastForce = (t: Turn): number => Math.max(t.ai.target, LEAST[t.p.age]);
+/** Those with a smaller army in mind set out with fewer. */
+export const leastForce = (t: Turn): number =>
+  Math.round(LEAST[t.p.age] * Math.min(1, t.D.army / LARGE));
 
 /** Whether the enemy has too few left at home to stop these. */
 export function surelyWins(t: Turn, force: readonly Unit[]): boolean {

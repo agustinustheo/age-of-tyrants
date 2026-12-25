@@ -12,7 +12,9 @@ import { unitOk } from '../rules.ts';
 import { sees } from '../sight.ts';
 import type { Building, Fleet, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { act, due, SEND } from './hands.ts';
 import { landings } from './invasion.ts';
+import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { isMilitary } from './turn.ts';
 
@@ -58,7 +60,18 @@ const off = (a: Point, b: Point): number => hypot(a.x - b.x, a.z - b.z);
 /** Battles from before keep the habits they had. */
 export const hasFleet = (t: Turn): boolean => t.world.limits.fish && t.naval;
 
-export function commandFleet(t: Turn, ships: readonly Unit[]): void {
+/** Its warships, but not those who help an ally. */
+export function manageFleet(t: Turn): void {
+  if (hasFleet(t)) {
+    const away = helpers(t.ai);
+    commandFleet(
+      t,
+      t.units.filter((u) => isWarship(u) && !away.has(u.id)),
+    );
+  }
+}
+
+function commandFleet(t: Turn, ships: readonly Unit[]): void {
   const { world, p, ai } = t;
   const docks = t.done.filter((b) => b.type === 'dock');
   const [dock] = docks;
@@ -76,7 +89,7 @@ export function commandFleet(t: Turn, ships: readonly Unit[]): void {
     (u) => u.owner && world.foe(p.id, u.owner) && isSeaFoe(u) && !u.inside && sees(world, p.id, u),
   );
   remember(t, plan, foes, sea);
-  if (ai.n % 2) {
+  if (!due(t, 2)) {
     return;
   }
   mend(t, plan, ships, dock, port);
@@ -92,6 +105,7 @@ export function commandFleet(t: Turn, ships: readonly Unit[]): void {
   // in the middle of a fight it either stays or goes, all together
   const close = around(lead, FIGHT);
   if (close.length) {
+    t.hands.urgent = true;
     const odds = chances(world, here, close);
     if (odds < (off(lead, port) < NEAR ? STAND : STAY)) {
       set(plan, 'home', port, world.time);
@@ -101,6 +115,7 @@ export function commandFleet(t: Turn, ships: readonly Unit[]): void {
   }
   if (plan.step === 'home') {
     if (here.some((u) => off(u, port) > NEAR) && world.time - plan.t < HUNT / 2) {
+      sail(t, here, port, 'move');
       return;
     }
     set(plan, 'rest', port, world.time);
@@ -108,6 +123,7 @@ export function commandFleet(t: Turn, ships: readonly Unit[]): void {
 
   const raid = trouble(t, docks, foes);
   if (raid) {
+    t.hands.urgent = true;
     if (off(raid, port) < NEAR || chances(world, here, around(raid, FIGHT)) > STAY) {
       set(plan, 'guard', raid, world.time);
       sail(t, here, raid, 'amove');
@@ -148,9 +164,9 @@ export function commandFleet(t: Turn, ships: readonly Unit[]): void {
   const m = nets.length ? middle(nets) : port;
   const at = world.nav.nearest((m.x + port.x) / 2, (m.z + port.z) / 2, 1, sea);
   const calm = here.filter((u) => !u.ord);
-  if (at && t.threat && t.ai.n % 6 === 0 && off(t.threat, port) < 25) {
+  if (at && t.threat && due(t, 6) && off(t.threat, port) < 25) {
     sail(t, calm, t.threat, 'amove');
-  } else if (at) {
+  } else if (at && due(t, 6)) {
     sail(
       t,
       calm.filter((u) => hypot(u.x - at[0], u.z - at[1]) > 9),
@@ -182,7 +198,9 @@ function sail(t: Turn, us: readonly Unit[], at: Point, kind: 'move' | 'amove'): 
     }
     return o.t !== kind || off(o, at) > near;
   });
-  if (late.length) {
+  // one or two who fell behind are not worth a hand every time
+  const few = kind === 'amove' && late.length * 4 < us.length;
+  if (late.length && (!few || due(t, 8)) && act(t, SEND)) {
     moveGroup(t.world, late, at.x, at.z, kind, late.length > 5 ? 'box' : 'line');
   }
 }
@@ -342,7 +360,7 @@ function scoutSea(t: Turn, plan: Fleet, ships: readonly Unit[], sea: number): vo
       best = [x, z];
     }
   }
-  if (best) {
+  if (best && act(t, SEND)) {
     moveGroup(world, [u], best[0], best[1], 'move');
   }
 }
@@ -470,7 +488,7 @@ function hideFishers(t: Turn, foes: readonly Unit[], port: Point): void {
       off(u, port) > SAME &&
       foes.some((f) => UNITS[f.type].domain !== 'air' && off(f, u) < 9),
   );
-  if (scared.length) {
+  if (scared.length && act(t, SEND)) {
     moveGroup(t.world, scared, port.x, port.z, 'move');
   }
 }
@@ -513,11 +531,12 @@ function mend(t: Turn, plan: Fleet, ships: readonly Unit[], dock: Building, port
   plan.mend = list;
   const quay = quayOf(world, dock, port);
   const now = list.filter((m) => world.time - m.t < MENDING);
-  for (const m of now) {
-    const u = world.getUnit(m.id);
-    if (u && hypot(u.x - quay[0], u.z - quay[1]) > 5 && u.ord?.t !== 'move') {
-      moveGroup(world, [u], quay[0], quay[1], 'move');
-    }
+  const late = now
+    .map((m) => world.getUnit(m.id))
+    .filter((u) => u !== undefined)
+    .filter((u) => hypot(u.x - quay[0], u.z - quay[1]) > 5 && u.ord?.t !== 'move');
+  if (late.length && act(t, SEND)) {
+    moveGroup(world, late, quay[0], quay[1], 'move');
   }
   const hurt = now
     .map((m) => world.getUnit(m.id))
@@ -527,11 +546,13 @@ function mend(t: Turn, plan: Fleet, ships: readonly Unit[], dock: Building, port
   }
   const ids = new Set(list.map((m) => m.id));
   const busy = t.villagers.filter((v) => v.ord?.t === 'repair' && ids.has(v.ord.id)).length;
-  t.villagers
+  const crew = t.villagers
     .filter((v) => (!v.ord || v.ord.t === 'gather') && off(v, dock) < 30)
     .sort((a, b) => off(a, dock) - off(b, dock))
-    .slice(0, Math.max(0, MENDERS - busy))
-    .forEach((v) => give(world, v, { t: 'repair', id: hurt.id }));
+    .slice(0, Math.max(0, MENDERS - busy));
+  if (crew.length && act(t, SEND)) {
+    crew.forEach((v) => give(world, v, { t: 'repair', id: hurt.id }));
+  }
 }
 
 // ---- what the docks build

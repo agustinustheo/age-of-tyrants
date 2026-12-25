@@ -9,6 +9,7 @@ import { give } from '../orders.ts';
 import { rectDist } from '../path.ts';
 import { bCost, can } from '../rules.ts';
 import type { Building, Entity, GatherOrder, GatherType, Purse, Unit } from '../types.ts';
+import { act, due, free, SEND } from './hands.ts';
 import { startBuilding } from './town.ts';
 import type { Turn } from './turn.ts';
 import { count } from './turn.ts';
@@ -35,10 +36,11 @@ function wantedShares(t: Turn): Purse {
       ? { ...SHARES[0], g: 0.1, f: 0.58, w: 0.32 }
       : { ...SHARES[p.age] };
   for (const k of KEYS) {
-    const hi = 260 + p.age * 160 + amount(reserved, k);
+    const plenty = 260 + p.age * 160;
+    const hi = (t.D.keen ? plenty * 0.6 : plenty) + amount(reserved, k);
     if (p.res[k] > hi) {
       s[k] *= p.res[k] > hi * 2.2 ? 0.15 : 0.5;
-    } else if (p.res[k] < 70) {
+    } else if (p.res[k] < (t.D.keen ? 110 : 70)) {
       s[k] *= 1.25;
     }
     if (t.saving && amount(reserved, k) > p.res[k]) {
@@ -65,7 +67,9 @@ export function employVillagers(t: Turn): void {
   const share = wantedShares(t);
   const all = KEYS.reduce((sum, k) => sum + share[k], 0);
   const lack = (k: ResourceKey) => (share[k] / all) * Math.max(V.length, 6) - by[k];
-  if (!idle.length && t.ai.n % 3 === 0) {
+  /** The one who is called away from other work. */
+  let moved = false;
+  if (!idle.length && due(t, 3)) {
     // move one from where there are too many
     const ks = [...KEYS].sort((a, b) => lack(a) - lack(b));
     if (lack(ks[3]) > 2 && lack(ks[0]) < -1.5) {
@@ -75,18 +79,65 @@ export function employVillagers(t: Turn): void {
       if (v) {
         by[ks[0]]--;
         idle.push(v);
+        moved = true;
       }
     }
   }
   for (const v of idle.slice(0, 8)) {
-    for (const k of [...KEYS].sort((a, b) => lack(b) - lack(a))) {
+    if (v.ord && !moved) {
+      continue; // it went along with the one before
+    }
+    if (!free(t, SEND)) {
+      return;
+    }
+    // every field takes an order of its own, so a crowd goes to cut and dig, and only a few of them to the fields
+    const waiting = idle.filter((u) => !u.ord).length;
+    const crowd = !moved && waiting >= CROWD;
+    const first = (k: ResourceKey) => (crowd && k !== 'f' ? 100 : 0) + lack(k);
+    for (const k of [...KEYS].sort((a, b) => first(b) - first(a))) {
       if (share[k] > 0 && (k === 'f' ? findFood(t, v) : findOther(t, v, k))) {
-        by[k]++;
+        const n = crowd && k !== 'f' ? Math.max(lack(k), waiting * 0.7) : lack(k);
+        by[k] += 1 + sendAlong(t, v, idle, Math.floor(n));
         break;
       }
     }
   }
 }
+
+/** With so many idle it is time to send most of them together. */
+const CROWD = 5;
+/** Where there is no room for many. */
+const FEW: readonly GatherType[] = ['berry', 'fish', 'carcass'];
+/** Tiles between idle villagers who are chosen together. */
+const TOGETHER = 7;
+
+/** A person draws a box around everyone who stands idle there. Up to `n` others get the order that v got. */
+function sendAlong(t: Turn, v: Unit, idle: readonly Unit[], n: number): number {
+  const { world } = t;
+  const o = v.ord;
+  const site = o?.t === 'build' ? world.getBuilding(o.id) : undefined;
+  // a field feeds one
+  if (!o || !(o.t === 'gather' ? o.res !== 'farm' : site && site.type !== 'farm')) {
+    return 0;
+  }
+  const land = world.nav.compAt(v.x, v.z, 0);
+  const others = idle
+    .filter(
+      (u) =>
+        u !== v &&
+        !u.ord &&
+        hypot(u.x - v.x, u.z - v.z) < TOGETHER &&
+        world.nav.compAt(u.x, u.z, 0) === land,
+    )
+    .slice(0, Math.max(0, o.t === 'gather' && FEW.includes(o.res) ? Math.min(n, 2) : n));
+  for (const u of others) {
+    give(world, u, { ...o });
+  }
+  return others.length;
+}
+
+/** Settlers who go to the same deposit together. */
+const PARTY = 5;
 
 /** On another island they dig and cut what is there. */
 export function employSettlers(t: Turn): void {
@@ -96,12 +147,16 @@ export function employSettlers(t: Turn): void {
     if (v.ord) {
       continue;
     }
+    if (!free(t, SEND)) {
+      return;
+    }
     for (const k of want) {
       const r = findRes(world, v, DUG[k], v.x, v.z, 40);
       if (r) {
         if (!startCamp(t, v, k === 'w' ? 'lumber' : 'mining', r)) {
           send(t, v, r, DUG[k]);
         }
+        sendAlong(t, v, t.abroad, PARTY);
         break;
       }
     }
@@ -112,14 +167,17 @@ export function employFishers(t: Turn): void {
   for (const u of t.units) {
     if (u.type === 'fishingShip' && !u.ord) {
       const f = findRes(t.world, u, 'fish', u.x, u.z, 40);
-      if (f) {
+      if (f && act(t, SEND)) {
         u.ord = { t: 'gather', id: f.id, res: 'fish' };
       }
     }
   }
 }
 
-function send(t: Turn, v: Unit, to: Entity, res: GatherType): true {
+function send(t: Turn, v: Unit, to: Entity, res: GatherType): boolean {
+  if (!act(t, SEND)) {
+    return false;
+  }
   give(t.world, v, { t: 'gather', id: to.id, res });
   return true;
 }

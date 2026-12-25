@@ -1,6 +1,7 @@
 // Battles between boats: every kind has one that beats it, and computer players use a fleet as a fleet.
 import { describe, expect, test } from 'vitest';
 import { hasFleet, shipWishes } from '../src/ai/fleet.ts';
+import { rest } from '../src/ai/hands.ts';
 import type { Turn } from '../src/ai/turn.ts';
 import { DIFFICULTY } from '../src/data/rules.ts';
 import type { TechId, UnitId } from '../src/index.ts';
@@ -48,6 +49,7 @@ function turnOf({ w }: Coast): Turn {
     p,
     ai: p.ai,
     D: DIFFICULTY.hard,
+    hands: rest(w, p.ai, DIFFICULTY.hard),
     units,
     blds,
     done: blds,
@@ -82,9 +84,9 @@ describe('the fleet of a computer player', () => {
   test('sails home from a fleet that is far stronger', () => {
     const c = coast();
     const own = c.ships('galley', 1, 3, 22);
-    const many = c.ships('galley', 2, 12, 31);
+    const many = c.ships('galley', 2, 12, 33);
     c.w.hash();
-    run(c.w, 4);
+    run(c.w, 7);
     const home = own.filter((u) => !u.dead && u.ord?.t === 'move');
     expect(home.length).toBeGreaterThanOrEqual(2);
     expect(c.w.players[1].ai?.fleet?.step).toBe('home');

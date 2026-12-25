@@ -47,7 +47,8 @@ export interface Options {
   foes: number;
   diff: DifficultyId;
   start: StartId;
-  teams: 'ffa' | 'ally' | 'one';
+  /** Everyone for themselves, or two sides of the same size. */
+  teams: 'ffa' | 'even';
   speed: number;
   /** Not kept: every visit starts with a new one. */
   seed: number;
@@ -65,7 +66,9 @@ const DEFAULTS: Options = {
 };
 export const newSeed = (): number => (1 + Math.random() * 99999) | 0;
 
-const TEAMS: Record<Options['teams'], 1> = { ffa: 1, ally: 1, one: 1 };
+const TEAMS: Record<Options['teams'], 1> = { ffa: 1, even: 1 };
+/** One ally, and all against the player: older versions had these instead of even teams. */
+const OLD_TEAMS: readonly unknown[] = ['ally', 'one'];
 
 /** Anything this version does not know falls back to the usual choice. */
 export function readOptions(): Options {
@@ -78,7 +81,7 @@ export function readOptions(): Options {
     foes: whole(Number(o.foes), 1, 5, DEFAULTS.foes),
     diff: pick(DIFFICULTY, o.diff, DEFAULTS.diff),
     start: isStart(o.start) ? o.start : DEFAULTS.start,
-    teams: pick(TEAMS, o.teams, DEFAULTS.teams),
+    teams: OLD_TEAMS.includes(o.teams) ? 'even' : pick(TEAMS, o.teams, DEFAULTS.teams),
     speed: isSpeed(speed) ? speed : DEFAULTS.speed,
     seed: newSeed(),
   };
