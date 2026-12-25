@@ -2,7 +2,7 @@
 // whoever is in danger. In everyone for themselves none of this happens.
 import { expect, test } from 'vitest';
 import type { DifficultyId, MapId, Mind, Point, SeatConfig, Unit, UnitId } from '../src/index.ts';
-import { DIFFICULTY, landFor, readSave, World } from '../src/index.ts';
+import { DIFFICULTY, findPlace, landFor, readSave, World } from '../src/index.ts';
 import { watchHands } from './support/hands.ts';
 
 const FACTIONS = ['iron', 'jade', 'sky', 'frost'] as const;
@@ -181,6 +181,42 @@ test('help comes without a call when a town is in danger, and a call brings more
     expect(helps(seat, 8, true)).toBeGreaterThan(n);
     // what the ally can deal with is left to them
     expect(helps(seat, 2)).toBe(0);
+  }
+});
+
+test('a side with far more soldiers goes on without a rest, and one that has just as many waits', () => {
+  const sets = (enemies: number) => {
+    const w = battle(['hard', 'hard', null, null]);
+    for (const p of [1, 2]) {
+      arm(w, p, 20);
+      Object.assign(mind(w, p), { rest: 600, target: 60 });
+    }
+    for (const p of [3, 4]) {
+      put(w, 'militia', p, enemies, town(w, p));
+    }
+    return run(w, 100, () => mind(w, 1).attack || mind(w, 2).attack);
+  };
+  expect(sets(4)).toBe(true);
+  expect(sets(20)).toBe(false);
+});
+
+test('a computer player with a castle trains the champions of its faction first', () => {
+  const w = battle(['hard', 'hard', 'hard', 'hard']); // Iron, Jade, Sky and Frost
+  const best = ['tyrantRider', 'jadeCrest', 'stormQuetzal', 'frostclaw'] as const;
+  for (const p of w.players.slice(1)) {
+    const spot = findPlace(w, p, 'castle', town(w, p.id), 5, 20);
+    if (!spot) {
+      throw new Error('No place for a castle');
+    }
+    w.addBuilding('castle', p.id, spot[0], spot[1], true);
+    put(w, 'militia', p.id, 16, town(w, p.id));
+    p.age = 2;
+    Object.assign(p.res, { f: 1500, w: 300, g: 1500 });
+  }
+  w.hash();
+  run(w, 150);
+  for (const [i, type] of best.entries()) {
+    expect(w.units.filter((u) => u.owner === i + 1 && u.type === type).length).toBeGreaterThan(1);
   }
 });
 

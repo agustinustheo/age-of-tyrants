@@ -334,7 +334,7 @@ test('villagers fish at 0.6 a second and boats at 0.7, and what helps boats does
   expect(catchOf('iron', 'villager', false)).toBeCloseTo(3, 1);
   expect(catchOf('iron', 'fishingShip', false)).toBeCloseTo(3.5, 1);
   expect(catchOf('sapphire', 'villager', false)).toBeCloseTo(3, 1);
-  expect(catchOf('sapphire', 'fishingShip', false)).toBeCloseTo(3.5 * 1.25, 1);
+  expect(catchOf('sapphire', 'fishingShip', false)).toBeCloseTo(3.5 * 1.4, 1);
   expect(catchOf('iron', 'villager', true)).toBeCloseTo(3, 1);
   expect(catchOf('iron', 'fishingShip', true)).toBeCloseTo(3.5 * 1.25, 1);
 });

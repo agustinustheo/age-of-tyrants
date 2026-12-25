@@ -111,21 +111,25 @@ test('only Tyrant gets more than a person', () => {
   expect(trained[3]).toBeCloseTo(trained[0] * 1.4);
 });
 
-test('allies do not set out in the same moment, and attacks differ', () => {
+test('allies set out in the same moment only when they agreed on it, and attacks differ', () => {
   const w = battle(['hard', 'hard', 'hard', 'hard'], { teams: [1, 1, 2, 2], seed: 8 });
-  const out: { p: number; t: number; n: number }[] = [];
+  const out: { p: number; t: number; n: number; on: boolean }[] = [];
   run(w, 30, () => {
     for (const { id, ai } of w.players.slice(1)) {
       if (ai && ai.wave > out.filter((o) => o.p === id).length) {
-        out.push({ p: id, t: w.time, n: ai.start ?? 0 });
+        // it agreed with the other one, goes along with an attack it sees, or strikes back at an empty town
+        const on = !!ai.pact || ai.joined === w.time || ai.plan?.kind === 'counter';
+        out.push({ p: id, t: w.time, n: ai.start ?? 0, on });
       }
     }
   });
   expect(out.length).toBeGreaterThan(5);
-  for (const a of out) {
-    for (const b of out) {
-      if (a.p < b.p && w.players[a.p].team === w.players[b.p].team) {
-        expect(Math.abs(a.t - b.t)).toBeGreaterThanOrEqual(39);
+  expect(out.some((o) => o.on)).toBe(true);
+  for (const [i, late] of out.entries()) {
+    for (const first of out.slice(0, i)) {
+      const allies = w.players[first.p].team === w.players[late.p].team && first.p !== late.p;
+      if (allies && !late.on) {
+        expect(late.t - first.t).toBeGreaterThanOrEqual(39);
       }
     }
   }
