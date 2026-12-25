@@ -18,10 +18,13 @@ export function drawPreview(
   const m = generateMap(map, N, players, seed, land);
   x.setTransform(300 / N, 150 / N, -300 / N, 150 / N, 300, 0);
   x.drawImage(terrainImage(m), 0, 0);
+  /** Half a mark in tiles. It stays as large in the picture on the largest maps. */
+  const half = 3 * Math.max(1, N / 110);
+  const inner = half * 0.73;
   m.starts.forEach((s, i) => {
     x.fillStyle = '#000';
-    x.fillRect(s.x - 3, s.z - 3, 6, 6);
+    x.fillRect(s.x - half, s.z - half, half * 2, half * 2);
     x.fillStyle = colors[i] || '#fff';
-    x.fillRect(s.x - 2.2, s.z - 2.2, 4.4, 4.4);
+    x.fillRect(s.x - inner, s.z - inner, inner * 2, inner * 2);
   });
 }
