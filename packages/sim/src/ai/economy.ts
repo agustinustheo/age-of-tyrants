@@ -6,7 +6,7 @@ import { TECHS } from '../data/techs.ts';
 import { cancel, research, trade, train } from '../production.ts';
 import type { TradeKey } from '../types.ts';
 import { can, researching, tCost, techOk } from '../rules.ts';
-import { act, CLICK, due, SEND } from './hands.ts';
+import { act, CLICK, click, due, SEND } from './hands.ts';
 import { startBuilding } from './town.ts';
 import type { Turn } from './turn.ts';
 import { afford, isMilitary } from './turn.ts';
@@ -94,7 +94,7 @@ export function trainVillagers(t: Turn): void {
         !researching(world, p, next)
       ) &&
       can(p, p.us.villager.cost) &&
-      act(t, CLICK)
+      click(t, b)
     ) {
       train(world, p.id, b.id, 'villager');
     }
@@ -215,7 +215,7 @@ export function researchSomething(t: Turn): void {
       afford(t, tCost(p, id), t.D.keen ? 1.15 : 1.35) &&
       !research(world, p.id, b.id, id, true)
     ) {
-      if (act(t, CLICK)) {
+      if (click(t, b)) {
         research(world, p.id, b.id, id);
       }
       break;

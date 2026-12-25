@@ -27,7 +27,7 @@ import {
   strikesNow,
   surelyWins,
 } from './invasion.ts';
-import { act, CLICK, due, SEND } from './hands.ts';
+import { act, click, due, SEND } from './hands.ts';
 import { wantsShips } from './overseas.ts';
 import { campOf, partyOf, planNext, strikeBack, wayRound } from './plans.ts';
 import { helpers } from './rescue.ts';
@@ -641,8 +641,10 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
       pick = star.type;
     }
     const { cost } = p.us[pick];
-    const free = pick === star?.type || leaves(t, cost, star);
-    if (free && afford(t, cost) && act(t, CLICK)) {
+    // ships and the first rams do not wait for the favourite
+    const first = b.type === 'dock' || (b.type === 'siege' && rams < RAMS / 2);
+    const free = first || pick === star?.type || leaves(t, cost, star);
+    if (free && afford(t, cost) && click(t, b)) {
       train(world, p.id, b.id, pick);
     }
   }

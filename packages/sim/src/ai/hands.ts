@@ -1,8 +1,9 @@
 // A computer player has two hands, like a person. Everything it orders costs actions, and its level says how many it
 // has in a minute. At one moment it does one thing. What it has no hands for waits until it looks again.
 import type { DifficultyDef } from '../data/types.ts';
+import { hypot } from '../exact.ts';
 import { DT } from '../time.ts';
-import type { HandsState, Mind } from '../types.ts';
+import type { HandsState, Mind, Point } from '../types.ts';
 import type { World } from '../world.ts';
 import type { Turn } from './turn.ts';
 
@@ -16,6 +17,9 @@ const AT_ONCE = 2;
 const KEPT = 2;
 /** The part of a minute's actions it can save up for a busy moment. */
 const SAVED = 0.2;
+
+/** Tiles between two buildings that are on one screen. */
+const SCREEN = 25;
 
 /** What it does with its hands. The names are saved. */
 export type JobId =
@@ -40,6 +44,8 @@ export type JobId =
 /** The hands during one decision. */
 export interface Hands {
   used: number;
+  /** The building it clicked. Another click in the same moment has to be on that screen. */
+  at: Point | null;
   job: JobId;
   /** The job that had to wait last time and goes first now. */
   waited: JobId | null;
@@ -57,7 +63,7 @@ export function rest(world: World, ai: Mind, D: DifficultyDef): Hands {
   const more = (((world.tick - was.t) * DT) / 60) * (D.apm - most);
   ai.hands = { left: Math.min(most, was.left + more), t: world.tick };
   const waited = (was.next as JobId | undefined) ?? null;
-  return { used: 0, job: 'army', waited, missed: new Set(), urgent: false };
+  return { used: 0, at: null, job: 'army', waited, missed: new Set(), urgent: false };
 }
 
 /** Whether it has hands for this now. If not, the job waits for its turn. */
@@ -80,6 +86,20 @@ export function act(t: Turn, n: number): boolean {
   }
   state.left -= n;
   t.hands.used += n;
+  return true;
+}
+
+/** Takes the action for a click on a building's queue. */
+export function click(t: Turn, b: Point): boolean {
+  const { hands: h } = t;
+  if (h.at && hypot(b.x - h.at.x, b.z - h.at.z) > SCREEN) {
+    h.missed.add(h.job);
+    return false;
+  }
+  if (!act(t, CLICK)) {
+    return false;
+  }
+  h.at = { x: b.x, z: b.z };
   return true;
 }
 
