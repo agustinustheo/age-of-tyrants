@@ -63,7 +63,9 @@ export function watchSeats(m: Match, l: Lobby): void {
     const away = m.now - m.gone[slot];
     if (!l.cfg) {
       if (away > 4) {
-        m.on.note?.(`${s.n} has left.`);
+        if (!l.w.some((v) => v.n === s.n)) {
+          m.on.note?.(`${s.n} has left.`); // and does not watch from now on
+        }
         l.seats.splice(i, 1);
         m.gone = {};
         m.changed();
