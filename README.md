@@ -15,7 +15,16 @@ pnpm start       # builds the game and serves it
 
 Open http://localhost:5173. Set `PORT` to use another port. The fonts come from Google Fonts; offline, the game falls back to a system serif.
 
-You play against 1 to 5 computer opponents, or with friends.
+You play against 1 to 5 computer opponents, or with friends. With two or more it is everyone for themselves, or even teams. When the teams cannot be even, yours has one more.
+
+| Level   | How it plays                                                                                 | Clicks a minute, at most |
+| ------- | -------------------------------------------------------------------------------------------- | -----------------------: |
+| Squire  | Slow and peaceful. It gathers less than you do                                               |                       18 |
+| Knight  | By the same rules as you, at an easy pace. An even fight for a normal player                 |                       21 |
+| Warlord | By the same rules as you, faster and with better decisions                                   |                       40 |
+| Tyrant  | Gathers, trains and researches 40% faster than you, starts richer, and has the fastest hands |                      120 |
+
+A computer player has hands like a person: sending a group or placing a building takes it two clicks, training one. It needs a moment to notice an attack, and does one thing at a time.
 
 You can also let 2 to 6 computer players fight and watch: choose **New battle**, then **Watch**. The camera finds the action by itself. H hides everything but the battle, which is good for recording the screen, also in a tall window. The number keys follow one player, Space goes back to the director, and F1 lists the rest.
 
@@ -40,10 +49,10 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Eight factions**, each with its own bonuses, building style, unique unit and unique technology.
 - **Four ages**: Nesting, Feather, Fang, Tyrant. 22 building types and 84 technologies.
 - **Land**: villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans.
-- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water.
+- **Water**: villagers that fish from the shore, fishing boats, transports, galleys, fire ships, cannon galleons, plesiosaur riders, and crocodile riders that fight on land and in water. Galleys beat fire ships, fire ships beat plesiosaurs, and plesiosaurs beat galleys. Computer players scout the sea, keep their fleet together, guard their boats and clear the way before their soldiers land.
 - **Air**: scouts, lancers and bombers that cross water, forest and walls. Only ranged units, towers, castles and other flyers can hit them.
 - **Formations**: line, box, spread (against bombs), flank. A group lines up on its first steps and keeps its shape on the way. **Stances**: aggressive, defensive, stand ground, no attack.
-- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
+- **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new land, in one of three sizes, and on the two larger ones no two look alike.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
 - **Allies**: whoever is attacked can call for help (N), once every 40 seconds. Computer allies send some of their soldiers, and other players see where it is.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
@@ -101,27 +110,29 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
 | `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
-| Command           | What it does                                                                                                 |
-| ----------------- | ------------------------------------------------------------------------------------------------------------ |
-| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174   |
-| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                  |
-| `pnpm start`      | Builds, and serves the game to this computer                                                                 |
-| `pnpm host`       | The same, for everyone on the network                                                                        |
-| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                              |
-| `pnpm test`       | Runs all tests                                                                                               |
-| `pnpm typecheck`  | Checks the types                                                                                             |
-| `pnpm lint`       | Looks for mistakes                                                                                           |
-| `pnpm format`     | Formats every file                                                                                           |
-| `pnpm pace`       | Shows how fast computer players grow                                                                         |
-| `pnpm person`     | Lets a scripted person of normal pace play against a computer, with and without the tools that work for them |
-| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels       |
-| `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                        |
+| Command           | What it does                                                                                                            |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174              |
+| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                             |
+| `pnpm start`      | Builds, and serves the game to this computer                                                                            |
+| `pnpm host`       | The same, for everyone on the network                                                                                   |
+| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                                         |
+| `pnpm test`       | Runs all tests                                                                                                          |
+| `pnpm typecheck`  | Checks the types                                                                                                        |
+| `pnpm lint`       | Looks for mistakes                                                                                                      |
+| `pnpm format`     | Formats every file                                                                                                      |
+| `pnpm pace`       | Shows how fast computer players grow                                                                                    |
+| `pnpm person`     | Lets a scripted person of normal pace play against a computer, with and without the tools that work for them            |
+| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels                  |
+| `pnpm levels`     | Lets two levels, or a level and the scripted person, meet many times, and prints who wins and how many orders they give |
+| `pnpm everyone`   | Puts the scripted person among several computers and prints whom they attack, and when                                  |
+| `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                                   |
 
 `apps/web/dist` works on any plain file server, at any path. Only playing with friends needs a server. The one in `apps/server` is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 26 whole battles, 95 maps and all 283 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 31 whole battles, 110 maps and all 283 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
 Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side, `dev/frames.html` their sprite frames and `dev/people.html` men and women at every work.
 

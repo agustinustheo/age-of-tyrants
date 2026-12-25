@@ -2,6 +2,14 @@
 import { afterEach, expect, test, vi } from 'vitest';
 import { agree, type Seated, Table, townOf, unitsOf, world } from './support/table.ts';
 
+vi.mock(import('../src/match/squeeze.ts'), async (original) => {
+  const real = await original();
+  const { track } = await import('./support/pending.ts');
+  return {
+    squeeze: (s) => track(real.squeeze(s)),
+    unsqueeze: (s) => track(real.unsqueeze(s)),
+  };
+});
 afterEach(() => {
   vi.restoreAllMocks();
 });

@@ -1,7 +1,7 @@
 import type { FactionId } from '@tyrants/sim';
 import { FACTIONS, landFor, World } from '@tyrants/sim';
 import { expect, test } from 'vitest';
-import { newBattle } from '../src/game/new-battle.ts';
+import { newBattle, sidesOf } from '../src/game/new-battle.ts';
 import type { Options } from '../src/page/storage.ts';
 
 const choices: Options = {
@@ -19,9 +19,28 @@ const teams = (o: Partial<Options>) => newBattle({ ...choices, ...o }).players.m
 
 test('sides', () => {
   expect(teams({ teams: 'ffa' })).toEqual([1, 2, 3, 4]);
-  expect(teams({ teams: 'ally' })).toEqual([1, 1, 2, 2]);
-  expect(teams({ teams: 'one' })).toEqual([1, 2, 2, 2]);
-  expect(teams({ teams: 'ally', foes: 1 })).toEqual([1, 2]);
+  expect(teams({ teams: 'even', foes: 1 })).toEqual([1, 2]);
+  expect(teams({ teams: 'even', foes: 3 })).toEqual([1, 1, 2, 2]);
+  expect(teams({ teams: 'even', foes: 5 })).toEqual([1, 1, 1, 2, 2, 2]);
+});
+
+test('with an odd number of players the extra one fights beside the player', () => {
+  expect(teams({ teams: 'even', foes: 2 })).toEqual([1, 1, 2]);
+  expect(teams({ teams: 'even', foes: 4 })).toEqual([1, 1, 1, 2, 2]);
+});
+
+test('the setup screen names those who really come, on their sides', () => {
+  for (let seed = 1; seed < 40; seed++) {
+    for (const foes of [1, 2, 3, 4, 5]) {
+      const o: Options = { ...choices, teams: 'even', foes, seed };
+      const { players } = newBattle(o);
+      const [mine, theirs] = sidesOf(o).split(' against ');
+      for (const p of players) {
+        expect(p.team === 1 ? mine : theirs).toContain(p.name);
+      }
+    }
+  }
+  expect(sidesOf({ ...choices, teams: 'even' })).toMatch(/^You and .+ against .+ and .+\.$/);
 });
 
 test('every faction and colour appears once, and the battle can begin', () => {

@@ -6,6 +6,7 @@ import type { BuildingId, FormationId, TechId, UnitId } from './data/ids.ts';
 import type { BuildingStats, Cost, TechDef, UnitStats } from './data/types.ts';
 import { kill } from './death.ts';
 import { addBuilding, addRes, addUnit, removeRes } from './entities.ts';
+import { Finds } from './finds.ts';
 import { cargo } from './garrison.ts';
 import type { Limits } from './limits.ts';
 import { limitsOf } from './limits.ts';
@@ -59,6 +60,8 @@ export class World {
   units: Unit[] = [];
   blds: Building[] = [];
   ress: Resource[] = [];
+  /** The same by where they are. */
+  finds: Finds;
   projs: Projectile[] = [];
   /** What happened since the page last looked. The page empties it. */
   ev: GameEvent[] = [];
@@ -90,6 +93,7 @@ export class World {
     this.R = rng(cfg.seed ^ 0x5bd1e995);
     this.map = generateMap(cfg.map, cfg.size, cfg.players.length, cfg.seed, cfg.land);
     this.nav = new Nav(this.N, this.map.ter);
+    this.finds = new Finds(this.N);
     this.occ = new Int32Array(this.N * this.N);
     this.HC = Math.ceil(this.N / 2);
     this.head = new Int32Array(this.HC * this.HC);

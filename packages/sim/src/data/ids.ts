@@ -3,7 +3,7 @@ export type ResourceKey = 'f' | 'w' | 'g' | 's';
 export type Category =
   'villager' | 'infantry' | 'archer' | 'cavalry' | 'siege' | 'air' | 'monk' | 'ship' | 'animal';
 export type Domain = 'land' | 'water' | 'amph' | 'air';
-export type Tag = 'mounted' | 'heavy' | 'amph' | 'unique';
+export type Tag = 'mounted' | 'heavy' | 'amph' | 'swimmer' | 'unique';
 export type Missile = 'arrow' | 'javelin' | 'cannon' | 'rock' | 'bomb' | 'fire';
 export type UnitId =
   | 'villager'

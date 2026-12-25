@@ -71,7 +71,10 @@ export function markFootprint(world: World, e: Building, on: boolean): void {
       world.nav.gate[i] = on && d.gate ? world.players[e.owner].team + 1 : 0;
     }
   }
-  world.nav.dirty = true;
+  if (on) {
+    world.nav.shut++;
+  }
+  world.nav.change();
 }
 
 export function addBuilding(
@@ -168,12 +171,13 @@ export function addRes(
   };
   world.ents.set(r.id, r);
   world.ress.push(r);
+  world.finds.add(r);
   if (type !== 'carcass' && type !== 'relic') {
     const i = tz * world.N + tx;
     world.occ[i] = r.id;
     if (solid) {
       world.nav.block[i] = 1;
-      world.nav.dirty = true;
+      world.nav.change();
     }
   }
   return r;
@@ -186,12 +190,12 @@ export function removeRes(world: World, r: Resource): void {
   r.dead = true;
   world.ents.delete(r.id);
   world.ress.splice(world.ress.indexOf(r), 1);
+  world.finds.remove(r);
   if (r.type !== 'carcass' && r.type !== 'relic') {
     const i = (r.z | 0) * world.N + (r.x | 0);
     if (world.occ[i] === r.id) {
       world.occ[i] = 0;
-      world.nav.block[i] = 0;
-      world.nav.dirty = true;
+      world.nav.open(i);
     }
   }
   world.ev.push({ t: 'gone', e: r });

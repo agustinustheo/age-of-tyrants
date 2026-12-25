@@ -9,6 +9,9 @@ import { canPlace, place } from '../placement.ts';
 import { bCost, bldOk, can } from '../rules.ts';
 import type { Building, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { hasFleet } from './fleet.ts';
+import { outpost } from './outpost.ts';
+import { act, free, SEND } from './hands.ts';
 import type { Turn } from './turn.ts';
 import { afford, count, idsOf, nearestVillagers } from './turn.ts';
 
@@ -33,6 +36,9 @@ function wishes(t: Turn): BuildingId[] {
     plan.push('lumber');
   }
   if (t.naval && n >= 10 && !has('dock')) {
+    plan.push('dock');
+  }
+  if (hasFleet(t) && noLand && p.age >= 2 && n > 30 && has('dock') === 1) {
     plan.push('dock');
   }
   if (n >= 12 && !has('mill')) {
@@ -70,7 +76,8 @@ function wishes(t: Turn): BuildingId[] {
     if (!has('castle')) {
       plan.push('castle');
     }
-    if (!has('siege') && !noLand) {
+    // walls on an island fall to what the transports bring
+    if (!has('siege') && (!noLand || t.world.limits.vast)) {
       plan.push('siege');
     }
     if (!has('university')) {
@@ -131,7 +138,19 @@ export function buildTown(t: Turn): void {
       }
       continue;
     }
-    if (startBuilding(t, type, t.home, type === 'tower' ? 8 : 6, type === 'dock' ? 34 : 20)) {
+    const away = type === 'tc' && t.tc ? outpost(t) : null;
+    if (away && startBuilding(t, type, away, 3, 11)) {
+      break;
+    }
+    if (
+      startBuilding(
+        t,
+        type,
+        t.home,
+        type === 'tower' ? 8 : 6,
+        type === 'dock' ? (t.world.limits.vast ? 52 : 34) : 20,
+      )
+    ) {
       break;
     }
   }
@@ -149,7 +168,7 @@ export function sendBuildersToSites(t: Turn): void {
     );
     if (!taken) {
       const v = nearestVillagers(near, b, b.type === 'castle' || b.type === 'wonder' ? 6 : 2);
-      if (v.length) {
+      if (v.length && act(t, SEND)) {
         sendBuilders(t.world, t.p.id, idsOf(v), b.id);
       }
     }
@@ -170,6 +189,9 @@ export function startBuilding(
   if (bldOk(world, p, type) || !can(p, bCost(p, type)) || (ai.cd[k] || 0) > world.time) {
     return null;
   }
+  if (!free(t, SEND)) {
+    return null;
+  }
   const from = world.limits.wide && crew?.length ? crew[0] : undefined;
   let q = findPlace(world, p, type, near, r0, r1, type === 'farm' ? 0 : 1, from);
   if (!q && world.limits.wide && !from && t.noLand) {
@@ -183,6 +205,7 @@ export function startBuilding(
   if (!b) {
     return null;
   }
+  act(t, SEND);
   const v = crew ?? nearestVillagers(t.villagers, b, CREW[type] ?? 2);
   sendBuilders(world, p.id, idsOf(v), b.id);
   return b;

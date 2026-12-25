@@ -45,16 +45,34 @@ test('battles on every kind of land pass, and only what an older game cannot ope
   const small = JSON.parse(JSON.stringify(start(landFor('small', 1)).save()));
   expect(small.v).toBe(4);
   expect(readSave(small)).toBe(small);
+  expect(start({ size: 98, land: 4 }).save().v).toBe(4);
   const w = start(landFor('large', 1));
   const ai = w.players[2].ai;
   if (ai) {
     ai.ferries = [{ ship: 5, crew: [6, 7], x: 3, z: 4, step: 'sail', t: 9 }];
+    ai.muster = 7;
+    ai.fleet = {
+      step: 'hunt',
+      x: 3,
+      z: 4,
+      t: 9,
+      scout: 5,
+      mend: [{ id: 6, t: 8 }],
+      seen: { x: 9, z: 9, n: 3, t: 8 },
+      foes: { galley: 2, fireShip: 1 },
+      met: 8,
+    };
   }
   const save = JSON.parse(JSON.stringify(w.save()));
   expect(readSave(save)).toBe(save);
-  expect(save.v).toBe(4);
+  expect(save.v).toBe(5);
   const again = new World(save.cfg, save);
   expect(again.sum()).toBe(w.sum());
+  save.players[2].ai.fleet.foes = { galley: 'many' };
+  expect(readSave(save)).toBe('damaged');
+  save.players[2].ai.fleet.foes = { submarine: 2 };
+  expect(readSave(save)).toBe('newer');
+  delete save.players[2].ai.fleet;
   save.players[2].ai.ferries[0].crew = 'all';
   expect(readSave(save)).toBe('damaged');
 });
@@ -90,9 +108,9 @@ test('the first format, which kept less, still passes', () => {
 });
 
 test('a later format, or names this version does not know, come from a newer game', () => {
-  expect(readSave({ v: 5 })).toBe('newer');
+  expect(readSave({ v: 6 })).toBe('newer');
   expect(readSave(changed('cfg.map', 'moon'))).toBe('newer');
-  expect(readSave(changed('cfg.land', 5))).toBe('newer');
+  expect(readSave(changed('cfg.land', 6))).toBe('newer');
   expect(readSave(changed('cfg.players.0.faction', 'rust'))).toBe('newer');
   expect(readSave(changed('units.0.type', 'robot'))).toBe('newer');
   expect(readSave(changed('blds.0.type', 'silo'))).toBe('newer');

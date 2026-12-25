@@ -236,8 +236,13 @@ export interface MapDef extends Named {
   biome: Biome;
 }
 
-export interface DifficultyDef {
-  name: string;
+export interface DifficultyDef extends Named {
+  /** The most actions it does in any minute: see ai/hands.ts. */
+  apm: number;
+  /** Seconds before it answers an attack on its town. */
+  react: number;
+  /** Plans further ahead: it goes on training villagers while it saves, and turns back from a fight it will lose. */
+  keen?: boolean;
   /** Multiplies what it gathers, and its training and research when above 1. */
   eco: number;
   /** Villagers it wants. */
@@ -250,8 +255,6 @@ export interface DifficultyDef {
   start: number;
   /** No attack before this many seconds. */
   calm?: number;
-  /** Seconds between two attacks. */
-  rest?: number;
   /** How much larger each attack is than the last. */
   grow?: number;
   /** An attack is one group, and later recruits stay home. */

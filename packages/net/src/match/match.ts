@@ -311,7 +311,7 @@ export class Match {
 
   /** Why the battle cannot start yet, or null. */
   why(): string | null {
-    return whyNotStart(this.lob?.seats ?? []);
+    return this.lob && whyNotStart(this.lob);
   }
 
   start(): void {
