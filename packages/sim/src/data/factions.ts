@@ -118,12 +118,12 @@ const SOURCE: Record<FactionId, FactionSource> = {
     motto: 'Every battlefield is a recruiting ground.',
     perks: [
       'Slain enemies have a 20% chance to rise as Risen Bones',
-      'Infantry cost 20% less',
+      'Infantry cost 15% less',
       'Shamans convert 25% faster',
     ],
     fx: [
       ['p', 'raise', '+', 0.2],
-      ['u', 'infantry', 'cost', '*', 0.8],
+      ['u', 'infantry', 'cost', '*', 0.85],
       ['p', 'convert', '*', 1.25],
     ],
     tech: [
@@ -192,12 +192,13 @@ const SOURCE: Record<FactionId, FactionSource> = {
     perks: [
       'Ships cost 15% less and have 10% more hit points',
       'Fishing boats work 40% faster',
-      'Marsh Rangers and River Reapers have 20% more hit points',
+      'Marsh Rangers and River Reapers cost 15% less and have 20% more hit points',
     ],
     fx: [
       ['u', 'ship', 'cost', '*', 0.85],
       ['u', 'ship', 'hp', '*', 1.1],
       ['p', 'gfish', '*', 1.4],
+      ['u', 'amph', 'cost', '*', 0.85],
       ['u', 'amph', 'hp', '*', 1.2],
     ],
     tech: [

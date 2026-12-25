@@ -483,7 +483,7 @@ const SOURCE: Record<UnitId, UnitSource> = {
     ar: [1, 2],
     speed: 1.4,
     los: 8,
-    cost: { f: 50, g: 70 },
+    cost: { w: 50, g: 60 },
     time: 24,
     age: 2,
     r: 0.3,
