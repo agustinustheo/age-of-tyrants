@@ -41,7 +41,7 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
   let best = null as Fighter | null;
   let bs = 1e9;
   const siege = d.siegeDmg || d.id === 'breacher';
-  const lookout = d.domain === 'water' && !siege && R >= d.los ? LOOKOUT : 0;
+  const lookout = u.ord && d.domain === 'water' && !siege && R >= d.los ? LOOKOUT : 0;
   forNear(world, u.x, u.z, R + 1 + lookout, (v) => {
     if (v.id === u.skip && world.tick % 100 < 80) {
       return;

@@ -12,7 +12,7 @@ import type { World } from './world.ts';
 const STEPS = 2.5;
 /** Added for each kind that comes after another, more than any distance in sight. */
 export const LATER = 30;
-/** Tiles a warship looks for others beyond its own sight: friends see them too. */
+/** Tiles a warship on its way or in a fight looks for others beyond its own sight: friends see them too. */
 export const LOOKOUT = 3;
 /** Tiles it keeps outside the range of a ship it cannot strike. */
 const SPARE = 1.5;

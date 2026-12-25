@@ -67,8 +67,8 @@ describe('soldiers on land', () => {
     const ship = hulk(w, 'transport', 2, SHORE + 0.8);
     expect(aims(w, u, 5)).toEqual([ship.id]);
     expect(ship.hp).toBeLessThan(ship.max);
-    w.exec(2, ['move', [ship.id], SHORE + 14, Z, 'move', 'line']);
-    run(w, 12);
+    w.exec(2, ['move', [ship.id], SHORE + 3.5, Z, 'move', 'line']);
+    run(w, 5);
     expect(targetOf(u)).toBe(0);
     expect(u.ord).toBeNull();
   });
