@@ -72,6 +72,9 @@ export function hearViewer(
       return;
     }
     l.w.push({ p: from, n: clean(n) });
+    if (!l.cfg) {
+      m.on.note?.(`${clean(n) || 'Someone'} is watching.`); // maybe they had a seat, and it just said that they left
+    }
     m.changed();
   }
   if (!m.w || at === null) {

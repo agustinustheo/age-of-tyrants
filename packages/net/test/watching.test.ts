@@ -186,6 +186,7 @@ test('it watches from the room into the battle, back to the room and into the ne
   await table.go(3);
   expect(a.m.lob?.seats).toHaveLength(2);
   expect(b.m.lob?.w.map((x) => x.n)).toEqual(['Vi']);
+  expect(a.notes.at(-1)).toBe('Vi is watching.');
   b.m.me({ ready: true });
   await table.go(2);
   a.m.start();
