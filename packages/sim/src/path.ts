@@ -41,8 +41,8 @@ export class Nav {
   /** Ways for many to the same place: see ways.ts. The newest first. */
   fields: Field[] = [];
   /** More has changed than the tiles in `opened`, so all regions have to be found again. */
-  private changed = true;
-  private opened: number[] = [];
+  changed = true;
+  opened: number[] = [];
   /** Tiles the last search looked at, and whether it fell short of the goal. */
   exp = 0;
   partial = false;

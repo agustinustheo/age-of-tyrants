@@ -15,9 +15,13 @@ export class FakeLink implements Link {
   id: string;
   on = true;
   hear: Link['hear'] = null;
+  readonly piece = 2600;
+  /** They only watch, so the server lets the host alone hear them. */
+  readonly watches: boolean;
   private readonly air: Air;
 
-  constructor(air: Air, id: string) {
+  constructor(air: Air, id: string, watches = false) {
+    this.watches = watches;
     this.air = air;
     this.id = id;
   }
@@ -30,8 +34,8 @@ export class FakeLink implements Link {
     return this.on;
   }
 
-  send(m: Message): void {
-    this.air.carry(this, JSON.stringify(m));
+  send(m: Message, _low = false, to?: readonly string[]): void {
+    this.air.carry(this, JSON.stringify(m), to);
   }
 
   close(): void {
@@ -52,20 +56,26 @@ export class Air {
   private now = 0;
   private readonly lag: number;
   private readonly R: () => number;
+  private readonly R2: () => number;
+  /** Every message takes the same time, so that one more changes nothing for the others. */
+  steady = false;
+  /** Who the server believes to be the host. */
+  host: (() => string | undefined) | null = null;
 
   constructor(lag: number, loss: number, seed: number) {
     this.lag = lag;
     this.loss = loss;
     this.R = chance(seed);
+    this.R2 = chance(seed + 1000);
   }
 
-  link(id: string): FakeLink {
-    const l = new FakeLink(this, id);
+  link(id: string, watches = false): FakeLink {
+    const l = new FakeLink(this, id, watches);
     this.links.push(l);
     return l;
   }
 
-  carry(from: FakeLink, text: string): void {
+  carry(from: FakeLink, text: string, only?: readonly string[]): void {
     this.sent++;
     this.bytes += text.length;
     this.most = Math.max(this.most, text.length);
@@ -73,8 +83,16 @@ export class Air {
       return;
     }
     for (const to of this.links) {
-      if (to !== from && to.on && this.R() >= this.loss) {
-        const at = this.now + this.lag * (0.6 + this.R() * 0.8);
+      if (to === from || !to.on || (only && !only.includes(to.id))) {
+        continue;
+      }
+      if (from.watches && to.id !== this.host?.()) {
+        continue;
+      }
+      // what happens to those who watch changes no chance for the players
+      const R = to.watches || from.watches ? this.R2 : this.R;
+      if (R() >= this.loss) {
+        const at = this.now + this.lag * (this.steady ? 1 : 0.6 + R() * 0.8);
         this.queue.push({ at, to, from: from.id, text });
       }
     }
@@ -116,6 +134,7 @@ export class Table {
 
   constructor(lag: number, loss: number, seed: number) {
     this.air = new Air(lag, loss, seed);
+    this.air.host = () => this.players.find((p) => p.m.host && p.link.on)?.link.id;
     vi.spyOn(Math, 'random').mockImplementation(chance(seed * 7 + 1));
   }
 
@@ -124,8 +143,9 @@ export class Table {
     key: string,
     host: Partial<RoomSettings> | null,
     faction: 'iron' | 'jade' | 'sapphire' = 'iron',
+    watches = false,
   ): Seated {
-    const link = this.air.link(`p${++this.n}`);
+    const link = this.air.link(`p${++this.n}`, watches);
     // the match gets this very object, so a test may change it later
     const p: Omit<Seated, 'm'> = {
       key,
@@ -139,13 +159,13 @@ export class Table {
     };
     const m = new Match(
       link,
-      { name, key, faction },
+      { name, key, faction, watches },
       {
-        begin: (cfg) => {
+        begin: (cfg, _slot, ready) => {
           if (p.broken) {
             throw new Error('no 3D');
           }
-          p.world = new World(cfg);
+          p.world = ready ?? new World(cfg);
           p.world.ev.length = 0;
           return p.world;
         },

@@ -12,6 +12,7 @@ const VOLUME = 'tyrants.vol';
 const WHEEL = 'tyrants.wheel';
 const WORK = 'tyrants.work';
 const SEAT = 'tyrants.seat';
+const WATCHED = 'tyrants.watching';
 const NAME = 'tyrants.name';
 const SHARE = 'tyrants.share';
 
@@ -244,6 +245,13 @@ function seatIn(v: unknown): HeldSeat | null {
       }
     : null;
 }
+/** The room with friends that this very tab watches. It is worth something for ten minutes after the page closed. */
+export function readWatched(): string | null {
+  const s = record(read(WATCHED, session));
+  return isCode(String(s.code)) && Date.now() - Number(s.t) < 600_000 ? String(s.code) : null;
+}
+export const writeWatched = (code: string | null): boolean =>
+  write(WATCHED, code && { code, t: Date.now() }, session);
 /** The player has left the battle, but may come back to it. This tab does not go there by itself any more. */
 export const setSeatAside = (): boolean => write(SEAT, null, session);
 export function writeSeat(s: HeldSeat | null): void {

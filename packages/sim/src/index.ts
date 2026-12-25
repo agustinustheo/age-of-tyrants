@@ -9,6 +9,7 @@ export { generateMap } from './map/generate.ts';
 export { DOM, Nav, rectDist, type DomainIndex } from './path.ts';
 export { findPlace } from './ai/town.ts';
 export { readSave, type SaveFault } from './check-save.ts';
+export { readCopy, type WorldCopy } from './copy.ts';
 export { alliesOf, callWait, CALL_WAIT } from './call.ts';
 export { raidOn, type Raid } from './raid.ts';
 export { SAVE_FORMAT } from './save.ts';

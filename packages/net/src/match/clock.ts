@@ -8,6 +8,7 @@ import type { Match } from './match.ts';
 import { hail } from './room.ts';
 import { sitDown, watchHost, watchSeats } from './seats.ts';
 import { applyOrder, confirmed, dropPlayed, emitTurn } from './turns.ts';
+import { giveCopy, lookOn, serve, whyStill } from './watching.ts';
 
 /** Turns kept for those who fall behind. */
 const KEEP = 4000;
@@ -21,7 +22,9 @@ export function tick(m: Match, now: number, budget: number): void {
   m.last = m.now = now;
   followConnection(m);
   const l = m.lob;
-  if (!l || (!m.host && (!m.w || m.seat()?.p !== m.link.id))) {
+  if (m.watches) {
+    lookOn(m);
+  } else if (!l || (!m.host && (!m.w || m.seat()?.p !== m.link.id))) {
     if (m.every('hi', 1.2)) {
       hail(m);
     }
@@ -29,13 +32,15 @@ export function tick(m: Match, now: number, budget: number): void {
   if (!l) {
     return;
   }
-  if (!m.host) {
+  if (!m.host && !m.watches) {
     watchHost(m, l);
   }
   if (m.host) {
     watchSeats(m, l);
+    serve(m, l);
     if (m.every('lob', m.w ? 2 : 1.5)) {
       l.q = l.seats.map((_, i) => confirmed(m, i + 1));
+      l.s = [...m.sums].at(-1);
       m.send(l);
     }
   }
@@ -47,14 +52,19 @@ export function tick(m: Match, now: number, budget: number): void {
   let wait = up ? null : 'Connection lost. Trying to reach the others…';
   if (m.host) {
     wait = leadTurns(m, l, w, dt, up) ?? wait;
+  } else if (m.watches) {
+    wait ??= whyStill(m, l);
   } else {
     askForTurns(m);
   }
   play(m, w, dt, budget);
+  if (m.host && !m.left) {
+    giveCopy(m, w);
+  }
   if (!m.host && (m.halt || m.max - m.pos > 40)) {
     m.behind ||= m.now;
     wait ||=
-      m.now - m.behind < 25
+      m.watches || m.now - m.behind < 25
         ? 'Catching up with the battle…'
         : 'Still catching up. If this goes on, leave the battle and come back from the title screen.';
   } else {
@@ -223,6 +233,9 @@ function play(m: Match, w: World, dt: number, budget: number): void {
 
 function finishTurn(m: Match, w: World): void {
   m.pos++;
+  if (m.host) {
+    giveCopy(m, w);
+  }
   if (m.pos % 16 === 0) {
     m.sums.set(m.pos, w.sum());
     if (m.sums.size > 80) {

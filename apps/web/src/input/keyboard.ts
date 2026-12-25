@@ -76,7 +76,7 @@ function keydown(game: Game, e: KeyboardEvent): void {
     if (c === 'F1' || c === 'F2') {
       g.shut();
     }
-  } else if (g.net && (c === 'Enter' || c === 'NumpadEnter')) {
+  } else if (g.net && !g.show && (c === 'Enter' || c === 'NumpadEnter')) {
     e.preventDefault();
     g.talk();
   } else if (g.show) {

@@ -16,9 +16,9 @@ export function seatNames(factions: readonly FactionId[]): string[] {
 /** Everyone is played by the computer, so there is nothing to do but watch. */
 export const allComputers = (cfg: BattleConfig): boolean => cfg.players.every((p) => !!p.ai);
 
-/** The Frostfang Clans attack, everyone else attacks. */
+/** The Frostfang Clans attack, everyone else attacks. A friend who plays them goes by their own name. */
 export const does = (p: Player, one: string, many: string): string =>
-  `${p.name} ${p.faction === 'frost' ? many : one}`;
+  `${p.name} ${p.faction === 'frost' && p.name.startsWith(FACTIONS.frost.name) ? many : one}`;
 
 export const an = (name: string): string => `${/^[AEIO]/.test(name) ? 'an' : 'a'} ${name}`;
 

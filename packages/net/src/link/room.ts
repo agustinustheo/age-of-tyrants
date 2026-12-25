@@ -31,6 +31,8 @@ declare global {
   }
 }
 
+/** Leaves room for what is around a piece. */
+const PIECE = 2600;
 /** Most bytes of messages in the object at once. */
 const ROOM_FOR = 3900;
 const LONGEST = 3800;
@@ -48,6 +50,7 @@ class RoomLink implements RoomConnection {
   readonly code: string;
   readonly urls: readonly string[] = [];
   readonly gone = null;
+  readonly piece = PIECE;
   hear: Link['hear'] = null;
   private readonly room: ClaudeRoom;
   private readonly hub: RoomHub;
@@ -85,6 +88,11 @@ class RoomLink implements RoomConnection {
 
   peers(): string[] {
     return this.room.peers().map((p) => p.peer);
+  }
+
+  /** Nobody can tell from here who only watches. */
+  players(): string[] {
+    return this.peers();
   }
 
   send(m: Message, low = false): void {

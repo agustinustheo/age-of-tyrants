@@ -4,7 +4,7 @@ import { readCode } from '@tyrants/net';
 import type { FactionId } from '@tyrants/sim';
 import type { Game } from '../game/game.ts';
 import { $, under } from '../page/dom.ts';
-import { readTabSeat, writeName } from '../page/storage.ts';
+import { readTabSeat, readWatched, writeName } from '../page/storage.ts';
 import { actWithFriends } from './actions.ts';
 import { BAD_LINK } from './words.ts';
 
@@ -54,6 +54,9 @@ function arrive({ friends: f }: Game): void {
   const [opened] = performance.getEntriesByType('navigation');
   if (opened instanceof PerformanceNavigationTiming && opened.type === 'reload' && readTabSeat()) {
     void f.back();
+  } else if (readWatched()) {
+    // phones also throw away a page in the background, and open it again as a new one
+    void f.lookAgain();
   }
 }
 

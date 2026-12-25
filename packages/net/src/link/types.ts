@@ -10,8 +10,13 @@ export interface Link {
   peers(): string[];
   /** Is it connected now? */
   up(): boolean;
-  /** To everyone else in the room. It may get lost. Low messages let others go first. */
-  send(m: Message, low?: boolean): void;
+  /**
+   * To everyone else in the room, or only to these where the way in can tell them apart. It may get lost. Low messages
+   * let others go first.
+   */
+  send(m: Message, low?: boolean, to?: readonly string[]): void;
+  /** Most characters of something large that go into one message. */
+  readonly piece: number;
   /** Set by the match: a message has come in. */
   hear: ((from: string, m: unknown) => void) | null;
   /** Leaves for good. */
@@ -26,6 +31,8 @@ export interface RoomConnection extends Link {
   readonly code: string;
   /** Addresses that friends can open. */
   readonly urls: readonly string[];
+  /** Ids of everyone but those who only watch, as far as the way in can tell. */
+  players(): string[];
   /** Set when the room cannot be reached again. */
   readonly gone: Failure | null;
   /** The host says how the room is. null: this player is not the host. */
@@ -49,8 +56,8 @@ export interface Hub {
   /** Keep the list of rooms up to date, or stop doing so. */
   watch(on: boolean): void;
   open(): Promise<Entry>;
-  /** `back`: for a seat this player already has. */
-  enter(code: string, back?: boolean): Promise<Entry>;
+  /** 'back': for a seat this player already has. 'watch': only to watch. */
+  enter(code: string, as?: 'back' | 'watch'): Promise<Entry>;
   /** How a room is, or null when that cannot be told. */
   ask(code: string): Promise<'open' | Refusal | null>;
 }

@@ -8,6 +8,7 @@ import { guard } from '../telemetry/trouble.ts';
 import { autosave } from '../saves/saving.ts';
 import type { Reach } from '../view/marks.ts';
 import { MARK_TIME } from '../view/marks.ts';
+import { stayAwake } from '../watch/awake.ts';
 import { runShow, timeToSave } from '../watch/play.ts';
 import type { Battle, Game } from './game.ts';
 import { drawOverlay } from './overlay.ts';
@@ -16,6 +17,8 @@ import { plan } from './placing.ts';
 const NOTHING: ReadonlySet<number> = new Set();
 /** Seconds between two saves the player does not ask for. */
 const AUTOSAVE = 45;
+/** Milliseconds between two pictures there, a little less than two of a usual screen. */
+const SPARE = 30;
 
 export function runLoop(g: Game): void {
   let prev = performance.now();
@@ -24,8 +27,14 @@ export function runLoop(g: Game): void {
   /** Seconds since it was last seen what is under the pointer. */
   let aim = 0;
 
+  /** A phone that only shows a battle stays cooler and lasts longer with half the pictures. */
+  const phone = matchMedia('(pointer: coarse)');
+
   const frame = (now: number) => {
     requestAnimationFrame(frame);
+    if (phone.matches && g.show && !g.pointer.drag && now - prev < SPARE) {
+      return;
+    }
     const dt = Math.min(0.1, (now - prev) / 1000);
     if (g.battle && !g.held) {
       frames.add(now - prev);
@@ -35,6 +44,7 @@ export function runLoop(g: Game): void {
   };
   const play = (dt: number) => {
     if (!g.battle) {
+      stayAwake(false);
       return;
     }
     scroll(g.battle, dt);
@@ -47,7 +57,8 @@ export function runLoop(g: Game): void {
       return;
     }
     if (b.show) {
-      runShow(b, b.show, dt, b.held);
+      const { net } = b;
+      runShow(b, b.show, dt, net ? net.halt || !!net.paused : b.held);
     } else if (b.net) {
       b.drain();
     } else if (!b.held && !(b.ended && b.w.over)) {
@@ -58,6 +69,7 @@ export function runLoop(g: Game): void {
     if (stale > 0.12) {
       stale = 0;
       b.ui.refresh(true);
+      stayAwake(!!b.show && !b.paused && !b.ended);
     }
     aim += dt;
     if (aim > 0.05) {
@@ -65,7 +77,7 @@ export function runLoop(g: Game): void {
       updateCursor(b);
     }
     if (b.show) {
-      if (!b.held && !b.ended && timeToSave(b.show, (b.saveT += dt))) {
+      if (!b.net && !b.held && !b.ended && timeToSave(b.show, (b.saveT += dt))) {
         void autosave(b);
       }
     } else if (!b.held && !b.ended && !b.net && (b.saveT += dt) > AUTOSAVE) {

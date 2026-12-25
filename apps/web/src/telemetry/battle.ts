@@ -17,7 +17,7 @@ function factsOf(cfg: BattleConfig, me: number, friends: boolean): BattleFacts {
   const levels = Object.keys(DIFFICULTY) as DifficultyId[];
   const ais = cfg.players.flatMap((p) => (p.ai ? [levels.indexOf(p.ai as DifficultyId)] : []));
   return {
-    mode: friends ? 'friends' : me ? 'solo' : 'watch',
+    mode: !me ? 'watch' : friends ? 'friends' : 'solo',
     map: cfg.map,
     size: cfg.size,
     faction: me ? cfg.players[me - 1].faction : 'none',

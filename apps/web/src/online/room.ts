@@ -23,7 +23,7 @@ import {
 import { drawPreview } from '../screens/preview.ts';
 import type { Friends } from './friends.ts';
 import { inviteTo } from './server.ts';
-import { LOST, NO_ANSWER } from './words.ts';
+import { LOST, NO_ANSWER, watching } from './words.ts';
 
 const SIDES: readonly Choice[] = Array.from({ length: SEATS }, (_, i) => [i + 1, `Side ${i + 1}`]);
 /** Milliseconds after which a host who says nothing is not going to. */
@@ -36,6 +36,13 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
   const menu = $('#menu');
   const { match: m, hub, link } = f;
   const lob = m?.lob;
+  if (m?.watches && lob && link && !m.refused) {
+    if (down) {
+      return false;
+    }
+    drawWaiting(f, m, lob, options);
+    return true;
+  }
   const me = lob?.seats.find((s) => s.g === m?.tag);
   const shut = m && !lob && performance.now() - f.since > PATIENCE ? NO_ANSWER : null;
   /** The host is still in the battle that has ended here. */
@@ -53,7 +60,7 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
   theme(me.f);
   if (!find('.room', menu)) {
     drawn = {};
-    menu.innerHTML = frame(f.code);
+    menu.innerHTML = frame(f.code, m.host);
   }
   const note = link.up() ? f.note : LOST;
   part('note', note ? `<p class="flag" role="status">${esc(note)}</p>` : '');
@@ -66,6 +73,8 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
       ? friendBtn('computer', 'Add a computer player', 'small')
       : '',
   );
+  const viewers = watching(lob.w);
+  part('watch', viewers ? `<small>${esc(viewers)}</small>` : '');
   part('lore', lore(me.f));
   part('link', address(hub, link));
   part('name', yourName());
@@ -86,8 +95,32 @@ export function drawRoom(f: Friends, options: Options, down: boolean): boolean {
   return true;
 }
 
-const frame = (code: string): string =>
-  `<div class="setup room"><h2>Battle room ${friendBtn('out', 'Leave')}</h2><div class="seats"><div id="r-note"></div>${Array.from({ length: SEATS }, (_, i) => `<div id="r-${i}"></div>`).join('')}<div id="r-add"></div></div><div id="r-lore"></div><div class="opts"><canvas width="600" height="300"></canvas><div class="code"><span>Room code</span><b>${esc(showCode(code))}</b></div><div id="r-link"></div><div id="r-name"></div><div id="r-set"></div><div id="r-go"></div></div></div>`;
+/** For someone who watches: who is there, and nothing to choose. */
+function drawWaiting(f: Friends, m: Match, lob: Lobby, options: Options): void {
+  const { cfg, seats } = lob;
+  const text = !f.link?.up()
+    ? LOST
+    : !cfg
+      ? 'You are watching. The battle shows here as soon as it begins.'
+      : m.stale === lob.seed
+        ? 'This battle is over. The next one shows here as soon as it begins.'
+        : 'Bringing you to the battle…';
+  const who = seats.map(
+    (s) =>
+      `<li><i style="background:${FACTIONS[s.f].color}"></i><b>${s.k === 'c' ? 'Computer' : esc(s.n)}</b> <span>${FACTIONS[s.f].name}</span></li>`,
+  );
+  const free = !cfg && seats.length < SEATS;
+  const html = `<div class="friends waiting"><h2>Room ${esc(showCode(f.code))} ${friendBtn('out', 'Leave')}</h2><p role="status">${text}</p><ul>${who.join('')}</ul>${free ? `<div class="row">${friendBtn('sit', 'Take a seat')}</div>` : ''}</div>`;
+  const menu = $('#menu');
+  if (drawn.waiting !== html || !find('.waiting', menu)) {
+    theme(options.faction);
+    drawn = { waiting: html };
+    menu.innerHTML = html;
+  }
+}
+
+const frame = (code: string, host: boolean): string =>
+  `<div class="setup room"><h2>Battle room <span>${host ? '' : friendBtn('look', 'Only watch')}${friendBtn('out', 'Leave')}</span></h2><div class="seats"><div id="r-note"></div>${Array.from({ length: SEATS }, (_, i) => `<div id="r-${i}"></div>`).join('')}<div id="r-add"></div><div id="r-watch"></div></div><div id="r-lore"></div><div class="opts"><canvas width="600" height="300"></canvas><div class="code"><span>Room code</span><b>${esc(showCode(code))}</b></div><div id="r-link"></div><div id="r-name"></div><div id="r-set"></div><div id="r-go"></div></div></div>`;
 
 function part(id: string, html: string): void {
   if (drawn[id] === html) {
@@ -130,7 +163,7 @@ function address(hub: Hub, link: RoomConnection): string {
   const url = inviteTo(hub, link);
   const share = 'share' in navigator ? friendBtn('share', 'Share', 'small') : '';
   return url
-    ? `<small>Send friends this link. It brings them straight into this room.</small><u>${esc(url)}</u><div class="row">${friendBtn('copy', 'Copy the link', 'small')}${share}</div>`
+    ? `<small>Send friends this link. It brings them straight into this room, or lets them watch when no seat is free.</small><u>${esc(url)}</u><div class="row">${friendBtn('copy', 'Copy the link', 'small')}${share}</div>`
     : '<small>Only this computer can reach this server. Start it with <u>pnpm host</u> to let friends in.</small>';
 }
 

@@ -56,22 +56,22 @@ The picture shows the battlefield without the panels, so neither names nor chat 
 
 ## Events
 
-| Event             | When                                                              | Properties                                                                  |
-| ----------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `game_loaded`     | The title screen is up                                            | `seconds`, `touch`, `screen`                                                |
-| `battle_started`  | A new battle begins                                               | the battle, `seconds_to_open`                                               |
-| `battle_loaded`   | A saved battle is opened                                          | the battle, `seconds_to_open`, `minutes_in`                                 |
-| `battle_saved`    | The player saves by hand. Automatic saves are not counted         | the battle, `minutes_in`                                                    |
-| `battle_finished` | Won, lost, or left: also when the page closes                     | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low`  |
-| `watch_started`   | A battle of computer players only begins, or goes on from a save  | the battle, `seconds_to_open`, `minutes_in`, `limit`                        |
-| `watch_finished`  | It is over (`result` is `over`), or the player leaves it (`left`) | the battle, `result`, `why`, `minutes`, `minutes_watched`, `fps`, `fps_low` |
-| `room_joined`     | The player has a seat in a friend's room                          | `players`                                                                   |
-| `join_failed`     | They did not get into a room, or could not open one               | `reason`: see below                                                         |
-| `error_shown`     | The game told the player that something went wrong                | `where`                                                                     |
+| Event             | When                                                                | Properties                                                                  |
+| ----------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `game_loaded`     | The title screen is up                                              | `seconds`, `touch`, `screen`                                                |
+| `battle_started`  | A new battle begins                                                 | the battle, `seconds_to_open`                                               |
+| `battle_loaded`   | A saved battle is opened                                            | the battle, `seconds_to_open`, `minutes_in`                                 |
+| `battle_saved`    | The player saves by hand. Automatic saves are not counted           | the battle, `minutes_in`                                                    |
+| `battle_finished` | Won, lost, or left: also when the page closes                       | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low`  |
+| `watch_started`   | Someone begins to watch a battle, of computer players or of friends | the battle, `seconds_to_open`, `minutes_in`, `limit`                        |
+| `watch_finished`  | It is over (`result` is `over`), or the player leaves it (`left`)   | the battle, `result`, `why`, `minutes`, `minutes_watched`, `fps`, `fps_low` |
+| `room_joined`     | The player has a seat in a friend's room                            | `players`                                                                   |
+| `join_failed`     | They did not get into a room, or could not open one                 | `reason`: see below                                                         |
+| `error_shown`     | The game told the player that something went wrong                  | `where`                                                                     |
 
-The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `busy`, `many`, `site`, `stopping`, `today`, `idle`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
+The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `crowded` (as many people watch as may), `busy`, `many`, `site`, `stopping`, `today`, `idle`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
 
-"The battle" is `mode` (`solo`, `friends` or `watch`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. `fps_low` is the pace of the slowest twentieth of all pictures. Every event also has `release` and `environment`.
+"The battle" is `mode` (`solo`, `friends` or `watch`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. When friends are watched, `mode` is `watch` and `people` is not 0. `fps_low` is the pace of the slowest twentieth of all pictures. On a phone a battle that is watched is drawn about 30 times a second at most. Every event also has `release` and `environment`.
 
 A battle that is only watched never counts as played: it has the mode `watch`, the faction `none` and the two events above, and none of the others.
 

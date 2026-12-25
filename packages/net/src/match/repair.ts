@@ -94,15 +94,22 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
   }
   m.snap = null;
   m.spoilt = 0;
-  const { pos } = m;
   // here and not in reloadAll: the state may be here before this player has come to its turn
-  m.on.drift?.({ what: 'repaired', turn: s.n, behind: s.n - pos });
-  m.pos = s.n + 1;
+  m.on.drift?.({ what: 'repaired', turn: s.n, behind: s.n - m.pos });
+  m.synced = s.n;
+  goOnFrom(m, s.n + 1);
+  m.resynced = (m.resynced || 0) + 1;
+  m.on.state?.(m);
+}
+
+/** The world has been replaced by the one before turn `next`. */
+export function goOnFrom(m: Match, next: number): void {
+  const { pos } = m;
+  m.pos = next;
   m.top = Math.max(m.top, m.pos);
   m.left = 0;
   m.acc = 0;
   m.halt = false;
-  m.synced = s.n;
   m.sums.clear();
   for (const [k, t] of m.log) {
     if (k < m.pos) {
@@ -114,6 +121,4 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
   }
   m.base = m.pos;
   sweep(m);
-  m.resynced = (m.resynced || 0) + 1;
-  m.on.state?.(m);
 }

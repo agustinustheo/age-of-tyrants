@@ -56,15 +56,34 @@ const WATCHING: readonly [what: string, how: string][] = [
   ['Look at a unit or building', 'Click'],
 ];
 
+/** The same with fingers. */
+const TOUCHING: readonly [what: string, how: string][] = [
+  ['Follow one player', 'Tap the name'],
+  ['Move the camera yourself', 'Drag'],
+  ['Zoom in / out', 'Two fingers'],
+  ['Go somewhere at once', 'Tap the map'],
+  ['Show only the battle', 'Tap the eye'],
+  ['Show everything again', 'Tap the picture'],
+  ['Look at a unit or building', 'Tap it'],
+];
+/** In a battle between friends the players set the pace. */
+const OWN_PACE: readonly string[] = ['Slower / faster', 'Pause'];
+
+function howToWatch(friends: boolean): string {
+  const text = friends
+    ? 'Your friends fight, and the director moves the camera to what matters. You see the whole map, so do not tell anyone what the others are up to.'
+    : 'Computer players fight, and the director moves the camera to what matters. At the speed Auto quiet times pass quickly and fights run slower.';
+  const list = matchMedia('(pointer: coarse)').matches ? TOUCHING : WATCHING;
+  return page(
+    'How to watch',
+    `<p style="max-width:70ch;margin-bottom:10px">${text}</p>`,
+    list.filter(([what]) => !friends || !OWN_PACE.includes(what)),
+  );
+}
+
 /** During a battle that is watched it says how to watch. */
 export const helpDialog = (g: Game): string =>
-  g.show
-    ? page(
-        'How to watch',
-        '<p style="max-width:70ch;margin-bottom:10px">Computer players fight, and the director moves the camera to what matters. At the speed Auto quiet times pass quickly and fights run slower.</p>',
-        WATCHING,
-      )
-    : page('How to play', RULES, KEYS_AND_CLICKS);
+  g.show ? howToWatch(!!g.net) : page('How to play', RULES, KEYS_AND_CLICKS);
 
 const page = (
   title: string,

@@ -32,6 +32,21 @@ const STEPS: readonly (readonly [dx: number, dz: number, cost: number])[] = [
   [-1, -1, ASLANT],
 ];
 
+/** A field as plain data. What the ways cost follows from where they lead. */
+export interface FieldCopy {
+  goal: number;
+  dom: DomainIndex;
+  team: number;
+  born: number;
+  shut: number;
+  level: number;
+  rows: number[][];
+  /** For every tile the number of the step that leads to it, or NOWAY. */
+  steps: string;
+}
+const NOWAY = String(STEPS.length);
+export const STEPS_OF_A_FIELD = new RegExp(`^[0-${NOWAY}]*$`);
+
 /** Distances to one goal, as far as anyone has needed them. */
 export class Field {
   readonly goal: number;
@@ -50,19 +65,73 @@ export class Field {
   private level = 0;
   private waiting = 1;
 
-  constructor(nav: Nav, goal: number, dom: DomainIndex, team: number, born: number) {
+  constructor(
+    nav: Nav,
+    goal: number,
+    dom: DomainIndex,
+    team: number,
+    born: number,
+    shut = nav.shut,
+  ) {
     const S = nav.N * nav.N;
     this.nav = nav;
     this.goal = goal;
     this.dom = dom;
     this.team = team;
     this.born = born;
-    this.shut = nav.shut;
+    this.shut = shut;
     this.cost = new Int32Array(S).fill(1e9);
     this.next = new Int32Array(S).fill(-1);
     this.done = new Uint8Array(S);
     this.cost[goal] = 0;
     this.rows[0].push(goal);
+  }
+
+  copy(): FieldCopy {
+    const { nav, goal, dom, team, born, shut, level, next } = this;
+    const names = new Map(STEPS.map(([a, b], k) => [b * nav.N + a, String(k)]));
+    let steps = '';
+    for (let j = 0; j < next.length; j++) {
+      steps += next[j] < 0 ? NOWAY : names.get(j - next[j]);
+    }
+    return { goal, dom, team, born, shut, level, rows: this.rows.map((r) => [...r]), steps };
+  }
+
+  /** The field that a copy was taken from. */
+  static from(nav: Nav, c: FieldCopy): Field {
+    const f = new Field(nav, c.goal, c.dom, c.team, c.born, c.shut);
+    const { cost, next, done, rows } = f;
+    f.level = c.level;
+    f.waiting = 0;
+    rows.forEach((r, k) => {
+      r.splice(0, r.length, ...c.rows[k]);
+      f.waiting += r.length;
+    });
+    const by = STEPS.map(([a, b]) => b * nav.N + a);
+    const S = next.length;
+    for (let j = 0; j < S; j++) {
+      const i = c.steps[j] === NOWAY ? -1 : j - by[Number(c.steps[j])];
+      next[j] = i < S ? i : -1;
+    }
+    // back along each way to where the cost is known, and forth again
+    const way: number[] = [];
+    for (let j = 0; j < S; j++) {
+      for (let i = j; next[i] >= 0 && cost[i] === 1e9 && way.length < S; i = next[i]) {
+        way.push(i);
+      }
+      for (let i = way.pop(); i !== undefined; i = way.pop()) {
+        if (cost[next[i]] < 1e9) {
+          cost[i] = cost[next[i]] + STEPS[Number(c.steps[i])][2];
+        } else {
+          next[i] = -1; // it goes around in a circle, which no real field does
+        }
+      }
+    }
+    const last = new Set(rows[c.level % rows.length]);
+    for (let j = 0; j < S; j++) {
+      done[j] = +(cost[j] < c.level || (cost[j] === c.level && !last.has(j)));
+    }
+    return f;
   }
 
   /** Whether the way from tile s is known, or that there is none. */
@@ -187,13 +256,17 @@ export function findWay(
   return nav.pull(u.x, u.z, [...way, ...last], dom, team);
 }
 
+/** The fields that are not too old. */
+export const freshFields = (nav: Nav, tick: number): Field[] =>
+  nav.fields.filter((f) => tick - f.born < (f.shut === nav.shut ? OLD : FRESH));
+
 /** A field that leads to about the same place. */
 function known(world: World, r: Rect, dom: DomainIndex, team: number): Field | undefined {
   const { nav, tick } = world;
   const x = (r.x0 + r.x1) / 2;
   const z = (r.z0 + r.z1) / 2;
   const c = nav.compAt(x, z, dom);
-  nav.fields = nav.fields.filter((f) => tick - f.born < (f.shut === nav.shut ? OLD : FRESH));
+  nav.fields = freshFields(nav, tick);
   return nav.fields.find((f) => {
     const a = (f.goal % nav.N) + 0.5;
     const b = ((f.goal / nav.N) | 0) + 0.5;
