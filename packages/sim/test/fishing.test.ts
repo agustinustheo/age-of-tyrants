@@ -409,3 +409,19 @@ test.each<[MapId, 'small' | 'standard', DifficultyId]>([
   expect(strays).toBe(0);
   expect(w.blds.some((b: Building) => b.type === 'dock')).toBe(false);
 });
+
+test('an animal that fell between trees can still be taken', () => {
+  const w = start();
+  const [u] = men(w);
+  const open = (x: number, z: number) => w.nav.pass(x, z, 0, -1);
+  const tree = must(
+    w.ress
+      .filter((r) => r.type === 'tree' && open(r.x, r.z + 1))
+      .filter((r) => !open(r.x, r.z - 1) && !open(r.x - 1, r.z) && !open(r.x + 1, r.z))
+      .sort((a, b) => far(a, u) - far(b, u))[0],
+  );
+  const c = w.addRes('carcass', Math.floor(tree.x), Math.floor(tree.z), 100);
+  c.z -= 0.4;
+  send(w, [u], c);
+  expect(run(w, 60, () => (u.carry?.n ?? 0) > 3 && u.carry?.r === 'carcass')).toBe(true);
+});

@@ -153,6 +153,15 @@ export function findRes(
   return b;
 }
 
+/** How close they come to gather it. */
+function reachOf(world: World, t: Resource): number {
+  if (t.type === 'carcass') {
+    // an animal that fell between trees is taken from the next tile
+    return world.limits.fish && !world.nav.compAt(t.x, t.z, 0) ? 1.5 : 0.75;
+  }
+  return t.type === 'fish' ? CAST : 0.8;
+}
+
 /** Where a villager stands to fish this shoal: close by, near the water, and not where someone else fishes. */
 function bankSpot(world: World, u: Unit, t: Resource): Spot | null {
   const { nav } = world;
@@ -348,7 +357,7 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
     a =
       t.type === 'fish' && onFoot(u)
         ? goToBank(world, u, o, t)
-        : goTo(world, u, t, t.type === 'carcass' ? 0.75 : t.type === 'fish' ? CAST : 0.8);
+        : goTo(world, u, t, reachOf(world, t));
   }
   if (a < 0) {
     o.fl = (o.fl || 0) + 1;
