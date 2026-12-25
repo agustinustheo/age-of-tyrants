@@ -4,6 +4,7 @@ import { M } from '../shape/channels.ts';
 import { shade } from '../shape/colour.ts';
 import type { Geo } from '../shape/geo.ts';
 import { along, around, GOLD, mid, sin, STEEL, TAU, TEAM } from './colours.ts';
+import { band, scarf } from './hair.ts';
 import type { HumanOptions } from './human.ts';
 
 export function humanHead(g: Geo, cell: Cell = 'face'): void {
@@ -210,6 +211,12 @@ export function helmet(g: Geo, o: HumanOptions): void {
           back: { c: '#b08a50' },
         },
       );
+      break;
+    case 'scarf':
+      scarf(g, o.haul === 'back');
+      break;
+    case 'band':
+      band(g, o.helmC ?? '#5d7a48');
       break;
   }
 }

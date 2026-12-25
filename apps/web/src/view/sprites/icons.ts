@@ -91,7 +91,7 @@ function picture(
 }
 
 export function unitIcon(type: UnitModel, color = RED): string {
-  const d = unitOf(type)?.domain;
+  const { cat, domain: d } = unitOf(type) ?? {};
   const air = d === 'air';
   return picture(
     `u${type}${color}`,
@@ -104,7 +104,7 @@ export function unitIcon(type: UnitModel, color = RED): string {
         yaw: 0.75,
         phase: air ? 1.2 : 0.9,
         move: 0.55,
-        variant: type === 'villager' ? 3 : 0,
+        variant: cat === 'villager' ? 3 : 0,
         cx: long ? 0.18 * B.max.z : 0,
         cy: long ? B.max.y * 0.6 : (B.max.y + lo) / 2,
         rad: long

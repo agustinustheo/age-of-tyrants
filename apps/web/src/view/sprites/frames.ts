@@ -4,6 +4,7 @@ import { buildingGeo, FISHER, natureGeo, unitGeo } from '@tyrants/models';
 import type { BuildingId, FactionId } from '@tyrants/sim';
 import { BUILDINGS, UNITS } from '@tyrants/sim';
 import { unitOf } from '../unit.ts';
+import { plainName } from '../women.ts';
 import type { Sheet } from './bake.ts';
 import { bake } from './bake.ts';
 import type { Frame } from './pack.ts';
@@ -27,7 +28,7 @@ function thrust(i: number, rest: number): Frame {
 /** `vr` picks the tools a villager holds. */
 export function bakeUnit(type: UnitModel, vr = 0): Sheet {
   const known = unitOf(type);
-  const fisher = type === 'fisher';
+  const fisher = plainName(type) === 'fisher';
   const load = !known && !fisher;
   const d = known ?? UNITS.villager;
   const air = d.domain === 'air';
@@ -62,7 +63,7 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
       const t = i / DIE;
       fr.push({
         ...b,
-        ...(known ? {} : { as: rest }), // whoever falls is drawn as a plain villager
+        ...(known && !vr ? {} : { as: rest }), // whoever falls lets go of tools and loads
         roll: (sea ? 0.4 : 1.45) * t,
         y: sea ? -0.12 * i : d.r * 0.32 * t,
         time: 0.4,

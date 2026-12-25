@@ -6,6 +6,7 @@ import { UNITS, WATER_Y } from '@tyrants/sim';
 import { rgbOf } from './projection.ts';
 import { ATK, F, PER, WALK } from './sprites/frames.ts';
 import type { View } from './view.ts';
+import { modelFor } from './women.ts';
 
 /** Height of flyers. */
 export const FLY = 3.2;
@@ -206,7 +207,16 @@ export function drawUnits(
           : F.idle);
     const fl = w.tick - (u.lastHit ?? -99) < 3 ? 0.45 : 0;
     const tc = d.cat === 'animal' && !u.owner ? [0.6, 0.5, 0.4] : rgbOf(p.color);
-    v.unit(look, vr).add(x, y, z, fr, tc, (u.id % 64) * 0.0006, u.hid ? 0.5 : 1, fl);
+    v.unit(modelFor(look, u.id), vr).add(
+      x,
+      y,
+      z,
+      fr,
+      tc,
+      (u.id % 64) * 0.0006,
+      u.hid ? 0.5 : 1,
+      fl,
+    );
     const wet = look === 'fisher' && fr - k * PER === WET;
     if (wet && !s.wet) {
       splash(v, x, y, z, k);

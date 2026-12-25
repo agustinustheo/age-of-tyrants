@@ -35,6 +35,18 @@ const PAIRS: [part: string, other: string][] = [
   ['gear', 'seat'],
   ['shield', 'seat'],
   ['cape', 'seat'],
+  ['gear', 'hair'],
+  ['gear', 'apron'],
+  ['gear', 'mantle'],
+  ['hair', 'arm'],
+  ['hair', 'hand'],
+  ['hair', 'pack'],
+  ['hair', 'trunk'],
+  ['hair', 'mantle'],
+  ['hair', 'shield'],
+  ['hair', 'skirt'],
+  ['leg', 'apron'],
+  ['apron', 'skirt'],
 ]; // a rider's tunic lies over the thighs, so seat and skirt may touch
 
 /** The animal or ship itself. */
@@ -92,7 +104,9 @@ const FRAMES: [name: string, phase: number, move: number, hit: number][] = [
 /** Tools of the villager, and poses of the one who fishes. */
 const VARIANTS: Partial<Record<UnitModel, number[]>> = {
   villager: [1, 2, 3, 4, 5],
+  villagerWoman: [1, 2, 3, 4, 5],
   fisher: [1, 2, 3, 4, 5, 6],
+  fisherWoman: [1, 2, 3, 4, 5, 6],
 };
 
 function overlaps(t: UnitModel): string[] {

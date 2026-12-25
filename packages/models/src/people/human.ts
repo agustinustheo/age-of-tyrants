@@ -6,6 +6,9 @@ import type { Geo } from '../shape/geo.ts';
 import type { BallOptions, Colour, Flag, Joint, TubeOptions, Vec } from '../shape/types.ts';
 import { cloak, skirt } from './cloth.ts';
 import { BLADE, BONE, GOLD, LEATHER, mid, sin, STEEL, TEAM } from './colours.ts';
+import type { Cut } from './gown.ts';
+import { gown, sash } from './gown.ts';
+import { hair, hoodDown, plaitBehind, plaitInFront } from './hair.ts';
 import { helmet, humanHead } from './head.ts';
 import { shieldOn } from './shield.ts';
 
@@ -65,6 +68,19 @@ export const TRUNK: Vec[] = [
   [0, 0.638, -0.004, 0.085, 0.06],
   [0, 0.655, -0.002, 0.047, 0.045],
 ];
+/** The same for a woman: as tall, a little narrower at the shoulders and the waist. */
+export const WOMAN_TRUNK: Vec[] = [
+  [0, 0.345, 0, 0.106, 0.084],
+  [0, 0.4, 0, 0.097, 0.079],
+  [0, 0.46, 0.003, 0.107, 0.086],
+  [0, 0.525, 0.007, 0.124, 0.095],
+  [0, 0.578, 0.003, 0.136, 0.088],
+  [0, 0.612, -0.003, 0.124, 0.075],
+  [0, 0.638, -0.004, 0.083, 0.059],
+  [0, 0.655, -0.002, 0.045, 0.044],
+];
+/** Heights of the bottom and top of the painted tunic that close its neck. */
+export const CLOSED: Vec = [0.36, 0.72];
 /** An arm from the hand at p over the elbow at e to the shoulder, and the hand itself. */
 export function arm(
   g: Geo,
@@ -105,6 +121,12 @@ export function belt(g: Geo): void {
   g.box(0, 0.369, 0.1, 0.038, 0.036, 0.01, { c: GOLD, m: M.METAL });
 }
 
+export function womanHead(g: Geo, o: HumanOptions): void {
+  humanHead(g, 'woman');
+  hair(g, o.hair, o.haul === 'back');
+  helmet(g, o);
+}
+
 // o: weapon, shield, helm, cape, seated, tunic colour, armour colour, dress, beard, hood
 export function human(g: Geo, o: HumanOptions = {}): Geo {
   const plate = o.armour ?? STEEL;
@@ -132,7 +154,9 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
   const pike = wp === 'spear' || wp === 'lance';
   const armed = wp && wp !== 'none' && wp !== 'bow';
   const bow = wp === 'bow';
-  const step = o.still ? 0 : D.long ? 0.4 : 1;
+  const { cut } = o;
+  const step = o.still ? 0 : cut ? cut.step : D.long ? 0.4 : 1;
+  const bend = cut && step ? cut.bend : step;
   const sat = o.seated;
   const wide = o.wide || 0;
   const haul = o.haul; // haul: 'hip', or 'back' for a load across the shoulders
@@ -182,30 +206,36 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     ]) {
       const a = [l, s * 0.07, 0.38, 0, step];
       thigh(g, s, { ...leg, a });
-      const b = { a: [k, s * 0.075, 0.2, 0.01, step], b: a };
+      const b = { a: [k, s * 0.075, 0.2, 0.01, bend], b: a };
       shin(g, s, { ...boot, ...b });
       foot(g, s, s * 0.078, 0, 0, { ...boot, ...b });
     }
   }
   // trunk, belt and skirt
-  g.mark('trunk').tube(TRUNK, {
+  g.mark('trunk').tube(o.woman ? WOMAN_TRUNK : TRUNK, {
     ...C,
     ...steel,
     ...(D.metal ? { team: 1 } : {}),
     cell: D.torso,
     s: 16,
-    vy: [0.36, 0.655],
+    vy: o.woman ? CLOSED : [0.36, 0.655],
   });
-  if (D.long) {
+  if (cut) {
+    gown(g, cut, C);
+  } else if (D.long) {
     skirt(g, 0.05, 0.4, 0.185, 0.108, { ...C, cell: 'robe', folds: 8, nu: 24, step });
   } else if (o.seated) {
     skirt(g, 0.27, 0.39, 0.2, 0.108, { ...C, still: 1 });
   } else {
     skirt(g, D.metal ? 0.235 : 0.215, 0.39, 0.16, 0.108, { ...C, step });
   }
-  belt(g);
-  if (!D.metal && !D.long) {
-    pouch(g);
+  if (cut?.apron) {
+    sash(g, cut.apron);
+  } else {
+    belt(g);
+    if (!D.metal && !D.long) {
+      pouch(g);
+    }
   }
   // head
   g.mark('head');
@@ -226,6 +256,17 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
       ],
       { ...c, cell: 'hood', vy: [0.545, 0.862], s: 18, open: 1 },
     );
+  } else if (o.woman) {
+    // under a load across the shoulders she bows her head
+    g.at(0, 0.655, 0, (n) => n.at(0, -0.655, 0, (k) => womanHead(k, o)), {
+      rx: haul === 'back' ? 0.15 : 0,
+    });
+    if (o.mantle) {
+      hoodDown(g, o.mantle);
+    }
+    if (o.plait) {
+      (o.plait === 'front' ? plaitInFront : plaitBehind)(g, o.hair);
+    }
   } else {
     humanHead(g, o.beard ? 'elder' : o.face || 'face');
     helmet(g, o);
@@ -514,6 +555,13 @@ export interface HumanOptions {
   plume?: Flag;
   face?: Cell;
   beard?: Colour;
+  /** A woman, how her skirt is cut, and where her plaited hair hangs. */
+  woman?: Flag;
+  cut?: Cut;
+  hair?: Colour;
+  plait?: 'front' | 'back';
+  /** Colour of a hood that lies round the shoulders. */
+  mantle?: Colour;
   /** True: in the player's colour. */
   cape?: Colour | boolean;
   seated?: Flag;

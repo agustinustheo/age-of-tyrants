@@ -30,6 +30,7 @@ export const CELLS = [
   'buckler',
   'ribs',
   'wood',
+  'woman',
 ] as const;
 export type Cell = (typeof CELLS)[number];
 /** Pixels along the side of a cell. */
