@@ -14,6 +14,7 @@ import { sees } from '../sight.ts';
 import type { Building, Mind, AttackPlan, Player, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
 import { allThere, askAllies, chosenFoe, isLoyal, joinsFight, pactCalls } from './allies.ts';
+import { favourite, leaves, SURE } from './favour.ts';
 import { act, CLICK, due, SEND } from './hands.ts';
 import { wantsShips } from './overseas.ts';
 import { campOf, partyOf, planNext, strikeBack, wayRound } from './plans.ts';
@@ -562,7 +563,8 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
         return [];
     }
   };
-  for (const b of t.done) {
+  const star = ships || ending ? null : favourite(t, military);
+  for (const b of star ? [...star.at, ...t.done.filter((b) => !star.at.includes(b))] : t.done) {
     if (ships && full && b.type !== 'dock') {
       continue; // the last places are for ships, or nobody could ever leave the island
     }
@@ -585,7 +587,12 @@ function trainArmy(t: Turn, military: readonly Unit[]): void {
         break;
       }
     }
-    if (afford(t, p.us[pick].cost) && act(t, CLICK)) {
+    if (star?.at.includes(b) && world.R() < SURE) {
+      pick = star.type;
+    }
+    const { cost } = p.us[pick];
+    const free = pick === star?.type || leaves(t, cost, star);
+    if (free && afford(t, cost) && act(t, CLICK)) {
       train(world, p.id, b.id, pick);
     }
   }

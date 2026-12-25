@@ -31,7 +31,6 @@ function battle(
   w.step();
   return w;
 }
-const far = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.z - b.z);
 const town = (w: World, p: number): Point => w.map.starts[p - 1];
 const mind = (w: World, p: number): Mind => {
   const { ai } = w.players[p];

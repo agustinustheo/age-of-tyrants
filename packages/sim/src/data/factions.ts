@@ -30,7 +30,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['u', 'heavy', 'pAr', '+', 3],
       ],
     ],
-    ai: { cavalry: 3, infantry: 2, archer: 1, siege: 1, air: 0.6 },
+    ai: {
+      cavalry: 3,
+      infantry: 2,
+      archer: 1,
+      siege: 1,
+      air: 0.6,
+      best: [
+        ['tyrantRider', 0.5],
+        ['royalGuard', 0.5],
+      ],
+    },
   },
   emerald: {
     name: 'Emerald Collective',
@@ -54,7 +64,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
       'Archers and Shade Agents fire 25% faster.',
       [['u', 'archer', 'rate', '*', 0.78]],
     ],
-    ai: { archer: 4, cavalry: 1, infantry: 1, siege: 0.7, air: 0.7 },
+    ai: {
+      archer: 4,
+      cavalry: 1,
+      infantry: 1,
+      siege: 0.7,
+      air: 0.7,
+      best: [
+        ['shadeAgent', 0.5],
+        ['archer', 0.6],
+      ],
+    },
   },
   ivory: {
     name: 'Ivory Sultanate',
@@ -77,7 +97,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
       'Siege Wardens fire two more arrows.',
       [['u', 'siegeWarden', 'volley', '+', 2]],
     ],
-    ai: { archer: 3, siege: 2, cavalry: 1, infantry: 1, air: 0.6 },
+    ai: {
+      archer: 3,
+      siege: 2,
+      cavalry: 1,
+      infantry: 1,
+      air: 0.6,
+      best: [
+        ['siegeWarden', 0.3],
+        ['duneRunner', 0.5],
+      ],
+    },
   },
   pale: {
     name: 'Pale Covenant',
@@ -104,7 +134,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['p', 'raise', '+', 0.15],
       ],
     ],
-    ai: { infantry: 4, cavalry: 1.5, archer: 1, siege: 1, air: 0.5 },
+    ai: {
+      infantry: 4,
+      cavalry: 1.5,
+      archer: 1,
+      siege: 1,
+      air: 0.5,
+      best: [
+        ['boneTyrant', 0.4],
+        ['militia', 0.5],
+      ],
+    },
   },
   frost: {
     name: 'Frostfang Clans',
@@ -130,7 +170,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['u', 'frostclaw', 'regen', '+', 1.2],
       ],
     ],
-    ai: { infantry: 3, cavalry: 2, archer: 1, siege: 1, air: 0.5 },
+    ai: {
+      infantry: 3,
+      cavalry: 2,
+      archer: 1,
+      siege: 1,
+      air: 0.5,
+      best: [
+        ['frostclaw', 0.5],
+        ['militia', 0.5],
+      ],
+    },
   },
   sapphire: {
     name: 'Sapphire Armada',
@@ -157,7 +207,18 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['u', 'amph', 'speed', '*', 1.15],
       ],
     ],
-    ai: { cavalry: 2, archer: 2, infantry: 1.5, siege: 1, air: 0.6, ship: 2 },
+    ai: {
+      cavalry: 2,
+      archer: 2,
+      infantry: 1.5,
+      siege: 1,
+      air: 0.6,
+      ship: 2,
+      best: [
+        ['riverReaper', 0.5],
+        ['marshRanger', 0.4, 1],
+      ],
+    },
   },
   jade: {
     name: 'Jade Dynasty',
@@ -179,7 +240,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['u', 'infantry', 'atk', '+', 2],
       ],
     ],
-    ai: { infantry: 3, cavalry: 2, archer: 1.5, siege: 1, air: 0.6 },
+    ai: {
+      infantry: 3,
+      cavalry: 2,
+      archer: 1.5,
+      siege: 1,
+      air: 0.6,
+      best: [
+        ['jadeCrest', 0.5],
+        ['militia', 0.5],
+      ],
+    },
   },
   sky: {
     name: 'Skybound Order',
@@ -201,7 +272,17 @@ const SOURCE: Record<FactionId, FactionSource> = {
         ['u', 'bomber', 'splash', '+', 0.5],
       ],
     ],
-    ai: { air: 3.5, archer: 2, cavalry: 1, infantry: 1, siege: 0.5 },
+    ai: {
+      air: 3.5,
+      archer: 2,
+      cavalry: 1,
+      infantry: 1,
+      siege: 0.5,
+      best: [
+        ['stormQuetzal', 0.35],
+        ['skylancer', 0.4],
+      ],
+    },
   },
 };
 

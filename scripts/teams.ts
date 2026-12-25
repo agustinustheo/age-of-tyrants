@@ -2,7 +2,7 @@
 // Every draw of factions is fought twice, with the places on the map exchanged.
 //   pnpm teams map=plains,river seed=1-8 level=hard size=standard minutes=90 each=2
 //   pnpm teams teams=jade+ivory:sapphire+iron       always the same factions
-//   pnpm teams each=1 json=1                        one against one, and a line of JSON for each battle
+//   pnpm teams each=1 seed=1-56 json=1              one against one, everyone against everyone, and JSON for each battle
 //   pnpm teams person=1 level=normal                the scripted person and an ally against two
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
@@ -62,6 +62,11 @@ interface Visit extends Point {
 function draw({ teams, each, seed }: Job): FactionId[][] {
   if (teams !== 'random') {
     return teams.split(':').map((t) => t.split('+') as FactionId[]);
+  }
+  if (each === 1) {
+    // everyone meets everyone, in 56 seeds
+    const pairs = ALL.flatMap((a, i) => ALL.slice(i + 1).map((b) => [[a], [b]]));
+    return pairs[(Math.floor((seed - 1) / 2) * 11) % pairs.length];
   }
   // seeds 1 and 2 have the same factions in exchanged places
   const r = rng(Math.floor((seed + 1) / 2) * 7919 + 13);

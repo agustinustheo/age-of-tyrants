@@ -26,6 +26,8 @@ You play against 1 to 5 computer opponents, or with friends. With two or more it
 
 A computer player has hands like a person: sending a group or placing a building takes it two clicks, training one. It needs a moment to notice an attack, and does one thing at a time.
 
+Computers on the same side fight together. They agree on one enemy, gather on two sides of the town and strike in the same moment, or one draws the defenders away while the other attacks. When one of them is in danger, the others send soldiers. A person is an ally like any other: attack a town, and your computer allies come along. Squire seldom thinks of this, Knight now and then, Warlord often and Tyrant nearly always.
+
 You can also let 2 to 6 computer players fight and watch: choose **New battle**, then **Watch**. The camera finds the action by itself. H hides everything but the battle, which is good for recording the screen, also in a tall window. The number keys follow one player, Space goes back to the director, and F1 lists the rest.
 
 ## Playing with friends
@@ -54,7 +56,7 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Formations**: line, box, spread (against bombs), flank. A group lines up on its first steps and keeps its shape on the way. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
-- **Allies**: whoever is attacked can call for help (N), once every 40 seconds. Computer allies send some of their soldiers, and other players see where it is.
+- **Allies**: whoever is attacked can call for help (N), once every 40 seconds. Computer allies send some of their soldiers at once, and other players see where it is. Without a call they come later and with fewer, and only when the town is really in danger.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
@@ -127,6 +129,7 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | `pnpm levels`     | Lets two levels, or a level and the scripted person, meet many times, and prints who wins and how many orders they give |
 | `pnpm everyone`   | Puts the scripted person among several computers and prints whom they attack, and when                                  |
 | `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                                   |
+| `pnpm teams`      | Lets sides of computers meet, and prints how often each faction and pair wins and how much allies do together           |
 
 `apps/web/dist` works on any plain file server, at any path. Only playing with friends needs a server. The one in `apps/server` is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 
