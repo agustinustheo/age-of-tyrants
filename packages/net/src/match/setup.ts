@@ -1,6 +1,6 @@
 // From a room to a battle.
-import type { BattleConfig, FactionId } from '@tyrants/sim';
-import { FACTIONS, landFor, LEADERS, PLAYER_COLORS } from '@tyrants/sim';
+import type { BattleConfig } from '@tyrants/sim';
+import { battleColors, landFor, LEADERS } from '@tyrants/sim';
 import type { RoomSettings, Seat } from '../messages/match.ts';
 
 /** A new battle gets the newest land. One that runs already keeps the land it has. */
@@ -14,15 +14,7 @@ export function setupOf(
   room: RoomSettings & { seats: readonly Seat[] },
   land: Land = newLand(room),
 ): BattleConfig {
-  const used = new Set<string>();
-  const color = (f: FactionId) => {
-    let c = FACTIONS[f].color;
-    if (used.has(c)) {
-      c = PLAYER_COLORS.find((q) => !used.has(q)) || c;
-    }
-    used.add(c);
-    return c;
-  };
+  const colors = battleColors(room.seats.map((s) => s.f));
   return {
     map: room.map,
     ...land,
@@ -30,10 +22,10 @@ export function setupOf(
     start: room.start,
     speed: room.speed,
     popCap: 150,
-    players: room.seats.map((s) => ({
+    players: room.seats.map((s, i) => ({
       name: s.k === 'c' ? LEADERS[s.f] : (s.n ?? ''),
       faction: s.f,
-      color: color(s.f),
+      color: colors[i],
       team: s.m,
       ai: s.k === 'c' ? (s.d ?? 'easy') : null,
     })),

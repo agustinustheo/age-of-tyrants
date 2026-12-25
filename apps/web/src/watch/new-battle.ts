@@ -1,30 +1,14 @@
 // Who fights in a battle to watch, from the choices on the setup screen.
 import type { BattleConfig, FactionId } from '@tyrants/sim';
-import { FACTIONS, landFor, PLAYER_COLORS } from '@tyrants/sim';
+import { battleColors, FACTIONS, landFor } from '@tyrants/sim';
 import type { WatchOptions } from '../page/storage.ts';
 import { seatNames } from './names.ts';
 
 export const isRandom = (f: FactionId | 'random'): f is 'random' => f === 'random';
 
-/** The color of each seat. The second of a faction gets one that nobody has. */
-export function seatColors(factions: readonly (FactionId | 'random')[]): (string | null)[] {
-  const used = new Set<string>();
-  const first = factions.map((f) => {
-    if (isRandom(f) || used.has(FACTIONS[f].color)) {
-      return null;
-    }
-    used.add(FACTIONS[f].color);
-    return FACTIONS[f].color;
-  });
-  return first.map((c, i) => {
-    if (c || isRandom(factions[i])) {
-      return c;
-    }
-    const free = PLAYER_COLORS.find((q) => !used.has(q)) ?? FACTIONS[factions[i]].color;
-    used.add(free);
-    return free;
-  });
-}
+/** The color of each seat. Whoever may be any faction has none yet. */
+export const seatColors = (factions: readonly (FactionId | 'random')[]): (string | null)[] =>
+  battleColors(factions.map((f) => (isRandom(f) ? null : f)));
 
 /** There is someone to fight. */
 export const hasFoes = (o: WatchOptions): boolean =>
@@ -42,7 +26,7 @@ export function battleToWatch(
     isRandom(faction) ? (free.splice(Math.floor(chance() * free.length), 1)[0] ?? 'iron') : faction,
   );
   const names = seatNames(factions);
-  const colors = seatColors(factions);
+  const colors = battleColors(factions);
   return {
     map: o.map,
     ...landFor(o.size, o.players - 1),
@@ -50,7 +34,7 @@ export function battleToWatch(
     players: seats.map((s, i) => ({
       name: names[i],
       faction: factions[i],
-      color: colors[i] ?? '#ffffff',
+      color: colors[i],
       team: s.side,
       ai: s.level,
     })),

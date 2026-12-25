@@ -1,3 +1,4 @@
+export { battleColors } from './colors.ts';
 export * from './ids.ts';
 export * from './types.ts';
 export * from './buildings.ts';
