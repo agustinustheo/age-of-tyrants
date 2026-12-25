@@ -43,6 +43,8 @@ const FEWEST = 6;
 const PLENTY = 30;
 /** Two who strike together need not wait until each has a whole army: this much of one between them will do. */
 const BETWEEN = 1.5;
+/** So many times the soldiers of the other side, and they go on without a rest until it is over. */
+const STRONGER = 1.5;
 /** Tiles from the enemy's town at which they gather, and how close to a town their way may lead them. */
 const AROUND = 27;
 const CLEAR = 17;
@@ -170,6 +172,23 @@ const atHome = (world: World, q: Player): Unit[] => {
   const seats = world.units.filter((u) => u.owner === q.id && u.type === 'transport').length * 12;
   return [...all.filter((u) => UNITS[u.type].domain !== 'land'), ...foot.slice(0, seats)];
 };
+
+/** Whether its side has the upper hand and should not let the others recover: far more soldiers, or more players left. */
+export function pressesOn(t: Turn): boolean {
+  const { world, p, ai } = t;
+  const us = mates(world, p);
+  if (!ai.wave || !us.length || !wayOf(p).loyal) {
+    return false;
+  }
+  const count = (side: readonly Player[]) =>
+    side.reduce(
+      (n, q) => n + soldiersOf(world, q.id).filter((u) => UNITS[u.type].domain !== 'water').length,
+      0,
+    );
+  const them = enemies(world, p);
+  const more = them.length < us.length + 1 ? 1 : STRONGER;
+  return count([p, ...us]) > count(them) * more;
+}
 
 /** Whether it and an ally who is ready are enough together, though it would still wait for more if it went alone. */
 export function enoughTogether(t: Turn, plan: AttackPlan, force: number, need: number): boolean {

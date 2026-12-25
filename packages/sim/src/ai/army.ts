@@ -21,6 +21,7 @@ import {
   isLoyal,
   joinsFight,
   pactCalls,
+  pressesOn,
 } from './allies.ts';
 import { favourite, leaves, SURE } from './favour.ts';
 import { hasFleet, shipWishes } from './fleet.ts';
@@ -136,13 +137,19 @@ export function commandArmy(t: Turn): void {
   const tired =
     (!overseas || invasion) &&
     world.time > (ai.rest ?? 0) + (D.bands || invasion ? 2 : 1) * PATIENCE;
+  // together they have the upper hand: no games now, and no rest
+  const press = !overseas && !ai.pact && force.length >= ENOUGH && pressesOn(t);
+  if (press && plan.kind !== 'big' && plan.kind !== 'counter') {
+    plan.kind = 'push';
+  }
   /** Late in a battle it does not wait when the enemy has hardly anyone left. */
   const now =
-    !D.bands &&
-    world.time > LATE &&
-    force.length >= ENOUGH &&
-    outnumbers(world, ai, force, WON) &&
-    plan.kind !== 'raid';
+    press ||
+    (!D.bands &&
+      world.time > LATE &&
+      force.length >= ENOUGH &&
+      outnumbers(world, ai, force, WON) &&
+      plan.kind !== 'raid');
   // once the transports are called, the others go as well
   const called = invasion && ai.muster !== undefined;
   const able =
