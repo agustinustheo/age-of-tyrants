@@ -1,5 +1,5 @@
 // Training, research and trade.
-import { shoot } from './combat.ts';
+import { harmless, shoot } from './combat.ts';
 import { heightAt } from './damage.ts';
 import type { TechId, UnitId } from './data/ids.ts';
 import { DIFFICULTY } from './data/rules.ts';
@@ -143,9 +143,8 @@ export function updateBuilding(world: World, b: Building): void {
       const rg = (d.range ?? 0) + b.w / 2;
       forNear(world, b.x, b.z, rg, (v) => {
         if (
-          (!v.owner && !UNITS[v.type].hostile) ||
           !world.foe(b.owner, v.owner) ||
-          (UNITS[v.type].cat === 'animal' && !UNITS[v.type].hostile) ||
+          harmless(world, b.owner, v) ||
           !sees(world, b.owner, v)
         ) {
           return;
