@@ -71,8 +71,11 @@ function film(map: MapId, players: number, seed: number): Record<string, string 
   let missed = 0;
   let looks = 0;
   const seen = new Map<number, number>();
+  const lived = new Map<number, number>();
   const zooms = new Map<number, number>();
   const spent = { look: 0 };
+  /** What each shot turned into. */
+  const went: string[][] = [];
   while (show.over < LAST) {
     if (!show.outcome) {
       acc += dt * show.pacer.now;
@@ -89,11 +92,19 @@ function film(map: MapId, players: number, seed: number): Record<string, string 
     show.frame(eye, dt);
     spent.look += performance.now() - t;
     const { shot } = show.director;
+    if (shot && went[show.log.length - 1]?.at(-1) !== shot.story.kind) {
+      (went[show.log.length - 1] ??= []).push(shot.story.kind);
+    }
     if (show.crane.veil === 0) {
       fastest = Math.max(fastest, show.crane.speed / Math.min(W, H));
       jerk = Math.max(jerk, Math.abs(show.crane.speed - was) / dt / Math.min(W, H));
     }
     was = show.crane.speed;
+    for (const p of w.players) {
+      if (p.id && !p.dead) {
+        lived.set(p.id, (lived.get(p.id) ?? 0) + dt);
+      }
+    }
     if (shot) {
       for (const p of shot.story.who) {
         seen.set(p, (seen.get(p) ?? 0) + dt);
@@ -114,12 +125,12 @@ function film(map: MapId, players: number, seed: number): Record<string, string 
   const lengths = log.map((e, i) => (log[i + 1]?.at ?? show.seconds) - e.at);
   const cuts = log.filter((e) => e.cut).length;
   if (o.log) {
-    log.forEach((e, i) => console.log(line(e, lengths[i])));
+    log.forEach((e, i) => console.log(line(e, lengths[i]), went[i].slice(1).join(' ')));
   }
   const minutes = show.seconds / 60;
   const each = w.players
     .slice(1)
-    .map((p) => Math.round(((seen.get(p.id) ?? 0) / show.seconds) * 100));
+    .map((p) => Math.round(Math.min(1, (seen.get(p.id) ?? 0) / (lived.get(p.id) ?? 1)) * 100));
   return {
     map,
     players,

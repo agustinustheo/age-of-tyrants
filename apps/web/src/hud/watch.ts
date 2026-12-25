@@ -42,7 +42,7 @@ export function nextPace(show: Show, by: 1 | -1): void {
 
 /** The heads of the columns. */
 const COLUMNS: readonly { icon: Glyph; tip: Tip }[] = [
-  { icon: 'age', tip: { name: 'Age', text: 'From I to IV.' } },
+  { icon: 'up', tip: { name: 'Age', text: 'From I to IV.' } },
   { icon: 'pop', tip: { name: 'Population', text: 'Everyone this player has.' } },
   { icon: 'sword', tip: { name: 'Army', text: 'Soldiers, siege weapons and warships.' } },
   { icon: 'axe', tip: { name: 'Economy', text: 'Villagers, traders and fishing ships.' } },

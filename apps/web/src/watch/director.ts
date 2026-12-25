@@ -95,7 +95,7 @@ export class Director {
       // a Wonder stands still: look in on it now and then
       v -= 45 * Math.max(0, 1 - (now - (this.shown.get(s.key) ?? -99)) / 40);
     }
-    v -= Math.min(24, this.tired.get(s.key) ?? 0);
+    v -= Math.min(s.score >= 90 ? 30 : 45, this.tired.get(s.key) ?? 0);
     if (!cur && this.last && now - this.last.t < 12 && far(this.last.story, s) < 14) {
       v -= 14; // not back and forth
     }
@@ -153,6 +153,16 @@ export class Director {
         this.shown.set(sceneOf(grown), now);
       }
     }
+    // an army that lost its name when it split or met another is still the same army
+    next ??= stories.find(
+      (s) =>
+        s.heat > 0 &&
+        was.heat > 0 &&
+        s.who[0] === was.who[0] &&
+        far(s, was) < 14 &&
+        !isMoment(was.kind) &&
+        was.kind !== 'hold',
+    );
     if (next) {
       shot.story = next;
       shot.seen = now;
@@ -160,8 +170,8 @@ export class Director {
         shot.text = next.text;
         shot.told = now;
       }
-      if (next.heat === 2 && now - shot.start > 35) {
-        this.tired.set(next.key, (this.tired.get(next.key) ?? 0) + dt * 0.4);
+      if (next.heat === 2 && now - shot.start > 30) {
+        this.tired.set(next.key, (this.tired.get(next.key) ?? 0) + dt * 0.7);
       }
     }
     for (const p of was.who) {
@@ -170,10 +180,10 @@ export class Director {
     this.shown.set(sceneOf(was), now);
     for (const [k, v] of this.tired) {
       if (k !== shot.story.key) {
-        if (v < dt * 0.3) {
+        if (v < dt * 0.6) {
           this.tired.delete(k);
         } else {
-          this.tired.set(k, v - dt * 0.3);
+          this.tired.set(k, v - dt * 0.6);
         }
       }
     }
@@ -185,12 +195,18 @@ export class Director {
     const age = now - shot.start;
     const [least, most] = TIME[story.kind];
     const gone = now - shot.seen;
-    const mine = gone > 0.6 ? Math.min(20, this.worth(story)) : this.worth(story);
+    const mine = this.worth(story) - gone * 12;
     const other = this.worth(next);
     if (age < SHORTEST || story.kind === 'end') {
       return story.kind !== 'end' && next.kind === 'end';
     }
-    if (next.kind === 'end' || (next.score >= HUGE && other > mine + 12)) {
+    /** Another corner of the same battle: no reason to jump to and fro. */
+    const same =
+      story.heat === 2 &&
+      next.heat === 2 &&
+      far(story, next) < 40 &&
+      next.who.every((p) => story.who.includes(p));
+    if (next.kind === 'end' || (next.score >= HUGE && other > mine + 12 && !same)) {
       return true;
     }
     this.changes = this.changes.filter((t) => now - t < 60);
@@ -205,7 +221,10 @@ export class Director {
     if (age > most) {
       return true;
     }
-    return other > mine + (story.heat === 2 ? 14 : 11);
+    if (same && age < 14) {
+      return false;
+    }
+    return other > mine + (same ? 22 : story.heat === 2 ? 14 : 11);
   }
 
   private begin(story: Story): void {

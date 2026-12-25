@@ -20,6 +20,8 @@ const CLOSE = 0.12;
 const OPEN = 0.26;
 /** Shares of the short side around the middle in which a crowd may move before the camera does. */
 const CALM = 0.045;
+/** How far from the middle a subject may be, as a share of the window, to keep the edge of the map out. */
+const ASIDE = 0.17;
 /** Tiles a second a quiet picture slides. */
 const DRIFT = 0.2;
 const SLIDES: readonly Spot2[] = [
@@ -35,6 +37,8 @@ export interface Aim extends Point {
   kind: Kind;
   /** Units in it. */
   n: number;
+  /** A closer look at the middle of it. */
+  close?: boolean;
 }
 
 /** The window. */
@@ -57,7 +61,7 @@ export const toGround = (a: number, b: number): Point => {
  * The zoom for something of this size. The subject fits the middle part of the picture whether the window is wide,
  * square or tall.
  */
-export function zoomFor({ r, kind, n }: Aim, { w, h }: Frame): number {
+export function zoomFor({ r, kind, n, close }: Aim, { w, h }: Frame): number {
   const wide = (w * 0.38) / ((r + 0.8) * PPU);
   const high = (Math.min(h, w * 1.25) * 0.38) / ((r * TILT + 1.2) * PPU);
   const short = Math.min(w, h);
@@ -72,7 +76,11 @@ export function zoomFor({ r, kind, n }: Aim, { w, h }: Frame): number {
           ? Math.min(1.25, roomy)
           : roomy;
   const want = Math.min(wide, high, most) + 1e-6;
-  return [...LEVELS].reverse().find((z) => z <= want) ?? LEVELS[0];
+  const i = Math.max(
+    0,
+    LEVELS.findLastIndex((z) => z <= want),
+  );
+  return LEVELS[close && LEVELS[i] < roomy ? i + 1 : i];
 }
 
 export class Crane {
@@ -103,6 +111,12 @@ export class Crane {
   /** Seconds another zoom has been wanted, and since the last one. */
   private odd = 0;
   private since = 99;
+  /** Tiles along a side of the map. */
+  private readonly N: number;
+
+  constructor(N = 1e9) {
+    this.N = N;
+  }
 
   /** Puts the camera there without a move, as when somebody else has moved it. */
   set(x: number, z: number, zoom: number): void {
@@ -178,7 +192,7 @@ export class Crane {
     this.veil = Math.min(1, cut.t / CLOSE);
     if (cut.t >= CLOSE) {
       this.cut = null;
-      const at = this.frameUp(aim);
+      const at = this.frameUp(aim, f, zoomFor(aim, f));
       const g = toGround(at[0], at[1]);
       const { slide } = this;
       this.set(g.x, g.z, zoomFor(aim, f));
@@ -188,11 +202,24 @@ export class Crane {
   }
 
   /** Where to look for this subject: a little above its feet, and with room to slide. */
-  private frameUp(aim: Aim): [a: number, b: number] {
-    const [a, b] = toPlane(aim);
+  private frameUp(aim: Aim, f: Frame, zoom: number): [a: number, b: number] {
+    const [a, b] = this.inward(aim, f, zoom);
     const s = this.slide;
     const d = s ? Math.min(1.2, this.slid) - 0.6 : 0;
     return [a + (s?.[0] ?? 0) * d, b + 0.45 + (s?.[1] ?? 0) * d];
+  }
+
+  /** Turns away from the nothing beyond the edge of the map, as far as the subject stays in the middle part. */
+  private inward(aim: Aim, f: Frame, zoom: number): [a: number, b: number] {
+    const [a, b] = toPlane(aim);
+    const k = PPU * zoom;
+    const m = (f.w / 2 / k) * H + (f.h / 2 / k) * H * 2;
+    const off = (v: number) => (m * 2 > this.N ? 0 : clampTo(v, m, this.N - m) - v);
+    const [da, db] = toPlane({ x: off(aim.x), z: off(aim.z) });
+    const side = Math.abs(da) / ((f.w * ASIDE) / k);
+    const up = Math.abs(db) / ((f.h * ASIDE) / k);
+    const share = 1 / Math.max(1, side, up);
+    return [a + da * share, b + db * share];
   }
 
   private steer(aim: Aim | null, f: Frame, dt: number): void {
@@ -205,7 +232,7 @@ export class Crane {
       if (this.slide) {
         this.slid += dt * DRIFT;
       }
-      const [a, b] = this.frameUp(aim);
+      const [a, b] = this.frameUp(aim, f, this.to);
       const calm = this.slide ? 0 : side * CALM;
       const off = Math.hypot(a - this.ta, b - this.tb);
       if (off > calm) {
@@ -268,4 +295,5 @@ export class Crane {
   }
 }
 
+const clampTo = (v: number, low: number, high: number): number => Math.max(low, Math.min(high, v));
 const clamp = (v: number, most: number): number => Math.max(-most, Math.min(most, v));

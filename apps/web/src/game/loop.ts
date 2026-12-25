@@ -103,6 +103,7 @@ function draw(g: Battle, dt: number): void {
   const alpha = net ? net.alpha : g.held ? 1 : Math.min(1, g.acc / DT);
   v.frame(alpha, still ? 0 : dt, {
     sel: g.show?.clean ? NOTHING : g.sel,
+    clean: g.show?.clean,
     rally: es.flatMap((e) =>
       e.k === 'b' && e.rally ? [[e.rally.x, e.rally.z, color] as const] : [],
     ),

@@ -27,8 +27,19 @@ const PAUSE = 10;
 const GREAT = { n: 14, lost: 10 };
 
 const SEATS_OF_POWER: readonly BuildingId[] = ['tc', 'castle', 'wonder'];
-/** Buildings nobody needs to see finished. */
-const PLAIN: readonly BuildingId[] = ['house', 'farm', 'palisade', 'wall', 'gate', 'tower'];
+/** Buildings nobody needs to see finished: they are seen while they are built. */
+const PLAIN: readonly BuildingId[] = [
+  'house',
+  'farm',
+  'palisade',
+  'wall',
+  'gate',
+  'mill',
+  'mining',
+  'lumber',
+];
+
+const BOATS: readonly UnitId[] = ['fishingShip', 'transport'];
 
 /** What villagers do at each thing, and how good it looks. */
 const WORK: Record<GatherType, readonly [text: string, score: number]> = {
@@ -264,7 +275,7 @@ export class Scout {
     had.add(type);
     const d = BUILDINGS[type];
     const big = type === 'wonder' ? 90 : type === 'castle' ? 46 : type === 'tc' ? 42 : 0;
-    if (!big && (!first || (PLAIN.includes(type) && type !== 'house' && type !== 'tower'))) {
+    if (!big && (!first || PLAIN.includes(type))) {
       return;
     }
     const text = first && !big ? `its first ${d.name}` : an(d.name);
@@ -275,7 +286,7 @@ export class Scout {
         z: at.z,
         r: d.size + 1,
         who: [p.id],
-        score: big || (type === 'house' ? 27 : 31),
+        score: big || 31,
         text: does(p, `finishes ${text}`, `finish ${text.replace('its', 'their')}`),
       },
       type === 'wonder' ? 60 : 24,
@@ -297,7 +308,7 @@ export class Scout {
         z: at.z,
         r: 2.5,
         who: [p.id],
-        score: unique ? 45 : d.r > 0.6 || d.cat === 'air' ? 37 : 32,
+        score: unique ? 45 : BOATS.includes(type) ? 24 : d.r > 0.6 || d.cat === 'air' ? 37 : 32,
         text: does(p, `trains its first ${d.name}`, `train their first ${d.name}`),
       },
       14,
@@ -377,7 +388,10 @@ export class Scout {
   private known(c: Crowd, who: number[], n: number): Fight {
     const { time } = this.w;
     let f = this.fights
-      .filter((q) => q.last < time && far(q, c) < 14 && q.who.some((p) => who.includes(p)))
+      .filter(
+        (q) =>
+          q.last < time && far(q, c) < Math.max(14, c.r + 7) && q.who.some((p) => who.includes(p)),
+      )
       .sort((a, b) => far(a, c) - far(b, c))[0];
     if (!f) {
       const key = `fight:${++this.n}`;
@@ -681,13 +695,13 @@ export class Scout {
         heat: 0,
         n: 1,
       });
-    const start = w.time < 75;
+    const start = w.time < (w.players.length - 1) * 14; // everyone is introduced first
     add(
       'town',
       'town',
       home,
       start ? 5 : 8,
-      start ? 26 : 15,
+      start ? 36 : 15,
       start ? `${p.name}, led by ${LEADERS[p.faction]}` : `The town of ${p.name}`,
     );
     const at = new Map<GatherType | 'hunt', Dot[]>();

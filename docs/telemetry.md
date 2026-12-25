@@ -46,7 +46,7 @@ These are sent:
 
 The same error is sent at most three times in a visit, at least a minute apart, with the number of times it came (`times`). One visit sends at most 25. Errors of browser extensions are left out.
 
-With each go: the build, where in the game it was (`where`, `place`), map, size, solo or friends, seed, game tick, speed, start, factions and sides, how many units and buildings, screen size, pixel ratio, touch, graphics chip, browser, and the last 30 steps, such as `setup` or `battle_started`.
+With each go: the build, where in the game it was (`where`, `place`), map, size, solo, friends or watch, seed, game tick, speed, start, factions and sides, how many units and buildings, screen size, pixel ratio, touch, graphics chip, browser, and the last 30 steps, such as `setup` or `battle_started`.
 
 ## Bug reports
 
@@ -56,20 +56,24 @@ The picture shows the battlefield without the panels, so neither names nor chat 
 
 ## Events
 
-| Event             | When                                                      | Properties                                                                 |
-| ----------------- | --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `game_loaded`     | The title screen is up                                    | `seconds`, `touch`, `screen`                                               |
-| `battle_started`  | A new battle begins                                       | the battle, `seconds_to_open`                                              |
-| `battle_loaded`   | A saved battle is opened                                  | the battle, `seconds_to_open`, `minutes_in`                                |
-| `battle_saved`    | The player saves by hand. Automatic saves are not counted | the battle, `minutes_in`                                                   |
-| `battle_finished` | Won, lost, or left: also when the page closes             | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low` |
-| `room_joined`     | The player has a seat in a friend's room                  | `players`                                                                  |
-| `join_failed`     | They did not get into a room, or could not open one       | `reason`: see below                                                        |
-| `error_shown`     | The game told the player that something went wrong        | `where`                                                                    |
+| Event             | When                                                              | Properties                                                                  |
+| ----------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `game_loaded`     | The title screen is up                                            | `seconds`, `touch`, `screen`                                                |
+| `battle_started`  | A new battle begins                                               | the battle, `seconds_to_open`                                               |
+| `battle_loaded`   | A saved battle is opened                                          | the battle, `seconds_to_open`, `minutes_in`                                 |
+| `battle_saved`    | The player saves by hand. Automatic saves are not counted         | the battle, `minutes_in`                                                    |
+| `battle_finished` | Won, lost, or left: also when the page closes                     | the battle, `result`, `why`, `minutes`, `minutes_played`, `fps`, `fps_low`  |
+| `watch_started`   | A battle of computer players only begins, or goes on from a save  | the battle, `seconds_to_open`, `minutes_in`, `limit`                        |
+| `watch_finished`  | It is over (`result` is `over`), or the player leaves it (`left`) | the battle, `result`, `why`, `minutes`, `minutes_watched`, `fps`, `fps_low` |
+| `room_joined`     | The player has a seat in a friend's room                          | `players`                                                                   |
+| `join_failed`     | They did not get into a room, or could not open one               | `reason`: see below                                                         |
+| `error_shown`     | The game told the player that something went wrong                | `where`                                                                     |
 
 The reasons of `join_failed` are `bad_code`, `no_server` (no way to other players), the answers of the server (`missing`, `over`, `away`, `full`, `begun`, `busy`, `many`, `site`, `stopping`, `today`, `idle`, and `lost` for no answer), `no_answer` (the host is silent) and `refused` (by the host).
 
-"The battle" is `mode` (`solo` or `friends`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. `fps_low` is the pace of the slowest twentieth of all pictures. Every event also has `release` and `environment`.
+"The battle" is `mode` (`solo`, `friends` or `watch`), `map`, `size`, `faction`, `players`, `people`, `difficulty` (the hardest computer player) and `start`. `fps_low` is the pace of the slowest twentieth of all pictures. Every event also has `release` and `environment`.
+
+A battle that is only watched never counts as played: it has the mode `watch`, the faction `none` and the two events above, and none of the others.
 
 The list is in `packages/telemetry/src/events.ts`, with types: an event that is not there does not compile.
 

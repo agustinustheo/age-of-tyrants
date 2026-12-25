@@ -30,6 +30,7 @@ In `apps/web/src`:
 | `hud/`            | The panels around the battlefield                                                                              |
 | `input/`          | Mouse, touch, wheel, keyboard                                                                                  |
 | `view/`           | Draws the battlefield. `view/sprites/` turns the 3D models into pictures                                       |
+| `watch/`          | A battle that is watched: the scout finds what happens, the director chooses, the crane moves the camera       |
 | `telemetry/`      | What the game reports and counts, and what happens after an error                                              |
 | `audio/`          | Effects and music                                                                                              |
 | `saves/`          | Saved battles: where they are kept, what replaces what, files, and saving the running one                      |
@@ -47,6 +48,7 @@ In `apps/web/src`:
 - **Secrets stay at home.** Everyone in a room hears every message. A player shows whose seat it is with `packages/net/src/match/proof.ts`, never by sending the key.
 - **Check what comes from outside.** Network messages pass `packages/net/src/messages`, and orders pass `World.exec`. Never trust their types.
 - **Reports hold nothing private.** No names, chat, typed text or room codes. A build without keys sends nothing. When you add an event or a fact, add it to `docs/telemetry.md` too. Do not swallow an error that matters: `telemetry.report` it.
+- **Watching changes nothing.** `watch/` only reads the world, so a battle is the same with and without viewers. A battle is watched when every seat has a computer. After a change to the director run `pnpm watching log=1` and read what it shows.
 - **One place decides where the player is.** `Game.place` is the title, a room, a battle and so on. Only the methods of `Game` change it.
 - Types are strict. No `any`, no `@ts-ignore`. Files import each other with the `.ts` ending and without cycles.
 - Text that players read is plain and short, without jargon.

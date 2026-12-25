@@ -7,9 +7,12 @@
   pointer-events: none;
 }
 #hud:not(.show) :is(#ranks, #deck, #shot),
-#hud.show :is(#top, #cmd, #idle, #scores, #advice),
-#hud.clean > * {
+#hud.show :is(#top, #cmd, #idle, #scores, #advice) {
   display: none;
+}
+/* Only the battle: whatever a panel says about itself, it is gone. */
+#hud.show.clean > * {
+  display: none !important;
 }
 #hud.show {
   --pane: #171513d9;
@@ -271,6 +274,12 @@
   #shot kbd {
     display: none;
   }
+  #ranks .heads {
+    grid-template-columns: minmax(0, 1fr) 22px 29px 29px 29px 46px;
+  }
+  #ranks .who {
+    grid-template-columns: 22px minmax(0, 1fr) 22px 29px 29px 29px 46px;
+  }
   #ranks .heads,
   #ranks .who {
     width: 330px;
@@ -340,10 +349,18 @@
   }
   #ranks .heads,
   #ranks .who {
-    width: 300px;
+    width: 318px;
   }
   #deck {
     right: 6px;
+    padding: 2px;
+  }
+  #deck time {
+    padding: 0 4px;
+    font-size: 16px;
+  }
+  .paces button:first-child {
+    min-width: 76px;
   }
   #shot {
     bottom: 10px;
@@ -354,7 +371,19 @@
   }
 }
 
-/* The switch between playing and watching, on the setup screen. */
+/* The switch between playing and watching, on the setup screen. It is in the same place in both. */
+.setup {
+  align-content: start;
+  padding-top: max(24px, calc(50vh - 365px));
+}
+.setup > h2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+}
+.setup > h2 > .btn {
+  justify-self: end;
+}
 .parts {
   display: flex;
   border: 2px solid;
@@ -373,9 +402,6 @@
 .parts [aria-pressed="true"] {
   background: var(--cloth);
   color: #fff;
-}
-.setup.watch {
-  align-content: start;
 }
 .watch .seat {
   grid-template-columns: 104px minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 0.8fr);
@@ -491,4 +517,121 @@
   margin: 12px -26px -24px;
   padding: 12px 26px 20px;
   background: var(--stone);
+}
+@media (max-width: 760px) {
+  .setup {
+    padding-top: 14px;
+  }
+  .setup > h2 {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .setup > h2 .parts {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .parts button {
+    flex: 1;
+  }
+  .watch .seat {
+    grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1fr);
+    padding: 0 8px 0 0;
+  }
+  .watch .seat :is(img, .any) {
+    grid-row: 1 / 3;
+    width: 76px;
+    height: 92px;
+  }
+  .watch .seat > select[data-o="faction"] {
+    grid-column: 2 / -1;
+    margin-top: 6px;
+  }
+  .watch .seat > select:not([data-o="faction"]) {
+    grid-column: auto;
+    margin-bottom: 6px;
+  }
+  .watch-end .lines {
+    display: block;
+  }
+  .watch-end .lines small {
+    margin: 6px 0;
+  }
+  .watch-end .btn {
+    padding: 7px 14px 8px;
+    font-size: 19px;
+  }
+  .watch-end .row {
+    bottom: -14px;
+    margin: 12px -14px -14px;
+    padding: 10px 14px 14px;
+  }
+  .watch-end table {
+    font-size: 15px;
+  }
+  .watch-end :is(td, th):is(:nth-child(2), :nth-child(5)) {
+    display: none;
+  }
+  .watch-end :is(td, th) {
+    padding-right: 6px;
+  }
+}
+@media (max-width: 760px) and (min-width: 481px) {
+  .watch-end :is(td, th):is(:nth-child(2), :nth-child(5)) {
+    display: table-cell;
+  }
+}
+/* Phones on their side: everything about a battle to watch fits without scrolling. */
+@media (max-height: 480px) {
+  .setup {
+    padding: 10px 14px 12px;
+  }
+  .setup > h2 {
+    font-size: 30px;
+  }
+  .setup > h2 .btn {
+    padding: 6px 18px 7px;
+    font-size: 20px;
+  }
+  .parts button {
+    padding: 3px 18px 5px;
+    font-size: 21px;
+  }
+  .setup.watch {
+    gap: 8px 16px;
+  }
+  .watch .seats {
+    gap: 5px;
+  }
+  .watch .seat :is(img, .any) {
+    width: 84px;
+    height: 45px;
+  }
+  .watch .hint,
+  .watch .opts small:not(:has(b)) {
+    display: none;
+  }
+  .watch .opts {
+    gap: 5px;
+  }
+  .watch .opts canvas {
+    width: 150px;
+    margin: 0 auto;
+  }
+  .watch .opts select {
+    height: 32px;
+  }
+  .watch .opts .btn {
+    padding: 6px;
+    font-size: 22px;
+  }
+  .watch-end h2 {
+    margin-bottom: 4px;
+    font-size: 28px;
+  }
+  .watch-end .btn {
+    padding: 5px 16px 7px;
+    font-size: 19px;
+  }
+  .watch-end .row {
+    padding: 8px 26px 10px;
+  }
 }

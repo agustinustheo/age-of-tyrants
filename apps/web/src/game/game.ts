@@ -315,7 +315,7 @@ export class Game {
     m.hidden = false;
     this.shield(true);
     m.innerHTML = `<div class="box" role="dialog" aria-modal="true">${DIALOGS[name](this)}</div>`;
-    find('button', m)?.focus({ preventScroll: true });
+    (find('[data-end] .go', m) ?? find('button', m))?.focus({ preventScroll: true });
   }
 
   /** Closes the dialog. The one at the end of a battle stays until the player chooses. */

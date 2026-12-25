@@ -118,7 +118,5 @@ export function countPeople(w: World): Count[] {
 
 function rowOf(w: World): number[] {
   const people = countPeople(w);
-  return w.players
-    .slice(1)
-    .flatMap((p) => [p.dead ? 0 : score(p), people[p.id].army, people[p.id].workers]);
+  return w.players.slice(1).flatMap((p) => [score(p), people[p.id].army, people[p.id].workers]);
 }

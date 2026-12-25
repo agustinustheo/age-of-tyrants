@@ -61,13 +61,15 @@ export interface Entry {
 
 /** Ticks between two looks around. */
 const LOOK = 10;
+/** In a long fight the camera changes between the whole of it and a closer look, every so many seconds. */
+const LOOK_CLOSER = 13;
 /** Seconds the camera stays on what decided the battle. */
 export const LAST = 5.5;
 
 export class Show {
   readonly scout: Scout;
   readonly director = new Director();
-  readonly crane = new Crane();
+  readonly crane: Crane;
   readonly pacer = new Pacer();
   readonly history: History;
   watching: Watching = { by: 'director' };
@@ -97,6 +99,7 @@ export class Show {
   constructor(w: World, film: unknown = 0) {
     this.w = w;
     this.scout = new Scout(w);
+    this.crane = new Crane(w.N);
     this.history = new History(w);
     const kept = isRecord(film) ? film : { limit: film };
     this.resumed = isRecord(film);
@@ -261,8 +264,11 @@ export class Show {
     if (!shot) {
       return;
     }
-    const aim: Aim = shot.story;
-    if (shot.n !== this.shot) {
+    const { heat, n } = shot.story;
+    const long = Math.floor((this.seconds - this.began) / LOOK_CLOSER) % 2 === 1;
+    const same = shot.n === this.shot;
+    const aim: Aim = { ...shot.story, close: same && long && heat === 2 && n >= 8 };
+    if (!same) {
       const far = Math.hypot(aim.x - crane.x, aim.z - crane.z);
       const cut = crane.go(aim, eye);
       this.shot = shot.n;

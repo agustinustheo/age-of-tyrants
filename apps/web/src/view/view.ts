@@ -53,6 +53,8 @@ export interface FrameOptions {
   ghosts?: readonly Ghost[] | null;
   /** How far the selected unit or building shoots. */
   rangeOf?: Reach | null;
+  /** Nothing but the picture: units behind a house stay hidden. */
+  clean?: boolean;
   /** Speed of the battle, for the pace of steps. */
   speed?: number;
 }
@@ -306,7 +308,7 @@ export class View {
     drawOrderMarks(this, w, o.marks ?? []);
     drawGhosts(this, w, o.ghosts ?? []);
     for (const s of Object.values(this.sprites)) {
-      s.end();
+      s.end(!o.clean);
     }
     for (const m of marks) {
       m.end();

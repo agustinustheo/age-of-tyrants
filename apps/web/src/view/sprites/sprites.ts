@@ -35,6 +35,8 @@ export class Sprites {
   readonly at: Sheet;
   private readonly scene: THREE.Scene;
   private readonly meshes: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.Material>[] = [];
+  /** The one of them that shows through scenery. */
+  private through: THREE.Mesh | null = null;
   /** How many there are, and how many fit. */
   private n = 0;
   private cap = 0;
@@ -80,6 +82,7 @@ export class Sprites {
     add(mk(BODY, flat ? { depthTest: false, depthWrite: false } : {}), layer);
     if (unit) {
       add(mk(GHOST, { depthFunc: THREE.GreaterDepth, depthWrite: false }), 6);
+      this.through = this.meshes[this.meshes.length - 1];
     }
     this.grow(32);
   }
@@ -144,12 +147,13 @@ export class Sprites {
     q[i * 3 + 2] = c[2];
   }
 
-  end(): void {
+  /** `silhouettes`: whether units show through what hides them. */
+  end(silhouettes = true): void {
     if (this.g) {
       this.g.instanceCount = this.n;
     }
     for (const m of this.meshes) {
-      m.visible = this.n > 0;
+      m.visible = this.n > 0 && (silhouettes || m !== this.through);
     }
     if (this.n) {
       for (const b of this.a) {

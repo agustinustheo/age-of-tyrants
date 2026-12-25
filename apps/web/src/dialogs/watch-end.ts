@@ -231,6 +231,13 @@ export function pointAtChart(g: Game, e: PointerEvent): void {
   const tip = old ?? box.appendChild(document.createElement('div'));
   tip.innerHTML = `<b>${clock(t)}</b>${values.join('')}${[...new Set(news)].join('')}`;
   const left = x > s.W / 2;
+  if (s.W < 560) {
+    // no room beside the line, so it goes into the other half
+    tip.style.left = left ? `${s.left + 4}px` : 'auto';
+    tip.style.right = left ? 'auto' : '4px';
+    $('.cross', box).setAttribute('d', `M${x} ${s.top - 4}V${s.H - s.bottom}`);
+    return;
+  }
   tip.style.left = left ? 'auto' : `${(x / s.W) * 100 + 1.5}%`;
   tip.style.right = left ? `${100 - (x / s.W) * 100 + 1.5}%` : 'auto';
   $('.cross', box).setAttribute('d', `M${x} ${s.top - 4}V${s.H - s.bottom}`);

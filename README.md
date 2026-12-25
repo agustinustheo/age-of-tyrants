@@ -17,6 +17,8 @@ Open http://localhost:5173. Set `PORT` to use another port. The fonts come from 
 
 You play against 1 to 5 computer opponents, or with friends.
 
+You can also let 2 to 6 computer players fight and watch: choose **New battle**, then **Watch**. The camera finds the action by itself. H hides everything but the battle, which is good for recording the screen, also in a tall window. The number keys follow one player, Space goes back to the director, and F1 lists the rest.
+
 ## Playing with friends
 
 ```sh
