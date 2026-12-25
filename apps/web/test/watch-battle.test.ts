@@ -1,4 +1,5 @@
-import { FACTIONS, World } from '@tyrants/sim';
+import type { UnitId } from '@tyrants/sim';
+import { FACTIONS, TER, World } from '@tyrants/sim';
 import { beforeEach, expect, test, vi } from 'vitest';
 import type { WatchOptions } from '../src/page/storage.ts';
 import { readOptions, readWatch, writeOptions, writeWatch } from '../src/page/storage.ts';
@@ -7,6 +8,7 @@ import { openBattle } from '../src/saves/saves.ts';
 import { allComputers } from '../src/watch/names.ts';
 import { battleToWatch, hasFoes, seatColors } from '../src/watch/new-battle.ts';
 import type { Eye } from '../src/watch/show.ts';
+import { Scout } from '../src/watch/scout.ts';
 import { LAST, Show, strongest } from '../src/watch/show.ts';
 
 const kept = new Map<string, string>();
@@ -166,4 +168,40 @@ test('a battle needs two sides', () => {
   expect(hasFoes(o)).toBe(true);
   o.seats[1].side = o.seats[0].side;
   expect(hasFoes(o)).toBe(false);
+});
+
+test('the captions know land from water', () => {
+  const heard = (type: UnitId, ground: number): string => {
+    const w = new World(battle({ players: 2, map: 'isles' }));
+    w.units.length = 0;
+    w.map.ter.fill(ground);
+    w.occ.fill(0);
+    w.nav.regions();
+    const [x, z] = [w.N / 2, w.N / 2];
+    for (let i = 0; i < 6; i++) {
+      w.addUnit(type, 1, x - 12, z + i * 2);
+      w.addUnit(type, 2, x + 12, z + i * 2);
+    }
+    const mine = w.units.filter((u) => u.owner === 1).map((u) => u.id);
+    w.exec(1, ['move', mine, x + 12, z + 5, 'amove', 'line']);
+    const scout = new Scout(w);
+    const texts = new Set<string>();
+    for (let i = 0; i < 20 * 25; i++) {
+      w.step();
+      if (i % 10 === 0) {
+        scout.look().forEach((s) => s.heat && texts.add(s.text));
+      }
+    }
+    return [...texts].join('; ');
+  };
+  const fleet = heard('galley', TER.WATER);
+  expect(fleet).toMatch(/The fleet of .+ sails against /);
+  expect(fleet).toMatch(/ at sea/);
+  expect(fleet).not.toMatch(/march/);
+  const flyers = heard('skyback', TER.WATER);
+  expect(flyers).toMatch(/cross(es)? the water to /);
+  expect(flyers).not.toMatch(/march|sail/);
+  const army = heard('spearman', TER.GRASS);
+  expect(army).toMatch(/march/);
+  expect(army).not.toMatch(/sea|water|sail/);
 });

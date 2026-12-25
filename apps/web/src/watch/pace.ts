@@ -21,7 +21,8 @@ export function paceFor(s: Story | null, t: number): number {
     case 'fall':
       return 1;
     case 'march':
-      return (s.eta ?? 99) < 14 ? 1.75 : 3;
+      // on a large map an army walks for minutes before it meets anyone
+      return (s.eta ?? 99) < 14 ? 1.75 : (s.eta ?? 0) > 40 ? 4 : 3;
     case 'sail':
       return 3;
     case 'hold':
