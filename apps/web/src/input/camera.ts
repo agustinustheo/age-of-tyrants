@@ -5,8 +5,9 @@ import type { View } from '../view/view.ts';
 
 const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const S = Math.SQRT1_2;
-/** Pixels a second. */
+/** Pixels a second, and tiles along a side from which it goes faster, so that no map takes longer to cross. */
 const SCROLL = 900;
+const WIDE = 187;
 
 /** The step nearest to the zoom: a director's camera may be on its way between two. */
 export const zoomStep = (v: View): number =>
@@ -55,6 +56,7 @@ export function scroll(g: Battle, dt: number): void {
     dy += (p.y >= innerHeight - 3 ? 1 : 0) - (p.y <= 2 ? 1 : 0);
   }
   if (dx || dy) {
-    pan(g.v, dx * SCROLL * dt, dy * SCROLL * dt * 0.8);
+    const by = SCROLL * Math.max(1, g.w.N / WIDE) * dt;
+    pan(g.v, dx * by, dy * by * 0.8);
   }
 }
