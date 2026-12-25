@@ -10,6 +10,7 @@ import type { Progress } from './movement.ts';
 import { angLerp, dist, goTo, reachable, reachFor, toward } from './movement.ts';
 import { canHit } from './orders.ts';
 import { rectDist } from './path.ts';
+import { LATER, LOOKOUT, rank, willFight } from './shore.ts';
 import { sees } from './sight.ts';
 import { forNear } from './space.ts';
 import { takeStand } from './stand.ts';
@@ -40,7 +41,8 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
   let best = null as Fighter | null;
   let bs = 1e9;
   const siege = d.siegeDmg || d.id === 'breacher';
-  forNear(world, u.x, u.z, R + 1, (v) => {
+  const lookout = u.ord && d.domain === 'water' && !siege && R >= d.los ? LOOKOUT : 0;
+  forNear(world, u.x, u.z, R + 1 + lookout, (v) => {
     if (v.id === u.skip && world.tick % 100 < 80) {
       return;
     }
@@ -55,17 +57,19 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
       return;
     }
     const D = hypot(v.x - u.x, v.z - u.z);
-    if (D < d.minRange) {
+    const later = rank(world, d, v);
+    if (D < d.minRange || (D > R + 1 && later)) {
       return;
     }
     let s =
       D +
+      later * LATER +
       (e.cat === 'villager' ? 1.5 : 0) -
       (d.bonus[e.cat] || e.tags.some((t) => d.bonus[t]) ? 1.6 : 0);
     if (d.id === 'breacher') {
       s += 30;
     }
-    if (s < bs && (d.range > 1.5 || reachable(world, u, v))) {
+    if (s < bs && willFight(world, u, d, v)) {
       bs = s;
       best = v;
     }
@@ -85,6 +89,7 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
       D +
       (siege ? -4 : 12) +
       (BUILDINGS[b.type].wall ? 12 : 0) -
+      (d.domain === 'water' && b.type === 'dock' ? 6 : 0) -
       (BUILDINGS[b.type].arrows ? 2 : 0) +
       (b.type === 'farm' ? 20 : 0);
     if (s < bs && b.id !== u.skip && sees(world, u.owner, b) && reachable(world, u, b)) {

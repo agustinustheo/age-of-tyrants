@@ -15,6 +15,7 @@ import type { World } from '../world.ts';
 import { mates } from './allies.ts';
 import { act, due, SEND } from './hands.ts';
 import { landings } from './invasion.ts';
+import { raidFromWater } from './raiders.ts';
 import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { isMilitary } from './turn.ts';
@@ -76,12 +77,17 @@ function commandFleet(t: Turn, ships: readonly Unit[]): void {
   const { world, p, ai } = t;
   const docks = t.done.filter((b) => b.type === 'dock');
   const [dock] = docks;
-  const first = ships[0] ?? t.fishers[0];
-  if (!dock || !first) {
+  if (!dock) {
+    return;
+  }
+  // with no ship left it still sees who comes, and builds against them
+  const first = ships[0] ?? t.fishers[0] ?? world.nav.nearest(dock.x, dock.z, 1, 0, p.team, 9);
+  if (!first) {
     return;
   }
   const plan = (ai.fleet ??= { step: 'rest', x: dock.x, z: dock.z, t: world.time });
-  const sea = world.nav.compAt(first.x, first.z, 1);
+  const [fx, fz] = Array.isArray(first) ? first : [first.x, first.z];
+  const sea = world.nav.compAt(fx, fz, 1);
   const port = harbour(world, dock, sea, p.team);
   if (!port) {
     return;
@@ -169,8 +175,9 @@ function commandFleet(t: Turn, ships: readonly Unit[]): void {
   const m = nets.length ? middle(nets) : port;
   const at = world.nav.nearest((m.x + port.x) / 2, (m.z + port.z) / 2, 1, sea);
   const calm = here.filter((u) => !u.ord);
-  if (at && t.threat && due(t, 6) && off(t.threat, port) < 25) {
-    sail(t, calm, t.threat, 'amove');
+  const raiders = raidFromWater(t, sea, port, 25);
+  if (raiders && due(t, 6)) {
+    sail(t, calm, raiders, 'amove');
   } else if (at && due(t, 6)) {
     sail(
       t,

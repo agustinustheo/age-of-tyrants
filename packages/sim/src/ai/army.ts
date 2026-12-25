@@ -39,6 +39,7 @@ import {
 import { act, click, due, SEND } from './hands.ts';
 import { wantsShips } from './overseas.ts';
 import { campOf, partyOf, planNext, strikeBack, wayRound } from './plans.ts';
+import { goalAtSea, guardShore, lastOf, raidersOf } from './raiders.ts';
 import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { afford, count, idsOf, isMilitary } from './turn.ts';
@@ -93,20 +94,24 @@ export function commandArmy(t: Turn): void {
   const army = here.filter((u) => UNITS[u.type].domain !== 'water');
   scout(t, army);
   const overseas = world.limits.wide && t.noLand;
+  const raid = raidersOf(t);
   const force = army.filter(
     (u) =>
       (u.id !== ai.scout || world.time > world.limits.scouting) &&
       // who cannot cross the water guards the town, or waits for a ship
-      (!overseas || !!t.threat || crosses(u)),
+      (!overseas || !!raid.land || crosses(u)),
   );
   const invasion = overseas && invades(t);
   /** With no room for more it goes with those it has. */
   const eager = overseas && p.pop >= (world.cfg.popCap || 200) - 12 ? (invasion ? FULL : 0.3) : 1;
-  if (t.threat) {
-    ai.raider = t.threat.p ?? 0;
-    defend(t, force, fleet, t.threat);
+  if (raid.land) {
+    ai.raider = t.threat?.p ?? 0;
+    defend(t, force, fleet, raid.land);
     callOff(t);
     return;
+  }
+  if (!ai.attack) {
+    guardShore(t, [...army, ...fleet], raid.sea);
   }
   if (ai.raider !== undefined) {
     if (!ai.attack && !ai.pact) {
@@ -304,7 +309,12 @@ function carryOnAttack(t: Turn, force: Unit[], fleet: Unit[]): void {
       (ai.start ?? 0) * (allIn && t.noLand ? 0 : invades(t) ? STAY : inBands(t) ? 0.45 : 0.3) &&
       (allIn || !D.keen || t.noLand || !isLosing(t, band)));
   const raid = plan.kind === 'raid';
-  const at = raid && plan.x !== undefined ? campAt(world, ai, plan) : foeSpot(world, p, ai, band);
+  const at =
+    raid && plan.x !== undefined
+      ? campAt(world, ai, plan)
+      : plan.kind === 'sea'
+        ? goalAtSea(t, band)
+        : foeSpot(world, p, ai, band);
   if (!strong || !at || (raid && world.time > until)) {
     if (!act(t, SEND)) {
       return;
@@ -336,8 +346,9 @@ function carryOnAttack(t: Turn, force: Unit[], fleet: Unit[]): void {
       moveGroup(world, g, at.x, at.z, 'amove', 'line');
     }
     const f = goesAlone(plan) ? [] : fleet.filter((u) => !u.ord);
-    if (f.length && act(t, SEND)) {
-      moveGroup(world, f, at.x, at.z, 'amove');
+    const afloat = f.length ? goalAtSea(t, f) : null;
+    if (afloat && act(t, SEND)) {
+      moveGroup(world, f, afloat.x, afloat.z, 'amove');
     }
   }
 }
@@ -394,7 +405,13 @@ function startAttack(
   }
   const party = partyOf(t, plan.kind, force, fleet);
   const camp = plan.kind === 'sea' ? null : campOf(t);
-  const at = camp ?? (party && plan.kind !== 'raid' ? foeSpot(world, p, ai, party) : null);
+  const at =
+    camp ??
+    (!party || plan.kind === 'raid'
+      ? null
+      : plan.kind === 'sea'
+        ? goalAtSea(t, party)
+        : foeSpot(world, p, ai, party));
   if (!party || !at) {
     plan.kind = 'push'; // it has not got what that takes
     return;
@@ -532,7 +549,7 @@ function foeSpot(world: World, p: Player, ai: Mind, force: readonly Unit[]): Poi
   }
   if (!best) {
     pickFoe(world, p, ai);
-    return world.units.find((u) => u.owner === ai.foe && !u.inside) ?? null;
+    return lastOf(world, ai.foe, force);
   }
   return best;
 }

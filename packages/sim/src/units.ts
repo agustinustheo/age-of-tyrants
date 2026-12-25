@@ -13,6 +13,7 @@ import { gather, unloadRes } from './gathering.ts';
 import { march } from './march.ts';
 import { angLerp, dist, go, goTo, reachFor } from './movement.ts';
 import { canHit, dropOrder, give, nextOrder } from './orders.ts';
+import { comesTo, isAfloat, rank } from './shore.ts';
 import { sees } from './sight.ts';
 import { forNear } from './space.ts';
 import { DT } from './time.ts';
@@ -90,6 +91,10 @@ export function updateUnit(world: World, u: Unit): void {
         u.tgt = 0;
         u.path = null;
       }
+      if (t) {
+        t = turnTo(world, u, d, t);
+        u.tgt = t?.id ?? 0;
+      }
       if (!t && (world.tick + u.id) % 6 === 0) {
         t = acquire(world, u, d, d.los);
         if (t) {
@@ -143,6 +148,15 @@ export function updateUnit(world: World, u: Unit): void {
         }
         if (u.stance === 'stand' && dist(u, t) > reachFor(world, u, t) - (t.r || 0) + 0.3) {
           nextOrder(world, u);
+          break;
+        }
+        const next = turnTo(world, u, d, t);
+        if (next !== t) {
+          if (next) {
+            o.id = next.id;
+          } else {
+            nextOrder(world, u);
+          }
           break;
         }
         if ((world.tick + u.id) % 30 === 0 && t.k === 'b') {
@@ -312,6 +326,28 @@ export function updateUnit(world: World, u: Unit): void {
   }
 }
 
+/** A soldier lets a ship go that has left, and whoever fights across the shore turns to its own kind when there is one. */
+function turnTo(world: World, u: Unit, d: UnitStats, t: Fighter): Fighter | null {
+  const across =
+    d.domain === 'land' ? isAfloat(world, t) : d.domain === 'water' && !isAfloat(world, t);
+  const later = rank(world, d, t);
+  if ((!across && !later) || (world.tick + u.id) % 10) {
+    return t;
+  }
+  const n = later
+    ? acquire(world, u, d, u.ord?.t === 'attack' ? lookOf(world, u, d) : d.los)
+    : null;
+  if (n && rank(world, d, n) < later) {
+    u.path = null;
+    return n;
+  }
+  if (across && !comesTo(world, u, t)) {
+    u.path = null;
+    return null;
+  }
+  return t;
+}
+
 /** For a unit that waits behind others: something else to fight in the meantime, or the same as before. */
 function instead(world: World, u: Unit, d: UnitStats, t: Fighter): Fighter {
   if ((world.tick + u.id) % 30) {
@@ -379,17 +415,19 @@ export function idle(world: World, u: Unit, d: UnitStats): void {
   }
 }
 
+/** Tiles in which an idle unit looks for enemies. */
+function lookOf(world: World, u: Unit, d: UnitStats): number {
+  if (u.stance === 'stand') {
+    return reachFor(world, u, u);
+  }
+  return u.stance === 'defensive' ? Math.min(d.los, 6) : d.los;
+}
+
 export function lookForFoe(world: World, u: Unit, d: UnitStats): void {
   if (d.cat === 'villager' || !d.atk || u.stance === 'passive') {
     return;
   }
-  const R =
-    u.stance === 'stand'
-      ? reachFor(world, u, u)
-      : u.stance === 'defensive'
-        ? Math.min(d.los, 6)
-        : d.los;
-  const t = acquire(world, u, d, R);
+  const t = acquire(world, u, d, lookOf(world, u, d));
   if (t) {
     u.home ||= { x: u.x, z: u.z };
     u.ord = { t: 'attack', id: t.id, auto: true };
