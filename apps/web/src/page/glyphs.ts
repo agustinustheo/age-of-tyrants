@@ -24,6 +24,7 @@ const P = {
   garrison: ['f:M4 21V9l3 0V6h3v3h4V6h3v3h3v12h-5v-6h-6v6z'],
   eject: ['f:M3 21V10h3V7h3v3h3v11z', 's:M14 14h7M18 10l4 4-4 4'],
   bell: ['f:M12 3c4 0 6 3 6 7v5l2 3H4l2-3v-5c0-4 2-7 6-7z', 's:M10 21h4'],
+  horn: ['f:M14 3l8 7c-2 8-9 12-19 10l-1-3c6 0 10-3 12-14z', 's:M13 3l9 8'],
   back: ['s:M19 12H6M11 6l-6 6 6 6'],
   eco: ['f:M3 11l9-8 9 8h-3v10H6V11z', 'd:M10 14h4v7h-4z'],
   mil: ['f:M3 21V6h3v2h2V6h2v2h4V6h2v2h2V6h3v15z', 'd:M10 15h4v6h-4z'],

@@ -5,6 +5,7 @@ import type { SoundName } from '../audio/effects.ts';
 import { heat } from '../audio/music.ts';
 import { play } from '../audio/play.ts';
 import { STRIKES_AFTER } from '../view/units.ts';
+import { howToLook, mayCall, tellCall } from './call.ts';
 import type { Battle } from './game.ts';
 
 export type Alarm = EventOf<'alarm'> & {
@@ -118,6 +119,9 @@ function tell(g: Battle, e: GameEvent): void {
         raiseAlarm(g, e);
       }
       break;
+    case 'call':
+      tellCall(g, e);
+      break;
     case 'housed':
       if (mine) {
         g.say('Build more houses: your population is at its limit.', 'no');
@@ -178,7 +182,9 @@ function raiseAlarm(g: Battle, e: EventOf<'alarm'>): void {
   if (!g.v.inView(e.x, e.z, -2)) {
     play('alarm');
     if (g.w.time - g.alarmT > 15) {
-      g.ui.log(`Your ${e.b ? 'town is' : 'units are'} under attack! Press Space to look.`, true);
+      const who = e.b ? 'town is' : 'units are';
+      const call = mayCall(g) ? ', or N to call your allies' : '';
+      g.ui.log(`Your ${who} under attack! ${howToLook(call)}`, true);
     }
     g.alarmT = g.w.time;
   }

@@ -17,6 +17,7 @@
     "format:check": "prettier --check .",
     "pace": "node scripts/pace.ts",
     "battles": "node scripts/battles.ts",
+    "calls": "node scripts/calls.ts",
     "watching": "node scripts/watch.ts"
   },
   "devDependencies": {

@@ -8,7 +8,7 @@ import { DIFFICULTY, MAPS } from './data/rules.ts';
 import { TECHS } from './data/techs.ts';
 import { UNITS } from './data/units.ts';
 import { SAVE_FORMAT } from './save.ts';
-import type { ResourceType, SavedWorld } from './types.ts';
+import type { Aid, ResourceType, SavedWorld } from './types.ts';
 
 /** Made by a version of the game that knows more than this one, or not a whole battle. */
 export type SaveFault = 'newer' | 'damaged';
@@ -26,6 +26,7 @@ const RESOURCES: Record<ResourceType, 1> = {
   relic: 1,
 };
 const STARTS: Record<StartId, 1> = { standard: 1, high: 1, tyrant: 1 };
+const AID: Record<Aid['step'], 1> = { go: 1, stay: 1, home: 1 };
 /** Most tiles along one side, and most players. No battle comes near either. */
 const WIDEST = 400;
 const MOST_PLAYERS = 12;
@@ -113,12 +114,27 @@ const PLAYER: Record<string, Check> = {
       ferries: maybe(
         list(shape({ ship: id, crew: list(id), x: num, z: num, step: isText, t: num })),
       ),
+      aid: maybe(
+        list(
+          shape({
+            to: whole(1, MOST_PLAYERS),
+            ids: list(id),
+            x: num,
+            z: num,
+            step: oneOf(AID),
+            seen: num,
+            until: num,
+          }),
+        ),
+      ),
     }),
   ),
   lv: maybe(oneOf(DIFFICULTY)),
   pop: maybe(num),
   cap: maybe(num),
   alarm: maybe(num),
+  called: maybe(id),
+  struck: maybe(shape({ x: num, z: num, t: num })),
   exp: maybe(list(id)),
 };
 const purse = shape({ f: num, w: num, g: num, s: num });

@@ -9,6 +9,7 @@ import { moveGroup } from '../orders.ts';
 import { smart } from '../smart.ts';
 import type { Ferry, Point, Spot, Unit } from '../types.ts';
 import type { World } from '../world.ts';
+import { helpers } from './rescue.ts';
 import type { Turn } from './turn.ts';
 import { idsOf, isMilitary } from './turn.ts';
 
@@ -44,7 +45,7 @@ export function manageFerries(t: Turn): void {
     return;
   }
   const ships = t.units.filter((u) => u.type === 'transport');
-  const busy = new Set(ai.ferries.flatMap((f) => [f.ship, ...f.crew]));
+  const busy = new Set([...ai.ferries.flatMap((f) => [f.ship, ...f.crew]), ...helpers(ai)]);
   const ship = ships.find((u) => !busy.has(u.id) && !u.ord);
   if (!ship) {
     return;
