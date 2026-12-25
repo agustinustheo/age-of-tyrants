@@ -185,9 +185,7 @@ function readSeat(s: unknown): Seat {
 }
 
 /** Of the battle in it only the land is read: every player sets the rest up again from the room. */
-function readLobby(
-  m: Record<string, unknown>,
-):
+function readLobby(m: Record<string, unknown>):
   | (Omit<Lobby, 'cfg' | 'w'> & {
       w: Viewer[] | null;
       begun: boolean;

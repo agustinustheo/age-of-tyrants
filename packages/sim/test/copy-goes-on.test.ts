@@ -6,7 +6,7 @@ import { battle, steps, viaText } from './support/copies.ts';
 test.each([
   ['plains', 6, 4, 'small'],
   // much of the land lies behind water, so many share a long way
-  ['fjord', 2, 3, 'standard'],
+  ['fjord', 4, 3, 'standard'],
 ] as const)(
   'two battles go on alike, and taking a copy changes nothing: %s',
   (map, seed, players, size) => {
@@ -26,8 +26,8 @@ test.each([
       copies = [...copies, viaText(w)].slice(-2);
     }
     if (size === 'small') {
-    expect(w.players.some((p) => p.stat?.kills > 5)).toBe(true);
-  }
+      expect(w.players.some((p) => p.stat?.kills > 5)).toBe(true);
+    }
     expect(shared > 0).toBe(size !== 'small');
   },
 );
