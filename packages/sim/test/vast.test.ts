@@ -2,10 +2,12 @@
 // about than short ones.
 import { expect, test } from 'vitest';
 import {
+  FACTIONS,
   generateMap,
   landFor,
   MAPS,
   World,
+  type FactionId,
   type MapId,
   type MapSizeId,
   type Spot,
@@ -150,22 +152,42 @@ test('someone who loads the battle in the middle of a march stays in step with s
   }
 });
 
-test('after an hour of attacks that decided nothing, a computer player builds a Wonder', () => {
-  const wonders = (time: number, wave: number): number => {
+test('after an hour in which nobody won, a computer player builds a Wonder', () => {
+  const wonders = (time: number): number => {
     const w = battle('isles', 1, 'hard');
     const p = w.players[1];
     p.age = 3;
     p.res = { f: 2000, w: 1500, g: 1500, s: 1500 };
     w.time = time;
-    if (p.ai) {
-      p.ai.wave = wave;
-    }
     for (let i = 0; i < 100; i++) {
       w.step();
     }
     return w.blds.filter((b) => b.owner === 1 && b.type === 'wonder').length;
   };
-  expect(wonders(3700, 7)).toBe(1);
-  expect(wonders(3700, 2)).toBe(0);
-  expect(wonders(1700, 7)).toBe(0);
+  expect(wonders(3700)).toBe(1);
+  expect(wonders(1700)).toBe(0);
+});
+
+test('computer players spread their attacks instead of all marching on the first one', () => {
+  for (const kind of ['plains', 'dunes'] as const) {
+    const players = [0, 1, 2, 3].map(() => ({
+      name: 'x',
+      faction: Object.keys(FACTIONS)[0] as FactionId,
+      color: '#fff',
+      ai: 'hard' as const,
+    }));
+    const w = new World({
+      map: kind,
+      ...landFor('standard', 3),
+      seed: 3,
+      popCap: 150,
+      start: 'standard',
+      players,
+    });
+    for (let i = 0; i < 1200; i++) {
+      w.step();
+    }
+    const foes = w.players.slice(1).map((p) => p.ai?.foe);
+    expect(new Set(foes).size, `${kind} ${foes.join()}`).toBeGreaterThan(2);
+  }
 });

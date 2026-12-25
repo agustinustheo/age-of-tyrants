@@ -18,6 +18,9 @@ import { afford, idsOf, isMilitary } from './turn.ts';
 
 const WAVE_FORMATIONS: readonly FormationId[] = ['line', 'box', 'stagger', 'flank'];
 
+/** Tiles that a neighbour seems further away than the one before them. */
+const NEXT = 4;
+
 /** Largest army a computer player waits for before it sets out across the sea. */
 const FLOCK = 34;
 
@@ -188,7 +191,11 @@ export function pickFoe(world: World, p: Player, ai: Mind): void {
       if (!at) {
         continue;
       }
-      const D = hypot(at.x - ai.home.x, at.z - ai.home.z);
+      // neighbours on vast land live about as far away: everyone looks to the next one around, or all of them would
+      // march on the first player
+      const n = world.players.length - 1;
+      const turn = world.limits.vast ? ((q.id - p.id + n) % n) * NEXT : 0;
+      const D = hypot(at.x - ai.home.x, at.z - ai.home.z) + turn;
       if (D < m) {
         m = D;
         foe = q;
