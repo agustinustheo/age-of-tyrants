@@ -1,11 +1,10 @@
-// Roll up to zoom in, down to zoom out. Macs turn the wheel's direction round unless told not to, and a page cannot see
-// that setting, so the menu can swap it.
+// Scrolling up zooms in and down zooms out, as on a map in the browser. The menu can swap it.
 import type { Game } from '../game/game.ts';
 import { readWheel, writeWheel } from '../page/storage.ts';
 import { zoomAt } from './camera.ts';
 
 const mac = navigator.platform.includes('Mac');
-let reversed = readWheel();
+let reversed = readWheel(mac);
 
 export const wheelReversed = (): boolean => reversed;
 export function reverseWheel(on: boolean): void {
@@ -27,7 +26,7 @@ export function listenToWheel(g: Game, field: HTMLElement): void {
         return;
       }
       const now = performance.now();
-      const by = e.ctrlKey ? -d * 8 : mac !== reversed ? d : -d; // with Ctrl it is a pinch on a trackpad
+      const by = e.ctrlKey ? -d * 8 : reversed ? d : -d; // with Ctrl it is a pinch on a trackpad
       sum = now - at > 180 || Math.sign(by) !== Math.sign(sum) ? Math.sign(by) * 100 : sum + by;
       at = now;
       if (Math.abs(sum) < 100 || now - step < 110) {

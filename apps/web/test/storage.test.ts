@@ -106,7 +106,8 @@ test('everything keeps the name it has always had', () => {
   ]);
   expect([...session.kept.keys()]).toEqual(['tyrants.seat']);
   expect(readVolume()).toEqual({ fx: 0.2, music: 0 });
-  expect(readWheel()).toBe(true);
+  expect(readWheel(false)).toBe(true);
+  expect(readWheel(true)).toBe(true);
   expect(readName()).toBe('Ada');
   expect(readSeat()).toEqual(seat);
   expect(oldBattle.read()).toBe('{"v":2}');
@@ -122,6 +123,18 @@ test('villagers begin as in the last battle, and Balanced the first time', () =>
   expect(readWork()).toBeNull();
   local.setItem('tyrants.work', '"meat"');
   expect(readWork()).toBe('balanced');
+});
+
+test('the wheel is the usual way round, unless someone chose otherwise', () => {
+  expect(readWheel(true)).toBe(false);
+  writeWheel(false);
+  expect(readWheel(false)).toBe(false);
+  // older versions had it the wrong way round on a Mac
+  local.setItem('tyrants.wheel', 'true');
+  expect(readWheel(false)).toBe(true);
+  expect(readWheel(true)).toBe(false);
+  local.setItem('tyrants.wheel', 'false');
+  expect(readWheel(true)).toBe(false);
 });
 
 test('a seat is offered for three hours', () => {
