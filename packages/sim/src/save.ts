@@ -23,7 +23,7 @@ const DOUBLE = new Float64Array(1);
 const WORDS = new Uint32Array(DOUBLE.buffer);
 
 /** Squeezes a map of zeros and ones into the lengths of its runs. */
-function pack(a: Uint8Array): Runs {
+export function pack(a: Uint8Array): Runs {
   let c = a[0];
   let n = 0;
   const o = [c];
@@ -40,7 +40,7 @@ function pack(a: Uint8Array): Runs {
   return o;
 }
 
-function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
+export function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
   const a = new Uint8Array(size);
   let c = o[0];
   let i = 0;

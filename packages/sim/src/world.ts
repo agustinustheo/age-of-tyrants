@@ -1,6 +1,8 @@
 // The whole state of a battle. The rules live in the files beside this one, as functions that take the World.
 // No rendering or DOM: it runs without a page, and the same config and orders give the same battle everywhere.
 import { execUntrusted } from './commands.ts';
+import type { WorldCopy } from './copy.ts';
+import { copyWorld, pasteWorld } from './copy.ts';
 import { heightAt } from './damage.ts';
 import type { BuildingId, FormationId, TechId, UnitId } from './data/ids.ts';
 import type { BuildingStats, Cost, TechDef, UnitStats } from './data/types.ts';
@@ -228,6 +230,16 @@ export class World {
   /** Start again from a saved state in place, so that everyone in a network match is in step. */
   reload(s: SavedWorld): void {
     reloadWorld(this, s);
+  }
+
+  /** Everything about the battle at this moment, for someone who joins in without the others noticing. */
+  copy(): WorldCopy {
+    return copyWorld(this);
+  }
+
+  /** Goes on from a copy in place. It has to come from readCopy when another computer made it. */
+  paste(copy: WorldCopy): void {
+    pasteWorld(this, copy);
   }
 
   /** A number that differs as soon as two copies of a match do. */
