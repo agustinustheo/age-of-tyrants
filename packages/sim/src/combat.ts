@@ -177,13 +177,7 @@ export function strike(world: World, u: Unit, d: UnitStats): void {
   hurt(world, t, dmg);
   if (d.splash) {
     forNear(world, t.x, t.z, d.splash + 0.4, (v) => {
-      if (
-        v !== t &&
-        v.owner !== u.owner &&
-        world.foe(u.owner, v.owner) &&
-        v.owner &&
-        canHit(u, v)
-      ) {
+      if (v !== t && v.owner !== u.owner && world.foe(u.owner, v.owner) && canHit(u, v)) {
         hurt(world, v, { ...dmg, atk: d.atk * 0.5 });
       }
     });
@@ -256,7 +250,6 @@ export function updateProjectiles(world: World): void {
       const hits: Unit[] = [];
       forNear(world, p.x, p.z, p.splash + 0.8, (v) => {
         if (
-          v.owner &&
           world.foe(p.dmg.owner, v.owner) &&
           UNITS[v.type].domain !== 'air' &&
           hypot(v.x - p.x, v.z - p.z) < p.splash + v.r

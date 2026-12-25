@@ -85,7 +85,8 @@ export function hurt(world: World, t: Fighter, m: Damage): void {
     t.lastAtk = world.tick;
   }
   if (d.cat === 'animal') {
-    if (by && d.flee) {
+    // prey runs, and so does a hunter that is struck from the air
+    if (by && (d.flee || (d.atk && !canHit(t, by)))) {
       const a = atan2(t.x - by.x, t.z - by.z) + (world.R() - 0.5);
       t.run = { x: t.x + sin(a) * 6, z: t.z + cos(a) * 6, t: world.tick + 70 };
     } else if (by && by.k === 'u' && d.atk) {
