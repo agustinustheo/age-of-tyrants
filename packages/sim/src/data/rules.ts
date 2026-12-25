@@ -1,8 +1,23 @@
 // Ages, formations, stances, maps and difficulty.
-import type { DifficultyId, FormationId, MapId, ResourceKey, StanceId } from './ids.ts';
+import type {
+  Age,
+  DifficultyId,
+  FormationId,
+  MapId,
+  ResourceKey,
+  StanceId,
+  TechId,
+} from './ids.ts';
 import type { DifficultyDef, MapDef, Named } from './types.ts';
 
 export const AGES: readonly string[] = ['Nesting Age', 'Feather Age', 'Fang Age', 'Tyrant Age'];
+/** The technology that ends each age. */
+export const NEXT_AGE: Record<Age, TechId | null> = {
+  0: 'age1',
+  1: 'age2',
+  2: 'age3',
+  3: null,
+};
 
 export const RES: Record<ResourceKey, string> = { f: 'Food', w: 'Wood', g: 'Gold', s: 'Stone' };
 

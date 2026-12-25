@@ -32,6 +32,7 @@ export type SoundName =
   | 'tech'
   | 'age'
   | 'alarm'
+  | 'call'
   | 'relic'
   | 'chant'
   | 'bell'
@@ -137,6 +138,7 @@ export const EFFECTS: Record<SoundName, Effect> = {
   alarm: (m) => {
     horn(m, [233, 185, 233, 185], 0.13, 0.2);
   },
+  call: (m) => horn(m, [196, 294, 294, 392], 0.13, 0.2),
   relic: (m) => [660, 880, 990, 1320].forEach((f, i) => tone(m, f, f, 0.9, 0.05, { at: i * 0.12 })),
   chant: (m, p) => {
     tone(m, 196, 196, 0.7, 0.05, { type: 'triangle', a: 0.15, pan: p });

@@ -1,6 +1,7 @@
 // Villagers, houses, the next age, trade and technologies.
 import { amount } from '../data/cost.ts';
 import type { Age, TechId } from '../data/ids.ts';
+import { NEXT_AGE } from '../data/rules.ts';
 import { TECHS } from '../data/techs.ts';
 import { cancel, research, trade, train } from '../production.ts';
 import { can, researching, tCost, techOk } from '../rules.ts';
@@ -8,7 +9,6 @@ import { startBuilding } from './town.ts';
 import type { Turn } from './turn.ts';
 import { afford, isMilitary } from './turn.ts';
 
-const NEXT_AGE: Record<Age, TechId | null> = { 0: 'age1', 1: 'age2', 2: 'age3', 3: null };
 /** Villagers it wants before it moves on from each age. */
 const AGE_AT: Record<Age, number> = { 0: 16, 1: 25, 2: 38, 3: Infinity };
 

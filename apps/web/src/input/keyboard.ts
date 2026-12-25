@@ -1,6 +1,7 @@
 // The keyboard.
 import type { BuildingId } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
+import { callAllies } from '../game/call.ts';
 import type { Battle, Game } from '../game/game.ts';
 import { changePace, destroy } from '../game/orders.ts';
 import { cycle, selectArmy, selectEvery, selectIdle } from '../game/selecting.ts';
@@ -91,6 +92,8 @@ function escape(g: Battle): void {
     g.shut();
   } else if (g.show?.clean) {
     hidePanels(g, false);
+  } else if (g.ui.work.open) {
+    g.ui.work.toggle(false);
   } else if (g.mode) {
     g.setMode(null);
   } else if (g.ui.page) {
@@ -108,12 +111,20 @@ function battleKey(g: Battle, e: KeyboardEvent, c: string): void {
     g.keys.add(c);
   }
   const digit = /^Digit(\d)$/.exec(c)?.[1];
+  if (digit && g.ui.work.open) {
+    g.ui.work.choose(Number(digit) - 1);
+    return;
+  }
   if (digit) {
     groupKey(g, e, digit);
     return;
   }
   if (e.ctrlKey && !e.metaKey && !e.altKey) {
     controlKey(g, e, c);
+    return;
+  }
+  if (e.altKey && !e.metaKey && !e.repeat && c.startsWith('Key') && g.ui.more(KEYS.indexOf(c[3]))) {
+    e.preventDefault();
     return;
   }
   if (e.metaKey || e.altKey || (e.repeat && !c.startsWith('Arrow'))) {
@@ -199,6 +210,12 @@ function plainKey(g: Battle, c: string, shift: boolean): void {
       break;
     case 'KeyM':
       selectArmy(g);
+      break;
+    case 'KeyN':
+      callAllies(g);
+      break;
+    case 'KeyI':
+      g.ui.work.toggle();
       break;
     case 'KeyH':
       cycle(g, 'tc');
