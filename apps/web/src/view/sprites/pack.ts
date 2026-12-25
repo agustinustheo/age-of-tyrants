@@ -33,6 +33,8 @@ export interface BakeOptions {
   shadow?: boolean;
   /** Its wings move, so every frame has its own outline. */
   flap?: boolean;
+  /** Its variants are poses, so every frame only has the room of its own. */
+  poses?: boolean;
   /** It reaches below the ground. */
   deep?: boolean;
   /** It has leaves. */
@@ -106,6 +108,7 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       f.y || 0,
       f.extra ? 1 : 0,
       o.flap ? f.phase || 0 : 0,
+      o.poses ? f.vr || 0 : 0,
     ].join();
     if (memo[key]) {
       return memo[key];
@@ -126,7 +129,12 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       const q = Math.sin(f.yaw || 0);
       const cr = Math.cos(f.roll || 0);
       const sr = Math.sin(f.roll || 0);
-      for (let i = 0; i < P.length; i += 9) {
+      const shows = geos[gi].attributes.aV;
+      const step = o.poses ? 3 : 9; // a pose is exact: count every corner, and little room is needed beside it
+      for (let i = 0; i < P.length; i += step) {
+        if (o.poses && shows.getX(i / 3) !== (f.vr || 0)) {
+          continue;
+        }
         const a = P[i] * s;
         const b = P[i + 1] * s * sy;
         const z = P[i + 2] * s;

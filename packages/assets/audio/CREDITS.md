@@ -29,6 +29,7 @@ Cut, layered and re-pitched from:
 - [CC0 Deep Monster Roar](https://opengameart.org/content/cc0-deep-monster-roar) by trazzz123
 - [RPG Sound Pack](https://opengameart.org/content/rpg-sound-pack) by artisticdude: blades, mail, coins, cries
 - [100 CC0 metal and wood SFX](https://opengameart.org/content/100-cc0-metal-and-wood-sfx), [80 CC0 RPG SFX](https://opengameart.org/content/80-cc0-rpg-sfx) and [80 CC0 creature SFX #2](https://opengameart.org/content/80-cc0-creture-sfx-2) by rubberduck: steel, axes, hammers, stone, roars
+- [40 CC0 water / splash / slime SFX](https://opengameart.org/content/40-cc0-water-splash-slime-sfx) by rubberduck: the splash of a fishing spear
 - [Metal Impact Sounds](https://opengameart.org/content/metal-impact-sounds) by BMacZero: the ring of steel, picks, the town bell
 - [Battle at sea](https://opengameart.org/content/battle-at-sea) by Thimras: cannon and splashes
 - [35 wooden cracks/hits/destructions](https://opengameart.org/content/35-wooden-crackshitsdestructions) by Independent.nu: falling buildings

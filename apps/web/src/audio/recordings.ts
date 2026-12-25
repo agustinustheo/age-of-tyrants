@@ -18,6 +18,7 @@ export const RECORDED: Partial<Record<SoundName, Recorded>> = {
   stone: [2, 0.36, 0.1],
   build: [3, 0.32, 0.1],
   farm: [2, 0.16, 0.15],
+  fish: [4, 0.15, 0.12],
   die: [4, 0.42, 0.1],
   roar: [4, 0.75, 0.08],
   fall: [1, 0.8, 0.08],
@@ -64,7 +65,7 @@ export async function loadRecordings(m: Mixer): Promise<void> {
 }
 
 /** False when there is no recording (yet). */
-export function playRecording(m: Mixer, k: SoundName, pan: number, size?: number): boolean {
+export function playRecording(m: Mixer, k: SoundName, pan: number, size?: number, at = 0): boolean {
   const takes = tapes[k];
   const about = RECORDED[k];
   if (!takes || !about) {
@@ -75,7 +76,7 @@ export function playRecording(m: Mixer, k: SoundName, pan: number, size?: number
       start(m, k, takes, about, pan, 1, i * 0.55);
     }
   } else if (busy < MOST) {
-    start(m, k, takes, about, pan, size);
+    start(m, k, takes, about, pan, size, at);
   }
   return true;
 }

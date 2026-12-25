@@ -2,6 +2,7 @@
 import type { UnitId } from '@tyrants/sim';
 import { carrier } from '../people/carrier.ts';
 import { STEEL, WOOD } from '../people/colours.ts';
+import { fisher } from '../people/fisher.ts';
 import { human } from '../people/human.ts';
 import { skeleton } from '../people/skeleton.ts';
 import { A, M } from '../shape/channels.ts';
@@ -58,6 +59,8 @@ export const foot = {
   haulWood: (g) => carrier(g, 'wood'),
   haulGold: (g) => carrier(g, 'gold'),
   haulStone: (g) => carrier(g, 'stone'),
+  haulFish: (g) => carrier(g, 'fish'),
+  fisher,
   militia: (g) =>
     human(g, { armour: '#7b7f85', helm: 'great', weapon: 'sword', shield: 'kite', cape: true }),
   spearman: (g) =>

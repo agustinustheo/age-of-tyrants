@@ -3,15 +3,7 @@ import type { Cell } from '../paint/sheet.ts';
 import { A, M } from '../shape/channels.ts';
 import { shade } from '../shape/colour.ts';
 import type { Geo } from '../shape/geo.ts';
-import type {
-  BallOptions,
-  Colour,
-  Flag,
-  Joint,
-  Surface,
-  TubeOptions,
-  Vec,
-} from '../shape/types.ts';
+import type { BallOptions, Colour, Flag, Joint, TubeOptions, Vec } from '../shape/types.ts';
 import { cloak, skirt } from './cloth.ts';
 import { BLADE, BONE, GOLD, LEATHER, mid, sin, STEEL, TEAM } from './colours.ts';
 import { helmet, humanHead } from './head.ts';
@@ -28,9 +20,94 @@ const DRESS: Record<string, Dress> = {
   lamellar: { torso: 'lamellar', arm: 'plateArm', metal: 1, greaves: 1 },
 };
 
+/** A leg down to the knee. `s` is 1 for the left and -1 for the right. */
+export const thigh = (g: Geo, s: number, o: TubeOptions): Geo =>
+  g.tube(
+    [
+      [s * 0.075, 0.185, 0.01, 0.043, 0.046],
+      [s * 0.073, 0.25, 0.008, 0.049, 0.055],
+      [s * 0.06, 0.32, 0, 0.05, 0.056],
+      [s * 0.05, 0.365, 0, 0.036, 0.036],
+    ],
+    { vr: [0, 1], s: 9, ...o },
+  );
+/** From the knee to the ankle. */
+export const shin = (g: Geo, s: number, o: TubeOptions): Geo =>
+  g.tube(
+    [
+      [s * 0.076, 0.035, -0.006, 0.034, 0.038],
+      [s * 0.076, 0.09, -0.004, 0.036, 0.042],
+      [s * 0.076, 0.155, 0.002, 0.047, 0.052],
+      [s * 0.076, 0.218, 0.008, 0.053, 0.056],
+      [s * 0.076, 0.222, 0.008, 0.044, 0.046],
+    ],
+    { vy: [0.0, 0.225], s: 9, ...o },
+  );
+export const foot = (g: Geo, s: number, x: number, y: number, z: number, o: TubeOptions): Geo =>
+  g.tube(
+    [
+      [x - s * 0.004, y + 0.034, z - 0.042, 0.024, 0.024],
+      [x, y + 0.04, z - 0.01, 0.035, 0.038],
+      [x + s * 0.003, y + 0.031, z + 0.045, 0.037, 0.029],
+      [x + s * 0.006, y + 0.021, z + 0.09, 0.03, 0.019],
+      [x + s * 0.006, y + 0.018, z + 0.106, 0.015, 0.011],
+      [x + s * 0.006, y + 0.018, z + 0.114, 0.003, 0.003],
+    ],
+    { vr: [0.25, 0.5], s: 8, ...o },
+  );
+export const TRUNK: Vec[] = [
+  [0, 0.345, 0, 0.106, 0.084],
+  [0, 0.4, 0, 0.103, 0.082],
+  [0, 0.46, 0.003, 0.113, 0.088],
+  [0, 0.525, 0.007, 0.131, 0.096],
+  [0, 0.578, 0.003, 0.143, 0.09],
+  [0, 0.612, -0.003, 0.128, 0.077],
+  [0, 0.638, -0.004, 0.085, 0.06],
+  [0, 0.655, -0.002, 0.047, 0.045],
+];
+/** An arm from the hand at p over the elbow at e to the shoulder, and the hand itself. */
+export function arm(
+  g: Geo,
+  s: number,
+  p: Vec,
+  e: Vec,
+  sleeve: TubeOptions,
+  glove: BallOptions,
+): void {
+  const c = p.map((v, i) => v + (e[i] - v) * 0.17);
+  g.tube(
+    [
+      [...c, 0.025, 0.026],
+      [mid(p[0], e[0], 0.5), mid(p[1], e[1], 0.5) - 0.004, mid(p[2], e[2], 0.5), 0.034, 0.035],
+      [...e, 0.037, 0.037],
+      [mid(e[0], s * 0.16, 0.55), mid(e[1], 0.6, 0.55), mid(e[2], 0, 0.55), 0.045, 0.044],
+      [s * 0.152, 0.604, -0.002, 0.05, 0.046],
+      [s * 0.1, 0.622, -0.002, 0.036, 0.038],
+    ],
+    { s: 9, ...sleeve },
+  );
+  g.mark('hand')
+    .ball(p[0], p[1], p[2], 0.033, 0.036, 0.037, { s: 8, k: 6, ...glove })
+    .mark('arm');
+}
+export const BARE: BallOptions = { cell: 'bare', vr: [0.46, 0.62] };
+/** A bag on the belt. */
+export const pouch = (g: Geo): Geo =>
+  g.box(-0.085, 0.335, 0.066, 0.05, 0.06, 0.03, { cell: 'jerkin', r: [0, -0.7, 0], t: 0.85 });
+export function belt(g: Geo): void {
+  g.mark('belt').tube(
+    [
+      [0, 0.37, 0, 0.122, 0.105],
+      [0, 0.407, 0, 0.114, 0.095],
+    ],
+    { c: '#4a2d19', s: 14, open: 1 },
+  );
+  g.box(0, 0.369, 0.1, 0.038, 0.036, 0.01, { c: GOLD, m: M.METAL });
+}
+
 // o: weapon, shield, helm, cape, seated, tunic colour, armour colour, dress, beard, hood
 export function human(g: Geo, o: HumanOptions = {}): Geo {
-  const arm = o.armour ?? STEEL;
+  const plate = o.armour ?? STEEL;
   const D =
     DRESS[
       o.dress ||
@@ -44,12 +121,12 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     ];
   const C = o.tunic ? { c: o.tunic } : TEAM;
   const legC = o.legs || '#6a563f';
-  const steel: { c?: Colour; m?: number } = D.metal ? { c: arm, m: M.PAINTM } : {};
+  const steel: { c?: Colour; m?: number } = D.metal ? { c: plate, m: M.PAINTM } : {};
   const leg: TubeOptions = D.greaves
-    ? { cell: 'greave', ...steel, c: shade(arm, 0.92) }
+    ? { cell: 'greave', ...steel, c: shade(plate, 0.92) }
     : { cell: 'hose', c: legC };
   const boot: TubeOptions = D.greaves
-    ? { cell: 'greave', ...steel, c: shade(arm, 0.8) }
+    ? { cell: 'greave', ...steel, c: shade(plate, 0.8) }
     : { cell: 'boot' };
   const wp = o.weapon;
   const pike = wp === 'spear' || wp === 'lance';
@@ -74,18 +151,6 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     0,
     haul || o.still || o.reins ? 0 : o.shield ? 0.15 : bow ? 0.12 : 1,
   ];
-  const foot = (s: number, x: number, y: number, z: number, q: Surface): Geo =>
-    g.tube(
-      [
-        [x - s * 0.004, y + 0.034, z - 0.042, 0.024, 0.024],
-        [x, y + 0.04, z - 0.01, 0.035, 0.038],
-        [x + s * 0.003, y + 0.031, z + 0.045, 0.037, 0.029],
-        [x + s * 0.006, y + 0.021, z + 0.09, 0.03, 0.019],
-        [x + s * 0.006, y + 0.018, z + 0.106, 0.015, 0.011],
-        [x + s * 0.006, y + 0.018, z + 0.114, 0.003, 0.003],
-      ],
-      { ...boot, vr: [0.25, 0.5], s: 8, ...q },
-    );
   // legs
   g.mark(sat ? 'seat' : 'leg');
   if (sat) {
@@ -108,7 +173,7 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
         ],
         { ...boot, s: 8 },
       );
-      foot(s, s * W(0.228, 0.385), W(0.01, 0.075), W(0.075, 0.12), {});
+      foot(g, s, s * W(0.228, 0.385), W(0.01, 0.075), W(0.075, 0.12), boot);
     }
   } else {
     for (const [s, l, k] of [
@@ -116,43 +181,21 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
       [-1, A.LEGR, A.SHINR],
     ]) {
       const a = [l, s * 0.07, 0.38, 0, step];
-      g.tube(
-        [
-          [s * 0.075, 0.185, 0.01, 0.043, 0.046],
-          [s * 0.073, 0.25, 0.008, 0.049, 0.055],
-          [s * 0.06, 0.32, 0, 0.05, 0.056],
-          [s * 0.05, 0.365, 0, 0.036, 0.036],
-        ],
-        { ...leg, vr: [0, 1], s: 9, a },
-      );
+      thigh(g, s, { ...leg, a });
       const b = { a: [k, s * 0.075, 0.2, 0.01, step], b: a };
-      g.tube(
-        [
-          [s * 0.076, 0.035, -0.006, 0.034, 0.038],
-          [s * 0.076, 0.09, -0.004, 0.036, 0.042],
-          [s * 0.076, 0.155, 0.002, 0.047, 0.052],
-          [s * 0.076, 0.218, 0.008, 0.053, 0.056],
-          [s * 0.076, 0.222, 0.008, 0.044, 0.046],
-        ],
-        { ...boot, vy: [0.0, 0.225], s: 9, ...b },
-      );
-      foot(s, s * 0.078, 0, 0, b);
+      shin(g, s, { ...boot, ...b });
+      foot(g, s, s * 0.078, 0, 0, { ...boot, ...b });
     }
   }
   // trunk, belt and skirt
-  g.mark('trunk').tube(
-    [
-      [0, 0.345, 0, 0.106, 0.084],
-      [0, 0.4, 0, 0.103, 0.082],
-      [0, 0.46, 0.003, 0.113, 0.088],
-      [0, 0.525, 0.007, 0.131, 0.096],
-      [0, 0.578, 0.003, 0.143, 0.09],
-      [0, 0.612, -0.003, 0.128, 0.077],
-      [0, 0.638, -0.004, 0.085, 0.06],
-      [0, 0.655, -0.002, 0.047, 0.045],
-    ],
-    { ...C, ...steel, ...(D.metal ? { team: 1 } : {}), cell: D.torso, s: 16, vy: [0.36, 0.655] },
-  );
+  g.mark('trunk').tube(TRUNK, {
+    ...C,
+    ...steel,
+    ...(D.metal ? { team: 1 } : {}),
+    cell: D.torso,
+    s: 16,
+    vy: [0.36, 0.655],
+  });
   if (D.long) {
     skirt(g, 0.05, 0.4, 0.185, 0.108, { ...C, cell: 'robe', folds: 8, nu: 24, step });
   } else if (o.seated) {
@@ -160,16 +203,9 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
   } else {
     skirt(g, D.metal ? 0.235 : 0.215, 0.39, 0.16, 0.108, { ...C, step });
   }
-  g.mark('belt').tube(
-    [
-      [0, 0.37, 0, 0.122, 0.105],
-      [0, 0.407, 0, 0.114, 0.095],
-    ],
-    { c: '#4a2d19', s: 14, open: 1 },
-  );
-  g.box(0, 0.369, 0.1, 0.038, 0.036, 0.01, { c: GOLD, m: M.METAL });
+  belt(g);
   if (!D.metal && !D.long) {
-    g.box(-0.085, 0.335, 0.066, 0.05, 0.06, 0.03, { cell: 'jerkin', r: [0, -0.7, 0], t: 0.85 });
+    pouch(g);
   }
   // head
   g.mark('head');
@@ -238,9 +274,7 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
             ? [0.03, 0.44, 0.22]
             : [0.2, 0.43, 0.1];
   const S: TubeOptions = D.metal ? { ...steel } : o.sleeve ? { c: o.sleeve } : C;
-  const glove: BallOptions = D.metal
-    ? { c: shade(arm, 0.75), m: M.METAL }
-    : { cell: 'bare', vr: [0.46, 0.62] };
+  const glove: BallOptions = D.metal ? { c: shade(plate, 0.75), m: M.METAL } : BARE;
   g.mark('arm');
   const arms: [side: number, hand: Vec, elbow: Vec, joint: Joint][] = [
     [
@@ -269,21 +303,7 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     ],
   ];
   for (const [s, p, e, a] of arms) {
-    const c = p.map((v, i) => v + (e[i] - v) * 0.17);
-    g.tube(
-      [
-        [...c, 0.025, 0.026],
-        [mid(p[0], e[0], 0.5), mid(p[1], e[1], 0.5) - 0.004, mid(p[2], e[2], 0.5), 0.034, 0.035],
-        [...e, 0.037, 0.037],
-        [mid(e[0], s * 0.16, 0.55), mid(e[1], 0.6, 0.55), mid(e[2], 0, 0.55), 0.045, 0.044],
-        [s * 0.152, 0.604, -0.002, 0.05, 0.046],
-        [s * 0.1, 0.622, -0.002, 0.036, 0.038],
-      ],
-      { ...S, cell: D.arm, s: 9, a },
-    );
-    g.mark('hand')
-      .ball(p[0], p[1], p[2], 0.033, 0.036, 0.037, { ...glove, s: 8, k: 6, a })
-      .mark('arm');
+    arm(g, s, p, e, { ...S, cell: D.arm, a }, { ...glove, a });
     if (D.greaves) {
       g.ball(s * 0.158, 0.598, -0.002, 0.071, 0.056, 0.072, {
         ...steel,

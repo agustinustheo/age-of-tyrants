@@ -1,6 +1,6 @@
 // Which pictures each unit, building and tree needs.
 import type { NatureModel, UnitModel } from '@tyrants/models';
-import { buildingGeo, natureGeo, unitGeo } from '@tyrants/models';
+import { buildingGeo, FISHER, natureGeo, unitGeo } from '@tyrants/models';
 import type { BuildingId, FactionId } from '@tyrants/sim';
 import { BUILDINGS, UNITS } from '@tyrants/sim';
 import { unitOf } from '../unit.ts';
@@ -20,17 +20,18 @@ export const F = { idle: 0, walk: 1, atk: 1 + WALK, die: 1 + WALK + ATK };
 /** `vr` picks the tools a villager holds. */
 export function bakeUnit(type: UnitModel, vr = 0): Sheet {
   const known = unitOf(type);
-  const load = !known;
+  const fisher = type === 'fisher';
+  const load = !known && !fisher;
   const d = known ?? UNITS.villager;
   const air = d.domain === 'air';
   const sea = d.domain === 'water';
   const fr: Frame[] = [];
   for (let k = 0; k < DIRS; k++) {
     const yaw = (k * Math.PI) / 4;
-    const b = { yaw, vr };
+    const b = { yaw, vr: fisher ? FISHER.walk : vr };
     const rest = fr.length;
     const calm = d.volley || load ? { as: rest } : {}; // on the howdah the archers do the shooting: the animal just stands. Nobody works or dies with a load in hand
-    fr.push({ ...b, phase: air ? 0.6 : 0, time: 0.4 });
+    fr.push({ ...b, ...(fisher ? { vr: FISHER.ready } : {}), phase: air ? 0.6 : 0, time: 0.4 });
     for (let i = 0; i < WALK; i++) {
       fr.push({
         ...b,
@@ -44,6 +45,7 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
       fr.push({
         ...b,
         ...calm,
+        ...(fisher ? { vr: FISHER.thrust + i } : {}),
         atk: (i + 0.5) / ATK,
         time: 0.4 + i * 0.1,
         phase: air ? (i / ATK) * 6.2832 : 0,
@@ -53,7 +55,7 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
       const t = i / DIE;
       fr.push({
         ...b,
-        ...(load ? calm : {}),
+        ...(known ? {} : { as: rest }), // whoever falls is drawn as a plain villager
         roll: (sea ? 0.4 : 1.45) * t,
         y: sea ? -0.12 * i : d.r * 0.32 * t,
         time: 0.4,
@@ -63,7 +65,8 @@ export function bakeUnit(type: UnitModel, vr = 0): Sheet {
   return bake([unitGeo(type)], fr, {
     shadow: !air && !sea,
     flap: air,
-    margin: air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
+    margin: fisher ? 0.14 : air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
+    poses: fisher,
   });
 }
 

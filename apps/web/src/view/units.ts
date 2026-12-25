@@ -1,6 +1,6 @@
 // Units: where they are between two ticks, which way they face, and which picture shows what they do.
 import type { UnitModel } from '@tyrants/models';
-import { SIZE, U as UNI } from '@tyrants/models';
+import { SIZE, STRIKE, U as UNI } from '@tyrants/models';
 import type { GatherType, ResourceKey, Unit, UnitId, World } from '@tyrants/sim';
 import { UNITS, WATER_Y } from '@tyrants/sim';
 import { rgbOf } from './projection.ts';
@@ -26,6 +26,8 @@ export interface Stride {
   n: number;
   /** How much it moves, 0 to 1. */
   mv: number;
+  /** The spear is in the water. */
+  wet: boolean;
   /** When it was last seen to exist. */
   seen: number;
 }
@@ -44,10 +46,11 @@ const hip = (t: UnitId): number =>
   HIP[t] || (UNITS[t].domain !== 'water' ? RIDERS[t] : undefined) || 0.38;
 
 /** Villagers on the way home with a load, by where it came from. */
-const LOAD: Record<Exclude<GatherType, 'fish'> | ResourceKey, UnitModel> = {
+const LOAD: Record<GatherType | ResourceKey, UnitModel> = {
   berry: 'haulBerries',
   farm: 'haulGrain',
   carcass: 'haulMeat',
+  fish: 'haulFish',
   f: 'haulBerries',
   w: 'haulWood',
   g: 'haulGold',
@@ -108,7 +111,26 @@ function loadOf(u: Unit): UnitModel | null {
     o.t === 'move' ||
     o.t === 'deposit' ||
     o.t === 'garrison';
-  return home ? (carry.r && carry.r !== 'fish' && LOAD[carry.r]) || LOAD[carry.k] : null;
+  return home ? (carry.r && LOAD[carry.r]) || LOAD[carry.k] : null;
+}
+
+/** Spears fish from the shore, or is on the way to it. */
+const fishes = (u: Unit): boolean =>
+  u.type === 'villager' && !u.relic && u.ord?.t === 'gather' && u.ord.res === 'fish';
+
+/** The picture of the thrust in which the spear goes into the water. */
+const WET = F.atk + 2;
+/** How long that is after the swing begins, in seconds of the battle. */
+export const STRIKES_AFTER = (2 / ATK) * 0.75;
+/** A splash where the spear in the picture meets the water. The deeper they stand, the closer it is. */
+function splash(v: View, x: number, y: number, z: number, k: number): void {
+  const { hand, tip } = STRIKE;
+  const t = Math.max(0.3, Math.min(1, (hand[1] - (WATER_Y - y)) / (hand[1] - tip[1])));
+  const side = hand[0] + (tip[0] - hand[0]) * t;
+  const ahead = hand[2] + (tip[2] - hand[2]) * t;
+  const s = Math.sin(k * D4);
+  const c = Math.cos(k * D4);
+  v.fx.splash(x + side * c + ahead * s, WATER_Y, z - side * s + ahead * c);
 }
 
 export function drawUnits(
@@ -142,6 +164,7 @@ export function drawUnits(
           y: null,
           n: Math.random() * 10,
           mv: 0,
+          wet: false,
           seen: t,
         }),
       );
@@ -171,8 +194,8 @@ export function drawUnits(
       s.y + (air ? Math.sin(t * 1.3 + s.n) * 0.1 : sea ? Math.sin(t * 1.4 + s.n) * 0.025 : 0);
     const p = P[u.owner];
     const load = loadOf(u);
-    const look = load ?? u.type;
-    const vr = load ? 0 : toolOf(u);
+    const look = load ?? (fishes(u) ? 'fisher' : u.type);
+    const vr = look === u.type ? toolOf(u) : 0;
     const wk = F.walk + ((((((s.ph / 6.2832) * WALK) | 0) % WALK) + WALK) % WALK);
     const fr =
       k * PER +
@@ -184,6 +207,11 @@ export function drawUnits(
     const fl = w.tick - (u.lastHit ?? -99) < 3 ? 0.45 : 0;
     const tc = d.cat === 'animal' && !u.owner ? [0.6, 0.5, 0.4] : rgbOf(p.color);
     v.unit(look, vr).add(x, y, z, fr, tc, (u.id % 64) * 0.0006, u.hid ? 0.5 : 1, fl);
+    const wet = look === 'fisher' && fr - k * PER === WET;
+    if (wet && !s.wet) {
+      splash(v, x, y, z, k);
+    }
+    s.wet = wet;
     if (air) {
       v.shade.add(x, Math.max(WATER_Y, w.height(x, z)), z, d.r * 0.9, '#000000');
     }

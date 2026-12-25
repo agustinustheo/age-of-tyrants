@@ -89,12 +89,18 @@ const FRAMES: [name: string, phase: number, move: number, hit: number][] = [
   ]),
 ];
 
+/** Tools of the villager, and poses of the one who fishes. */
+const VARIANTS: Partial<Record<UnitModel, number[]>> = {
+  villager: [1, 2, 3, 4, 5],
+  fisher: [1, 2, 3, 4, 5, 6, 7, 8],
+};
+
 function overlaps(t: UnitModel): string[] {
   const g = unitGeo(t);
   const I = g.index?.array ?? [];
   const { parts, people } = partsOf(t);
   const found = new Map<string, string>();
-  for (const variant of t === 'villager' ? [1, 2, 3, 4, 5] : [0]) {
+  for (const variant of VARIANTS[t] ?? [0]) {
     for (const [name, phase, move, hit] of FRAMES) {
       const P = pose(g, phase, move, hit, variant);
       for (let w = 1; w <= Math.max(1, people); w++) {
