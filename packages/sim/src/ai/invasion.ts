@@ -55,7 +55,6 @@ export const landings = (world: World, ferries: readonly Ferry[] = []): Ferry[] 
 export function strikesNow(t: Turn): boolean {
   const { world, ai } = t;
   if (!t.units.some((u) => u.type === 'transport')) {
-    delete ai.muster;
     return true;
   }
   ai.muster ??= world.time;
@@ -65,9 +64,12 @@ export function strikesNow(t: Turn): boolean {
     const ship = world.getUnit(f.ship);
     return !ship || (f.step === 'sail' && hypot(ship.x - f.x, ship.z - f.z) < CLOSE);
   });
-  if (under.length ? near || late > PATIENCE.trip : late > PATIENCE.start) {
-    delete ai.muster;
-    return true;
+  return under.length ? near || late > PATIENCE.trip : late > PATIENCE.start;
+}
+
+/** Its own town is attacked: it forgets the call, unless somebody sailed already. */
+export function callOff(t: Turn): void {
+  if (!landings(t.world, t.ai.ferries).length) {
+    delete t.ai.muster;
   }
-  return false;
 }

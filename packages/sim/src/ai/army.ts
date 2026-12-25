@@ -15,6 +15,7 @@ import type { Building, Mind, AttackPlan, Player, Point, Spot, Unit } from '../t
 import type { World } from '../world.ts';
 import { hasFleet, shipWishes } from './fleet.ts';
 import {
+  callOff,
   FOOT,
   FULL,
   STAY,
@@ -91,6 +92,7 @@ export function commandArmy(t: Turn): void {
   if (t.threat) {
     ai.raider = t.threat.p ?? 0;
     defend(t, force, fleet, t.threat);
+    callOff(t);
     return;
   }
   if (ai.raider !== undefined) {
@@ -118,19 +120,25 @@ export function commandArmy(t: Turn): void {
     force.length >= ENOUGH &&
     outnumbers(world, ai, force, WON) &&
     plan.kind !== 'raid';
+  // once the transports are called, the others go as well
+  const called = invasion && ai.muster !== undefined;
   if (
     (now ||
+      called ||
       goesAlone(plan) ||
       ready >= need * (tired ? 0.6 : 1) ||
       (overseas &&
         ai.wave > 0 &&
         (invasion ? surelyWins(t, force) : outnumbers(world, ai, force)))) &&
-    (now || world.time > (ai.rest || D.calm || 0)) &&
+    (now || called || world.time > (ai.rest || D.calm || 0)) &&
     (p.age > 0 || p.aiLevel === 'brutal') &&
     !justAfterAlly(world, p)
   ) {
     if (!invasion || strikesNow(t)) {
       startAttack(t, plan, force, fleet);
+      if (ai.attack || !force.length) {
+        delete ai.muster;
+      }
     }
   } else if (due(t, 10)) {
     // stragglers come home
