@@ -149,3 +149,23 @@ test('someone who loads the battle in the middle of a march stays in step with s
     }
   }
 });
+
+test('after an hour of attacks that decided nothing, a computer player builds a Wonder', () => {
+  const wonders = (time: number, wave: number): number => {
+    const w = battle('isles', 1, 'hard');
+    const p = w.players[1];
+    p.age = 3;
+    p.res = { f: 2000, w: 1500, g: 1500, s: 1500 };
+    w.time = time;
+    if (p.ai) {
+      p.ai.wave = wave;
+    }
+    for (let i = 0; i < 100; i++) {
+      w.step();
+    }
+    return w.blds.filter((b) => b.owner === 1 && b.type === 'wonder').length;
+  };
+  expect(wonders(3700, 7)).toBe(1);
+  expect(wonders(3700, 2)).toBe(0);
+  expect(wonders(1700, 7)).toBe(0);
+});

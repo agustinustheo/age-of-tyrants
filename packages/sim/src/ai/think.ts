@@ -4,6 +4,7 @@ import { hypot } from '../exact.ts';
 import type { Mind, Player, Point, Unit } from '../types.ts';
 import type { World } from '../world.ts';
 import { commandArmy, fetchRelics, pickFoe } from './army.ts';
+import { endDraw } from './draw.ts';
 import {
   balanceMarket,
   buildHouse,
@@ -26,6 +27,7 @@ export function think(world: World, p: Player): void {
   trainVillagers(t);
   buildHouse(t);
   planNextAge(t);
+  endDraw(t);
   buildTown(t);
   sendBuildersToSites(t);
   employVillagers(t);
