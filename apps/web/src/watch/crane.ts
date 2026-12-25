@@ -11,7 +11,9 @@ const H = Math.SQRT1_2;
 const TILT = 0.5;
 
 /** Zooms at which the painted sprites look clean. */
-export const LEVELS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
+export const LEVELS = [0.5, 0.75, 1, 1.25] as const;
+/** So many units are seen from further away. */
+const CROWD = 24;
 /** Fastest move, in short sides of the window a second, and how long it takes to reach it. */
 export const FASTEST = 0.55;
 const RAMP = 0.9;
@@ -21,7 +23,7 @@ const OPEN = 0.26;
 /** Shares of the short side around the middle in which a crowd may move before the camera does. */
 const CALM = 0.045;
 /** How far from the middle a subject may be, as a share of the window, to keep the edge of the map out. */
-const ASIDE = 0.21;
+const ASIDE = 0.28;
 /** Tiles a second a quiet picture slides. */
 const DRIFT = 0.2;
 const SLIDES: readonly Spot2[] = [
@@ -58,28 +60,22 @@ export const toGround = (a: number, b: number): Point => {
 };
 
 /**
- * The zoom for something of this size. The subject fits the middle part of the picture whether the window is wide,
- * square or tall.
+ * The zoom for something of this size. It leaves room around the subject: whoever talks about the battle, or listens,
+ * has to see where everybody comes from and where they go.
  */
 export function zoomFor({ r, kind, n, close }: Aim, { w, h }: Frame): number {
-  /** In a tall picture a crowd may fill the whole width. There is room above and below to see where it is. */
+  /** In a tall picture a crowd may fill more of the width. There is room above and below to see where it is. */
   const tall = h > w * 1.3;
-  const wide = (w * (tall ? 0.48 : 0.38)) / ((r + 0.8) * PPU);
-  const high = (Math.min(h, w * 1.25) * 0.38) / ((r * TILT + 1.2) * PPU);
+  const wide = (w * (tall ? 0.42 : 0.3)) / ((r + 0.8) * PPU);
+  const high = (Math.min(h, w * 1.25) * 0.3) / ((r * TILT + 1.2) * PPU);
   const short = Math.min(w, h);
   /** A small window comes closer to nothing: it would lose sight of where it is. */
-  const roomy = short >= 860 ? 1.5 : short >= 560 ? 1.25 : 1;
-  const most =
-    kind === 'first' || kind === 'relic'
-      ? roomy
-      : n >= 30
-        ? 1
-        : kind === 'town' || kind === 'defeat' || kind === 'end' || kind === 'age'
-          ? Math.min(1.25, roomy)
-          : roomy;
+  const roomy = short >= 560 ? 1 : 0.75;
+  const single = kind === 'first' || kind === 'relic';
+  const most = single && short >= 860 ? 1.25 : n >= CROWD ? 0.75 : roomy;
   const want = Math.min(wide, high, most) + 1e-6;
   /** From further away nobody would see who fights. Then the middle of it is enough. */
-  const least = tall && short >= 900 ? 2 : short >= 560 ? 1 : 0;
+  const least = tall && short >= 900 ? 1 : 0;
   const i = Math.max(
     least,
     LEVELS.findLastIndex((z) => z <= want),
