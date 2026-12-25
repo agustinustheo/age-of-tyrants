@@ -10,6 +10,7 @@ import {
   NATURES,
   natureGeo,
   U as UNI,
+  UNIT_MODELS,
   unitGeo,
   unitMaterial,
   warm,
@@ -18,6 +19,7 @@ import { BUILDINGS, FACTIONS, UNITS } from '@tyrants/sim';
 import * as THREE from 'three';
 import { $ } from '../page/dom.ts';
 import { unitOf } from '../view/unit.ts';
+import { plainName } from '../view/women.ts';
 
 /** A model in the list: a unit, a building or something from nature. */
 type Entry =
@@ -34,11 +36,18 @@ const LOADS: [UnitModel, string][] = [
   ['haulStone', 'stone'],
   ['haulFish', 'fish'],
 ];
+/** An entry for the model, and one for the woman if it has one. */
+const both = (id: UnitModel, name: string): Entry[] =>
+  UNIT_MODELS.filter((t) => plainName(t) === id).map((t) => ({
+    k: 'u',
+    id: t,
+    name: t === id ? name : `${name} (woman)`,
+  }));
 const GROUPS: Record<string, Entry[]> = {
-  Units: (Object.keys(UNITS) as UnitId[]).map((id) => ({ k: 'u', id, name: UNITS[id].name })),
+  Units: (Object.keys(UNITS) as UnitId[]).flatMap((id) => both(id, UNITS[id].name)),
   'Villagers at work': [
-    { k: 'u', id: 'fisher', name: 'Villager who fishes' },
-    ...LOADS.map(([id, what]): Entry => ({ k: 'u', id, name: `Villager with ${what}` })),
+    ...both('fisher', 'Villager who fishes'),
+    ...LOADS.flatMap(([id, what]) => both(id, `Villager with ${what}`)),
   ],
   Buildings: (Object.keys(BUILDINGS) as BuildingId[]).map((id) => ({
     k: 'b',
@@ -214,7 +223,7 @@ function loop(now: number): void {
   const moves = unit && (pose.value === 'walk' || air) ? 1 : 0;
   const strikes = unit && pose.value === 'atk' ? (t * 1.2) % 1 : 0;
   const variant =
-    entry.id !== 'fisher'
+    plainName(entry.id) !== 'fisher'
       ? 0
       : moves
         ? FISHER.walk

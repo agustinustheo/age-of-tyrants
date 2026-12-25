@@ -6,6 +6,7 @@ import { rgbOf } from './projection.ts';
 import { treeOf } from './scenery.ts';
 import { facing } from './units.ts';
 import type { View } from './view.ts';
+import { modelFor } from './women.ts';
 
 const shake = (v: View, by: number, most = 0.5): void => {
   v.shake = Math.min(most, v.shake + by);
@@ -114,9 +115,10 @@ function showRuin(
   leaveRuin(v, w, e);
 }
 
-function layDown(v: View, w: World, { type, x, z, dir, owner }: EventOf<'die'>): void {
+function layDown(v: View, w: World, { type, x, z, dir, owner, id }: EventOf<'die'>): void {
   if (!UNITS[type].food) {
-    v.corpses.push({ type, x, z, k: facing(dir), t: 0, c: rgbOf(w.players[owner].color) });
+    const look = modelFor(type, id);
+    v.corpses.push({ type, look, x, z, k: facing(dir), t: 0, c: rgbOf(w.players[owner].color) });
   }
 }
 

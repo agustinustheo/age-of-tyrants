@@ -7,6 +7,8 @@ import type { BallOptions, Surface, TubeOptions } from '../shape/types.ts';
 import { BONE, cos, sin } from './colours.ts';
 import { fishSpear } from './fisher.ts';
 import { human } from './human.ts';
+import type { Wears } from './villagers.ts';
+import { MAN } from './villagers.ts';
 
 const wicker = (
   g: Geo,
@@ -115,12 +117,10 @@ function catchOf(g: Geo): void {
   }
 }
 
-export function carrier(g: Geo, load: Load): void {
+export function carrier(g: Geo, load: Load, who: Wears = MAN): void {
   const hip = load === 'berries' || load === 'grain';
   human(g, {
-    dress: 'work',
-    helm: 'straw',
-    legs: '#7a6248',
+    ...who,
     weapon: 'none',
     haul: hip ? 'hip' : 'back',
   });
