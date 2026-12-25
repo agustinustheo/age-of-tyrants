@@ -17,7 +17,9 @@ pnpm cloudflare
 
 That builds the game and puts it on Cloudflare. The first time, a page opens in the browser to log in and allow it, and the terminal asks for the name of your address. The game is then at `https://age-of-tyrants.<that name>.workers.dev`. The same command later puts a new version there.
 
-Where `pnpm` runs builds on another machine, bring the build back as [AGENTS.md](../AGENTS.md) shows, then run `node apps/cloudflare/deploy.ts` here.
+Where `pnpm` runs builds on another machine, bring the build back as [AGENTS.md](../AGENTS.md) shows, with `VITE_MODEL_VIEWER=off` before `pnpm build`, then run `node apps/cloudflare/deploy.ts` here.
+
+The model viewer is only for those who work on the game, so a public website goes without it: `pnpm cloudflare` builds with `VITE_MODEL_VIEWER=off`, and `deploy.ts` refuses a build that still has it. The Docker image leaves it out too.
 
 For error reports and statistics, set `VITE_SENTRY_DSN` and `VITE_POSTHOG_KEY` when you build: see [telemetry.md](telemetry.md). They are part of the page, so Cloudflare itself needs no keys. The server on Cloudflare sends no reports of its own.
 
