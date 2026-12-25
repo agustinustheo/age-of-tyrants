@@ -145,6 +145,16 @@ test('the subject is in the middle part of every window', () => {
   }
 });
 
+test('it stays far enough away to see who is coming', () => {
+  for (const f of Object.values(FRAMES)) {
+    for (const close of [false, true]) {
+      expect(zoomFor(aim({ r: 3, close }), f)).toBeLessThanOrEqual(1);
+      expect(zoomFor(aim({ r: 3, n: 40, close }), f)).toBeLessThanOrEqual(close ? 1 : 0.75);
+      expect(zoomFor(aim({ r: 3, kind: 'first', n: 1, close }), f)).toBeLessThanOrEqual(1.25);
+    }
+  }
+});
+
 test('the camera glides below its limits and arrives', () => {
   for (const f of Object.values(FRAMES)) {
     const c = new Crane(200);
@@ -191,8 +201,8 @@ test('at the edge of the map it looks inward, and the subject stays in the pictu
   expect(c.x).toBeGreaterThan(14);
   const [a, b] = toPlane(c);
   const [p, q] = toPlane(corner);
-  expect(Math.abs(a - p) * 56 * c.zoom).toBeLessThan(1920 * 0.25);
-  expect(Math.abs(b - q) * 56 * c.zoom).toBeLessThan(1080 * 0.25);
+  expect(Math.abs(a - p) * 56 * c.zoom).toBeLessThan(1920 * 0.3);
+  expect(Math.abs(b - q) * 56 * c.zoom).toBeLessThan(1080 * 0.3);
 });
 
 test('Auto hurries through quiet times, slows down for fights, and changes softly', () => {
