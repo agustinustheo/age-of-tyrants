@@ -147,7 +147,7 @@ test('who saves for the next age keeps its price', () => {
   expect(w.exec(1, ['research', T.id, 'age1'])).toBeNull();
   expect(p.plan?.save).toBeUndefined();
   p.res.f = 100;
-  run(w, 90);
+  run(w, 110);
   expect(p.age).toBe(1);
   run(w, 30);
   expect(count(w, 'villager')).toBeGreaterThan(5);

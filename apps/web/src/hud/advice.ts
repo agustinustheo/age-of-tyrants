@@ -51,7 +51,7 @@ function goals(g: Battle, workers: Workers): Goal[] {
   return [
     [
       'Your villagers work by themselves',
-      `They gather what you need and help to build. ${T ? 'Tap' : 'Click'} the button on the map to choose what comes first. Your own orders always count more.`,
+      `${T ? 'Tap' : 'Click'} the button on the map to choose what they gather first.`,
       !p.plan?.focus || w.time > 40,
     ],
     [

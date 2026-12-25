@@ -170,7 +170,16 @@ class Look {
     this.sent.set(id, (this.sent.get(id) ?? 0) + n);
   }
 
+  /** Whether something was passed over because of enemies. */
+  unsafe = false;
+
   safe(at: Point): boolean {
+    const ok = this.quiet(at);
+    this.unsafe ||= !ok;
+    return ok;
+  }
+
+  private quiet(at: Point): boolean {
     const { world, p, plan } = this;
     if (
       plan.danger?.some(
@@ -426,7 +435,7 @@ function employ(l: Look, v: Unit, share: Purse, lack: (k: ResourceKey) => number
     const w = best(l, v, k);
     if (w) {
       start(l, v, w, k);
-      return;
+      break;
     }
     if (k === 'f') {
       const laid = layFarm(l, v);
@@ -436,7 +445,8 @@ function employ(l: Look, v: Unit, share: Purse, lack: (k: ResourceKey) => number
       hungry = laid === null;
     }
   }
-  if (hungry) {
+  // who has farms knows how it goes
+  if (hungry && !l.unsafe && (!v.ord || !l.blds.some((b) => b.type === 'farm'))) {
     hint(world, p, 'food');
   }
 }
