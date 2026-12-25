@@ -105,7 +105,9 @@ export function findHomes(
     const a = x / grid.step - 0.5;
     const b = z / grid.step - 0.5;
     for (const i of places) {
-      const e = ((i % grid.n) - a) ** 2 + (((i / grid.n) | 0) - b) ** 2;
+      const dx = (i % grid.n) - a;
+      const dz = ((i / grid.n) | 0) - b;
+      const e = dx * dx + dz * dz;
       if (e < d) {
         d = e;
         best = i;

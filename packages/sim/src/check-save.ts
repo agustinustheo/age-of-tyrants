@@ -45,7 +45,7 @@ const whole =
   (a: number, b: number): Check =>
   (v) =>
     Number.isInteger(v) && (v as number) >= a && (v as number) <= b;
-const id = whole(0, 2 ** 31 - 1);
+const id = whole(0, 0x7fffffff);
 const maybe =
   (check: Check): Check =>
   (v) =>

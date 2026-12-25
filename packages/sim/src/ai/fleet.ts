@@ -610,7 +610,8 @@ export function shipWishes(t: Turn): [UnitId, number][] {
     // the best most of all, but not only that one: the enemy learns too
     const best = Math.max(...out.map(([, w]) => w), 1e-9);
     for (const w of out) {
-      w[1] = 0.4 + 5 * (w[1] / best) ** 2;
+      const share = w[1] / best;
+      w[1] = 0.4 + 5 * share * share;
     }
   }
   const guns = have.filter((u) => u.type === 'cannonGalleon').length;
