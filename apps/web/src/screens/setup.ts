@@ -1,9 +1,10 @@
 // The choices for a battle against computers.
 import { painting } from '@tyrants/assets';
 import type { FactionDef, FactionId } from '@tyrants/sim';
-import { FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
+import { DIFFICULTY, FACTIONS, MAP_SIZES, MAPS } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
 import type { Game } from '../game/game.ts';
+import { sidesOf } from '../game/new-battle.ts';
 import { $, find } from '../page/dom.ts';
 import type { Options } from '../page/storage.ts';
 import { theme } from '../page/theme.ts';
@@ -25,8 +26,7 @@ import { chooseToWatch, drawWatchSetup } from './watch-setup.ts';
 const FOES: readonly Choice[] = [1, 2, 3, 4, 5].map((n) => [n, n]);
 const SIDES: readonly Choice[] = [
   ['ffa', 'Everyone for themselves'],
-  ['ally', 'One ally joins you'],
-  ['one', 'All against you'],
+  ['even', 'Even teams'],
 ];
 
 /** Play or watch. It stays in the same place, whatever is chosen. */
@@ -44,6 +44,7 @@ export function drawSetup(g: Game): void {
   const menu = $('#menu');
   const pick = (name: string, id: keyof Options, choices: readonly Choice[]) =>
     `<label>${name}${dropdown('o', id, o[id], choices)}</label>`;
+  const even = o.teams === 'even' && o.foes > 1;
   theme(o.faction);
   const keep = menu.scrollTop;
   menu.innerHTML = `<div class="setup"><h2><span>Choose your banner</span>${parts(false)}${btn('title', 'Back')}</h2><div class="facs">${Object.values(
@@ -52,9 +53,9 @@ export function drawSetup(g: Game): void {
     .map((f) => banner(f, f.id === o.faction))
     .join('')}</div>
   ${lore(o.faction)}
-  <div class="opts"><canvas width="600" height="300"></canvas>${pick('Map', 'map', MAP_CHOICES)}<small>${MAPS[o.map].desc}</small>${pick('Map size', 'size', SIZE_CHOICES)}<small>${MAP_SIZES[o.size].desc}</small>${pick('Opponents', 'foes', FOES)}${pick('Difficulty', 'diff', LEVEL_CHOICES)}${
+  <div class="opts"><canvas width="600" height="300"></canvas>${pick('Map', 'map', MAP_CHOICES)}<small>${MAPS[o.map].desc}</small>${pick('Map size', 'size', SIZE_CHOICES)}<small>${MAP_SIZES[o.size].desc}</small>${pick(even ? 'Other players' : 'Opponents', 'foes', FOES)}${
     o.foes > 1 ? pick('Sides', 'teams', SIDES) : ''
-  }${pick('Start', 'start', START_CHOICES)}${pick('Speed', 'speed', SPEED_CHOICES)}${btn('go', 'March', 'go')}</div></div>`;
+  }${even ? `<small>${sidesOf(o)}</small>` : ''}${pick('Difficulty', 'diff', LEVEL_CHOICES)}<small>${DIFFICULTY[o.diff].desc}</small>${pick('Start', 'start', START_CHOICES)}${pick('Speed', 'speed', SPEED_CHOICES)}${btn('go', 'March', 'go')}</div></div>`;
   menu.scrollTop = keep;
   drawPreview($('.opts canvas', menu), o.map, o.size, o.foes + 1, o.seed, [
     FACTIONS[o.faction].color,

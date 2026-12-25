@@ -45,9 +45,21 @@ test('settings of the JavaScript game load: it kept numbers as text', () => {
     foes: 3,
     diff: 'hard',
     start: 'tyrant',
-    teams: 'ally',
+    teams: 'even',
     speed: 2,
   });
+});
+
+test('the old choices of sides become even teams', () => {
+  for (const [kept, now] of [
+    ['one', 'even'],
+    ['ally', 'even'],
+    ['even', 'even'],
+    ['ffa', 'ffa'],
+  ]) {
+    local.setItem('tyrants.opt', JSON.stringify({ foes: 4, teams: kept }));
+    expect(readOptions()).toMatchObject({ foes: 4, teams: now });
+  }
 });
 
 test('without settings, or with broken ones, the usual choices stand', () => {
