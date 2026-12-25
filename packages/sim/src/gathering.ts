@@ -12,7 +12,16 @@ import { nextOrder } from './orders.ts';
 import { rectDist } from './path.ts';
 import { bCost, can, pay } from './rules.ts';
 import { DT } from './time.ts';
-import type { Building, Entity, GatherOrder, GatherType, Player, Unit } from './types.ts';
+import type {
+  Building,
+  Entity,
+  GatherOrder,
+  GatherType,
+  Player,
+  Resource,
+  Spot,
+  Unit,
+} from './types.ts';
 import type { World } from './world.ts';
 
 /** Taken in a second. */
@@ -25,6 +34,10 @@ const GATHER: Record<GatherType, number> = {
   stone: 0.54,
   fish: 0.7,
 };
+/** The same for a villager who fishes from the bank. Boats are for the open water, and faster. */
+const FROM_BANK = 0.6;
+/** Tiles from a shoal at which it can be fished. */
+const CAST = 1.3;
 const RESKEY: Record<GatherType, ResourceKey> = {
   tree: 'w',
   berry: 'f',
@@ -34,6 +47,13 @@ const RESKEY: Record<GatherType, ResourceKey> = {
   gold: 'g',
   stone: 's',
 };
+
+const onFoot = (u: Unit): boolean => u.type === 'villager';
+
+/** How much this unit takes in a second. What makes fishing faster is for boats. */
+function speedOf(p: Player, u: Unit, type: GatherType): number {
+  return type === 'fish' && onFoot(u) ? FROM_BANK : GATHER[type] * skill(p, type);
+}
 
 function skill(p: Player, type: GatherType): number {
   return {
@@ -90,8 +110,9 @@ export function findRes(
 ): Entity | null {
   let b: Entity | null = null;
   let m = 1e9;
-  const water = type === 'fish';
-  const c = world.nav.compAt(u.x, u.z, water ? 1 : 0);
+  // boats look for fish from the water, villagers from the land
+  const dom = type === 'fish' && !onFoot(u) ? 1 : 0;
+  const c = world.nav.compAt(u.x, u.z, dom);
   const N = world.N;
   const ex = world.players[u.owner].exp;
   if (type === 'farm') {
@@ -111,12 +132,7 @@ export function findRes(
       continue;
     }
     const D = hypot(r.x - x, r.z - z) + (world.tick - (r.wt || -99) < 30 ? 1.4 * (r.wk || 0) : 0);
-    if (
-      D < m &&
-      D < R &&
-      ex[(r.z | 0) * N + (r.x | 0)] &&
-      world.nav.touches(rectOf(r), water ? 1 : 0, c)
-    ) {
+    if (D < m && D < R && ex[(r.z | 0) * N + (r.x | 0)] && world.nav.touches(rectOf(r), dom, c)) {
       m = D;
       b = r;
     }
@@ -133,6 +149,67 @@ export function findRes(
     }
   }
   return b;
+}
+
+/** Where a villager stands to fish this shoal: close by, near the water, and not where someone else fishes. */
+function bankSpot(world: World, u: Unit, t: Resource): Spot | null {
+  const { nav } = world;
+  const team = world.players[u.owner].team;
+  const c = nav.compAt(u.x, u.z, 0);
+  const water = rectOf(t);
+  const taken: Spot[] = [];
+  for (const v of world.units) {
+    if (v !== u && onFoot(v) && v.ord?.t === 'gather' && v.ord.res === 'fish') {
+      const { fx, fz } = v.ord;
+      if (fx !== undefined && fz !== undefined && rectDist(fx, fz, water) < 2) {
+        taken.push([fx, fz]);
+      }
+    }
+  }
+  let best: Spot | null = null;
+  let m = 1e9;
+  for (let z = Math.floor(water.z0) - 0.75; z < water.z1 + 1; z += 0.5) {
+    for (let x = Math.floor(water.x0) - 0.75; x < water.x1 + 1; x += 0.5) {
+      const off = rectDist(x, z, water);
+      if (off > CAST - 0.2 || nav.compAt(x, z, 0) !== c || !nav.pass(x, z, 0, team)) {
+        continue;
+      }
+      let D = hypot(x - u.x, z - u.z) + off;
+      for (const [a, b] of taken) {
+        D += 6 * Math.max(0, 0.7 - hypot(a - x, b - z));
+      }
+      if (D < m) {
+        m = D;
+        best = [x, z];
+      }
+    }
+  }
+  return best;
+}
+
+/** Goes to a place on the bank from which it can fish. */
+function goToBank(world: World, u: Unit, o: GatherOrder, t: Resource): Progress {
+  const water = rectOf(t);
+  const team = world.players[u.owner].team;
+  if (
+    o.fx === undefined ||
+    o.fz === undefined ||
+    rectDist(o.fx, o.fz, water) > CAST ||
+    !world.nav.pass(o.fx, o.fz, 0, team)
+  ) {
+    const q = bankSpot(world, u, t);
+    if (!q) {
+      return -1;
+    }
+    [o.fx, o.fz] = q;
+    u.path = null;
+  } else if (u.sn > 1 && rectDist(u.x, u.z, water) <= CAST) {
+    // someone is in the way: here will do
+    o.fx = u.x;
+    o.fz = u.z;
+    u.sn = 0;
+  }
+  return go(world, u, { x0: o.fx, z0: o.fz, x1: o.fx, z1: o.fz }, 0.2);
 }
 
 export function gather(world: World, u: Unit, o: GatherOrder): void {
@@ -158,6 +235,9 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
       if (t) {
         o.lx = t.x;
         o.lz = t.z;
+      }
+      if (o.res === 'fish') {
+        o.fx = o.fz = undefined; // when it is back it looks again where there is room
       }
     }
     const s = world.getBuilding(o.site ?? 0);
@@ -263,7 +343,10 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
       a = 2;
     }
   } else {
-    a = goTo(world, u, t, t.type === 'carcass' ? 0.75 : t.type === 'fish' ? 1.3 : 0.8);
+    a =
+      t.type === 'fish' && onFoot(u)
+        ? goToBank(world, u, o, t)
+        : goTo(world, u, t, t.type === 'carcass' ? 0.75 : t.type === 'fish' ? CAST : 0.8);
   }
   if (a < 0) {
     o.fl = (o.fl || 0) + 1;
@@ -298,7 +381,7 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
     u.hitDone = true;
     world.ev.push({ t: 'work', k: kind, x: u.x, z: u.z });
   }
-  const n = Math.min(GATHER[kind] * skill(p, kind) * DT, t.k === 'b' ? t.food : t.amt);
+  const n = Math.min(speedOf(p, u, kind) * DT, t.k === 'b' ? t.food : t.amt);
   u.carry ||= { k: key, n: 0 };
   u.carry.n += n;
   u.carry.r = kind;

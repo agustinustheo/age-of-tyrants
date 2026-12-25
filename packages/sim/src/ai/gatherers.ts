@@ -141,7 +141,53 @@ function startCamp(t: Turn, v: Unit, type: keyof typeof CAMP_DROP, r: Entity): B
 
 const gathers = (u: Unit, res: GatherType): boolean => u.ord?.t === 'gather' && u.ord.res === res;
 
-/** Berries, then carcasses, then hunting, then farms. */
+/** Tiles from home to which villagers go for fish, from a mill or dock to its shoals, and most who fish. */
+const FISHING = { home: 21, site: 8, most: 6 };
+/** Tiles around enemies where nobody fishes. */
+const UNSAFE = 13;
+
+/** Sends a villager to a shoal near home, or to build a mill beside one. */
+function goFishing(t: Turn, v: Unit): boolean {
+  const { world, p, home } = t;
+  if (t.villagers.filter((u) => gathers(u, 'fish')).length >= FISHING.most) {
+    return false;
+  }
+  const first = findRes(world, v, 'fish', home.x, home.z, FISHING.home);
+  if (!first) {
+    return false;
+  }
+  const safe = (at: Entity) =>
+    !(t.threat && hypot(t.threat.x - at.x, t.threat.z - at.z) < UNSAFE) &&
+    !world.blds.some(
+      (b) => b.owner !== p.id && world.foe(p.id, b.owner) && hypot(b.x - at.x, b.z - at.z) < UNSAFE,
+    );
+  let shoal: Entity | null = null;
+  let m = 1e9;
+  for (const b of t.blds) {
+    if (
+      BUILDINGS[b.type].drop?.includes('f') &&
+      hypot(b.x - home.x, b.z - home.z) < FISHING.home + 3
+    ) {
+      const near = findRes(world, v, 'fish', b.x, b.z, FISHING.site);
+      const D = near && rectDist(near.x, near.z, rectOf(b));
+      if (near && D !== null && D < m && safe(near)) {
+        m = D;
+        shoal = near;
+      }
+    }
+  }
+  if (shoal) {
+    return send(t, v, shoal, 'fish');
+  }
+  return (
+    safe(first) &&
+    t.villagers.length > 7 &&
+    !t.building.some((b) => b.type === 'mill') &&
+    !!startBuilding(t, 'mill', first, 1, 5, [v])
+  );
+}
+
+/** Berries, then carcasses, then hunting, then fish, then farms. */
 function findFood(t: Turn, v: Unit): boolean {
   const { world, p, home, villagers: V, blds: B } = t;
   const berries = findRes(world, v, 'berry', home.x, home.z, 17);
@@ -164,6 +210,9 @@ function findFood(t: Turn, v: Unit): boolean {
     }
   }
   const farm = findRes(world, v, 'farm', home.x, home.z, 26);
+  if (!farm && world.limits.fish && goFishing(t, v)) {
+    return true;
+  }
   if (farm) {
     return send(t, v, farm, 'farm');
   }

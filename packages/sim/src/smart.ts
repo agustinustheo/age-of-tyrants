@@ -4,9 +4,14 @@ import { BUILDINGS } from './data/buildings.ts';
 import type { FormationId } from './data/ids.ts';
 import { UNITS } from './data/units.ts';
 import { cargo } from './garrison.ts';
+import { reachable } from './movement.ts';
 import { canHit, give, moveGroup, ownUnits } from './orders.ts';
 import type { Order, Unit } from './types.ts';
 import type { World } from './world.ts';
+
+/** Answer to an order nobody can carry out. The event of the same name says why. */
+const REFUSED = 'refused';
+export const TOO_DEEP = 'Villagers cannot reach that shoal from land. It needs a fishing boat.';
 
 export function smart(
   world: World,
@@ -27,6 +32,8 @@ export function smart(
   }
   const movers: Unit[] = [];
   let kind: Order['t'] = 'move';
+  let ashore = 0;
+  let sent = 0;
   for (const u of us) {
     const d = UNITS[u.type];
     const v = d.cat === 'villager';
@@ -37,7 +44,10 @@ export function smart(
           if (d.cat === 'monk' && !u.relic) {
             o = { t: 'relic', id: t.id };
           }
-        } else if (t.type === 'fish' ? u.type === 'fishingShip' : v) {
+        } else if (t.type === 'fish' && v && !reachable(world, u, t)) {
+          ashore++; // it goes on with what it was doing
+          continue;
+        } else if (v || (t.type === 'fish' && u.type === 'fishingShip')) {
           o = { t: 'gather', id: t.id, res: t.type };
         }
       } else if (t.k === 'u' && (t.owner === 0 || UNITS[t.type].cat === 'animal')) {
@@ -92,6 +102,7 @@ export function smart(
       }
     }
     if (o) {
+      sent++;
       kind = o.t;
       if (!dry) {
         give(world, u, o, queue);
@@ -101,7 +112,13 @@ export function smart(
     }
   }
   if (dry) {
-    return kind;
+    return ashore && !sent && !movers.length ? REFUSED : kind;
+  }
+  if (ashore && !sent) {
+    world.ev.push({ t: 'refused', p: pid, why: TOO_DEEP });
+    if (!movers.length) {
+      return REFUSED;
+    }
   }
   if (movers.length && t && t.k === 'b' && !t.dead && !BUILDINGS[t.type].walk) {
     // nothing to do at this building: walk up to its near side, unless the ground clicked on is on this side of it already

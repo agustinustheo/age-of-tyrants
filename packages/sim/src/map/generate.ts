@@ -1,11 +1,13 @@
 // Seeded random maps. Pure data, no rendering.
 import type { MapId } from '../data/ids.ts';
 import type { LandRules } from '../data/land.ts';
+import { landRules } from '../data/land.ts';
 import { keepWaysFree, layGround, placeLandmarks, placeStarts, raiseHills } from './land.ts';
 import { noise2, rng } from './random.ts';
 import { openWays, placeSites } from './sites.ts';
 import { placeBases, placeFish, placeForests, placeIslands, placeNeutral } from './things.ts';
 import type { Draft, GameMap } from './types.ts';
+import { digHomePonds, placeHomePonds, stockWaters } from './water.ts';
 
 /** Without `land` the map is the one this seed has always given. */
 export function generateMap(
@@ -31,11 +33,16 @@ export function generateMap(
     things: [],
     extra: [],
     oases: [],
-    wide: !!land,
+    homes: [],
+    ...landRules(land),
   };
   placeStarts(m);
+  if (m.fish) {
+    placeHomePonds(m);
+  }
   placeLandmarks(m);
   layGround(m);
+  digHomePonds(m);
   const hgt = raiseHills(m);
   keepWaysFree(m);
   placeBases(m);
@@ -48,6 +55,10 @@ export function generateMap(
     placeNeutral(m);
     placeForests(m);
   }
-  placeFish(m);
+  if (m.fish) {
+    stockWaters(m);
+  } else {
+    placeFish(m);
+  }
   return { N, ter: m.ter, hgt, starts: m.starts, things: m.things, kind, seed };
 }

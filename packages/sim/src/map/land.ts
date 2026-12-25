@@ -78,6 +78,10 @@ function homeIsland(m: Draft): number {
   return m.wide && m.players > 1 ? Math.min(r, half - 6, m.N * 0.25 - 9) : r;
 }
 
+/** No middle of a pond within d tiles. */
+const clearOfWater = (m: Draft, x: number, z: number, d: number): boolean =>
+  [...m.oases, ...m.homes].every((o) => hypot(o.x - x, o.z - z) > d);
+
 /** Islands, lakes and oases for a map with room to explore, spread so that everyone has as many. */
 function placeWideLandmarks(m: Draft): void {
   const c = m.N / 2;
@@ -131,7 +135,7 @@ function placeWideLandmarks(m: Draft): void {
         if (
           Math.min(x, z, m.N - x, m.N - z) > 8 &&
           nearestStart(m, x, z).p === p &&
-          m.oases.every((o) => hypot(o.x - x, o.z - z) > 17)
+          clearOfWater(m, x, z, 17)
         ) {
           m.oases.push({ x, z, r });
           break;
@@ -146,12 +150,7 @@ function placeWideLandmarks(m: Draft): void {
         const x = 9 + m.R() * (m.N - 18);
         const z = 9 + m.R() * (m.N - 18);
         const at = nearestStart(m, x, z);
-        if (
-          at.p === i &&
-          at.margin < 6 &&
-          at.d > 24 &&
-          m.oases.every((o) => hypot(o.x - x, o.z - z) > 18)
-        ) {
+        if (at.p === i && at.margin < 6 && at.d > 24 && clearOfWater(m, x, z, 18)) {
           m.oases.push({ x, z, r: 3 + m.R() * 2.4 });
           break;
         }
@@ -180,7 +179,7 @@ export function placeLandmarks(m: Draft): void {
       for (let k = 0; k < 30; k++) {
         const x = m.N * (0.12 + m.R() * 0.76);
         const z = m.N * (0.12 + m.R() * 0.76);
-        if (startDistance(m, x, z) > 17 && m.oases.every((o) => hypot(o.x - x, o.z - z) > 18)) {
+        if (startDistance(m, x, z) > 17 && clearOfWater(m, x, z, 18)) {
           m.oases.push({ x, z, r: 3 + m.R() * 2.4 });
           break;
         }

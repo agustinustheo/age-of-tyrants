@@ -1,4 +1,5 @@
 // Saving, loading and comparing battles.
+import type { LandRules } from './data/land.ts';
 import { UNITS } from './data/units.ts';
 import { addRes, markFootprint } from './entities.ts';
 import { Nav } from './path.ts';
@@ -10,9 +11,12 @@ import type { World } from './world.ts';
 
 /**
  * The newest format. Raise it when an older version of the game could not open what saveWorld makes.
- * 3 is a battle on land laid out by later rules (`cfg.land`). Others are still written as 2, so any version opens them.
+ * Which one a battle gets depends on the rules its land was laid out by (`cfg.land`), so that every version opens as many
+ * as it can: 2 for the first rules, 3 for rules 2, and 4 for those with fish along the shores.
  */
-export const SAVE_FORMAT = 3;
+export const SAVE_FORMAT = 4;
+
+const formatOf = (land: LandRules | undefined): number => (!land ? 2 : land === 2 ? 3 : 4);
 
 /** The two halves of a number, for the checksum. */
 const DOUBLE = new Float64Array(1);
@@ -50,7 +54,7 @@ function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
 
 export function saveWorld(world: World): SavedWorld {
   return {
-    v: world.cfg.land ? SAVE_FORMAT : 2,
+    v: formatOf(world.cfg.land),
     cfg: world.cfg,
     tick: world.tick,
     time: world.time,
