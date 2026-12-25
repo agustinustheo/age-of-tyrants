@@ -13,7 +13,7 @@ import type {
   UnitId,
   World,
 } from '@tyrants/sim';
-import { AGES, BUILDINGS, FACTIONS, LEADERS, UNITS } from '@tyrants/sim';
+import { AGES, BUILDINGS, FACTIONS, LEADERS, TER, UNITS } from '@tyrants/sim';
 import type { Crowd, Dot } from './crowds.ts';
 import { crowds } from './crowds.ts';
 import { an, does, listOf } from './names.ts';
@@ -100,6 +100,9 @@ export const isSoldier = (u: Unit): boolean => {
     u.type !== 'transport'
   );
 };
+const isShip = (d: Dot): boolean => d.e?.k === 'u' && UNITS[d.e.type].cat === 'ship';
+const most = (dots: readonly Dot[], is: (d: Dot) => boolean): boolean =>
+  dots.filter(is).length * 2 > dots.length;
 export const isWorker = (u: Unit): boolean => u.type === 'villager' || u.type === 'fishingShip';
 
 /** What a unit is worth, by its price: a militia counts as one. */
@@ -490,10 +493,11 @@ export class Scout {
       }
     } else {
       const names = who.map((p) => w.players[p].name);
+      const sea = most(c.dots, (d) => this.overWater(d));
       text =
         n >= 12
-          ? `Battle between ${listOf(names)}`
-          : `${does(A, 'fights', 'fight')} ${listOf([B, ...who.slice(1).map((p) => w.players[p])].filter((q, i, l) => q !== A && l.indexOf(q) === i).map((q) => q.name))}`;
+          ? `Battle${sea ? ' at sea' : ''} between ${listOf(names)}`
+          : `${does(A, 'fights', 'fight')} ${listOf([B, ...who.slice(1).map((p) => w.players[p])].filter((q, i, l) => q !== A && l.indexOf(q) === i).map((q) => q.name))}${sea ? ' at sea' : ''}`;
     }
     const { key } = f;
     // the middle of a battle around a whole town can be an empty square
@@ -610,11 +614,26 @@ export class Scout {
       r: Math.max(3, c.r + 1 + ahead * 0.7),
       who: [p, foe],
       score: Math.min(76, 20 + 6.5 * Math.log2(1 + c.w) + 22 * Math.max(0, 1 - eta / 26)),
-      text: `${does(w.players[p], 'marches', 'march')} on ${w.players[foe].name}`,
+      text: this.onTheWay(c, w.players[p], w.players[foe]),
       heat: 1,
       n,
       eta,
     };
+  }
+
+  /** Ships sail, and flyers and swimmers do not march over the water. */
+  private onTheWay({ dots }: Crowd, p: Player, foe: Player): string {
+    if (most(dots, isShip)) {
+      return `The fleet of ${p.name} sails against ${foe.name}`;
+    }
+    return most(dots, (d) => this.overWater(d))
+      ? `${does(p, 'crosses', 'cross')} the water to attack ${foe.name}`
+      : `${does(p, 'marches', 'march')} on ${foe.name}`;
+  }
+
+  private overWater({ x, z }: Point): boolean {
+    const { map, N } = this.w;
+    return map.ter[Math.floor(z) * N + Math.floor(x)] === TER.WATER;
   }
 
   private sail(u: Unit, n: number, to: Point): Story {
