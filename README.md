@@ -2,7 +2,24 @@
 
 A 2.5D isometric real-time strategy game in the style of Age of Empires 2, with dinosaur cavalry, boats and flying units. It runs in the browser on Three.js and is written in TypeScript.
 
-![A siege in the forest](docs/battle.jpg)
+<a href="docs/trailer.mp4?raw=true"><img src="docs/trailer.webp" width="100%" alt="Moments from the trailer: a raptor charge, a battle at sea, an army on the march, bombers over a town and a falling castle"></a>
+
+**[Get the whole trailer](docs/trailer.mp4?raw=true)** (one minute, with sound). [apps/video](apps/video/README.md) has the scripts that make it from the game.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/town.jpg" alt="A town on the islands, with the controls"><br>Raise a town</td>
+    <td width="50%"><img src="docs/allies.jpg" alt="Two allied fleets sail up to a town while its army waits on the shore"><br>Allies strike together</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/sea.jpg" alt="Ships, crocodile riders and flyers fight in a strait"><br>Fight at sea</td>
+    <td width="50%"><img src="docs/snow.jpg" alt="Archers and a crocodile rider at the walls of a castle in the snow"><br>Hold the castle</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/desert.jpg" alt="Riders and a flyer break into a desert town"><br>Storm a town</td>
+    <td width="50%"><img src="docs/watch.jpg" alt="A battle between four computer players, with their scores"><br>Or sit back and watch</td>
+  </tr>
+</table>
 
 ## Play
 
@@ -62,6 +79,8 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
+![Twelve lands each of the river, fjord, steppe and desert maps](docs/lands.jpg)
+
 **Villagers without orders find work by themselves.** The button on the map (or I) chooses what comes first: Balanced, Food, Wood, Gold, Stone, or Off. They gather close to home, stay away from enemies, help to finish what you began to build, and lay out farms when no other food is left. An order from you always goes first, and whoever you stop or send somewhere stays there for half a minute. A click on a resource in the top bar changes the choice too.
 
 **Buildings can keep training.** Right-click a unit's button, or hold it on a phone, and the building orders the next one whenever you can pay and have room. The same again stops it. Click the next age before you can pay for it, and repeat training leaves its price alone.
@@ -93,7 +112,7 @@ The dinosaurs are simple shapes with a painted 2D skin wrapped around them; most
 
 ![The people](docs/people.jpg)
 
-![Villagers bringing home berries, grain, meat, wood, gold and stone](docs/carrying.jpg)
+![Villagers bringing home berries, grain, meat, fish, wood, gold and stone](docs/carrying.jpg)
 
 ![The model viewer](docs/models.jpg)
 
