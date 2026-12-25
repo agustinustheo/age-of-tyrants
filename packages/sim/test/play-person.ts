@@ -1,10 +1,11 @@
 // How a normal person fares against a computer:
-//   pnpm exec node packages/sim/test/play-person.ts [level] [map] [seed] [minutes] [size]
+//   pnpm person [level] [map] [seed] [minutes] [size] [tools]
+// tools: 'tools' for villagers who work by themselves and repeat training, 'only' for nothing but those and houses.
 import type { DifficultyId, MapId, MapSizeId } from '../src/index.ts';
 import { landFor, UNITS, World } from '../src/index.ts';
 import { Person } from './support/person.ts';
 
-const [ai = 'normal', map = 'plains', seed = '11', minutes = '30', size = 'standard'] =
+const [ai = 'normal', map = 'plains', seed = '11', minutes = '30', size = 'standard', tools = ''] =
   process.argv.slice(2);
 const w = new World({
   map: map as MapId,
@@ -16,7 +17,10 @@ const w = new World({
     { name: 'Bo', faction: 'emerald', color: '#fff', ai: ai as DifficultyId },
   ],
 });
-const person = new Person(1, { seed: Number(seed) });
+const person = new Person(1, {
+  seed: Number(seed),
+  tools: tools === 'only' ? tools : tools === 'tools',
+});
 const ages = ['', ''];
 /** Seconds villagers stood about, and seconds they lived. */
 let idle = 0;
@@ -55,5 +59,5 @@ if (w.over) {
   row();
 }
 console.log(
-  `${ai} ${map} ${seed} ${size}: ${w.over ? `${w.over.team === 1 ? 'the person' : 'the computer'} wins` : 'undecided'}; ages ${ages.join(' /')}\n${rows.join('\n')}`,
+  `${ai} ${map} ${seed} ${size} ${tools}: ${w.over ? `${w.over.team === 1 ? 'the person' : 'the computer'} wins` : 'undecided'}; ages ${ages.join(' /')}\n${rows.join('\n')}`,
 );

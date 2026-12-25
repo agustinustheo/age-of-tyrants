@@ -8,12 +8,14 @@ import {
   readSharing,
   readVolume,
   readWheel,
+  readWork,
   writeName,
   writeOptions,
   writeSeat,
   writeSharing,
   writeVolume,
   writeWheel,
+  writeWork,
 } from '../src/page/storage.ts';
 
 class Shelf {
@@ -110,6 +112,16 @@ test('everything keeps the name it has always had', () => {
   expect(oldBattle.read()).toBe('{"v":2}');
   oldBattle.write(null);
   expect(oldBattle.read()).toBeNull();
+});
+
+test('villagers begin as in the last battle, and Balanced the first time', () => {
+  expect(readWork()).toBe('balanced');
+  writeWork('w');
+  expect(readWork()).toBe('w');
+  writeWork(null);
+  expect(readWork()).toBeNull();
+  local.setItem('tyrants.work', '"meat"');
+  expect(readWork()).toBe('balanced');
 });
 
 test('a seat is offered for three hours', () => {

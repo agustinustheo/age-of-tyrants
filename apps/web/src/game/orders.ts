@@ -1,8 +1,8 @@
 // The orders of the player: what a click means for the units that are selected.
 import type { Speed } from '@tyrants/net';
 import { SPEEDS } from '@tyrants/net';
-import type { Entity, Unit } from '@tyrants/sim';
-import { BUILDINGS } from '@tyrants/sim';
+import type { Building, Entity, Unit, UnitId } from '@tyrants/sim';
+import { AGES, BUILDINGS } from '@tyrants/sim';
 import { play } from '../audio/play.ts';
 import type { Battle, Game } from './game.ts';
 import { voice } from './voice.ts';
@@ -107,6 +107,34 @@ export function destroy(g: Battle, all: boolean): void {
     g.sel.delete(e.id);
   }
   g.ui.refresh(true);
+}
+
+/** These buildings go on training this unit whenever they can, or stop. */
+export function keepTraining(g: Battle, bs: readonly Building[], type: UnitId, on: boolean): void {
+  const why = g.cmd(['repeat', bs.map((b) => b.id), type, on]);
+  if (typeof why === 'string') {
+    g.say(why, 'no');
+    return;
+  }
+  play(on ? 'order' : 'click');
+  const { name } = g.w.players[g.me].us[type];
+  g.ui.log(on ? `Repeat training: ${name}.` : `Repeat training stops: ${name}.`);
+}
+
+/** Repeat training leaves the price of the next age alone, or no longer. */
+export function saveForAge(g: Battle, on: boolean): void {
+  const why = g.cmd(['save', on]);
+  if (typeof why === 'string') {
+    g.say(why, 'no');
+    return;
+  }
+  play('click');
+  const age = AGES[g.w.players[g.me].age + 1];
+  g.ui.log(
+    on
+      ? `Saving for the ${age}. Repeat training leaves its price alone.`
+      : `No longer saving for the ${age}.`,
+  );
 }
 
 export function ringBell(g: Battle): void {

@@ -22,7 +22,7 @@ import {
 import type { SoundName } from '../audio/effects.ts';
 import { play } from '../audio/play.ts';
 import type { Battle } from '../game/game.ts';
-import { destroy, reform, ringBell, unload } from '../game/orders.ts';
+import { destroy, keepTraining, reform, ringBell, saveForAge, unload } from '../game/orders.ts';
 import { svg } from '../page/glyphs.ts';
 import { buildingIcon, unitIcon } from '../view/sprites/icons.ts';
 import type { BuildPage } from './hud.ts';
@@ -45,7 +45,13 @@ export interface Slot {
   key?: string;
   /** The unit it trains, for the numbers in the tooltip. */
   unit?: UnitId;
+  /** It is trained again and again. */
+  again?: boolean;
+  /** One more line about it, in the tooltip. */
+  more?: string;
   run(shift: boolean): unknown;
+  /** What the right button does, or a finger that stays. */
+  hold?(): void;
 }
 export type Slots = (Slot | null)[];
 /** The keys of the grid. W A S D scroll the map. */
@@ -238,6 +244,7 @@ function unitCommands(g: Battle, us: Unit[], out: Slots): void {
 function buildingCommands(g: Battle, p: Player, b: Building, same: Building[], out: Slots): void {
   let n = 0;
   for (const t of unlockedUnits(p.faction, b.type)) {
+    const again = same.every((e) => e.rep === t);
     out[n++] = {
       picture: unitIcon(t, p.color),
       name: p.us[t].name,
@@ -246,7 +253,10 @@ function buildingCommands(g: Battle, p: Player, b: Building, same: Building[], o
       unit: t,
       why: g.w.unitOk(p, t),
       badge: same.reduce((s, e) => s + e.q.filter((q) => q.id === t).length, 0) || '',
+      again: same.some((e) => e.rep === t),
+      more: again ? 'Right-click: stop repeating.' : 'Right-click: keep training.',
       run: (shift) => attempt(g, ['train', same.map((e) => e.id), t, shift ? 5 : 1], 'click'),
+      hold: () => keepTraining(g, same, t, !again),
     };
   }
   n = n > 5 ? n : n ? 5 : 0;
@@ -256,15 +266,24 @@ function buildingCommands(g: Battle, p: Player, b: Building, same: Building[], o
   }
   for (const t of g.w.techsAt(p, b.type)) {
     if (n < 14 && !g.w.researching(p, t.id)) {
+      const cost = g.w.tCost(p, t.id);
+      const saves = !!t.ageUp && !!p.plan?.save;
+      const early = !!t.ageUp && !g.w.can(p, cost);
       out[n++] = {
         ...(t.line
           ? { picture: unitIcon(t.line[0], p.color), badge: '▲' }
           : { icon: svg(t.icon ?? 'star') }),
         name: t.name,
-        cost: g.w.tCost(p, t.id),
+        cost,
         text: t.desc,
         why: g.w.techOk(p, t.id),
-        run: () => attempt(g, ['research', b.id, t.id], 'click'),
+        on: saves,
+        ...(early && {
+          more: saves
+            ? 'You are saving for it: repeat training leaves its price alone. Click to stop saving.'
+            : 'Click to save for it: repeat training then leaves its price alone.',
+        }),
+        run: () => (early ? saveForAge(g, !saves) : attempt(g, ['research', b.id, t.id], 'click')),
       };
     }
   }

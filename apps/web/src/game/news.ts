@@ -1,6 +1,6 @@
 // What happened in the simulation, as messages, sounds and effects.
-import type { EventOf, EventType, GameEvent } from '@tyrants/sim';
-import { AGES, BUILDINGS, TECHS, UNITS } from '@tyrants/sim';
+import type { EventOf, EventType, GameEvent, ResourceKey } from '@tyrants/sim';
+import { AGES, BUILDINGS, FARM_LEAVES, TECHS, UNITS } from '@tyrants/sim';
 import type { SoundName } from '../audio/effects.ts';
 import { heat } from '../audio/music.ts';
 import { play } from '../audio/play.ts';
@@ -123,6 +123,11 @@ function tell(g: Battle, e: GameEvent): void {
         g.say('Build more houses: your population is at its limit.', 'no');
       }
       break;
+    case 'hint':
+      if (mine) {
+        advise(g, e);
+      }
+      break;
     case 'fallow':
       if (mine) {
         g.say('A farm lies fallow. You need more wood to reseed it.');
@@ -168,6 +173,42 @@ function tell(g: Battle, e: GameEvent): void {
       break;
     case 'over':
       g.finish({ won: e.team === w.players[me].team, why: e.why });
+      break;
+  }
+}
+
+const CAMP: Record<ResourceKey, string> = {
+  f: 'The way home with food is long. A mill close to it saves time.',
+  w: 'The way home with wood is long. A lumber camp by the trees saves time.',
+  g: 'The way home with gold is long. A mining camp by the vein saves time.',
+  s: 'The way home with stone is long. A mining camp by the rocks saves time.',
+};
+
+/** What villagers and buildings that work by themselves have to say. */
+function advise(g: Battle, e: EventOf<'hint'>): void {
+  const p = g.w.players[g.me];
+  switch (e.what) {
+    case 'camp':
+      g.ui.log(CAMP[e.k ?? 'w']);
+      break;
+    case 'food': {
+      const leaves = p.plan?.focus && FARM_LEAVES[p.plan.focus];
+      const wood = (g.w.bCost(p, 'farm').w ?? 0) + (leaves ?? 0);
+      g.ui.log(
+        g.w.bldOk(p, 'farm')
+          ? 'No food is left near your town. Build a mill, then villagers can farm.'
+          : leaves === undefined
+            ? 'No food is left near your town. Build farms, or have free villagers gather food.'
+            : `No food is left near your town. Villagers lay out a farm when you have ${wood} wood.`,
+      );
+      break;
+    }
+    case 'houses':
+      g.ui.log('Repeat training waits: build more houses.');
+      break;
+    case 'ready':
+      play('coin');
+      g.ui.log(`You can pay for the ${AGES[p.age + 1]} now.`);
       break;
   }
 }

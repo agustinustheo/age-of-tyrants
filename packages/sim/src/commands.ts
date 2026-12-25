@@ -13,9 +13,19 @@ import { eject, ringBell } from './garrison.ts';
 import { moveGroup, ownUnits, sendBuilders, stopUnits, unpen } from './orders.ts';
 import { canPlace, place } from './placement.ts';
 import { cancel, research, setRally, trade, train } from './production.ts';
+import { setRepeat, setSaving } from './repeat.ts';
 import { bCost, bldOk, can } from './rules.ts';
 import { smart } from './smart.ts';
-import type { Answer, Building, MoveKind, Player, TradeKey, UntrustedCommand } from './types.ts';
+import { FOCUSES, ordered, setFocus } from './steady.ts';
+import type {
+  Answer,
+  Building,
+  Focus,
+  MoveKind,
+  Player,
+  TradeKey,
+  UntrustedCommand,
+} from './types.ts';
 import type { World } from './world.ts';
 
 const MOVE_KINDS: readonly unknown[] = ['move', 'amove', 'patrol'] satisfies MoveKind[];
@@ -53,7 +63,11 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
       if (!dry) {
         unpen(world, pid, ids);
       }
-      return smart(world, pid, ids, coord(b), coord(d), idOf(e), formation(f), !!g, dry, !!h);
+      const done = smart(world, pid, ids, coord(b), coord(d), idOf(e), formation(f), !!g, dry, !!h);
+      if (!dry) {
+        ordered(world, pid, ids);
+      }
+      return done;
     }
     case 'move': {
       // ids, x, z, kind, formation, queue
@@ -61,6 +75,7 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
         const ids = idList(a);
         unpen(world, pid, ids);
         moveGroup(world, ownUnits(world, pid, ids), coord(b), coord(d), e, formation(f), !!g);
+        ordered(world, pid, ids);
       }
       return null;
     }
@@ -77,6 +92,7 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
     case 'stop':
       if (!dry) {
         stopUnits(world, pid, idList(a));
+        ordered(world, pid, idList(a));
       }
       return null;
     case 'stance':
@@ -91,9 +107,17 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
       return own(UNITS, b)
         ? trainSome(world, p, idList(a), b, dry ? 1 : Math.max(1, Math.min(5, Number(d) | 0)), dry)
         : 'Unavailable';
-    case 'research':
+    case 'research': {
       // building, technology
-      return own(TECHS, b) ? research(world, pid, idOf(a), b, dry) : 'Unavailable';
+      if (!own(TECHS, b)) {
+        return 'Unavailable';
+      }
+      const why = research(world, pid, idOf(a), b, dry);
+      if (!why && !dry && TECHS[b].ageUp && p.plan?.save) {
+        setSaving(world, p, false, false);
+      }
+      return why;
+    }
     case 'cancel': {
       // building, place in the queue, what stands there
       const t = mine(a);
@@ -114,6 +138,20 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
         destroy(world, pid, idList(a));
       }
       return null;
+    case 'steady':
+      // what villagers without an order gather most of, or nothing
+      if (a !== null && !FOCUSES.includes(a as Focus)) {
+        return 'Unavailable';
+      }
+      if (!dry) {
+        setFocus(world, p, a as Focus | null);
+      }
+      return null;
+    case 'repeat':
+      // buildings, unit, on
+      return own(UNITS, b) ? setRepeat(world, p, idList(a), b, !!d, dry) : 'Unavailable';
+    case 'save':
+      return setSaving(world, p, !!a, dry);
     case 'bell':
       return dry
         ? !world.units.some((u) => u.owner === pid && u.type === 'villager' && u.inside)
@@ -203,6 +241,9 @@ function placeAll(
       sendBuilders(world, p.id, builders, t.id, n > 0 || queue);
       n++;
     }
+  }
+  if (n && !dry) {
+    ordered(world, p.id, builders);
   }
   if (n) {
     return null;

@@ -10,14 +10,15 @@ import type {
   ResourceKey,
   ResourceType,
   Unit,
+  UnitId,
 } from '@tyrants/sim';
-import { BUILDINGS, DOM, FACTIONS, MAPS, RES, TECHS, UNITS } from '@tyrants/sim';
+import { AGES, BUILDINGS, DOM, FACTIONS, MAPS, RES, TECHS, UNITS } from '@tyrants/sim';
 import type { Battle } from '../game/game.ts';
 import { esc, readable } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import { natureIcon, unitIcon } from '../view/sprites/icons.ts';
 import { portrait, statsLine } from './parts.ts';
-import { GIVES, symbol } from './resources.ts';
+import { GIVES, ORDER, symbol } from './resources.ts';
 
 const NAME: Record<ResourceType, string> = {
   tree: 'Tree',
@@ -51,7 +52,7 @@ export function selectionPanel(g: Battle): string {
 }
 
 const small = (g: Battle, e: Fighter): string =>
-  `<button type="button" class="c" data-u="${e.id}" data-tip="${esc(g.w.S(e).name)}"><img alt="" src="${portrait(g.w, e)}"><u><i style="width:${Math.round((e.hp / e.max) * 20) * 5}%"></i></u></button>`;
+  `<button type="button" class="c" data-u="${e.id}" data-tip="${esc(g.w.S(e).name)}"><img alt="" src="${portrait(g.w, e)}"><u><i style="width:${Math.round((e.hp / e.max) * 20) * 5}%"></i></u>${e.k === 'b' && e.rep && e.owner === g.me ? `<s>${svg('again')}</s>` : ''}</button>`;
 
 /** Who can fish it. */
 function shoal(g: Battle, e: Resource): string {
@@ -134,7 +135,7 @@ function buildingNote(g: Battle, b: Building): string {
   if (!b.done) {
     return progress(`Under construction, ${Math.round(b.prog * 100)}%`, b.prog);
   }
-  if (b.q.length) {
+  if (b.q.length || b.rep) {
     return queue(g, b);
   }
   if (b.type === 'farm') {
@@ -145,7 +146,13 @@ function buildingNote(g: Battle, b: Building): string {
 
 function queue(g: Battle, b: Building): string {
   const p = g.w.players[b.owner];
-  const [now] = b.q;
+  const now = b.q.at(0);
+  const again = b.rep && !g.show ? repeats(p, b.rep) : '';
+  if (!now) {
+    return b.rep
+      ? `<div class="queue"><div class="prog">${waits(g, p, b.rep)}</div>${again}</div>`
+      : '';
+  }
   const time = now.k === 'u' ? UNITS[now.id].time : TECHS[now.id].time;
   const name = now.k === 'u' ? p.us[now.id].name : TECHS[now.id].name;
   return `<div class="queue">${progress(
@@ -154,7 +161,23 @@ function queue(g: Battle, b: Building): string {
   )}${b.q
     .slice(0, JOBS)
     .map((q, i) => job(p, q, i, !g.show))
-    .join('')}</div>`;
+    .join('')}${again}</div>`;
+}
+
+/** The unit a building trains again and again, at the end of its queue. */
+const repeats = (p: Player, type: UnitId): string =>
+  `<button type="button" class="c again" data-rep data-tip="Repeats: ${esc(p.us[type].name)}" data-d="It is trained again whenever you can pay for it and there is room. Click to stop."><img alt="" src="${unitIcon(type, p.color)}"><s>${svg('again')}</s></button>`;
+
+/** What keeps a building from training the next one. */
+function waits(g: Battle, p: Player, type: UnitId): string {
+  const name = esc(p.us[type].name);
+  if (p.pop + UNITS[type].pop > p.cap) {
+    const most = g.w.cfg.popCap ?? 200;
+    return `${name}: ${p.cap < most ? 'waits for houses' : 'your population is at its limit'}`;
+  }
+  const { cost } = p.us[type];
+  const short = ORDER.filter((k) => p.res[k] < (cost[k] ?? 0)).map((k) => RES[k].toLowerCase());
+  return `${name}: waits ${short.length ? `for ${short.join(' and ')}` : p.plan?.save ? `while you save for the ${AGES[p.age + 1]}` : 'its turn'}`;
 }
 
 function job(p: Player, q: Job, i: number, mine: boolean): string {

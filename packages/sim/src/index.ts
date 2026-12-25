@@ -10,4 +10,5 @@ export { DOM, Nav, rectDist, type DomainIndex } from './path.ts';
 export { findPlace } from './ai/town.ts';
 export { readSave, type SaveFault } from './check-save.ts';
 export { SAVE_FORMAT } from './save.ts';
+export { FARM_LEAVES, FOCUSES } from './steady.ts';
 export { World } from './world.ts';

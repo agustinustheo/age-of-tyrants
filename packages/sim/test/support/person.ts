@@ -33,6 +33,11 @@ export interface Habits {
   army?: number;
   /** Seconds before which they do not think of attacking. */
   peace?: number;
+  /**
+   * What they leave to the game: nothing, or villagers who work by themselves and buildings that keep training.
+   * 'only' is somebody who turns those on, builds houses, and does nothing else.
+   */
+  tools?: boolean | 'only';
 }
 
 const USUAL: Required<Habits> = {
@@ -43,6 +48,7 @@ const USUAL: Required<Habits> = {
   villagers: 40,
   army: 24,
   peace: 600,
+  tools: false,
 };
 const KEYS: readonly ResourceKey[] = ['f', 'w', 'g', 's'];
 const DUG = { w: 'tree', g: 'gold', s: 'stone' } as const;
@@ -149,7 +155,28 @@ export class Person {
    * forgotten in a fight.
    */
   protected cares(): [care: number, idea: (v: View) => Command | null, town?: boolean][] {
-    const { eye } = this.habits;
+    const { eye, tools } = this.habits;
+    if (tools === 'only') {
+      return [
+        [1, this.steady],
+        [eye, this.house, true],
+        [eye * 0.6, this.repeatVillagers, true],
+      ];
+    }
+    if (tools) {
+      return [
+        [0.9, this.defend],
+        [1, this.steady],
+        [eye, this.house, true],
+        [eye * 1.4, this.nextAge, true],
+        [eye * 0.6, this.repeatVillagers, true],
+        [eye * 0.7, this.repeatSoldiers],
+        [eye, this.build, true],
+        [eye * 0.6, this.scout],
+        [eye * 0.4, this.research, true],
+        [eye, this.attack],
+      ];
+    }
     return [
       [0.9, this.defend],
       [eye, this.house, true],
@@ -444,6 +471,39 @@ export class Person {
           : undefined;
       if (t && w.can(p, w.tCost(p, t.id))) {
         return ['research', b.id, t.id];
+      }
+    }
+    return null;
+  }
+
+  // ---- what the game does for them
+  protected steady({ p }: View): Command | null {
+    return p.plan?.focus ? null : ['steady', 'balanced'];
+  }
+
+  protected repeatVillagers({ home, villagers }: View): Command | null {
+    const enough = villagers.length >= this.habits.villagers;
+    return home && enough === (home.rep === 'villager')
+      ? ['repeat', [home.id], 'villager', !enough]
+      : null;
+  }
+
+  protected repeatSoldiers(v: View): Command | null {
+    const { w, p, blds } = v;
+    if (this.saves(v) && !p.plan?.save) {
+      return ['save', true];
+    }
+    for (const b of blds) {
+      if (!b.done || ['tc', 'dock', 'shrine', 'siege'].includes(b.type)) {
+        continue;
+      }
+      const type = this.liked.find(
+        (t) =>
+          w.exec(this.pid, ['repeat', [b.id], t, true], true) === null &&
+          (p.us[t].cost.g ?? 0) <= p.res.g + 60,
+      );
+      if (type && !b.rep) {
+        return ['repeat', [b.id], type, true];
       }
     }
     return null;

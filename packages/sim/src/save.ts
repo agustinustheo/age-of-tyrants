@@ -89,6 +89,7 @@ export function saveWorld(world: World): SavedWorld {
       pop: p.pop,
       cap: p.cap,
       alarm: p.alarm,
+      plan: p.plan,
       exp: p.exp ? pack(p.exp) : null,
     })),
   };
@@ -111,6 +112,7 @@ export function restore(world: World, s: SavedWorld): void {
       market: q.market,
       dead: q.dead,
       ai: q.ai,
+      plan: q.plan,
     });
     if ('lv' in q) {
       Object.assign(p, { aiLevel: q.lv, pop: q.pop, cap: q.cap, alarm: q.alarm });

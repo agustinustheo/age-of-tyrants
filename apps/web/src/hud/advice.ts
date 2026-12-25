@@ -50,18 +50,16 @@ function goals(g: Battle, workers: Workers): Goal[] {
   const v = w.units.filter((u) => u.owner === g.me && u.type === 'villager').length;
   return [
     [
+      'Your villagers work by themselves',
+      `They gather what you need and help to build. ${T ? 'Tap' : 'Click'} the button on the map to choose what comes first. Your own orders always count more.`,
+      !p.plan?.focus || w.time > 40,
+    ],
+    [
       'Put your villagers to work',
       T
         ? 'Hold and drag a box around them, then tap the berries, a herd animal or trees.'
         : 'Drag a box around them, then right-click the berries, a herd animal or trees.',
       Object.values(workers).reduce((a, b) => a + b, 0) >= 3 || w.time > 240,
-    ],
-    [
-      'Train more villagers',
-      T
-        ? 'Tap the Town Center, then the villager button. Aim for ten.'
-        : 'Select the Town Center and press Q. Shift-click trains five. Aim for ten.',
-      v >= 10 || p.age > 0,
     ],
     [
       'Build houses',
@@ -71,13 +69,20 @@ function goals(g: Battle, workers: Workers): Goal[] {
       own('house') || p.age > 0,
     ],
     [
+      'Train more villagers',
+      T
+        ? 'Tap the Town Center, then hold the villager button: it keeps training them. Aim for ten.'
+        : 'Select the Town Center and right-click the villager: it keeps training them. Aim for ten.',
+      v >= 10 || p.age > 0,
+    ],
+    [
       'Build two camps',
       'A lumber camp beside trees and a mill beside berries or fish shorten every trip.',
       p.age > 0 || (own('mill') && own('lumber')),
     ],
     [
       'Reach the Feather Age',
-      'Save 500 food, then research it at the Town Center. It unlocks archers and flyers.',
+      `Research it at the Town Center for 500 food. ${T ? 'Tap' : 'Click'} it early to save for it. It unlocks archers and flyers.`,
       p.age > 0,
     ],
     [

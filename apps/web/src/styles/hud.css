@@ -40,6 +40,20 @@
   color: var(--dim);
   margin-left: auto;
 }
+/* pressed, free villagers gather this first */
+.res.may:not([data-k="pop"]) {
+  cursor: pointer;
+}
+.res.may:not([data-k="pop"]):hover {
+  background: #fff2;
+}
+.res.first {
+  background: var(--cloth);
+  border-color: #fffb;
+}
+.res.first i {
+  color: var(--ink);
+}
 .res.bad {
   color: #ff9c86;
   animation: pulse 1s infinite;
@@ -72,6 +86,9 @@
   display: block;
   height: 100%;
   background: #fff;
+}
+#age u.saving i {
+  background: #f0c542;
 }
 #tools {
   display: flex;
@@ -168,6 +185,34 @@
   text-shadow:
     0 0 3px #000,
     0 1px 2px #000;
+}
+.c s {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+  width: 19px;
+  height: 19px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #14300f;
+  color: #a5ff8f;
+  font-size: 14px;
+  text-decoration: none;
+  pointer-events: none;
+}
+.c.again {
+  border-color: #a5ff8f;
+}
+.queue .c.again {
+  border-width: 2px;
+  margin-left: 4px;
+}
+.queue .c.again s,
+.many .c s {
+  width: 16px;
+  height: 16px;
+  font-size: 12px;
 }
 .c:not(.nil):hover {
   background: #fff3;
@@ -380,6 +425,82 @@
 #idle svg {
   font-size: 19px;
 }
+#idle i {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-style: normal;
+}
+#idle b {
+  font-weight: 600;
+}
+#idle:hover,
+#idle.open {
+  border-color: #fff;
+}
+/* What villagers do by themselves, above the map. */
+#work {
+  position: fixed;
+  right: 8px;
+  bottom: 194px;
+  z-index: 6;
+  width: 356px;
+  padding: 9px 11px 11px;
+  background: var(--stone) var(--grain);
+  background-blend-mode: overlay;
+  border: 2px solid;
+  border-color: #fff3 #0009 #0009 #fff3;
+  box-shadow: 0 2px 12px #000c;
+}
+#work h4 {
+  font: 700 21px/1.1 var(--head);
+}
+#work .choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 7px 0;
+}
+#work button {
+  position: relative;
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  background: #0006;
+  border: 1px solid;
+  border-color: #fff3 #0009 #0009 #fff3;
+}
+#work button:hover {
+  background: #fff3;
+}
+#work button.on {
+  background: var(--cloth);
+  border-color: #fff;
+}
+#work button svg {
+  font-size: 20px;
+  flex: none;
+}
+#work button b {
+  font-weight: 600;
+}
+#work kbd {
+  position: absolute;
+  right: 4px;
+  top: 1px;
+  font: 400 13px/16px var(--body);
+  color: #fffa;
+}
+#work p {
+  font-size: 16px;
+  line-height: 1.25;
+}
+#work .idle {
+  width: 100%;
+  margin-top: 8px;
+}
 #log {
   position: fixed;
   left: 14px;
@@ -533,6 +654,9 @@
 #tip h4 kbd {
   font: 600 15px var(--body);
   color: var(--dim);
+}
+#tip .more {
+  color: #a5ff8f;
 }
 #tip .why {
   color: #ffab98;
