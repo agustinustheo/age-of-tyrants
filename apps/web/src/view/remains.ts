@@ -1,5 +1,5 @@
 // What lies on the field for a while: the fallen, felled trees and ruins.
-import type { NatureModel, Rgb } from '@tyrants/models';
+import type { NatureModel, Rgb, UnitModel } from '@tyrants/models';
 import type { BuildingId, FactionId, UnitId, World } from '@tyrants/sim';
 import { UNITS, WATER_Y } from '@tyrants/sim';
 import { WHITE } from './scenery.ts';
@@ -10,6 +10,7 @@ import type { View } from './view.ts';
 /** A unit that falls, or lies. */
 export interface Corpse {
   type: UnitId;
+  look: UnitModel;
   x: number;
   z: number;
   /** Direction. */
@@ -48,11 +49,12 @@ export function drawCorpses(v: View, w: World, dt: number): void {
     const i = Math.min(DIE - 1, ((c.t / T) * DIE) | 0);
     const g = Math.max(WATER_Y, w.height(c.x, c.z));
     const f = Math.min(1, c.t / T);
-    v.unit(c.type).add(
+    const [S, first] = v.unit(c.look, 0, c.k);
+    S.add(
       c.x,
       air ? g + FLY * (1 - f * f) : sea ? WATER_Y - c.t * 0.1 : g,
       c.z,
-      c.k * PER + F.die + i,
+      c.k * PER + F.die + i - first,
       c.c,
       -0.3,
       Math.min(1, (sea ? 3 - c.t : 10 - c.t) / 2.5),

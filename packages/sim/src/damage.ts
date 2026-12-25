@@ -5,7 +5,9 @@ import { kill, removeBuilding } from './death.ts';
 import { atan2, cos, sin } from './exact.ts';
 import { reachable } from './movement.ts';
 import { canHit } from './orders.ts';
+import { rememberBlow } from './raid.ts';
 import { forNear } from './space.ts';
+import { noteDanger } from './steady.ts';
 import type { Damage, Fighter } from './types.ts';
 import type { World } from './world.ts';
 
@@ -66,8 +68,14 @@ export function hurt(world: World, t: Fighter, m: Damage): void {
     p.alarm = world.tick + 160;
     world.ev.push({ t: 'alarm', p: t.owner, x: t.x, z: t.z, b: t.k === 'b' });
   }
+  if (t.owner && m.owner && !p.ai && world.foe(t.owner, m.owner)) {
+    rememberBlow(world, p, t);
+  }
   if (t.owner && by && p.ai && world.foe(t.owner, m.owner)) {
     p.ai.threat = { x: t.x, z: t.z, t: world.tick, id: by.id };
+  }
+  if (p.plan && t.owner !== m.owner) {
+    noteDanger(world, p, t);
   }
   if (t.hp <= 0) {
     if (t.k === 'b') {

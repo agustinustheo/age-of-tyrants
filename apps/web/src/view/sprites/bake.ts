@@ -18,6 +18,10 @@ export interface Sheet {
   H: number;
   /** Frames in it. */
   n: number;
+  /** Its pixels for each pixel of a sheet at the normal size. */
+  scale: number;
+  /** The same sheet at a half and a quarter of the size, once somebody has zoomed out. */
+  small: THREE.WebGLRenderTarget[];
   /** Outlines of the frames someone has pointed at, one byte for each pixel. */
   solid: Record<number, Uint8Array>;
 }
@@ -26,6 +30,8 @@ export interface Sheet {
 export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}): Sheet {
   const { renderer: R, ...S } = theStudio();
   const n = frames.length;
+  const scale = o.scale ?? 1;
+  const ppu = PPU * scale;
   const box = measure(geos, frames, o);
   const { W, H, rows, tab } = pack(frames, box);
   const tt = new THREE.DataTexture(tab, n, 2, THREE.RGBAFormat, THREE.FloatType);
@@ -51,8 +57,8 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
   UNI.uTime.value = 0;
   R.setClearColor(0, 0);
   R.autoClear = false;
-  cam.right = W / PPU;
-  cam.top = mh / PPU;
+  cam.right = W / ppu;
+  cam.top = mh / ppu;
   cam.updateProjectionMatrix();
   cam.updateMatrixWorld();
   const bs = geos.map(
@@ -67,8 +73,8 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
           continue;
         }
         const e = gi ? { ...f, ...f.extra } : f;
-        const X = (x + box[i].ax) / PPU;
-        const Y = box[i].ay / PPU;
+        const X = (x + box[i].ax) / ppu;
+        const Y = box[i].ay / ppu;
         b.add(
           RIGHT[0] * X + UP[0] * Y,
           RIGHT[1] * X + UP[1] * Y + (f.y || 0),
@@ -106,7 +112,7 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
     at.scissor.set(0, r.y, W, r.h);
     at.scissorTest = true;
     S.blit.uniforms.o.value = r.y;
-    S.blit.uniforms.leaf.value = o.leaf ? 1 : 0;
+    S.blit.uniforms.leaf.value = o.leaf ? scale : 0;
     R.setRenderTarget(at);
     R.render(S.qs, S.qc);
   }
@@ -119,5 +125,5 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
   R.setClearColor(keep.clear, keep.alpha);
   UNI.uTime.value = keep.time;
   R.shadowMap.enabled = keep.shadows;
-  return { rt: at, tex: at.texture, tab: tt, places: tab, W, H, n, solid: {} };
+  return { rt: at, tex: at.texture, tab: tt, places: tab, W, H, n, scale, small: [], solid: {} };
 }

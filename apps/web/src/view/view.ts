@@ -17,23 +17,25 @@ import * as THREE from 'three';
 import { drawBuildings, drawRuins } from './buildings.ts';
 import { aimCamera, flat, groundAt, inView, screenAt } from './camera.ts';
 import { showEvent } from './effects.ts';
+import { Closeups, SHARPER } from './closeups.ts';
 import { Fog } from './fog.ts';
+import { Hidden } from './hidden.ts';
 import { paintGround, paintWater } from './ground.ts';
 import type { Ghost, OrderMark, Reach } from './marks.ts';
 import { drawFlag, drawGhosts, drawOrderMarks } from './marks.ts';
 import { drawMissiles } from './missiles.ts';
 import { Particles } from './particles.ts';
 import type { Shown } from './picking.ts';
-import { pick } from './picking.ts';
+import { pick, under } from './picking.ts';
 import { VIEW } from './projection.ts';
 import type { Corpse, FelledTree, Ruin } from './remains.ts';
 import { drawCorpses, drawFelledTrees } from './remains.ts';
 import type { Marks } from './rings.ts';
-import { outlineMarks, ringMarks, shadowMarks } from './rings.ts';
+import { outlineMarks, plotMarks, ringMarks, shadowMarks } from './rings.ts';
 import { drawResources, drawTufts } from './scenery.ts';
 import { dropSheets, sheetOf, trimSheets } from './sheets.ts';
 import type { Sheet } from './sprites/bake.ts';
-import { bakeBuilding, bakeNature, bakeUnit } from './sprites/frames.ts';
+import { bakeBuilding, bakeNature, bakeUnit, PER } from './sprites/frames.ts';
 import type { SpriteOptions } from './sprites/sprites.ts';
 import { Sprites } from './sprites/sprites.ts';
 import { openStudio } from './sprites/studio.ts';
@@ -47,6 +49,8 @@ import { drawUnits, unitY } from './units.ts';
 export interface FrameOptions {
   /** Ids of what is selected. */
   sel?: ReadonlySet<number>;
+  /** Id of what is under the pointer. */
+  hover?: number;
   /** Flags of rally points. */
   rally?: readonly (readonly [x: number, z: number, color: string])[];
   marks?: readonly OrderMark[];
@@ -105,6 +109,12 @@ export class View {
   readonly ring: Marks;
   readonly outline: Marks;
   readonly shade: Marks;
+  /** The outline of a building to be placed: nothing covers it. */
+  readonly plot: Marks;
+  readonly hidden = new Hidden();
+  private readonly closeups = new Closeups();
+  /** Id of what is under the pointer, or 0. */
+  hover = 0;
   private fog: Fog | null = null;
   private land: THREE.Group | null = null;
   private sprites: Record<string, Sprites> = {};
@@ -123,6 +133,7 @@ export class View {
     this.ring = ringMarks(this.scene);
     this.shade = shadowMarks(this.scene);
     this.outline = outlineMarks(this.scene);
+    this.plot = plotMarks(this.scene);
     this.resize();
   }
 
@@ -170,6 +181,7 @@ export class View {
     this.corpses = [];
     this.fellers = [];
     this.ruins = [];
+    this.hidden.clear();
     this.fx.clear();
     this.world = null;
     trimSheets();
@@ -185,6 +197,7 @@ export class View {
       s.dispose();
     }
     this.sprites = {};
+    this.closeups.clear();
   }
 
   // ---- sprites by what they show
@@ -192,29 +205,66 @@ export class View {
     return (this.sprites[key] ||= new Sprites(this.scene, sheetOf(key, make), layer, o));
   }
 
-  /** `vr` picks the tools a villager holds. */
-  unit(t: UnitModel, vr = 0): Sprites {
+  /**
+   * The pictures of a unit, and the number of the first one in them: up close every direction has a sheet of its own.
+   * `vr` picks the tools a villager holds.
+   */
+  unit(t: UnitModel, vr = 0, dir?: number): [pictures: Sprites, first: number] {
     const d = (unitOf(t) ?? UNITS.villager).domain;
     const ground = d !== 'air' && d !== 'water';
-    return this.sheet(`u${t}${vr}`, () => bakeUnit(t, vr), d === 'air' ? 9 : 7, {
-      unit: ground,
-      shadow: ground,
-    });
+    const layer = d === 'air' ? 9 : 7;
+    const o = { unit: ground, shadow: ground };
+    const key = `u${t}${vr}`;
+    if (dir !== undefined) {
+      const near = this.closeups.get(
+        `${key}/${dir}`,
+        () => bakeUnit(t, vr, SHARPER, dir),
+        (s) => new Sprites(this.scene, s, layer, o),
+      );
+      if (near) {
+        return [near, dir * PER];
+      }
+    }
+    return [this.sheet(key, () => bakeUnit(t, vr), layer, o), 0];
   }
 
   building(t: BuildingId, style: FactionId, rot: 0 | 1): Sprites {
     const flat = !!BUILDINGS[t].walk;
-    return this.sheet(`b${t}${style}${rot}`, () => bakeBuilding(t, style, rot), flat ? 2 : 5, {
-      flat,
-    });
+    return this.sharp(
+      `b${t}${style}${rot}`,
+      (scale) => bakeBuilding(t, style, rot, scale),
+      flat ? 2 : 5,
+      { flat },
+    );
+  }
+
+  /** The sheet that says where the picture of a building is solid. */
+  outlineOf(t: BuildingId, style: FactionId, rot: 0 | 1): Sheet {
+    return sheetOf(`b${t}${style}${rot}`, () => bakeBuilding(t, style, rot));
   }
 
   nature(k: NatureModel, v: number): Sprites {
     const flat = k === 'tuft';
-    return this.sheet(`n${k}${v}`, () => bakeNature(k, v), flat ? 3 : 5, {
+    return this.sharp(`n${k}${v}`, (scale) => bakeNature(k, v, scale), flat ? 3 : 5, {
       flat,
       shadow: !flat && k !== 'fish',
     });
+  }
+
+  /** The sharper sheet when the camera is close and it is ready, or else the usual one. */
+  private sharp(
+    key: string,
+    make: (scale: number) => Sheet,
+    layer: number,
+    o: SpriteOptions,
+  ): Sprites {
+    return (
+      this.closeups.get(
+        key,
+        () => make(SHARPER),
+        (s) => new Sprites(this.scene, s, layer, o),
+      ) ?? this.sheet(key, () => make(1), layer, o)
+    );
   }
 
   // ---- the camera and the pointer
@@ -263,6 +313,11 @@ export class View {
     return pick(this, mx, my, grow, skip);
   }
 
+  /** Everything under this pixel, what is picked first at the front. */
+  under(mx: number, my: number, grow = 0): Entity[] {
+    return under(this, mx, my, grow);
+  }
+
   unitY(u: Unit, x: number, z: number): number {
     return this.world ? unitY(this.world, u, x, z) : 0;
   }
@@ -286,10 +341,13 @@ export class View {
     this.camera();
     this.fog?.update(w.players[this.me], this.reveal, Math.min(1, dt * 5));
     this.shown.length = 0;
+    this.hover = o.clean ? 0 : (o.hover ?? 0);
+    this.closeups.begin(this.zoom);
+    this.fx.far = this.zoom < 0.4;
     for (const s of Object.values(this.sprites)) {
       s.begin();
     }
-    const marks = [this.ring, this.outline, this.shade];
+    const marks = [this.ring, this.outline, this.shade, this.plot];
     for (const m of marks) {
       m.begin();
     }
@@ -310,6 +368,7 @@ export class View {
     for (const s of Object.values(this.sprites)) {
       s.end(!o.clean);
     }
+    this.closeups.end(!o.clean);
     for (const m of marks) {
       m.end();
     }

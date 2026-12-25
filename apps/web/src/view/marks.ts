@@ -49,24 +49,18 @@ export function drawOrderMarks(v: View, w: World, marks: readonly OrderMark[]): 
 
 export function drawGhosts(v: View, w: World, ghosts: readonly Ghost[]): void {
   const p = w.players[v.me];
-  for (const g of ghosts) {
+  // those in front first: they hide the others, so that a line of walls is no thicker where two of them meet
+  for (const g of [...ghosts].sort((a, b) => b.tx + b.tz - a.tx - a.tz)) {
     const d = BUILDINGS[g.type];
     const W = g.rot ? d.d : d.w;
     const D = g.rot ? d.w : d.d;
     const x = g.tx + W / 2;
     const z = g.tz + D / 2;
     const y = d.water ? 0 : w.height(x, z);
-    v.building(g.type, FACTIONS[p.faction].style, g.rot).add(
-      x,
-      y,
-      z,
-      BF.full,
-      rgbOf(p.color),
-      0.5,
-      0.65,
-      g.ok ? 0 : 0.7,
-    );
-    v.outline.add(x, Math.max(y, WATER_Y), z, W, g.ok ? '#8dff9a' : '#ff4a35', D);
+    v.building(g.type, FACTIONS[p.faction].style, g.rot)
+      .as('plan')
+      .add(x, y, z, BF.full, rgbOf(p.color), 0.5, 0.65, g.ok ? 0 : 0.7);
+    v.plot.add(x, Math.max(y, WATER_Y), z, W, g.ok ? '#8dff9a' : '#ff4a35', D);
     if (d.range) {
       v.reach = [x, y, z, (p.bs[g.type].range ?? 0) + W / 2];
     }

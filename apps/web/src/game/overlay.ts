@@ -56,7 +56,9 @@ function healthBar(g: Battle, q: Shown): void {
     return;
   }
   const [a, b] = v.screen(q.x, q.y + q.h + (e.k === 'b' ? 0.5 : 0.22), q.z);
-  const W = Math.round(e.k === 'b' ? 26 + q.r * 22 : Math.max(24, q.r * 50));
+  // far out bars get shorter, so that those of an army do not cover it, and up close they grow
+  const k = Math.max(0.55, Math.min(1.6, Math.sqrt(v.zoom)));
+  const W = Math.round(k * (e.k === 'b' ? 26 + q.r * 22 : Math.max(24, q.r * 50)));
   const f = Math.max(0, e.hp / e.max);
   const X = Math.round(a - W / 2);
   const Y = Math.round(b);

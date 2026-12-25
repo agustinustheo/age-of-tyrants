@@ -7,9 +7,11 @@ import { UNITS } from './data/units.ts';
 import { defeat } from './death.ts';
 import { sq } from './exact.ts';
 import { updateBuilding } from './production.ts';
+import { trainAgain } from './repeat.ts';
 import { hasBuilding } from './rules.ts';
 import { updateSight } from './sight.ts';
 import { forNear, rebuildGrid, separate } from './space.ts';
+import { steadyWork } from './steady.ts';
 import { DT } from './time.ts';
 import type { HoldReason, Unit, WinReason } from './types.ts';
 import { updateUnit } from './units.ts';
@@ -72,6 +74,10 @@ export function stepWorld(world: World): void {
       }
       if (p.ai && (T + p.id * 7) % Math.round(DIFFICULTY[p.aiLevel ?? 'normal'].think * 20) === 0) {
         think(world, p);
+      }
+      if (!p.ai) {
+        steadyWork(world, p);
+        trainAgain(world, p);
       }
     }
   }

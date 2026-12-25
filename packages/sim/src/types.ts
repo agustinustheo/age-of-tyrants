@@ -190,6 +190,10 @@ export interface Unit {
   pi?: number;
   part?: boolean;
   rp?: number;
+  /** The tick on which this villager or boat found its work by itself. Unset when the work came from the player. */
+  auto?: number;
+  /** The player wants it to stand somewhere: 1 until it is there, then the tick on which it may look for work. */
+  stay?: number;
   dead?: boolean;
 }
 
@@ -253,6 +257,9 @@ export interface Building {
   wt?: number;
   wk2?: number;
   told?: 0 | 1;
+  /** It keeps training this, and since when it waits to order the next one. */
+  rep?: UnitId;
+  due?: number;
   lastHit?: number;
   dead?: boolean;
 }
@@ -335,6 +342,18 @@ export interface Ferry {
   t: number;
 }
 
+/** Soldiers a computer player has sent to an ally who called. */
+export interface Aid extends Point {
+  /** The ally. */
+  to: number;
+  ids: number[];
+  step: 'go' | 'stay' | 'home';
+  /** When they last fought there, or, on the way, when an enemy was last there. */
+  seen: number;
+  /** When they give up walking. */
+  until: number;
+}
+
 /** What a computer player has in mind. Saved with the battle. */
 export interface Mind {
   home: Point;
@@ -355,6 +374,27 @@ export interface Mind {
   band?: number[];
   rest?: number;
   ferries?: Ferry[];
+  /** Gone while nobody is away to help. */
+  aid?: Aid[];
+}
+
+/** Where someone was struck, and on which tick. */
+export type Blow = Point & { t: number };
+
+/** What villagers who work by themselves gather most of. */
+export type Focus = 'balanced' | ResourceKey;
+/** What a player has told their people to do by themselves. Saved with the battle. */
+export interface Plan {
+  /** Unset when villagers without an order wait for one. */
+  focus?: Focus;
+  /** Repeat training leaves the price of the next age alone. */
+  save?: 1;
+  /** Where their people were struck lately. */
+  danger?: (Point & { t: number })[];
+  /** When each hint was last given. */
+  told?: Record<string, number | undefined>;
+  /** No new try to find room for a farm before this tick. */
+  farm?: number;
 }
 
 export type Purse = Record<ResourceKey, number>;
@@ -369,6 +409,8 @@ export interface Player {
   /** null for a person. */
   aiLevel: DifficultyId | null;
   ai: Mind | null;
+  /** Set once the player has asked for anything in it. */
+  plan?: Plan;
   res: Purse;
   age: Age;
   /** In the order they were researched, which is the order they apply in. */
@@ -381,6 +423,10 @@ export interface Player {
   exp: Uint8Array;
   stat: Stats;
   alarm: number;
+  /** Tick of the last call to the allies. */
+  called?: number;
+  /** The last blow from an enemy player. Kept only for a person with an ally, who may call. */
+  struck?: Blow;
   market: Record<TradeKey, number>;
   /** Units and buildings as this player has them. */
   us: Record<UnitId, UnitStats>;
@@ -399,7 +445,25 @@ export interface Verdict {
   time: number;
 }
 
+/** What a computer ally says to a call. */
+export interface CallAnswer {
+  p: number;
+  /** Soldiers it sends now. */
+  n: number;
+  /** Soldiers who were already helping. */
+  had?: number;
+  /** It is attacked itself, has too few soldiers, no way to get there, or all of them fight elsewhere. */
+  why?: 'attacked' | 'few' | 'way' | 'away';
+}
+
+/**
+ * What a player may want to know: a camp would shorten the way home, no food is left nearby, repeat training waits for
+ * houses, or what they save for can be paid.
+ */
+export type HintKind = 'camp' | 'food' | 'houses' | 'ready';
+
 export type GameEvent =
+  | { t: 'hint'; p: number; what: HintKind; k?: ResourceKey }
   | { t: 'gone'; e: Resource }
   | { t: 'age' | 'tech'; p: number; id: TechId }
   | { t: 'defeat'; p: number }
@@ -414,6 +478,7 @@ export type GameEvent =
   | { t: 'shot'; kind: Missile; x: number; z: number; d: number }
   | { t: 'boom'; kind: Missile; x: number; z: number; r: number }
   | { t: 'alarm'; p: number; x: number; z: number; b: boolean }
+  | { t: 'call'; p: number; x: number; z: number; answers: CallAnswer[] }
   | { t: 'die'; type: UnitId; x: number; z: number; dir: number; owner: number; id: number }
   | { t: 'raise'; x: number; z: number }
   | RuinEvent
@@ -465,7 +530,11 @@ export type Command =
   | [op: 'cancel', building: number, place: number, id: UnitId | TechId]
   | [op: 'trade', what: TradeKey, buy: boolean]
   | [op: 'destroy', ids: number[]]
+  | [op: 'steady', focus: Focus | null]
+  | [op: 'repeat', buildings: number[], unit: UnitId, on: boolean]
+  | [op: 'save', on: boolean]
   | [op: 'bell']
+  | [op: 'call']
   | [op: 'eject', from: number]
   | [
       op: 'place',
@@ -508,6 +577,10 @@ export interface SavedPlayer {
   pop?: number;
   cap?: number;
   alarm?: number;
+  /** Only there after a call. */
+  called?: number;
+  struck?: Blow;
+  plan?: Plan;
   exp: Runs | null;
 }
 /** Terrain is not in here: it is made again from the config. */

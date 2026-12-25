@@ -14,6 +14,7 @@ import {
 } from './economy.ts';
 import { employFishers, employSettlers, employVillagers } from './gatherers.ts';
 import { manageFerries } from './overseas.ts';
+import { helpAllies } from './rescue.ts';
 import { buildTown, sendBuildersToSites } from './town.ts';
 import type { Turn } from './turn.ts';
 
@@ -35,6 +36,7 @@ export function think(world: World, p: Player): void {
   employFishers(t);
   balanceMarket(t);
   researchSomething(t);
+  helpAllies(t);
   commandArmy(t);
   fetchRelics(t);
   manageFerries(t);

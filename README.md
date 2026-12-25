@@ -45,10 +45,15 @@ The game also plays inside a claude.ai artifact that has the `room` capability. 
 - **Formations**: line, box, staggered, flank. **Stances**: aggressive, defensive, stand ground, no attack.
 - **Five maps**: steppe, river, islands, desert, snowbound fjord. Each battle has a new layout, in one of three sizes.
 - **Winning**: destroy every enemy, hold a Wonder for 200 seconds, or hold every amber relic for 200 seconds.
+- **Allies**: whoever is attacked can call for help (N), once every 40 seconds. Computer allies send some of their soldiers, and other players see where it is.
 - Fog of war, garrisons, town bell, walls and gates, market, relics, conversion, control groups, order queues, touch controls.
 - **Saved battles**: as many as you like, with names, beside autosaves of the last few minutes. Any of them can go to a file and come back from one.
 
-Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
+**Villagers without orders find work by themselves.** The button on the map (or I) chooses what comes first: Balanced, Food, Wood, Gold, Stone, or Off. They gather close to home, stay away from enemies, help to finish what you began to build, and lay out farms when no other food is left. An order from you always goes first, and whoever you stop or send somewhere stays there for half a minute. A click on a resource in the top bar changes the choice too.
+
+**Buildings can keep training.** Right-click a unit's button, or hold it on a phone, and the building orders the next one whenever you can pay and have room. The same again stops it. Click the next age before you can pay for it, and repeat training leaves its price alone.
+
+Press F1 in the game for the controls, F2 for the tech tree and F8 to report a bug. W A S D or the arrows scroll the map and the mouse wheel zooms. The other keys follow the defaults of Age of Empires II: Definitive Edition: double-click takes all of a kind on screen, another click at the same spot takes what stands behind, Ctrl + a letter goes to a building, Ctrl + Shift + the letter selects every one of them. Units enter a town center, tower or castle only by the Garrison button (T), Alt + right-click or the town bell.
 
 ## The 3D models
 
@@ -96,27 +101,29 @@ This is a pnpm workspace. Turborepo runs its scripts, Vite builds it and Vitest 
 | `packages/telemetry` | Error reports, bug reports and play statistics. A build without keys sends nothing: see [docs/telemetry.md](docs/telemetry.md)                                               |
 | `docs`, `scripts`    | Pictures for this page, and tools                                                                                                                                            |
 
-| Command           | What it does                                                                                               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------- |
-| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174 |
-| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                |
-| `pnpm start`      | Builds, and serves the game to this computer                                                               |
-| `pnpm host`       | The same, for everyone on the network                                                                      |
-| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                            |
-| `pnpm test`       | Runs all tests                                                                                             |
-| `pnpm typecheck`  | Checks the types                                                                                           |
-| `pnpm lint`       | Looks for mistakes                                                                                         |
-| `pnpm format`     | Formats every file                                                                                         |
-| `pnpm pace`       | Shows how fast computer players grow                                                                       |
-| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels     |
+| Command           | What it does                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`        | Runs the game with live updates, and the server for playing with friends beside it, on ports 5173 and 5174   |
+| `pnpm build`      | Builds the game into `apps/web/dist` and the server into `apps/server/dist`                                  |
+| `pnpm start`      | Builds, and serves the game to this computer                                                                 |
+| `pnpm host`       | The same, for everyone on the network                                                                        |
+| `pnpm cloudflare` | Builds, and puts the game on Cloudflare: see [docs/hosting.md](docs/hosting.md)                              |
+| `pnpm test`       | Runs all tests                                                                                               |
+| `pnpm typecheck`  | Checks the types                                                                                             |
+| `pnpm lint`       | Looks for mistakes                                                                                           |
+| `pnpm format`     | Formats every file                                                                                           |
+| `pnpm pace`       | Shows how fast computer players grow                                                                         |
+| `pnpm person`     | Lets a scripted person of normal pace play against a computer, with and without the tools that work for them |
+| `pnpm battles`    | Lets computer players fight whole battles and prints how each one went, for any maps, sizes and levels       |
+| `pnpm calls`      | Plays battles with and without calls to an ally, and prints what the calls were worth                        |
 
 `apps/web/dist` works on any plain file server, at any path. Only playing with friends needs a server. The one in `apps/server` is one file without dependencies: after a build, `PORT=8080 node apps/server/dist/main.js --host` runs it.
 
 Only orders travel between players, never the state of the battle, so everything in `packages/sim` must give the same result on every computer. Every order goes through `World.exec` as plain data and is checked there, because it may come from someone else's computer.
 
-The tests compare 26 whole battles, 95 maps and all 270 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
+The tests compare 26 whole battles, 95 maps and all 283 models with recordings of how they were. They also check the special mechanics, battles between several players with lag and lost messages, both servers, that no weapon, cape or shield passes through a body or a mount as it moves, and that everyone is the same size.
 
-Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side and `dev/frames.html` their sprite frames.
+Some pages stage things for a visual check: `dev/sheet.html` shows units and buildings in the game, `dev/scale.html` lines them up at their true size, `dev/creatures.html` shows the dinosaurs side by side, `dev/frames.html` their sprite frames and `dev/people.html` men and women at every work.
 
 [AGENTS.md](AGENTS.md) has the rules for changing the code.
 

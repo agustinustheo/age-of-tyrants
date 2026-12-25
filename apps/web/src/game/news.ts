@@ -1,10 +1,11 @@
 // What happened in the simulation, as messages, sounds and effects.
-import type { EventOf, EventType, GameEvent } from '@tyrants/sim';
-import { AGES, BUILDINGS, TECHS, UNITS } from '@tyrants/sim';
+import type { EventOf, EventType, GameEvent, ResourceKey } from '@tyrants/sim';
+import { AGES, BUILDINGS, FARM_LEAVES, TECHS, UNITS } from '@tyrants/sim';
 import type { SoundName } from '../audio/effects.ts';
 import { heat } from '../audio/music.ts';
 import { play } from '../audio/play.ts';
 import { STRIKES_AFTER } from '../view/units.ts';
+import { howToLook, mayCall, tellCall } from './call.ts';
 import type { Battle } from './game.ts';
 
 export type Alarm = EventOf<'alarm'> & {
@@ -118,9 +119,17 @@ function tell(g: Battle, e: GameEvent): void {
         raiseAlarm(g, e);
       }
       break;
+    case 'call':
+      tellCall(g, e);
+      break;
     case 'housed':
       if (mine) {
         g.say('Build more houses: your population is at its limit.', 'no');
+      }
+      break;
+    case 'hint':
+      if (mine) {
+        advise(g, e);
       }
       break;
     case 'fallow':
@@ -172,13 +181,51 @@ function tell(g: Battle, e: GameEvent): void {
   }
 }
 
+const CAMP: Record<ResourceKey, string> = {
+  f: 'The way home with food is long. A mill close to it saves time.',
+  w: 'The way home with wood is long. A lumber camp by the trees saves time.',
+  g: 'The way home with gold is long. A mining camp by the vein saves time.',
+  s: 'The way home with stone is long. A mining camp by the rocks saves time.',
+};
+
+/** What villagers and buildings that work by themselves have to say. */
+function advise(g: Battle, e: EventOf<'hint'>): void {
+  const p = g.w.players[g.me];
+  switch (e.what) {
+    case 'camp':
+      g.ui.log(CAMP[e.k ?? 'w']);
+      break;
+    case 'food': {
+      const leaves = p.plan?.focus && FARM_LEAVES[p.plan.focus];
+      const wood = (g.w.bCost(p, 'farm').w ?? 0) + (leaves ?? 0);
+      g.ui.log(
+        g.w.bldOk(p, 'farm')
+          ? 'No food is left near your town. Build a mill, then villagers can farm.'
+          : leaves === undefined
+            ? 'No food is left near your town. Build farms, or have free villagers gather food.'
+            : `No food is left near your town. Villagers lay out a farm when you have ${wood} wood.`,
+      );
+      break;
+    }
+    case 'houses':
+      g.ui.log('Repeat training waits: build more houses.');
+      break;
+    case 'ready':
+      play('coin');
+      g.ui.log(`You can pay for the ${AGES[p.age + 1]} now.`);
+      break;
+  }
+}
+
 function raiseAlarm(g: Battle, e: EventOf<'alarm'>): void {
   g.alarm = e;
   g.ui.ping(e.x, e.z);
   if (!g.v.inView(e.x, e.z, -2)) {
     play('alarm');
     if (g.w.time - g.alarmT > 15) {
-      g.ui.log(`Your ${e.b ? 'town is' : 'units are'} under attack! Press Space to look.`, true);
+      const who = e.b ? 'town is' : 'units are';
+      const call = mayCall(g) ? ', or N to call your allies' : '';
+      g.ui.log(`Your ${who} under attack! ${howToLook(call)}`, true);
     }
     g.alarmT = g.w.time;
   }

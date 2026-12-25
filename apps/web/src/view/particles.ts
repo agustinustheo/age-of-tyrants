@@ -43,6 +43,7 @@ const LOOK: Record<Puff, PuffLook> = {
   trail: [0.6, 0.06, 0.2, '#a39d97', 0.5, 0.1, 0.2, 0],
 };
 const SNOW_DUST = '#e6edf2';
+const TINY: ReadonlySet<Puff> = new Set(['drop', 'spark', 'chip', 'trail', 'heal']);
 
 interface Particle {
   /** Drawn under the units. */
@@ -95,6 +96,8 @@ export class Particles {
   private readonly strokes: Cloud;
   /** The dust is snow. */
   snow = false;
+  /** The camera is so far away that the smallest ones would only flicker. */
+  far = false;
 
   constructor(scene: THREE.Scene) {
     this.layers = [
@@ -117,7 +120,7 @@ export class Particles {
   }
 
   puff(x: number, y: number, z: number, k: Puff, s = 1): void {
-    if (this.P.length >= DOTS - 60) {
+    if (this.P.length >= DOTS - 60 || (this.far && TINY.has(k))) {
       return;
     }
     const R = Math.random;
