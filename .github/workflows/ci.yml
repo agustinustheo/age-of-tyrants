@@ -18,7 +18,7 @@ jobs:
     # only the public repository: its runs are free
     if: github.repository == 'agustinustheo/age-of-tyrants'
     name: ${{ matrix.name }}
-    # The recordings of the models were made on ARM. Some Intel processors round their last digit differently.
+    # The recordings of the models were made on ARM with Node 22. Others may round the last digit of a colour differently.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     strategy:
@@ -48,7 +48,7 @@ jobs:
       - &node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: ${{ matrix.run }}
@@ -71,7 +71,7 @@ jobs:
       # without the cache: what goes to the website does not come from an earlier run
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          node-version: 22
       - run: pnpm install --frozen-lockfile
       - run: pnpm cloudflare
         env:
