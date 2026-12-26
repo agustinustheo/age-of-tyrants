@@ -268,3 +268,53 @@
   outline: 3px solid var(--vp-c-brand-1);
   outline-offset: 3px;
 }
+
+/* ---- the ways in on the home page */
+.vp-doc .cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 28px 24px;
+  margin: 40px 0;
+  padding: 0;
+  list-style: none;
+}
+.vp-doc .cards li {
+  margin: 0;
+}
+.vp-doc .cards a {
+  display: block;
+  color: inherit;
+  font-weight: 400;
+  text-decoration: none;
+}
+.vp-doc .cards img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border: 2px solid;
+  border-color: #fff4 #0009 #0009 #fff4;
+  transition: filter 0.15s;
+}
+.vp-doc .cards a:hover img {
+  filter: brightness(1.15);
+}
+.vp-doc .cards a:focus-visible {
+  outline: 3px solid var(--vp-c-brand-1);
+  outline-offset: 4px;
+}
+.vp-doc .cards strong {
+  display: block;
+  margin-top: 12px;
+  font: 700 27px/1.1 var(--head);
+}
+.vp-doc .cards a:hover strong {
+  color: var(--vp-c-brand-1);
+}
+.vp-doc .cards span {
+  display: block;
+  margin-top: 4px;
+  color: var(--vp-c-text-2);
+  font-size: 18px;
+  line-height: 1.4;
+}
