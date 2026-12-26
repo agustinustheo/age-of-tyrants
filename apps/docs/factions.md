@@ -1,58 +1,58 @@
 ---
 title: Factions
-description: Eight dinosaur kingdoms, their Castle champions and how each one plays.
+description: Eight dinosaur kingdoms, their Castle champions and how to rule each one.
 ---
 
 # Factions
 
-All eight kingdoms share the core roster, then bend the rules with their own architecture, three perks, a Castle champion and a Tyrant Age unique technology. Every Castle champion also has an Elite upgrade in the Tyrant Age.
+All eight kingdoms share the core roster, then diverge through their own architecture, three perks, a Castle champion and a Tyrant Age unique technology. Every Castle champion also gains an Elite upgrade in the Tyrant Age.
 
 ## Iron Dominion
 
 > Black stone, red banners, and the largest jaws in the field.
 
-Tough stone walls, fast Barracks and Raptor Pens, and extra melee armour on your infantry and mounts make the Dominion hard to push back. Your Castle trains the **Tyrant Rider**, a knight on a full-grown Tyrannosaurus whose jaws bite through everyone in front of it. **Iron Hides** bolts heavy armour onto every giant beast you field, siege dinosaurs included. Wall early, win the melee scrap, and bring archers to keep enemy Halberdiers off your T-Rexes.
+The Iron Dominion holds spiked stone keeps for close war. Its walls, gates and heavy beasts carry extra hit points, while faster Barracks and Raptor Pens train infantry and mounts with extra melee armour. From the Castle rides the **Tyrant Rider**, a knight on a tyrannosaur whose jaws cleave ranks ahead; **Iron Hides** plates every heavy beast, siege included. Wall early and press melee, screening Tyrant Riders with archers against Halberdiers.
 
 ## Emerald Collective
 
 > You do not find the forest. The forest finds you.
 
-Your woodcutters chew through trees faster and your buildings cost less wood, so you expand before anyone else has a second camp up. Foot archers are cheaper and shoot farther right from the start, and in the Tyrant Age **Canopy Volleys** turns the whole Archery Range into a storm of shafts. Out of the Castle slips the **Shade Agent**, a hooded archer with a trained velociraptor who stays invisible until it strikes or walks right up to a guard. Use them to ambush villagers and Shamans behind enemy lines.
+The Emerald Collective builds in timber beneath the canopy, fighting by bow and ambush. Its woodcutters fell faster and buildings take less wood; foot archers cost less, and they and Skirmishers shoot farther from the start. From the Castle slips the **Shade Agent**, a hooded archer with a velociraptor, unseen until it strikes or nears a sentry; **Canopy Volleys** speeds fire across the Archery Range and Shade Agents. Expand early on cheap timber, then send Shade Agents after rival villagers and Shamans.
 
 ## Ivory Sultanate
 
 > The city walks when the Sultan walks.
 
-Faster gold mining and a tiny Market fee let you buy your way out of any shortage. Put a Market up early and raid with extra-sturdy Gallimimus **Dune Runners** while you pile up stone for a Castle. Once the **Siege Warden** walks out, a Brachiosaurus carrying a wooden archer fortress on its back, you own whichever hilltop it stands on. **Howdah Bastions** adds even more arrows to every volley; just keep Spearmen at its feet so nobody surrounds it.
+The Ivory Sultanate grew rich on desert gold and caravan trade, raising domed sandstone towns far from timber. Its miners cut gold faster, its Market charges a third of normal fees, and Gallimimus **Dune Runners** take heavier fire. From its Castle marches the **Siege Warden**, a Brachiosaurus carrying a timber archer fortress; **Howdah Bastions** adds extra arrows per volley. Raise an early Market, raid with Dune Runners while mining stone, and guard Siege Wardens with Spearmen.
 
 ## Pale Covenant
 
 > Every battlefield is a recruiting ground.
 
-Discounted infantry let you throw waves into the meat grinder, and slain enemy land units can stand straight back up as **Risen Bones** fighting for you. Faster-converting Shamans steal the biggest enemy mounts, and **Grave Pact** makes the dead rise oftener and hit much harder. Your Castle raises the **Bone Tyrant**, a skeletal T-Rex whose ribs let arrows pass almost harmlessly through it. Send it straight through archers and Castle fire, and keep it away from Halberdiers.
+The Pale Covenant keeps grey stone citadels lit by pale fire, treating battle as a harvest of soldiers. Its infantry cost less, Shamans convert faster, and slain enemy land units may rise as **Risen Bones**; **Grave Pact** raises them oftener and hardens their blows. From the Castle strides the **Bone Tyrant**, a skeletal tyrannosaur whose ribs let arrows pass almost harmlessly. Press cheap infantry with Shamans against rival mounts, and march Bone Tyrants through archers and Castles, clear of Halberdiers.
 
 ## Frostfang Clans
 
 > Winter has teeth, and we ride them.
 
-Hunt every Protoceratops, Dryosaurus and Pachycephalosaurus you spot, because your hunters bring meat home far faster than anyone else. Tougher infantry with harder-hitting swordsmen win drawn-out brawls, and **Berserkergang** heals every foot soldier over time. Your Castle trains the **Frostclaw**, a swift therizinosaur berserker whose wounds close on their own. Dive in, tear up a flank, then pull wounded Frostclaws back for a breather until they are whole again.
+The Frostfang Clans hold the northern snows from timber longhalls, living by hunt and winter war. Their hunters and herders gather meat far faster than rival realms, while tougher infantry and harder-striking swordsmen anchor the line. From the Castle charges the **Frostclaw**, a swift therizinosaur berserker whose wounds close unaided; **Berserkergang** heals all infantry over time, Frostclaws fastest. Hunt every Protoceratops, Dryosaurus and Pachycephalosaurus early, and pull wounded Frostclaws back until they mend.
 
 ## Sapphire Armada
 
 > Where the river goes, the Armada has already been.
 
-If there is water on the map, drop a Dock in the Nesting Age and let your turbo-charged Fishing Boats carry your food. Your warships are cheaper and sturdier, and your amphibious riders cost less and shrug off more punishment. The **River Reaper** is a Spinosaurus heavy mount that smashes warships in the water and walks straight up the beach to wreck the town behind them, with **Tidal Harness** giving every crocodile and Spinosaurus extra bite and speed.
+The Sapphire Armada rules coast and river from stone ports, treating water as its highway. Its Fishing Boats gather faster, warships are cheaper and sturdier, and amphibious riders cost less with extra hit points. The **River Reaper**, a Spinosaurus heavy mount, breaks warships at sea and walks ashore onto towns; **Tidal Harness** raises Marsh Ranger and River Reaper speed and attack. Raise a Nesting Age Dock where water allows, and carry the war from the straits.
 
 ## Jade Dynasty
 
 > One cut, ten thousand mornings of practice.
 
-Cheaper technologies let you grab Blacksmith and economy upgrades while your opponent is still saving for them, and faster farmers keep your food steady. Your infantry swing noticeably quicker than anyone else's, and **Way of the Crest** sharpens their blades further. From the Castle rides the **Crest Samurai**, a lightning-quick duelist built to hunt down rival Castle champions and heavy beasts before they can do their worst.
+The Jade Dynasty governs from white-walled pagodas, prizing discipline in study and swordsmanship. Its technologies cost less, farmers harvest faster, and infantry strike faster than any rival; **Way of the Crest** sharpens their blades further. From the Castle rides the **Crest Samurai**, a swift mounted duelist trained to hunt rival Castle champions and heavy beasts. Claim Blacksmith and economy upgrades while rivals still save, and hold Crest Samurai ready for the enemy's strongest beasts.
 
 ## Skybound Order
 
 > Bring powder. Bring goggles. Let go of the reins.
 
-Your buildings see farther, while cheaper flyers pour out of a faster Aerie. Put Skybacks in the air early to watch the whole map and rattle isolated woodcutters. Once your Castle stands, the **Storm Quetzal** takes off with a belly full of lit powder kegs, and **Black Powder Rain** makes every bombing run wider and meaner. Send Skylancers ahead to clear the sky, and stay clear of massed Skirmishers and towers with Sky Nets.
+The Skybound Order watches from copper-domed towers, carrying war above the walls. Its buildings see farther, flyers cost less and the Aerie trains faster. From the Castle rises the **Storm Quetzal**, a Quetzalcoatlus carrying lit powder kegs; **Black Powder Rain** strengthens every bomb and widens its blast. Send Skybacks early to map the realm and raid woodcutters; escort bombers with Skylancers, and avoid Skirmishers and towers with Sky Nets.
 
 For exact bonuses, unit stats and costs for all eight factions, see [Factions in the numbers](/numbers/factions).

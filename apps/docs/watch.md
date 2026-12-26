@@ -1,23 +1,23 @@
 ---
 title: Watch a battle
-description: Sit back while computers fight or spectate a live match between friends.
+description: Watch computer kingdoms wage war, or follow a live battle between friends.
 ---
 
 # Watch a battle
 
-Sometimes you want dinner in one hand and four dinosaur kingdoms tearing each other apart on screen. Watching only reads the simulation, so a battle unfolds identically with or without viewers.
+Watch computer kingdoms wage war on a fresh map, or follow a live match between friends. Watching only reads the simulation, so a battle unfolds identically with or without viewers.
 
 ![A battle between four computer players, with their scores](../../docs/watch.jpg)
 
 ## Watch computer players
 
-Choose **New battle** on the title screen and switch to **Watch** at the top. Pick **2 to 6** seats with any mix of factions, difficulty levels and sides, plus an optional time limit (30, 60 or 90 minutes). Click **Watch**.
+Choose **New battle** on the title screen and switch to **Watch** at the top. Set **2 to 6** seats with any mix of factions, difficulty levels and sides, plus an optional time limit (30, 60 or 90 minutes), then click **Watch**.
 
-An automatic director scouts the battlefield and swings the camera to fights, marches, age advances and falling towns. On **Auto** speed, quiet stretches hurry along up to 4× and fights slow down toward 1×, or you can lock the pace to `1×`, `2×`, `4×` or `8×`. When the dust settles, a timeline chart compares score, army size and villagers across the whole match.
+An automatic director scouts the field and moves the camera to clashes, marches, age advances and falling towns. On **Auto** speed, quiet stretches run up to 4× and battles slow toward 1×, or you can lock the pace to `1×`, `2×`, `4×` or `8×`. When the battle ends, a timeline chart compares score, army size and villagers from start to finish.
 
 ## Watch friends
 
-Open a friend's room link once the seats are full or the battle is under way, or click **Only watch** before it begins. Up to **6 people** can watch at once on desktop or phone, and the players see who is watching. Nobody waits for viewers: the host sends a snapshot of the live battle and your browser runs the same turns independently. You see the whole map with no fog of war, so keep quiet about what the other side is building.
+Open a friend's room link once the seats are full or the battle is under way, or click **Only watch** before it begins. Up to **6 people** can watch at once on desktop or phone, and the players see who is watching. Nobody waits for viewers: the host sends a copy of the live battle and your browser plays the same turns independently. Viewers see the whole map with no fog of war.
 
 ## Camera and clean view
 

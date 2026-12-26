@@ -13,23 +13,23 @@ cards:
     link: ./controls
     picture: snow.jpg
   - title: 'Economy'
-    text: 'Keep the food coming while villagers handle the routine clicks.'
+    text: 'Feed your town while idle villagers tend camps and farms.'
     link: ./economy
     picture: carrying.jpg
   - title: 'Combat'
-    text: 'What beats what, from Spearmen to Skybombers.'
+    text: 'Counters and siegecraft by land, sea and air.'
     link: ./combat
     picture: sea.jpg
   - title: 'Factions'
-    text: 'Eight kingdoms, from T-Rex shock riders to powder-dropping Quetzals.'
+    text: 'Eight kingdoms with distinct perks and Castle champions.'
     link: ./factions
     picture: iron.jpg
   - title: 'Maps and winning'
-    text: 'Five lands to fight over and how a battle ends.'
+    text: 'Five lands to contest and three ways to win.'
     link: ./maps
     picture: lands.jpg
   - title: 'Computer players'
-    text: 'Fair opponents with real hands, and allies who back you up.'
+    text: 'Four computer levels, and allies that answer your call.'
     link: ./computers
     picture: desert.jpg
   - title: 'Play with friends'
@@ -37,7 +37,7 @@ cards:
     link: ./friends
     picture: allies.jpg
   - title: 'Watch a battle'
-    text: 'Sit back while computers clash or spectate your friends live.'
+    text: 'Watch computer kingdoms fight, or follow friends live.'
     link: ./watch
     picture: watch.jpg
 ---

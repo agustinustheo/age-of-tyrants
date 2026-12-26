@@ -46,7 +46,7 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 | `packages/net`       | Multiplayer match logic: turns, checksums, drift repair, seat proofs and spectating           |
 | `packages/rooms`     | Shared server rules: room admission, limits and settings                                      |
 | `packages/models`    | Procedural 3D models and skin painting built on Three.js                                      |
-| `packages/assets`    | Paintings (`art/` generated from `concept/`) and public-domain audio (`audio/CREDITS.md`)     |
+| `packages/assets`    | Paintings (`art/`) and public-domain audio (`audio/CREDITS.md`)                               |
 | `packages/telemetry` | Error reports, bug reports and play statistics (sends nothing without keys)                   |
 | `docs`, `scripts`    | Shared documentation images, hosting and telemetry guides, and balance scripts                |
 
