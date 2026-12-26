@@ -15,8 +15,8 @@ export const FFMPEG = process.env.FFMPEG || '/opt/homebrew/bin/ffmpeg';
 const ASSETS = fileURLToPath(new URL('..', import.meta.resolve('@tyrants/assets')));
 /** The music and the sound effects: `title.mp3`, `clash3.mp3`. */
 export const AUDIO = join(ASSETS, 'audio');
-/** The paintings at their full size. */
-export const CONCEPT = join(ASSETS, 'concept');
+/** The paintings of the title and the factions. */
+export const ART = join(ASSETS, 'art');
 
 /**
  * Serves the built game (apps/web/dist) with the game's own server on this computer only.

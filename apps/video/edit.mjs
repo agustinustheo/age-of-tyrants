@@ -1,7 +1,7 @@
 // Cuts the trailer from the recorded shots, the paintings and the game's own music and sounds.
 //
 //   node apps/video/edit.mjs                         -> <work>/trailer.mp4, <work>/trailer-small.mp4 and <work>/poster.png
-//   node apps/video/edit.mjs --art <folder>          paintings from another folder (default: the concept folder of @tyrants/assets)
+//   node apps/video/edit.mjs --art <folder>          paintings from another folder (default: the art folder of @tyrants/assets)
 //   node apps/video/edit.mjs --painting emerald=<file>   one painting from somewhere else; may be given more than once
 //   node apps/video/edit.mjs --list                  print the cut list and stop
 //   node apps/video/edit.mjs --steps words,paintings only these steps: words paintings sounds picture sound join small
@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { launch } from './lib/chrome.mjs';
-import { AUDIO, CONCEPT, FFMPEG, WORK, serveGame } from './lib/game.mjs';
+import { ART as PAINTINGS, AUDIO, FFMPEG, WORK, serveGame } from './lib/game.mjs';
 
 const FFPROBE = FFMPEG.replace(/ffmpeg$/, 'ffprobe'),
   GAME = 48943,
@@ -35,11 +35,11 @@ const args = process.argv.slice(2),
   };
 
 // ---------------------------------------------------------------- the paintings: change them here, or with --art and --painting
-const ART = resolve(flags('--art')[0] || CONCEPT);
+const ART = resolve(flags('--art')[0] || PAINTINGS);
 const PAINT = Object.fromEntries(
   ['title', 'emerald', 'jade', 'frost', 'sky', 'sapphire', 'ivory', 'pale', 'iron'].map((k) => [
     k,
-    join(ART, k + '.png'),
+    ['.png', '.jpg'].map((end) => join(ART, k + end)).find(existsSync) ?? join(ART, k + '.jpg'),
   ]),
 );
 for (const p of flags('--painting')) {
