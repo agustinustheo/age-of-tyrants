@@ -39,7 +39,7 @@ Context attached to errors: build release, location (`where`, `place`), map, siz
 
 ### Bug reports
 
-Opened via `F8` (including on the title screen), the Game menu or the crash box. Players write a note, choose whether to attach a panel-free battlefield screenshot and `battle.json` (with players anonymised to Player 1, Player 2 and so on), review the full list of attached facts and press Send (or copy/download if sending is off or blocked).
+Opened via `F8` (including on the title screen), the Game menu or the crash box. Players write a note, choose whether to attach a panel-free battlefield screenshot and `battle.json` (with players anonymised to Player 1, Player 2 and so on), review the full list of attached facts and press Send (or copy/download if sending is off or blocked). A report written after an error links directly to that error in Sentry.
 
 ## Privacy
 
@@ -65,7 +65,7 @@ Opened via `F8` (including on the title screen), the Game menu or the crash box.
 | `VITE_POSTHOG_HOST`                                 | Web build   | PostHog endpoint (defaults to `https://us.i.posthog.com`)                                                  |
 | `VITE_ENVIRONMENT`                                  | Web build   | Environment tag on client reports (defaults to `production`)                                               |
 | `SENTRY_AUTH_TOKEN`, `SENTRY_ORG`, `SENTRY_PROJECT` | Web build   | Uploads source maps to Sentry during build without shipping maps in `dist` (`SENTRY_AUTH_TOKEN` is secret) |
-| `GIT_COMMIT`                                        | Web build   | Commit hash fallback when building without `.git`                                                          |
+| `GIT_COMMIT`                                        | Web build   | Commit hash used in the release tag whenever set, overriding `.git`                                        |
 | `SENTRY_DSN`                                        | Node server | Sentry DSN for server crash reports (`apps/cloudflare` sends none)                                         |
 | `SENTRY_ENVIRONMENT`                                | Node server | Environment label for server crash reports                                                                 |
 

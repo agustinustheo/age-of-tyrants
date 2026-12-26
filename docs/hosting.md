@@ -13,7 +13,7 @@ pnpm install
 pnpm cloudflare
 ```
 
-The first deploy opens your browser to sign in, asks for your subdomain, generates a `ROOM_SECRET` automatically and puts the game at `https://age-of-tyrants.<your name>.workers.dev`. Run the same command later to publish updates.
+The first deploy opens your browser to sign in, asks for your subdomain, generates a `ROOM_SECRET` automatically and puts the game at `https://age-of-tyrants.<your name>.workers.dev`. Later deploys keep that secret and publish the new build.
 
 If `pnpm` runs builds on another machine, pull the build back as shown in [AGENTS.md](../AGENTS.md), then run `node apps/cloudflare/deploy.ts` locally.
 
@@ -116,26 +116,26 @@ When daily quota runs out, players see that online play reopens at midnight UTC;
 
 Node reads environment variables; Cloudflare reads `vars` in `apps/cloudflare/wrangler.jsonc` (`PUBLIC_URL`, `ALLOWED_ORIGINS`, `LIST_ROOMS`, `MAX_ROOMS`; redeploy after editing, and check `/healthz` for mistakes). Generate `ROOM_SECRET` with `openssl rand -hex 32`.
 
-| Variable          | Meaning                                                                                                                | Default                               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| `PORT`            | Listening port (most hosts set this)                                                                                   | `5173` (`8080` in Docker)             |
-| `HOST`            | Bind address (`0.0.0.0` for all interfaces)                                                                            | local only (`0.0.0.0` in Docker)      |
-| `PUBLIC_URL`      | Public game URL, e.g. `https://tyrants.example.com`, used in invitation links                                          | unset                                 |
-| `ROOM_SECRET`     | Persistent random secret proving seat ownership across restarts                                                        | unset (auto-generated on Cloudflare)  |
-| `TRUST_PROXY`     | Proxy hops in front of the server for `X-Real-IP` / `X-Forwarded-For` rate limits                                      | `0`                                   |
-| `ALLOWED_ORIGINS` | Comma-separated external origins allowed to connect (`*` for all); own origin is always allowed                        | none                                  |
-| `LIST_ROOMS`      | `yes` lists open rooms to everyone; `no` requires a link or five-letter code                                           | `yes` (`no` in Docker and Cloudflare) |
-| `MAX_ROOMS`       | Maximum concurrent rooms                                                                                               | `300`                                 |
-| `WEB_DIR`         | Folder holding the built static game                                                                                   | `apps/web/dist`                       |
-| `SENTRY_DSN`      | Sentry project DSN for Node server crash reports (`SENTRY_ENVIRONMENT` labels them); Cloudflare sends no server errors | unset                                 |
+| Variable          | Meaning                                                                                                                                                     | Default                                                               |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `PORT`            | Listening port (most hosts set this)                                                                                                                        | `5173` (`8080` in Docker)                                             |
+| `HOST`            | Bind address (`0.0.0.0` for all interfaces)                                                                                                                 | local only (`0.0.0.0` in Docker)                                      |
+| `PUBLIC_URL`      | Public game URL, e.g. `https://tyrants.example.com`, used in invitation links                                                                               | unset                                                                 |
+| `ROOM_SECRET`     | Persistent random secret proving seat ownership across restarts; without it rooms still return after a restart, though anyone can claim to have been in one | unset (auto-generated on first Cloudflare deploy and kept afterwards) |
+| `TRUST_PROXY`     | Proxy hops in front of the server for `X-Real-IP` / `X-Forwarded-For` rate limits                                                                           | `0`                                                                   |
+| `ALLOWED_ORIGINS` | Comma-separated external origins allowed to connect (`*` for all); own origin is always allowed                                                             | none                                                                  |
+| `LIST_ROOMS`      | `yes` lists open rooms to everyone; `no` requires a link or five-character code                                                                             | `yes` (`no` in Docker and Cloudflare)                                 |
+| `MAX_ROOMS`       | Maximum concurrent rooms                                                                                                                                    | `300`                                                                 |
+| `WEB_DIR`         | Folder holding the built static game                                                                                                                        | `apps/web/dist`                                                       |
+| `SENTRY_DSN`      | Sentry project DSN for Node server crash reports (`SENTRY_ENVIRONMENT` labels them); Cloudflare sends no server errors                                      | unset                                                                 |
 
 Client error and statistics keys (`VITE_SENTRY_DSN`, `VITE_POSTHOG_KEY`) are baked into the page at build time: pass them before `pnpm cloudflare` or as Docker `--build-arg`. See [telemetry.md](telemetry.md).
 
 ## Rate limits
 
-| Scope                 | Limit (Node)                                                                    | Notes                                                                    |
-| --------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| Per IP address        | 100 concurrent sockets; 12 new rooms burst then 3/min; 20 bad codes then 10/min | Cloudflare limits to ~120 connects/min per IP without the 100-socket cap |
-| Per player connection | 90 messages/s, 256 kB/s, 64 kB max single message                               | Applies to both servers                                                  |
-| Per room              | 12 player sockets (6 seated), 6 watchers                                        | Excess watchers see that the room is full of viewers                     |
-| Per watcher           | 30 messages burst, then 1/s (forwarded to host only)                            | Keeps spectators lightweight                                             |
+| Scope                 | Limit (Node)                                                                    | Notes                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| Per IP address        | 100 concurrent sockets; 12 new rooms burst then 3/min; 20 bad codes then 10/min | Cloudflare limits to ~120 connects/min per IP, and its 100-socket limit applies only to the list of rooms |
+| Per player connection | 90 messages/s, 256 kB/s, 64 kB max single message                               | Applies to both servers                                                                                   |
+| Per room              | 12 player sockets (6 seated), 6 watchers                                        | Excess watchers see that the room is full of viewers                                                      |
+| Per watcher           | 30 messages burst, then 1/s (forwarded to host only)                            | Keeps spectators lightweight                                                                              |

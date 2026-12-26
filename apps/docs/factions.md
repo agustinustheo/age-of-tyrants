@@ -17,7 +17,7 @@ Tough stone walls, fast Barracks and Raptor Pens, and extra melee armour on your
 
 > You do not find the forest. The forest finds you.
 
-Your woodcutters chew through trees faster and your buildings cost less wood, so you expand before anyone else has a second camp up. Cheaper foot archers with longer reach rule the Fang Age, and **Canopy Volleys** turns the whole Archery Range into a storm of shafts. Out of the Castle slips the **Shade Agent**, a hooded archer with a trained velociraptor who stays invisible until it strikes or walks right up to a guard. Use them to ambush villagers and Shamans behind enemy lines.
+Your woodcutters chew through trees faster and your buildings cost less wood, so you expand before anyone else has a second camp up. Foot archers are cheaper and shoot farther right from the start, and in the Tyrant Age **Canopy Volleys** turns the whole Archery Range into a storm of shafts. Out of the Castle slips the **Shade Agent**, a hooded archer with a trained velociraptor who stays invisible until it strikes or walks right up to a guard. Use them to ambush villagers and Shamans behind enemy lines.
 
 ## Ivory Sultanate
 

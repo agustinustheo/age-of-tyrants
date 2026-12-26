@@ -9,10 +9,10 @@ Computer opponents pay full price for every villager, wait for buildings to go u
 
 ## Four levels
 
-- **Squire**: Gathers slower than you, moves gently and waits well into the match before attacking. Pick this when you are learning the ropes.
+- **Squire**: Keeps less of every resource load it brings home, moves gently and waits well into the match before attacking. Pick this when you are learning the ropes.
 - **Knight**: Plays by the exact same rules as you at a relaxed human pace. A fair fight once you know the basics.
 - **Warlord**: Still gets no free resources or extra speed, just quicker hands and the sense to pull back from a bad fight.
-- **Tyrant**: The only level that cheats. It starts richer and out-clicks any human, gathering and training faster too.
+- **Tyrant**: The only level that cheats. It starts richer, keeps more from every resource load, trains and researches faster, and out-clicks any human.
 
 ## Real hands, fair eyes
 

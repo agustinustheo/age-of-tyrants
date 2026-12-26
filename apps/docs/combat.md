@@ -23,7 +23,7 @@ Amphibious **Marsh Rangers** on giant crocodiles raid coastal villagers and slip
 
 ## In the air
 
-Flyers ignore water, woods and walls. **Skybacks** scout and harass woodcutters, **Skylancers** hunt flyers and siege, and **Skybombers** drop powder kegs on buildings (escort them with Skylancers). Only ranged units, Galleys, flyers and arrow buildings hit air; research **Sky Nets** against bombers.
+Flyers ignore water, woods and walls. **Skybacks** scout and harass woodcutters, **Skylancers** hunt flyers and siege, and **Skybombers** drop powder kegs on buildings (escort them with Skylancers). Only arrow and javelin units (Archers, Skirmishers, Dune Runners, Shade Agents, Siege Wardens, Galleys, Skybacks and Skylancers) and arrow-firing buildings can hit flyers; bombers, siege and Cannon Galleons cannot. Research **Sky Nets** against bombers.
 
 ## Siege, formations and allies
 
@@ -33,6 +33,6 @@ Triceratops **Breachers** smash gates, Stegosaurus **Spinethrowers** lob rocks i
 
 ![Riders and a flyer break into a desert town](../../docs/desert.jpg)
 
-When raiders hit your land, press `N` so computer allies send soldiers straight away.
+When raiders hit your land, press `N` so computer allies send soldiers straight away, unless their own town is under attack.
 
 For unit stats, attack bonuses, conversion times and upgrades, see [Units and counters](/numbers/units) and [Buildings and upgrades](/numbers/upgrades).

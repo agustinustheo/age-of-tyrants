@@ -17,7 +17,7 @@ Learn these ten first and you can play comfortably from your very first battle.
 | Select units or buildings          | Left-click or drag (`Alt` + drag for soldiers) |
 | Move, attack, gather or build      | Right-click (`Shift` + right-click to queue)   |
 | Jump to your Town Center           | `H`                                            |
-| Next idle villager or soldier      | `.` or `,`                                     |
+| Next idle villager / soldier       | `.` (villager) / `,` (soldier)                 |
 | Choose what free villagers gather  | `I`, then `1` to `6`                           |
 | Keep training a unit automatically | Right-click its button, or `Alt` + its key     |
 | Select your whole army             | `M`                                            |
@@ -52,16 +52,16 @@ A plain right-click never hides troops inside a building by accident. Use `Alt` 
 
 ## Groups, camera and pace
 
-| Action                         | Key                                                       |
-| ------------------------------ | --------------------------------------------------------- |
-| Set control group              | `Ctrl` + `0` to `9`                                       |
-| Call control group             | `0` to `9` (twice to centre; `Shift` + `0` to `9` to add) |
-| All idle villagers or soldiers | `Shift` + `.` or `,` (or `Ctrl` + `.` or `,`)             |
-| Jump to last alarm             | `Home`                                                    |
-| Zoom in or out                 | `PageUp` / `PageDown`                                     |
-| Pause / slower / faster        | `P` (or `F3`) / `-` / `+`                                 |
-| Remove one / all selected      | `Del` (or `Backspace`) / `Shift` + `Del`                  |
-| Chat in a friends match        | `Enter`                                                   |
+| Action                        | Key                                                                  |
+| ----------------------------- | -------------------------------------------------------------------- |
+| Set control group             | `Ctrl` + `0` to `9`                                                  |
+| Call control group            | `0` to `9` (twice to centre; `Shift` + `0` to `9` to add)            |
+| All idle villagers / soldiers | `Shift` + `.` (villagers) / `Shift` + `,` (soldiers), or with `Ctrl` |
+| Jump to last alarm            | `Home`                                                               |
+| Zoom in or out                | `PageUp` / `PageDown`                                                |
+| Pause / slower / faster       | `P` (or `F3`) / `-` / `+`                                            |
+| Remove one / all selected     | `Del` (or `Backspace`) / `Shift` + `Del`                             |
+| Chat in a friends match       | `Enter`                                                              |
 
 Finished buildings other than walls ask for a second press of `Del` within a few seconds so you never flatten your own Castle by mistake.
 

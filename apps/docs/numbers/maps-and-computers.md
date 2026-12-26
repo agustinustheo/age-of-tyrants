@@ -29,12 +29,14 @@ description: Map tile dimensions, victory timers, computer difficulty settings, 
 
 ## Computer difficulty levels
 
-| Level   | Max APM | Economy | Starting bonus        | Reaction | Think | Target villagers | First attack wait |
-| ------- | ------: | ------: | --------------------- | -------: | ----: | ---------------: | ----------------: |
-| Squire  |      18 |   0.65× | None                  |      8 s | 2.6 s |               22 |            14 min |
-| Knight  |      21 |      1× | None                  |      4 s | 2.4 s |               42 |              None |
-| Warlord |      40 |      1× | None                  |    2.5 s | 1.2 s |               62 |              None |
-| Tyrant  |     120 |    1.4× | +300 Food, Wood, Gold |    1.2 s | 0.6 s |               78 |              None |
+**Load kept** is how much of each dropped-off load reaches the computer's stock (villagers gather at normal speed). Only **Tyrant** also trains and researches 40% faster; Squire trains and researches at normal speed.
+
+| Level   | Max APM | Load kept | Train and research | Starting bonus        | Reaction | Think | Target villagers | First attack wait |
+| ------- | ------: | --------: | -----------------: | --------------------- | -------: | ----: | ---------------: | ----------------: |
+| Squire  |      18 |       65% |                 1× | None                  |      8 s | 2.6 s |               22 |            14 min |
+| Knight  |      21 |      100% |                 1× | None                  |      4 s | 2.4 s |               42 |              None |
+| Warlord |      40 |      100% |                 1× | None                  |    2.5 s | 1.2 s |               62 |              None |
+| Tyrant  |     120 |      140% |               1.4× | +300 Food, Wood, Gold |    1.2 s | 0.6 s |               78 |              None |
 
 ### Action budget rules
 

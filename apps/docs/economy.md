@@ -11,9 +11,9 @@ A busy town beats a clever army almost every time. Keep villagers training, shor
 
 ## Short walks and wild food
 
-Drop every **Lumber Camp**, **Mill** and **Mining Camp** flush against what you are gathering. Villagers who finish a camp or Dock start working nearby straight away.
+Drop camps flush against what you are gathering: your Town Center takes all four resources, a **Mill** or **Dock** takes food, a **Lumber Camp** takes wood, and a **Mining Camp** takes gold and stone. Villagers who finish a camp or Dock start working nearby straight away.
 
-Eat wild food before farming. Walk past tame Protoceratops to claim them, hunt Dryosaurus before they bolt, and send a group after Pachycephalosaurus because they fight back. Villagers can fish from the bank when shoals hug the shore, while **Fishing Boats** gather faster in deep water. When wild food dries up, lay **Farms** beside your Town Center and Mill; dry farms reseed themselves while you have wood.
+Eat wild food before farming. Walk past tame Protoceratops to claim them, hunt Dryosaurus before they bolt, and send a group after Pachycephalosaurus because they fight back. Villagers can fish from the bank when shoals hug the shore, while **Fishing Boats** gather faster in deep water. When wild food dries up, build a **Mill** so you can lay **Farms**; each Farm feeds one villager and reseeds itself while you have wood.
 
 ## Villagers without orders
 
@@ -27,6 +27,6 @@ Right-click any unit button (or press `Alt` + its key) to keep training on repea
 
 Four ages open the tech tree: **Nesting**, **Feather**, **Fang** and **Tyrant**. Advancing needs two distinct finished buildings from your age (a Castle counts alone in Fang Age). Click the next age early to save for it without stopping repeat training.
 
-Standard battles cap at **150** population, with giant unique dinosaurs taking 2 or 3 slots. Trade out of shortages at a **Market**, send **Shamans** to carry amber relics into a **Shrine** for steady gold, and save solo battles from the Game menu.
+Every new battle caps at **150** population, with giant unique dinosaurs taking 2 or 3 slots. Trade out of shortages at a **Market**, send **Shamans** to carry amber relics into a **Shrine** for steady gold, and save named solo battles from the Game menu alongside automatic rolling saves.
 
 For exact gather speeds, age costs, market prices and economy upgrades, see [Economy and ages](/numbers/economy).

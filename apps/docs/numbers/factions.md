@@ -5,7 +5,7 @@ description: Exact perks, unique units and unique technologies for all eight kin
 
 # Factions
 
-Every Castle unique technology costs **500 Food, 450 Gold** (50 s, Tyrant Age). Every **Elite** unique unit upgrade costs **800 Food, 600 Gold** (60 s, Tyrant Age) and grants **+20% HP and +20% attack**.
+Base prices: every Castle unique technology costs **500 Food, 450 Gold** (50 s, Tyrant Age), and every **Elite** unique unit upgrade costs **800 Food, 600 Gold** (60 s, Tyrant Age) for **+20% HP and +20% attack**. Jade Dynasty pays 15% less for both.
 
 ## Overview
 

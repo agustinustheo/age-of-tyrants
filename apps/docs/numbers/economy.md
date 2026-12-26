@@ -7,7 +7,7 @@ description: Starting stocks, gathering speeds, market prices, population limits
 
 ## Starting stock
 
-Every Standard battle starts with 1 Town Center, 4 Villagers, 1 Flanker and 4 tame Protoceratops.
+Every battle starts with 1 Town Center, 4 Villagers, 1 Flanker and 4 tame Protoceratops.
 
 | Start                       |  Food |  Wood |  Gold | Stone | Starting age |
 | --------------------------- | ----: | ----: | ----: | ----: | ------------ |
@@ -17,7 +17,7 @@ Every Standard battle starts with 1 Town Center, 4 Villagers, 1 Flanker and 4 ta
 
 ## Gathering rates and nodes
 
-Villagers carry **10** per trip; Fishing Boats carry **20**.
+Villagers carry **10** per trip; Fishing Boats carry **20**. Drop-off buildings take in: Town Center all four resources, Mill and Dock food, Lumber Camp wood, Mining Camp gold and stone. Farms require a Mill, support one villager each and reseed automatically while you have wood. Solo battles keep three rolling autosaves (one every three minutes) alongside named saves.
 
 | Source                        | Resource | Amount per node | Base speed (per s) |
 | ----------------------------- | -------- | --------------: | -----------------: |
@@ -44,7 +44,7 @@ Villagers carry **10** per trip; Fishing Boats carry **20**.
 
 | Rule                         | Value                                                      |
 | ---------------------------- | ---------------------------------------------------------- |
-| Standard cap                 | 150                                                        |
+| New battle cap               | 150                                                        |
 | Town Center / House / Castle | 5 / 5 / 20                                                 |
 | Standard unit                | 1                                                          |
 | Heavy unique beasts          | 2 (Tyrant Rider, Bone Tyrant, River Reaper, Storm Quetzal) |
@@ -53,15 +53,16 @@ Villagers carry **10** per trip; Fishing Boats carry **20**.
 
 ## Market
 
-| Rule             | Value                                    |
-| ---------------- | ---------------------------------------- |
-| Lot size         | 100                                      |
-| Starting prices  | 100 Gold (Food), 100 (Wood), 130 (Stone) |
-| Price step       | +3 on buy (max 900), -3 on sell (min 20) |
-| Base trading fee | 30%                                      |
-| Coinage          | -15 percentage points                    |
-| Ivory Sultanate  | Starts at 10% (drops to 5% with Coinage) |
-| Minimum fee      | 5%                                       |
+| Rule                           | Value                                                            |
+| ------------------------------ | ---------------------------------------------------------------- |
+| Lot size                       | 100                                                              |
+| Starting base prices (per 100) | 100 Gold (Food), 100 (Wood), 130 (Stone), before the trading fee |
+| Example at start (30% fee)     | 100 Food costs 130 Gold to buy and brings 70 Gold when sold      |
+| Price step                     | +3 on buy (max 900), -3 on sell (min 20)                         |
+| Base trading fee               | 30%                                                              |
+| Coinage                        | -15 percentage points                                            |
+| Ivory Sultanate                | Starts at 10% (drops to 5% with Coinage)                         |
+| Minimum fee                    | 5%                                                               |
 
 ## Villagers without orders
 
@@ -82,7 +83,7 @@ Walls, farms and Town Centers do not count toward age requirements; a House coun
 
 | Age         | Cost                 |  Time | Requirement                   | Key unlocks                                                                       |
 | ----------- | -------------------- | ----: | ----------------------------- | --------------------------------------------------------------------------------- |
-| Nesting Age | Start                |     0 | None                          | Town Center, Houses, Camps, Mill, Farms, Dock, Barracks, Palisades                |
+| Nesting Age | Start                |     0 | None                          | Houses, Camps, Mill, Farms, Dock, Barracks, Palisades                             |
 | Feather Age | 500 Food             |  85 s | 2 Nesting buildings           | Archery Range, Raptor Pens, Aerie, Blacksmith, Market, Towers, Stone Walls, Gates |
 | Fang Age    | 800 Food, 200 Gold   | 105 s | 2 Feather buildings           | Extra Town Centers, Castle, Siege Pens, Shrine, Scriptorium, unique unit          |
 | Tyrant Age  | 1,000 Food, 800 Gold | 125 s | 2 Fang buildings, or 1 Castle | Powderback, Skybomber, Cannon Galleon, Wonder, unique tech, Elite unique unit     |

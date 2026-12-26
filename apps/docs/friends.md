@@ -1,6 +1,6 @@
 ---
 title: Play with friends
-description: Open a room, invite friends by link or five-letter code and play together.
+description: Open a room, invite friends by link or five-character code and play together.
 ---
 
 # Play with friends
@@ -10,7 +10,7 @@ Everyone in a match needs to open the same server, because a room lives only on 
 ## Open a room
 
 1. Choose **Play with friends** on the title screen and type your name.
-2. Click **Open a new battle**. The room gives you an invitation link and a five-letter code.
+2. Click **Open a new battle**. The room gives you an invitation link and a code of five letters or digits.
 3. Send the link or read out the code. Friends open the link straight into your room, or choose **Play with friends** and type the code.
 4. A room holds up to **6 seats** in any mix of humans and computers. Everyone picks a faction and a side; the host chooses the map, size, start and speed.
 5. Guests click **I am ready**, then the host clicks **March**.

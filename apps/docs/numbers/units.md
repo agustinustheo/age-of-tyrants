@@ -9,17 +9,17 @@ Armour is listed as **melee / pierce**. Attack rate is seconds between shots. Al
 
 ## Land units
 
-| Unit        | Building      | Age     | Cost       |  HP | Atk | Range | Rate | Armour | Speed | Anti-air | Bonuses                                     |
-| ----------- | ------------- | ------- | ---------- | --: | --: | ----: | ---: | ------ | ----: | -------- | ------------------------------------------- |
-| Villager    | Town Center   | Nesting | 50 F       |  30 |   3 |     0 |  2.0 | 0 / 0  |  1.00 | No       | +3 building                                 |
-| Militia     | Barracks      | Nesting | 60 F, 20 G |  42 |   4 |     0 |  2.0 | 0 / 1  |  1.00 | No       | +2 building                                 |
-| Spearman    | Barracks      | Feather | 35 F, 25 W |  45 |   3 |     0 |  2.6 | 0 / 0  |  1.05 | No       | +15 mounted, +12 heavy                      |
-| Archer      | Archery Range | Feather | 25 W, 45 G |  32 |   4 |   4.5 |  2.0 | 0 / 0  |  1.00 | Yes      | +2 air                                      |
-| Skirmisher  | Archery Range | Feather | 25 F, 35 W |  34 |   2 |   4.5 |  2.8 | 0 / 3  |  1.02 | Yes      | +4 archer, +8 air                           |
-| Dune Runner | Archery Range | Fang    | 40 W, 65 G |  55 |   6 |   4.0 |  2.0 | 0 / 1  |  1.55 | Yes      | +1 infantry                                 |
-| Flanker     | Raptor Pens   | Nesting | 80 F       |  50 |   4 |     0 |  2.0 | 0 / 2  |  1.70 | No       | +10 shaman, +5 siege, +2 archer             |
-| Royal Guard | Raptor Pens   | Fang    | 60 F, 75 G | 105 |  10 |     0 |  1.9 | 2 / 2  |  1.40 | No       | None                                        |
-| Shaman      | Shrine        | Fang    | 100 G      |  32 |   0 |   8.0 |  1.0 | 0 / 0  |  0.80 | No       | Heals land and air, converts, carries relic |
+| Unit        | Building      | Age     | Cost       |  HP | Atk | Range | Rate | Armour | Speed | Anti-air | Bonuses                                                                |
+| ----------- | ------------- | ------- | ---------- | --: | --: | ----: | ---: | ------ | ----: | -------- | ---------------------------------------------------------------------- |
+| Villager    | Town Center   | Nesting | 50 F       |  30 |   3 |     0 |  2.0 | 0 / 0  |  1.00 | No       | +3 building                                                            |
+| Militia     | Barracks      | Nesting | 60 F, 20 G |  42 |   4 |     0 |  2.0 | 0 / 1  |  1.00 | No       | +2 building                                                            |
+| Spearman    | Barracks      | Feather | 35 F, 25 W |  45 |   3 |     0 |  2.6 | 0 / 0  |  1.05 | No       | +15 mounted, +12 heavy                                                 |
+| Archer      | Archery Range | Feather | 25 W, 45 G |  32 |   4 |   4.5 |  2.0 | 0 / 0  |  1.00 | Yes      | +2 air                                                                 |
+| Skirmisher  | Archery Range | Feather | 25 F, 35 W |  34 |   2 |   4.5 |  2.8 | 0 / 3  |  1.02 | Yes      | +4 archer, +8 air                                                      |
+| Dune Runner | Archery Range | Fang    | 40 W, 65 G |  55 |   6 |   4.0 |  2.0 | 0 / 1  |  1.55 | Yes      | +1 infantry                                                            |
+| Flanker     | Raptor Pens   | Nesting | 80 F       |  50 |   4 |     0 |  2.0 | 0 / 2  |  1.70 | No       | +10 shaman, +5 siege, +2 archer                                        |
+| Royal Guard | Raptor Pens   | Fang    | 60 F, 75 G | 105 |  10 |     0 |  1.9 | 2 / 2  |  1.40 | No       | None                                                                   |
+| Shaman      | Shrine        | Fang    | 100 G      |  32 |   0 |   8.0 |  1.0 | 0 / 0  |  0.80 | No       | Heals within 7 tiles (except ships and siege), converts, carries relic |
 
 ## Siege units
 
@@ -74,14 +74,15 @@ Armour is listed as **melee / pierce**. Attack rate is seconds between shots. Al
 
 ## Exact combat rules
 
-| Rule                 | Exact value                                                                                                               |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| Minimum damage       | 1 per hit                                                                                                                 |
-| Elevation bonus      | +25% damage downhill (> +0.45 elevation), -20% uphill (< -0.45 elevation); units only                                     |
-| Shaman conversion    | 6.5 s standard, 9 s unique, 11 s heavy (including heavy unique units); Amber Sight +35%, Pale Covenant +25%               |
-| Shaman healing       | Heals friendly land and air units nearby (not ships or siege)                                                             |
-| Stealth detection    | Shade Agent revealed for 3.5 s after attacking or taking damage, within 2.4 tiles of enemy unit, or 5 of shooter building |
-| Call allies cooldown | 40 seconds (`N`)                                                                                                          |
+| Rule                 | Exact value                                                                                                                                                                                                  |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Minimum damage       | 1 per hit, applied before the elevation bonus or penalty                                                                                                                                                     |
+| Elevation bonus      | +25% damage downhill (> +0.45 elevation), -20% uphill (< -0.45 elevation); units only                                                                                                                        |
+| Anti-air             | Archers, Skirmishers, Dune Runners, Shade Agents, Siege Wardens, Galleys, Skybacks, Skylancers, and arrow buildings (Town Center, Watch Tower, Castle); bombers, siege and Cannon Galleons cannot hit flyers |
+| Shaman conversion    | 6.5 s standard, 9 s unique, 11 s heavy (including heavy unique units); Amber Sight +35%, Pale Covenant +25%                                                                                                  |
+| Shaman healing       | Heals friendly units within 7 tiles, everyone except ships and siege                                                                                                                                         |
+| Stealth detection    | Shade Agent revealed for 3.5 s after attacking or taking damage, within 2.4 tiles of enemy unit, or 5 of shooter building                                                                                    |
+| Call allies cooldown | 40 seconds (`N`); allies whose own town is under attack keep their soldiers at home                                                                                                                          |
 
 ## Formations and stances
 
