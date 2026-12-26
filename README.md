@@ -55,7 +55,11 @@ The full guide lives at [help-age-of-tyrants.agustinustheoo.workers.dev](https:/
 
 ## Inspiration
 
-This game began with two posts by [The Mage Page](https://www.instagram.com/the_mage_page_/): one asked which dinosaur faction you would pledge your sword to, the other which dinosaur unit you would command. The names of the eight factions and a few units come from there. The game, its 3D models and its paintings were made for this project.
+This game began with three posts by [The Mage Page](https://www.instagram.com/the_mage_page_/): [one about dinosaur factions](https://www.instagram.com/p/DhN5P_elpYV/), and two about dinosaur units ([first](https://www.instagram.com/p/Df7zd1-C0rK/), [second](https://www.instagram.com/p/Dg82aF0jeSb/)). The names of the eight factions and a few units come from there. The game, its 3D models and its paintings were made for this project.
+
+If you like the idea, please support The Mage Page: [visit the page and follow it](https://www.instagram.com/the_mage_page_/).
+
+Age of Tyrants is an independent project by a third party. It is not associated with The Mage Page, and not made or endorsed by it.
 
 ## Licence
 
