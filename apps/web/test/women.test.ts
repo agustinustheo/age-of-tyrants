@@ -1,7 +1,6 @@
-import { UNIT_MODELS } from '@tyrants/models';
+import { plainName, UNIT_MODELS, unitOf } from '@tyrants/models';
 import { expect, test } from 'vitest';
-import { unitOf } from '../src/view/unit.ts';
-import { isWoman, modelFor, plainName } from '../src/view/women.ts';
+import { isWoman, modelFor } from '../src/view/women.ts';
 
 const ids = Array.from({ length: 4000 }, (_, i) => i + 1);
 

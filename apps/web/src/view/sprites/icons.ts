@@ -9,11 +9,11 @@ import {
   U as UNI,
   unitGeo,
   unitMaterial,
+  unitOf,
 } from '@tyrants/models';
 import type { BuildingId, FactionId } from '@tyrants/sim';
 import { FACTIONS } from '@tyrants/sim';
 import * as THREE from 'three';
-import { unitOf } from '../unit.ts';
 
 /** How a model stands and how the camera frames it. */
 interface Pose {

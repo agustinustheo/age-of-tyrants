@@ -4,7 +4,8 @@
   "license": "SEE LICENSE IN README.md",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./art/*.jpg": "./art/*.jpg"
   },
   "scripts": {
     "typecheck": "tsc"

@@ -101,7 +101,7 @@ server.listen(port, config.bind, () => {
     return;
   }
   console.log(
-    `Age of Tyrants: http://localhost:${port}\nModel viewer:   http://localhost:${port}/models.html`,
+    `Age of Tyrants: http://localhost:${port}\nDocs:           http://localhost:${port}/docs/`,
   );
   if (network) {
     const urls = onNetwork(port).map((a) => `  ${a}`);

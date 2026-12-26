@@ -1,10 +1,10 @@
 // A real server in Cloudflare's own runtime, on this computer.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anyPort, until } from '@tyrants/rooms/suite';
+import { anyPort, until, writeSite } from '@tyrants/rooms/suite';
 
 export { Page, until, wait } from '@tyrants/rooms/suite';
 
@@ -21,8 +21,7 @@ export class TestServer {
     this.vars = vars;
     // a small game with the rules of the real one
     const web = join(this.folder, 'web');
-    mkdirSync(join(web, 'assets'), { recursive: true });
-    writeFileSync(join(web, 'index.html'), '<title>x</title>');
+    writeSite(web);
     writeFileSync(join(web, 'assets', 'main-abc123.js'), 'let x');
     copyFileSync(here('../../web/public/_headers'), join(web, '_headers'));
   }

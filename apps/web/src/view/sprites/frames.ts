@@ -1,10 +1,8 @@
 // Which pictures each unit, building and tree needs.
 import type { NatureModel, UnitModel } from '@tyrants/models';
-import { buildingGeo, FISHER, natureGeo, unitGeo } from '@tyrants/models';
+import { buildingGeo, FISHER, natureGeo, plainName, unitGeo, unitOf } from '@tyrants/models';
 import type { BuildingId, FactionId } from '@tyrants/sim';
 import { BUILDINGS, UNITS } from '@tyrants/sim';
-import { unitOf } from '../unit.ts';
-import { plainName } from '../women.ts';
 import type { Sheet } from './bake.ts';
 import { bake } from './bake.ts';
 import type { Frame } from './pack.ts';

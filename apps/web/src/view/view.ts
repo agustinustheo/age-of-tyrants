@@ -1,7 +1,7 @@
 // 2.5D view of a World: a fixed isometric camera, painted ground, and sprites sorted by where they stand.
 // It never changes the simulation. This file holds the state; what it draws is in the files beside it.
 import type { NatureModel, UnitModel } from '@tyrants/models';
-import { U as UNI } from '@tyrants/models';
+import { U as UNI, unitOf } from '@tyrants/models';
 import type {
   Biome,
   BuildingId,
@@ -42,7 +42,6 @@ import { Sprites } from './sprites/sprites.ts';
 import { openStudio } from './sprites/studio.ts';
 import type { Clump } from './tufts.ts';
 import { growTufts } from './tufts.ts';
-import { unitOf } from './unit.ts';
 import type { Stride } from './units.ts';
 import { drawUnits, unitY } from './units.ts';
 

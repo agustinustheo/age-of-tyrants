@@ -31,7 +31,7 @@ export async function serveGame(port) {
   }
   const proc = spawn(process.execPath, [server], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), WEB_DIR: join(ROOT, 'apps/web/dist') },
     stdio: 'ignore',
   });
   const url = `http://127.0.0.1:${port}/index.html`;
