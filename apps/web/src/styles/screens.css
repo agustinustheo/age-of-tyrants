@@ -95,6 +95,12 @@
   justify-content: space-between;
   align-items: center;
 }
+/* Beside the options, which are taller: the painting would be cut if it grew with them. */
+.banners {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+}
 .facs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -127,8 +133,6 @@
   background: var(--c);
 }
 .lore {
-  grid-column: 1;
-  margin-top: 8px;
   display: grid;
   grid-template-columns: 128px minmax(0, 1fr) minmax(0, 44%);
   gap: 16px;

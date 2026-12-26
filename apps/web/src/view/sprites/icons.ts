@@ -105,11 +105,12 @@ export function unitIcon(type: UnitModel, color = RED): string {
         phase: air ? 1.2 : 0.9,
         move: 0.55,
         variant: cat === 'villager' ? 3 : 0,
-        cx: long ? 0.18 * B.max.z : 0,
+        // a flyer has its beak far in front, so its middle is not where it stands
+        cx: long ? 0.18 * B.max.z : air ? (B.max.z + B.min.z) * 0.34 : 0,
         cy: long ? B.max.y * 0.6 : (B.max.y + lo) / 2,
         rad: long
           ? Math.max(0.7, B.max.y * 0.62)
-          : Math.max((B.max.y - lo) * 0.56, (B.max.z - B.min.z) * 0.4),
+          : Math.max((B.max.y - lo) * 0.56, (B.max.z - B.min.z) * 0.45),
         above: air ? 0.5 : 0.2,
       };
     },

@@ -47,12 +47,12 @@ export function drawSetup(g: Game): void {
   const even = o.teams === 'even' && o.foes > 1;
   theme(o.faction);
   const keep = menu.scrollTop;
-  menu.innerHTML = `<div class="setup"><h2><span>Choose your banner</span>${parts(false)}${btn('title', 'Back')}</h2><div class="facs">${Object.values(
+  menu.innerHTML = `<div class="setup"><h2><span>Choose your banner</span>${parts(false)}${btn('title', 'Back')}</h2><div class="banners"><div class="facs">${Object.values(
     FACTIONS,
   )
     .map((f) => banner(f, f.id === o.faction))
     .join('')}</div>
-  ${lore(o.faction)}
+  ${lore(o.faction)}</div>
   <div class="opts"><canvas width="600" height="300"></canvas>${pick('Map', 'map', MAP_CHOICES)}<small>${MAPS[o.map].desc}</small>${pick('Map size', 'size', SIZE_CHOICES)}<small>${MAP_SIZES[o.size].desc}</small>${pick(even ? 'Other players' : 'Opponents', 'foes', FOES)}${
     o.foes > 1 ? pick('Sides', 'teams', SIDES) : ''
   }${even ? `<small>${sidesOf(o)}</small>` : ''}${pick('Difficulty', 'diff', LEVEL_CHOICES)}<small>${DIFFICULTY[o.diff].desc}</small>${pick('Start', 'start', START_CHOICES)}${pick('Speed', 'speed', SPEED_CHOICES)}${btn('go', 'March', 'go')}</div></div>`;
