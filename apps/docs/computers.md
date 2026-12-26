@@ -1,53 +1,31 @@
 ---
 title: Computer players
-description: The four computer difficulty levels, how computer players manage their towns and how allies work together.
+description: Four difficulty levels, fair rules and allies who actually help.
 ---
 
 # Computer players
 
-Computer players follow the same rules as human players: they pay full costs, queue units and wait for buildings to finish. Only **Squire** (which gathers less) and **Tyrant** (which starts ahead and gathers, trains and researches faster) bend the economy rules.
+Computer opponents pay full price for every villager, wait for buildings to go up, and click through the same orders you do.
 
-## The four levels
+## Four levels
 
-| Level   | Max clicks per minute | Economy multiplier | Starting bonus        | Reaction delay | Target villagers | Play style                                                                                             |
-| ------- | --------------------: | -----------------: | --------------------- | -------------: | ---------------: | ------------------------------------------------------------------------------------------------------ |
-| Squire  |                    18 |              0.65× | None                  |            8 s |               22 | Slow and peaceful; waits at least 14 minutes before its first attack and sends small bands straight on |
-| Knight  |                    21 |                 1× | None                  |            4 s |               42 | Same rules as you at an easy pace; an even fight for a normal player                                   |
-| Warlord |                    40 |                 1× | None                  |          2.5 s |               62 | Same rules as you, faster hands, smarter planning, retreats from lost fights                           |
-| Tyrant  |                   120 |               1.4× | +300 Food, Wood, Gold |          1.2 s |               78 | Gathers, trains and researches 40% faster, starts ahead and uses the fastest hands                     |
+- **Squire**: Gathers slower than you, moves gently and waits well into the match before attacking. Pick this when you are learning the ropes.
+- **Knight**: Plays by the exact same rules as you at a relaxed human pace. A fair fight once you know the basics.
+- **Warlord**: Still gets no free resources or extra speed, just quicker hands and the sense to pull back from a bad fight.
+- **Tyrant**: The only level that cheats. It starts richer and out-clicks any human, gathering and training faster too.
 
-Computer players know two things you have to scout for: where every town stands and how large each army is. The rest they find out like you. They raid only the camps they have explored, count only the fleets they have seen, and adjust their ships to counter yours.
+## Real hands, fair eyes
 
-## Hands like a person
+Every computer spends from a per-minute budget of actions, doing one job at a time while keeping a small reserve ready to defend its town. Computer players do know where every town sits and how large each army is, so they never wander aimlessly for an hour. Everything else they scout for themselves: they only raid camps they have found, and only build counter-fleets after spotting your ships.
 
-Every order a computer gives spends actions from a per-minute budget:
-
-- Sending a group of units or placing a building costs **2 actions**.
-- Training a unit, researching a technology or trading at the market costs **1 action**.
-- In one decision it does one thing at a time, and clicking a second building on the same beat only works if that building is within one screen's distance.
-- It keeps a small reserve of actions for defending its town, and rotates any job that had to wait so nothing gets stuck behind busy work.
-
-## How computers fight
-
-Above Squire, computer opponents vary their attacks instead of marching straight at your gate every time. Depending on their faction and what they have scouted, they launch raids on exposed camps, flank from another side of your town, send a feint to pull your army away, strike back right after defending a raid, or attack by air and sea.
-
-On water maps (**The Long River**, **Shattered Isles** and **Frostfjord**), computer players scout the sea, keep warships grouped, guard fishing boats and docks, send damaged ships home for villagers to repair, and clear enemy fleets before sending Transport Ships across.
+Above Squire, opponents mix things up. Expect raids on exposed woodcutters, flanking attacks from another gate, feints meant to pull your army away, and sea invasions once they clear the water.
 
 ![Two allied fleets sail up to a town while its army waits on the shore](../../docs/allies.jpg)
 
-## How computer allies work together
+## Allies who back you up
 
-When two or more players share a side, computer allies coordinate both attacks and defence:
+When players share a side, computer teammates coordinate. They pick one enemy town together, time their marches to hit from different angles, and join in whenever they see your army fighting inside a rival town.
 
-- **Shared targets and pacts:** Allies agree on one enemy town to strike. They gather on separate sides and attack at the same moment, or one runs a raid or feint 20 seconds early to draw defenders away before the main push hits.
-- **Joining your attack:** Computer allies treat a human teammate like any other ally. When they see your army fighting in an enemy town, they march over to join the push.
-- **Answering calls for help:** Press `N` when your land is attacked, and computer allies send soldiers immediately (even pulling troops back from an ongoing attack). Without a call, they still watch allied towns, send help once the danger is clear, or counter-attack the attacker's undefended town.
+If raiders hit your land, press `N` to call for help. Computer allies send a relief force straight away, even pulling soldiers off an attack of their own. Without a call they still watch your town, though they take longer to step in.
 
-How reliably a computer ally coordinates depends on its difficulty:
-
-| Level   | Plans joint attacks | Joins an ally's fight | Helps uncalled        | Strikes an attacker's empty town |
-| ------- | ------------------- | --------------------- | --------------------- | -------------------------------- |
-| Squire  | Seldom              | Seldom                | Occasionally (slowly) | Never                            |
-| Knight  | Half the time       | Sometimes             | About half the time   | Rarely                           |
-| Warlord | Most of the time    | Often                 | Almost always         | Often                            |
-| Tyrant  | Nearly always       | Nearly always         | Always                | Frequently                       |
+For exact action limits, economy multipliers and ally rates by level, see [Maps and computers](/numbers/maps-and-computers).

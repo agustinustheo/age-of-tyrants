@@ -1,16 +1,22 @@
+<div align="center">
+
+<img src="apps/web/public/icon.svg" alt="Age of Tyrants" width="120">
+
 # Age of Tyrants
+
+Start with four villagers and a raptor scout, and end with a T-Rex at your neighbour's gate.
 
 [![CI](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml/badge.svg)](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml)
 [![Play](https://img.shields.io/badge/play-in_the_browser-a62b1f)](https://age-of-tyrants.agustinustheoo.workers.dev)
-[![Docs](https://img.shields.io/badge/docs-read-c9a227)](https://help-age-of-tyrants.agustinustheoo.workers.dev)
+[![Guide](https://img.shields.io/badge/guide-read-c9a227)](https://help-age-of-tyrants.agustinustheoo.workers.dev)
 [![Code: AGPL-3.0](https://img.shields.io/badge/code-AGPL--3.0-3d6b8f)](LICENSE)
 [![Art: CC BY-SA 4.0](https://img.shields.io/badge/art-CC_BY--SA_4.0-3d6b8f)](packages/assets/LICENSE)
 
-A 2.5D isometric real-time strategy game in the style of Age of Empires 2, with dinosaur cavalry, boats and flying units. It runs in the browser on Three.js and is written in TypeScript.
-
-**[Play in the browser](https://age-of-tyrants.agustinustheoo.workers.dev)** · **[Read the docs](https://help-age-of-tyrants.agustinustheoo.workers.dev)**
+**[Play in the browser](https://age-of-tyrants.agustinustheoo.workers.dev)** · **[Read the guide](https://help-age-of-tyrants.agustinustheoo.workers.dev)**
 
 [![Watch the trailer: one minute, with sound](docs/trailer.jpg)](https://help-age-of-tyrants.agustinustheoo.workers.dev/trailer)
+
+</div>
 
 <table>
   <tr>
@@ -23,35 +29,27 @@ A 2.5D isometric real-time strategy game in the style of Age of Empires 2, with 
   </tr>
 </table>
 
-## What is in it
+## Why play it
 
-- **Play solo, with friends, or watch.** Fight 1 to 5 computer opponents, open a room for up to 6 players with a link or a five-letter code, or let 2 to 6 computers fight while an automatic camera follows the battle.
-- **Eight factions and four ages.** Advance from Nesting to Feather, Fang and Tyrant Age across 22 building types and 84 technologies. Each faction has its own bonuses, architecture, unique unit and unique technology.
-- **Land, water and air.** Command villagers, infantry, archers, raptor and Allosaurus cavalry, siege beasts, shamans, warships, amphibious crocodile riders and flying scouts, lancers and bombers.
-- **Five maps in three sizes.** Golden Steppe, The Long River, Shattered Isles, Dune Sea and Frostfjord. Every battle draws a new map; win by defeating every enemy, holding a Wonder for 200 seconds, or holding every amber relic for 200 seconds.
-- **Less busywork.** Villagers without orders find safe work nearby and finish buildings you start. Right-click any unit button to keep training it while you have resources and room, and click the next age early to save for it.
-- **Fair computer players.** Up to Warlord they get no extra resources or speed, and they are limited to so many actions per minute. Allies coordinate attacks and answer calls for help (`N`).
+Age of Tyrants is a browser real-time strategy game with no install and no account. You raise a town across four ages while fielding knights on Tyrannosaurs, amphibious crocodile riders, Stegosaurus catapults and powder-dropping Quetzals.
+
+- **Eight kingdoms with real teeth.** Lead T-Rex shock cavalry, invisible velociraptor archers, walking Brachiosaurus fortresses or skeletal armies that raise the fallen.
+- **Play solo, with friends or just watch.** Fight up to five fair computer players whose allies actually answer your call for help (`N`), open a room for six friends with a five-letter code, or let the automatic camera direct a battle between computers.
+- **Less clicking around.** Idle villagers find safe work on their own while respecting every order you give, buildings repeat-train with a right-click, and clicking the next age early saves up for it automatically.
+- **Every battle draws a new map.** Fight over golden plains, river crossings, island chains, desert dunes and frozen fjords, and win by conquest, a Wonder or every amber relic.
+
+Read the full guide at [help-age-of-tyrants.agustinustheoo.workers.dev](https://help-age-of-tyrants.agustinustheoo.workers.dev): [Your first battle](https://help-age-of-tyrants.agustinustheoo.workers.dev/start), [Factions](https://help-age-of-tyrants.agustinustheoo.workers.dev/factions), [Combat](https://help-age-of-tyrants.agustinustheoo.workers.dev/combat), [The numbers](https://help-age-of-tyrants.agustinustheoo.workers.dev/numbers/) and the [3D model viewer](https://help-age-of-tyrants.agustinustheoo.workers.dev/models).
 
 ## Run it yourself
 
-You need [Node](https://nodejs.org) 22.18 or newer and [pnpm](https://pnpm.io) 10.
+Requires [Node](https://nodejs.org) 22.18+ and [pnpm](https://pnpm.io) 10.
 
 ```sh
-pnpm install     # once
-pnpm start       # builds the game and serves it at http://localhost:5173
+pnpm install
+pnpm start       # builds and serves at http://localhost:5173
 ```
 
-Run `pnpm host` to open it to everyone on your local network, or set `PORT` to use another port. Run `pnpm dev` for live updates while editing code.
-
-`apps/web/dist` is a static folder that runs on any file server without a backend. Only playing with friends needs a server; see [docs/hosting.md](docs/hosting.md) to deploy one on Cloudflare for free, Railway or Docker.
-
-## Documentation
-
-The full guide lives at [help-age-of-tyrants.agustinustheoo.workers.dev](https://help-age-of-tyrants.agustinustheoo.workers.dev):
-
-- **Playing:** [Your first battle](apps/docs/start.md), [Controls](apps/docs/controls.md), [Economy](apps/docs/economy.md), [Combat](apps/docs/combat.md), [Factions](apps/docs/factions.md), [Maps](apps/docs/maps.md) and [Computer players](apps/docs/computers.md).
-- **Together:** [Play with friends](apps/docs/friends.md) and [Watch a battle](apps/docs/watch.md).
-- **Building:** [Develop](apps/docs/develop.md), [How it works](apps/docs/how-it-works.md), [Hosting](docs/hosting.md), [Telemetry](docs/telemetry.md) and [AGENTS.md](AGENTS.md).
+Use `pnpm host` for your local network or `pnpm dev` for hot reload. For architecture, hosting on Cloudflare and telemetry, see the [developer docs](https://help-age-of-tyrants.agustinustheoo.workers.dev/dev/) and [AGENTS.md](AGENTS.md).
 
 ## Inspiration
 

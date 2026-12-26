@@ -1,6 +1,6 @@
 ---
 title: Model viewer
-description: Every unit, animal, building and tree of Age of Tyrants in 3D, to turn around and look at closely.
+description: Turn every dinosaur, soldier, ship and castle of Age of Tyrants around in 3D.
 layout: page
 sidebar: false
 ---
@@ -9,6 +9,6 @@ sidebar: false
 
 # Model viewer
 
-The game draws flat pictures. These are the 3D models they are made from. Choose one below, turn it with the mouse or a finger, and pick the faction whose colours it wears.
+During a battle the game draws flat isometric sprites, all baked from these 3D models. Pick any unit, animal, building or tree below, spin it with your mouse or finger, and swap faction colours to see how it looks across all eight kingdoms.
 
 </ModelViewer>

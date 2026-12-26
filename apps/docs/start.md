@@ -1,70 +1,34 @@
 ---
 title: Your first battle
-description: The first ten minutes of Age of Tyrants, step by step.
+description: From four villagers to your first dinosaur army in ten minutes.
 ---
 
 # Your first battle
 
-Choose **New battle** on the title screen. For a relaxed first game, pick **Golden Steppe**, **Standard** size, **1** opponent on **Squire**, **Standard** start and **Normal** speed, then press **March**.
-
-Squire gathers 35% less than you and waits at least 14 minutes before its first attack, so you have time to learn the panels and build a town.
+Click **New battle**, pick **Golden Steppe**, **Standard** size and **1** opponent on **Squire**, then press **March**. Squire gives you plenty of breathing room while you learn the panels.
 
 ![A town on the islands, with the controls](../../docs/town.jpg)
 
-## What you start with
+## The first minute
 
-Every Standard battle gives you:
+You start with a Town Center, four villagers and one fast raptor scout. Your town holds only five people at first, so build two **Houses** straight away: select two villagers, press `Q` twice, and place them nearby.
 
-- 1 Town Center (supports 5 population)
-- 4 Villagers and 1 Flanker (a fast raptor scout)
-- 200 Food, 200 Wood, 100 Gold and 200 Stone
-- 4 tame Protoceratops beside your Town Center, plus berries, wild herds, forests, gold and stone nearby
+Press `H` for your Town Center and **right-click** the Villager button. That turns on repeat training whenever you have 50 Food and room. Keep **Villagers without orders** (`I`) on **Balanced**, and free hands will gather food and wood on their own.
 
-## Minute 1: Houses and villagers
+## Scout and gather
 
-You start with 5 units and room for only 5, so your Town Center cannot finish a new villager until you build a House.
+Send your raptor **Flanker** in widening loops around your town (`Shift` + right-click queues waypoints). Walking past wild Protoceratops claims them; herd them back beside your Town Center so nobody walks far for meat. If you hunt a Pachycephalosaurus, send three or four villagers together, because it headbutts back.
 
-1. Select two villagers, open **Economy and town** (`Q`), pick **House** (`Q`) and place two Houses (25 Wood each). Each House adds 5 population room.
-2. Press `H` to select your Town Center and click **Villager** (`Q`) three or four times. Right-click the Villager button instead if you want the Town Center to keep training villagers whenever you have 50 Food and room.
-3. Click the remaining villagers onto a Protoceratops near your Town Center, or leave **Villagers without orders** on **Balanced** (`I`) so idle villagers gather food and wood by themselves.
+Place a **Lumber Camp** flush against the forest edge and a **Mill** next to your berries. Short walking trips speed up everything that follows.
 
-## Minutes 2 to 4: Scout and gather
+## Reach the Feather Age
 
-Select your Flanker and send it in widening loops around your town. Hold `Shift` and right-click several spots to queue a scouting path.
+Keep training villagers toward 15 or 20. Moving up to the **Feather Age** needs **500 Food** and two Nesting Age buildings (your House and a Lumber Camp count). Click **Feather Age** early if you like: repeat training leaves those 500 Food alone until you can pay.
 
-Look for:
+## Raise an army
 
-- Two extra pairs of wild Protoceratops. Walking near them claims them for your side. Send them back to your Town Center so villagers do not have to walk far.
-- Your berry bushes, forests, two gold seams and two stone seams.
-- A herd of Dryosaurus (160 Food each, they bolt when hunted) and two Pachycephalosaurus (380 Food each, they fight back with 7 attack, so send three or four villagers together if you hunt them).
-- Your opponent's town, so you know which direction attacks will come from.
+In the Feather Age, build a **Barracks** to unlock the **Archery Range**, **Raptor Pens** and **Aerie**. Put a **Mining Camp** on gold and grab **Double-Bit Axe** at your Lumber Camp.
 
-Place a **Lumber Camp** (100 Wood) right against the nearest forest edge and a **Mill** (100 Wood) next to your berries. Short walking distances matter more than almost anything else in the early game. If your map has water with fish near the shore, villagers can fish from the bank and drop food at a Mill, Dock or Town Center.
+Pair **Spearmen** with **Archers** for a dependable first army: Spearmen stop enemy mounts while Archers shoot infantry and flyers. Lay **Farms** around your Town Center once wild food runs low. If raiders arrive, press `H` and ring the **Town bell** (`V`) so your villagers shelter inside and shoot back.
 
-## Minutes 5 to 7: Reach the Feather Age
-
-To advance from the Nesting Age to the Feather Age, you need 500 Food and two distinct Nesting Age buildings. Your House counts as one, and a Mill, Lumber Camp, Mining Camp, Dock or Barracks counts as the second.
-
-1. Keep training villagers until you have 15 to 20. More villagers mean faster food and wood.
-2. Research **Hide Jerkins** (50 Gold) at the Town Center if you expect early raids. It gives villagers +15 hit points and armour so they survive stray hits.
-3. Select the Town Center (`H`) and click **Feather Age**. If you do not yet have 500 Food, clicking it turns on saving: repeat training leaves those 500 Food alone until you can pay, and free villagers shift toward food.
-
-## Minutes 8 to 10: Build your first army
-
-The Feather Age opens your main production buildings, upgrades and defences.
-
-1. Build a **Barracks** (175 Wood) if you do not have one yet. You need a Barracks before you can place an **Archery Range**, **Raptor Pens** or **Aerie**.
-2. Research **Double-Bit Axe** at the Lumber Camp (100 Food, 50 Wood). Faster woodcutting pays for every house, farm and army building that follows.
-3. Build a **Mining Camp** (100 Wood) beside your gold seam and put three or four villagers on gold.
-4. Pick a unit pair that covers each other's weaknesses and build the matching buildings. Archers with Spearmen is a safe start: Spearmen stop enemy mounts while Archers shoot infantry and flyers.
-5. Build a **Blacksmith** (150 Wood) for attack and armour upgrades, and start laying **Farms** (60 Wood each) around your Town Center and Mill as berries and herds run dry.
-
-## If you are attacked
-
-- Select your Town Center (`H`) and ring the **Town bell** (`V`). All villagers run to the nearest Town Center, Watch Tower or Castle, where they heal and add extra arrows. Ring it again to send them back to their work.
-- If you have allies, press `N` to call them. Computer allies send soldiers at once, and human allies see the alarm.
-- Pull wounded soldiers back and meet mounts with Spearmen, archers with Skirmishers or Flankers, and flyers with ranged units under a Watch Tower.
-
-## Next steps
-
-Read [Controls](./controls.md) to speed up your orders, [Economy](./economy.md) for auto-gathering and repeat training, and [Combat](./combat.md) for unit counters and formations.
+For starting stocks, gather speeds and age costs, see [Economy and ages](/numbers/economy).

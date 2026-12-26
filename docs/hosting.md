@@ -1,149 +1,51 @@
 # Running the server for friends
 
-One small server does everything: it hands out the built game and passes messages between the players of a room. Friends open its address, or an invitation link, and play.
+One small server handles both jobs: it serves the built game and relays messages between players in a room. Rooms exist only on the server where they were opened, so giving everyone one public address makes playing together effortless.
 
-A room exists only on the server where it was opened. So one public server, whose address everybody uses, is what makes playing together simple.
+**Cloudflare** is the main way to host the game: it is free, always awake and needs no computer of your own. If you prefer your own machine with no daily limit, the **Node** server runs directly or in Docker.
 
-There are two servers that do the same for players. The one for **Cloudflare** costs nothing, needs no computer of yours and is always awake. The one for **your own computer, Railway or Docker** has no daily limit.
+## The quick way: Cloudflare (free)
 
-## Cloudflare
-
-You need a free account at [cloudflare.com](https://dash.cloudflare.com/sign-up). Then, in this folder:
+Create a free account at [cloudflare.com](https://dash.cloudflare.com/sign-up), then run:
 
 ```sh
 pnpm install
 pnpm cloudflare
 ```
 
-That builds the game and puts it on Cloudflare. The first time, a page opens in the browser to log in and allow it, and the terminal asks for the name of your address. The game is then at `https://age-of-tyrants.<that name>.workers.dev`. The same command later puts a new version there.
+The first deploy opens your browser to sign in, asks for your subdomain, generates a `ROOM_SECRET` automatically and puts the game at `https://age-of-tyrants.<your name>.workers.dev`. Run the same command later to publish updates.
 
-Where `pnpm` runs builds on another machine, bring the build back as [AGENTS.md](../AGENTS.md) shows, then run `node apps/cloudflare/deploy.ts` here.
+If `pnpm` runs builds on another machine, pull the build back as shown in [AGENTS.md](../AGENTS.md), then run `node apps/cloudflare/deploy.ts` locally.
 
-Help on the title screen leads to the docs of the original game. To have your own copy of them too, run `pnpm cloudflare:docs`, which puts them at `https://help-age-of-tyrants.<that name>.workers.dev`, and write that address into `link rel=help` in `apps/web/index.html`.
+Help on the title screen points to the original docs site. To host your own copy too, run `pnpm cloudflare:docs` (`https://help-age-of-tyrants.<your name>.workers.dev`) and update `link rel=help` in `apps/web/index.html`.
 
-For error reports and statistics, set `VITE_SENTRY_DSN` and `VITE_POSTHOG_KEY` when you build: see [telemetry.md](telemetry.md). They are part of the page, so Cloudflare itself needs no keys. The server on Cloudflare sends no reports of its own.
-
-### Settings on Cloudflare
-
-They are in `vars` in `apps/cloudflare/wrangler.jsonc`: `PUBLIC_URL`, `ALLOWED_ORIGINS`, `LIST_ROOMS` (here `no`) and `MAX_ROOMS`. The [table below](#settings) says what they mean. Deploy again after a change. `https://<address>/healthz` says when one of them is wrong.
-
-`ROOM_SECRET` is not in the repository. The first deploy makes a random one and stores it at Cloudflare, and later ones leave it alone.
-
-For a domain of your own, which has to be on Cloudflare, open the Worker on the website and choose **Settings, Domains & Routes, Add, Custom domain**.
-
-### What the free plan holds
-
-Cloudflare counts 20 messages to a room as one request, and allows 100,000 requests a day. Messages to players, and the files of the game, are not counted. Measured at the speed a battle starts with:
-
-| Battle      | Messages a second to the server | Hours of battle a day |
-| ----------- | ------------------------------- | --------------------- |
-| Two players | 9.4                             | about 59              |
-| Six players | 15.0                            | about 37              |
-
-These hours are for all rooms together. Reckon with 28 to be safe: that is how long rooms may be awake in a day, and Cloudflare could count a room as awake for the whole battle. By its documentation it does not count the time between two messages, which is nearly all of it.
-
-People who only watch cost next to nothing. A watcher sends about one message every eight seconds, and the battle comes to them in messages that are not counted. Measured in rooms with as many watchers as fit:
-
-| Battle on a large map | Without watchers       | With six watchers                       |
-| --------------------- | ---------------------- | --------------------------------------- |
-| Two players           | 9.7 messages a second  | 9.8 from the players, 0.8 from all six  |
-| Six players           | 16.4 messages a second | 16.8 from the players, 0.8 from all six |
-
-So six people who watch take about 7 to 9 percent of the hours above. They do not keep a room open: when the last player has left, it closes.
-
-When the day's share is used up, players read that online play is full for today and when it opens again. That is at midnight UTC. Battles against the computer go on. The paid plan of Cloudflare has no daily limit.
-
-### What is different there
-
-- A room stays when its server restarts, because it is stored. A new version of the code interrupts a battle for a few seconds, and pages are not told beforehand.
-- A room in which no battle has run for three hours is closed, so that forgotten tabs do not use up the day.
-- One address on the internet may connect about 120 times a minute, and is not held to 100 connections at once.
-- It writes nothing down. `observability` in `wrangler.jsonc` turns that on, but then addresses and room codes are in the logs.
-
-### Trying it on this computer
-
-After `pnpm build`:
+To use a custom domain on Cloudflare, open the Worker in the dashboard and choose **Settings, Domains & Routes, Add, Custom domain**. To test the Worker locally after `pnpm build`, run:
 
 ```sh
 cd apps/cloudflare
 node node_modules/wrangler/bin/wrangler.js dev --port 8787
 ```
 
-## People who watch
+## Your own machine (Docker or Node)
 
-The link of a room lets anyone watch who has no seat in it. They get an exact copy of the battle from the host's page and then play the same turns by themselves, so nobody waits for them. The server only passes the copy on.
-
-Measured in a battle of six on a large map with about 600 units:
-
-- The copy is 960 kB, or 220 kB as it is sent, in 14 pieces over a second and a half.
-- Making it takes the host's page about 20 thousandths of a second, on a fast computer. The longest time between two pictures there went from 12 to about 40 thousandths of a second. All who come within ten seconds share one copy, and nobody gets a new one more than once in ten seconds.
-- With the page at hand, a watcher is in the battle after 3 seconds on a fast computer, 8 on a slow phone with a good network, and 10 on a slow phone with 100 kB a second.
-- After that a watcher hears less than 10 kB a second.
-
-## Your own server
-
-### What it needs
-
-- **No database and no disk.** It keeps nothing.
-- **One instance.** Rooms are in its memory, so two instances would not know each other's rooms. Do not add replicas.
-- **WebSockets** at `/play`, on the same port as everything else.
-- **HTTPS** in front of it. The hosts below do that. Pages then use `wss:` by themselves.
-- About 60 MB of memory and hardly any processor time. The battle itself runs in the browsers. The first page load is under 1 MB, and music and sounds follow as they are needed. In a battle of six, each player uses less than 10 kB a second.
-
-## Settings
-
-For your own server they are environment variables. All have a default.
-
-| Variable          | Meaning                                                                                                                                                                                                          | Default                                |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `PORT`            | Port to listen on. Most hosts set it                                                                                                                                                                             | 5173, in the image 8080                |
-| `HOST`            | Address to listen on. `0.0.0.0` is every one of them                                                                                                                                                             | this computer, in the image everything |
-| `PUBLIC_URL`      | Where players open the game, like `https://tyrants.example.com`. Invitations from pages elsewhere lead there                                                                                                     | on Railway its own domain, else unset  |
-| `ROOM_SECRET`     | A long random text that stays the same. With it, only someone who was in a room can bring it back after a restart. Without it rooms come back too, but anyone can claim to have been in one                      | unset                                  |
-| `TRUST_PROXY`     | Number of proxies in front of the server that tell it who is asking (`X-Real-IP` or `X-Forwarded-For`). The limits below count per address, so behind a proxy this must be right, or all players share one limit | on Railway 1, else 0                   |
-| `ALLOWED_ORIGINS` | Other websites whose pages may use this server, with commas between them, like `https://me.github.io`. `*` allows all. The server's own pages always may                                                         | none                                   |
-| `LIST_ROOMS`      | `yes` shows every open battle to everyone who opens the game. With `no` only those with the link or the code can join                                                                                            | `yes`, in the image `no`               |
-| `MAX_ROOMS`       | Most rooms at once                                                                                                                                                                                               | 300                                    |
-| `WEB_DIR`         | Folder with the built game                                                                                                                                                                                       | `apps/web/dist`                        |
-| `SENTRY_DSN`      | Sends crashes of the server to this Sentry project. `SENTRY_ENVIRONMENT` labels them                                                                                                                             | unset: nothing is sent                 |
-
-Make a secret with `openssl rand -hex 32`.
-
-Error reports and play statistics of the game itself are settings of the build: `VITE_SENTRY_DSN`, `VITE_POSTHOG_KEY` and the others in [telemetry.md](telemetry.md). On Railway add them as variables of the service. With Docker pass them as `--build-arg`. Without them the game sends nothing.
-
-## Railway
-
-`railway.json` and the `Dockerfile` in the repository hold the rest: how to build, the health check, one instance, and ten seconds to say goodbye before a restart.
-
-With the [Railway CLI](https://docs.railway.com/cli), in this folder:
+To run the Node server directly after `pnpm build`:
 
 ```sh
-railway login
-railway init                                              # makes a new project
-railway add --service tyrants --variables "ROOM_SECRET=$(openssl rand -hex 32)"
-railway link                                              # choose the project and the service "tyrants"
-railway domain                                            # gives the service an address
-railway up                                                # sends this folder, builds it and starts it
+PORT=8080 node apps/server/dist/main.js --host
 ```
 
-Or on the website: **New Project**, **Deploy from GitHub repo**, choose the repository. Then in the service add the variable `ROOM_SECRET`, and under **Settings, Networking** choose **Generate Domain**. Railway deploys again on every push.
-
-Railway tells the server its port and its domain, and the server believes Railway's proxy about who is asking, so nothing else has to be set. With a domain of your own, also set `PUBLIC_URL` to it.
-
-Leave **Serverless** off. A sleeping service would forget its rooms.
-
-## Any other host with Docker
+Or with Docker:
 
 ```sh
 docker build -t tyrants .
 docker run -d --name tyrants --restart unless-stopped --stop-timeout 10 -p 127.0.0.1:8080:8080 \
   -e PUBLIC_URL=https://tyrants.example.com \
-  -e ROOM_SECRET=<your secret> \
+  -e ROOM_SECRET=$(openssl rand -hex 32) \
   -e TRUST_PROXY=1 \
   tyrants
 ```
 
-Put a proxy with HTTPS in front of it. With [Caddy](https://caddyserver.com) this is the whole configuration:
+Put an HTTPS reverse proxy in front of port 8080 so browsers upgrade to `wss:`. With [Caddy](https://caddyserver.com):
 
 ```
 tyrants.example.com {
@@ -151,7 +53,7 @@ tyrants.example.com {
 }
 ```
 
-With nginx, WebSockets need three lines of their own:
+With nginx, pass WebSocket upgrade headers explicitly:
 
 ```nginx
 location / {
@@ -165,33 +67,75 @@ location / {
 }
 ```
 
-Without a proxy, for people on the same network, `-p 8080:8080` and no `TRUST_PROXY` is enough.
+On a local network without a proxy, `-p 8080:8080` and no `TRUST_PROXY` is enough.
 
-## Check that it works
+### Check that it works
 
-1. `curl https://<address>/healthz` answers `{"ok":true,"rooms":0,"players":0}`, on Cloudflare only `{"ok":true}`.
+1. `curl https://<address>/healthz` returns `{"ok":true,"rooms":0,"players":0}` (on Cloudflare, `{"ok":true}`).
 2. Open the address, choose **Play with friends**, then **Open a new battle**.
-3. Send yourself the link and open it on a phone that is not on your wifi. Both should be in the room.
+3. Open the invitation link on a phone off your wifi. Both seats should appear in the room.
 
-## A page somewhere else
+## Hosting the static page separately
 
-The built game can also lie on a plain file server and use this one for playing together:
+You can serve `apps/web/dist` from any static host and point it at a separate friends server:
 
 ```sh
 VITE_GAME_SERVER=https://tyrants.example.com pnpm build
 ```
 
-Then name the website of that page in `ALLOWED_ORIGINS`. A page served over `https:` can only use a server with `https:`.
+Add that static site's origin to `ALLOWED_ORIGINS` on the server. An `https:` page can only connect to an `https:` server. Hosts that block external sockets (such as claude.ai) show a note with the server's address instead.
 
-Some websites do not let their pages connect anywhere else. Pages on claude.ai are among them. The game then says so and shows the address of the server, where it always works.
+## How the servers behave
 
-## What your own server does by itself
+- **Requirements (Node):** No database and no disk. Run **one instance only**, because rooms live in memory. Allow WebSockets at `/play`. Expect around 60 MB of RAM and minimal CPU; first load is under 1 MB, and a six-player match uses under 10 kB/s per player.
+- **Restarts:** On `SIGTERM`, the Node server warns connected pages and stops within 2 seconds; browsers reconnect with their seat pass after a brief pause. On Cloudflare, room state is persisted across restarts, though a new deploy still pauses active rooms for a few seconds.
+- **Short drops:** The server checks liveness every 4 seconds and keeps seats during reconnects. An empty room waits 90 seconds on Node; on Cloudflare, a room with no running battle for 3 hours closes to save quota.
+- **Logs:** The Node server logs starts, stops, room and player count changes and refusals, with no names, addresses, codes or messages. Cloudflare writes nothing unless `observability` is enabled in `wrangler.jsonc` (which logs addresses and room codes).
+- **Watchers:** In a six-player large-map battle (~600 units), a snapshot is 960 kB raw (220 kB compressed) streamed in 14 pieces over 1.5 seconds. Building it takes ~20 ms on a fast host, and watchers joining within 10 seconds share one copy. A watcher enters the live match in 3 to 10 seconds and uses under 10 kB/s afterwards.
+- **Admission hook:** `mayOpen` in `packages/rooms/src/open.ts` is the single place where both servers decide who may open a room. Accounts and payments do not exist.
 
-- **Restarts.** On `SIGTERM` it tells every page and stops within two seconds. The pages come back to the new server with their pass, and a battle goes on after a few seconds. So deploying during a battle costs a short pause.
-- **Short drops.** Every four seconds it looks whether everyone is still there. A page that has lost its connection comes back by itself, and its seat is kept. A room in which everyone has dropped out waits 90 seconds.
-- **Limits.** For each address: 100 connections at once, 12 new rooms and then 3 a minute, 20 wrong codes and then 10 a minute. For each connection: 90 messages and 256 kB a second, and 64 kB in one message. For each room: 12 connections of players, of which six have a seat, and 6 of people who only watch. A watcher may send 30 messages and then one a second, and only the host hears them. Whoever comes after the sixth reads that as many people watch as may, and can try again later.
-- **Logs.** Starts, stops, how many rooms and players there are when that changes, and what was refused. No names, addresses, codes or messages.
+### Cloudflare free plan capacity
 
-## Charging for rooms, some day
+Cloudflare counts 20 inbound messages to a room as 1 request, with 100,000 free requests a day (outbound messages and static files do not count). At default battle speed:
 
-`mayOpen` in `packages/rooms/src/open.ts` is the only place, for both servers, that decides whether a room may be opened, also after a restart. Whoever joins a room does not pass through it. Nothing like accounts or payments exists.
+| Battle      | Inbound messages per second | Estimated battle-hours per day |
+| ----------- | --------------------------: | -----------------------------: |
+| Two players |                         9.4 |                       about 59 |
+| Six players |                        15.0 |                       about 37 |
+
+Count conservatively on 28 combined room-hours a day for Durable Object duration limits. Six watchers add roughly 0.8 inbound messages/s (7 to 9 percent of a room's traffic) and do not keep a room alive once players leave:
+
+| Battle on a large map | Without watchers | With six watchers                   |
+| --------------------- | ---------------- | ----------------------------------- |
+| Two players           | 9.7 msg/s        | 9.8 from players, 0.8 from all six  |
+| Six players           | 16.4 msg/s       | 16.8 from players, 0.8 from all six |
+
+When daily quota runs out, players see that online play reopens at midnight UTC; solo battles keep working. Paid Cloudflare plans remove the daily limit.
+
+## Settings
+
+Node reads environment variables; Cloudflare reads `vars` in `apps/cloudflare/wrangler.jsonc` (`PUBLIC_URL`, `ALLOWED_ORIGINS`, `LIST_ROOMS`, `MAX_ROOMS`; redeploy after editing, and check `/healthz` for mistakes). Generate `ROOM_SECRET` with `openssl rand -hex 32`.
+
+| Variable          | Meaning                                                                                                                | Default                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `PORT`            | Listening port (most hosts set this)                                                                                   | `5173` (`8080` in Docker)             |
+| `HOST`            | Bind address (`0.0.0.0` for all interfaces)                                                                            | local only (`0.0.0.0` in Docker)      |
+| `PUBLIC_URL`      | Public game URL, e.g. `https://tyrants.example.com`, used in invitation links                                          | unset                                 |
+| `ROOM_SECRET`     | Persistent random secret proving seat ownership across restarts                                                        | unset (auto-generated on Cloudflare)  |
+| `TRUST_PROXY`     | Proxy hops in front of the server for `X-Real-IP` / `X-Forwarded-For` rate limits                                      | `0`                                   |
+| `ALLOWED_ORIGINS` | Comma-separated external origins allowed to connect (`*` for all); own origin is always allowed                        | none                                  |
+| `LIST_ROOMS`      | `yes` lists open rooms to everyone; `no` requires a link or five-letter code                                           | `yes` (`no` in Docker and Cloudflare) |
+| `MAX_ROOMS`       | Maximum concurrent rooms                                                                                               | `300`                                 |
+| `WEB_DIR`         | Folder holding the built static game                                                                                   | `apps/web/dist`                       |
+| `SENTRY_DSN`      | Sentry project DSN for Node server crash reports (`SENTRY_ENVIRONMENT` labels them); Cloudflare sends no server errors | unset                                 |
+
+Client error and statistics keys (`VITE_SENTRY_DSN`, `VITE_POSTHOG_KEY`) are baked into the page at build time: pass them before `pnpm cloudflare` or as Docker `--build-arg`. See [telemetry.md](telemetry.md).
+
+## Rate limits
+
+| Scope                 | Limit (Node)                                                                    | Notes                                                                    |
+| --------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Per IP address        | 100 concurrent sockets; 12 new rooms burst then 3/min; 20 bad codes then 10/min | Cloudflare limits to ~120 connects/min per IP without the 100-socket cap |
+| Per player connection | 90 messages/s, 256 kB/s, 64 kB max single message                               | Applies to both servers                                                  |
+| Per room              | 12 player sockets (6 seated), 6 watchers                                        | Excess watchers see that the room is full of viewers                     |
+| Per watcher           | 30 messages burst, then 1/s (forwarded to host only)                            | Keeps spectators lightweight                                             |
