@@ -46,7 +46,7 @@
   font-size: 21px;
   max-width: 50ch;
   margin: 22px 0 20px;
-  text-wrap: pretty;
+  text-wrap: balance;
 }
 .row {
   display: flex;
