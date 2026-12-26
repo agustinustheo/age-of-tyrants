@@ -14,6 +14,8 @@ A civilisation-building real-time strategy game in the browser: run an economy t
 
 **[Play in the browser](https://ageoftyrants.mitrateklabs.com)** · **[Read the guide](https://help.ageoftyrants.mitrateklabs.com)**
 
+Mirror: [game](https://age-of-tyrants.agustinustheoo.workers.dev) · [guide](https://help-age-of-tyrants.agustinustheoo.workers.dev)
+
 [![Watch the trailer: one minute, with sound](docs/trailer.jpg)](https://help.ageoftyrants.mitrateklabs.com/trailer)
 
 </div>
