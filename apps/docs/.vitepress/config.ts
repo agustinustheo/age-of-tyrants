@@ -1,7 +1,7 @@
 // The website with the docs. The Help button of the game leads to it.
 import { defineConfig } from 'vitepress';
 import { linksOutside, paintFactions } from './markdown.ts';
-import { GAME, SOURCE } from './places.ts';
+import { GAME, HELP, SOURCE } from './places.ts';
 
 export default defineConfig({
   lang: 'en-GB',
@@ -18,7 +18,8 @@ export default defineConfig({
     ['meta', { property: 'og:image', content: `${GAME}/share.jpg` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
   ],
-  transformHead: ({ title, description, assets }) => [
+  transformHead: ({ title, description, assets, page }) => [
+    ['link', { rel: 'canonical', href: `${HELP}/${page.replace(/(index)?\.md$/, '')}` }],
     ['meta', { property: 'og:title', content: title }],
     ['meta', { property: 'og:description', content: description }],
     // the letters of nearly every line, so that the text does not change its look while it loads

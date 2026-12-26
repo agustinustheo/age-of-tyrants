@@ -5,7 +5,7 @@ description: Open a room, invite friends by link or five-character code and play
 
 # Play with friends
 
-Everyone in a match needs to open the same server, because a room lives only on the server where it was opened. Play on [age-of-tyrants.agustinustheoo.workers.dev](https://age-of-tyrants.agustinustheoo.workers.dev), host on your home network with `pnpm host`, or put up your own server (see [Run a server](/dev/hosting)).
+Everyone in a match needs to open the same server, because a room lives only on the server where it was opened. Play on [ageoftyrants.mitrateklabs.com](https://ageoftyrants.mitrateklabs.com), host on your home network with `pnpm host`, or put up your own server (see [Run a server](/dev/hosting)).
 
 ## Open a room
 
