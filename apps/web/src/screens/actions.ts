@@ -32,7 +32,6 @@ const ACTIONS = {
     setTimeout(() => tryStart(g, () => watchAgain(g)), 40);
   },
   title: (g) => g.go({ at: 'title' }),
-  help: (g) => g.openDialog('help'),
   go: (g) => {
     wait('go', 'Drawing the armies…', () => tryStart(g, () => startNew(g)));
   },

@@ -1,23 +1,21 @@
-// The documentation at /docs/ of the website. The game lies beside it, one folder up: see apps/site.
+// The website with the docs. The Help button of the game leads to it.
 import { defineConfig } from 'vitepress';
 import { linksOutside, paintFactions } from './markdown.ts';
-import { SOURCE, WEBSITE } from './places.ts';
+import { GAME, SOURCE } from './places.ts';
 
 export default defineConfig({
   lang: 'en-GB',
   title: 'Age of Tyrants',
   description: 'How to play Age of Tyrants, a strategy game with dinosaurs in the browser.',
-  base: '/docs/',
-  // /docs/combat, without .html: both servers and `pnpm dev` find the page
+  // /combat, without .html: Cloudflare and `pnpm dev` find the page
   cleanUrls: true,
   outDir: './dist',
   cacheDir: './node_modules/.vitepress',
   appearance: 'dark',
   head: [
-    // both are files of the game
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/icon.svg' }],
     ['link', { rel: 'apple-touch-icon', href: '/icon-180.png' }],
-    ['meta', { property: 'og:image', content: `${WEBSITE}/share.jpg` }],
+    ['meta', { property: 'og:image', content: `${GAME}/share.jpg` }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
   ],
   transformHead: ({ title, description, assets }) => [
@@ -40,7 +38,7 @@ export default defineConfig({
   },
   themeConfig: {
     nav: [
-      { text: 'Play the game', link: '../', target: '_self' },
+      { text: 'Play the game', link: GAME, target: '_self', noIcon: true },
       { text: 'Docs', link: '/start', activeMatch: '^/(?!models|trailer|$).+' },
       { text: 'Models', link: '/models' },
       { text: 'Trailer', link: '/trailer' },
@@ -57,6 +55,7 @@ export default defineConfig({
           { text: 'Factions', link: '/factions' },
           { text: 'Maps and winning', link: '/maps' },
           { text: 'Computer players', link: '/computers' },
+          { text: 'Report a bug', link: '/bugs' },
         ],
       },
       {
@@ -87,7 +86,7 @@ export default defineConfig({
     search: { provider: 'local' },
   },
   vite: {
-    // `pnpm dev` shows the docs through the port of the game, which is two lower
+    // the port of the game is two lower
     server: { port: (Number(process.env.PORT) || 5173) + 2, strictPort: true },
     worker: { format: 'es' },
     build: { chunkSizeWarningLimit: 1200 },

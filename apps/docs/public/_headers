@@ -1,0 +1,7 @@
+# Browsers ask for a page every time, and keep what has a hash in its name for a year.
+/*
+  X-Content-Type-Options: nosniff
+
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

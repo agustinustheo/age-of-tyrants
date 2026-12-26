@@ -1,8 +1,8 @@
 // Serves the files of one folder, and nothing outside it.
-import { createReadStream, type Stats } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
-import { basename, dirname, extname, join, normalize, relative, sep } from 'node:path';
+import { extname, join, normalize, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
 
@@ -15,13 +15,11 @@ const TYPES: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.png': 'image/png',
   '.mp3': 'audio/mpeg',
-  '.mp4': 'video/mp4',
-  '.woff2': 'font/woff2',
 };
 /** Pictures and sounds are packed already. */
 const PACKS = new Set(['.html', '.js', '.css', '.json', '.svg']);
 /** The build puts a hash of the content into these names, so what is behind a name never changes. */
-const HASHED = /^(docs[\\/])?assets[\\/].+[-.][\w-]{8}(\.lean)?\.\w+$/;
+const HASHED = /^assets[\\/].+-[\w-]{8}\.\w+$/;
 
 const brotli = promisify(brotliCompress);
 const zip = promisify(gzip);
@@ -29,50 +27,10 @@ type Packing = 'br' | 'gzip';
 
 /** The file a request asks for, or null. Hidden files are not served. */
 function fileOf(root: string, url: string): string | null {
-  let name: string;
-  try {
-    name = decodeURIComponent(new URL(url, 'http://x').pathname);
-  } catch {
-    return null;
-  }
-  const path = normalize(join(root, name));
+  const path = normalize(join(root, decodeURIComponent(new URL(url, 'http://x').pathname)));
   const file = path.endsWith(sep) ? join(path, 'index.html') : path;
   const inside = relative(root, file);
   return inside.split(sep).some((part) => part === '' || part.startsWith('.')) ? null : file;
-}
-
-/**
- * What is there for an address, by the same rules as at Cloudflare: /docs/combat is combat.html, and /docs is a folder
- * whose page is at /docs/.
- */
-async function find(file: string): Promise<{ file: string; about: Stats } | { folder: string }> {
-  const about = await stat(file).catch(() => null);
-  if (about?.isFile()) {
-    return { file, about };
-  }
-  if (about?.isDirectory() && (await stat(join(file, 'index.html'))).isFile()) {
-    return { folder: basename(file) };
-  }
-  if (about || extname(file)) {
-    throw new Error('No such file');
-  }
-  const page = `${file}.html`;
-  return { file: page, about: await stat(page) };
-}
-
-/** The page that says that there is nothing here: that of the folder, or of one around it. */
-async function missingPage(root: string, file: string | null): Promise<Buffer | null> {
-  for (
-    let at = file && dirname(file);
-    at && !relative(root, at).startsWith('..');
-    at = dirname(at)
-  ) {
-    const page = await readFile(join(at, '404.html')).catch(() => null);
-    if (page) {
-      return page;
-    }
-  }
-  return null;
 }
 
 function packingFor(q: IncomingMessage): Packing | null {
@@ -109,17 +67,12 @@ export function serveFolder(root: string): RequestListener {
     return p;
   };
 
-  const answer = async (asked: string | null, q: IncomingMessage, r: ServerResponse) => {
-    if (!asked) {
+  const answer = async (q: IncomingMessage, r: ServerResponse) => {
+    const file = fileOf(root, q.url ?? '/');
+    const about = file && (await stat(file));
+    if (!file || !about || !about.isFile()) {
       throw new Error('No such file');
     }
-    const found = await find(asked);
-    if ('folder' in found) {
-      const { search } = new URL(q.url ?? '/', 'http://x');
-      r.writeHead(307, { Location: `${encodeURIComponent(found.folder)}/${search}` }).end();
-      return;
-    }
-    const { file, about } = found;
     const kind = extname(file);
     const by = PACKS.has(kind) ? packingFor(q) : null;
     const version = `${about.size.toString(36)}-${Math.floor(about.mtimeMs).toString(36)}`;
@@ -171,19 +124,14 @@ export function serveFolder(root: string): RequestListener {
       r.writeHead(405, { Allow: 'GET, HEAD' }).end();
       return;
     }
-    const asked = fileOf(root, q.url ?? '/');
-    answer(asked, q, r).catch(async () => {
+    answer(q, r).catch(() => {
       if (r.headersSent) {
         r.destroy();
         return;
       }
-      const page = await missingPage(root, asked);
       r.removeHeader('ETag');
-      r.writeHead(404, {
-        'Content-Type': page ? TYPES['.html'] : 'text/plain',
-        'Cache-Control': 'no-cache',
-      });
-      r.end(q.method === 'HEAD' ? undefined : (page ?? 'Not found'));
+      r.writeHead(404, { 'Content-Type': 'text/plain', 'Cache-Control': 'no-cache' });
+      r.end('Not found');
     });
   };
 }

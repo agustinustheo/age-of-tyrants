@@ -14,7 +14,7 @@ export interface Config {
   network: boolean;
   /** Only pass messages on: for `pnpm dev`. */
   relayOnly: boolean;
-  /** The folder with the built game, and with its docs in docs/. */
+  /** The folder with the built game. */
   web: string;
   /** Where players open the game, like https://tyrants.example.com, or null. */
   publicUrl: string | null;
@@ -43,7 +43,7 @@ export function readConfig(env: Settings, args: readonly string[]): Config {
     // from src/ and from dist/ alike
     web: env.WEB_DIR
       ? resolve(env.WEB_DIR)
-      : fileURLToPath(new URL('../../site/dist', import.meta.url)),
+      : fileURLToPath(new URL('../../web/dist', import.meta.url)),
     // Railway tells a service its own address
     publicUrl: readPublicUrl(env, env.RAILWAY_PUBLIC_DOMAIN),
     origins: readOrigins(env),

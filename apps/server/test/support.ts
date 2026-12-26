@@ -1,10 +1,10 @@
 // A real server in a process of its own.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { anyPort, until, writeSite } from '@tyrants/rooms/suite';
+import { anyPort, until } from '@tyrants/rooms/suite';
 
 export { Page, until, wait } from '@tyrants/rooms/suite';
 
@@ -18,7 +18,8 @@ export class TestServer {
 
   constructor(env: Record<string, string> = {}) {
     this.env = env;
-    writeSite(this.web);
+    mkdirSync(join(this.web, 'assets'), { recursive: true });
+    writeFileSync(join(this.web, 'index.html'), '<title>x</title>');
   }
 
   async start(): Promise<this> {

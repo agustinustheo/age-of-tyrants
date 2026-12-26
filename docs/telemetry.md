@@ -26,7 +26,7 @@ Put them in `apps/web/.env.production.local`, which Git ignores, or in the envir
 Where `pnpm` runs builds on another machine, that machine does not see the environment of yours. Set them inside the command, as here, and check the result with `grep -rl ingest apps/site/dist`:
 
 ```sh
-pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/site/dist apps/server/dist | base64' | base64 -d | tar xz
+pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/web/dist apps/server/dist | base64' | base64 -d | tar xz
 ```
 
 The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them. The one in `apps/cloudflare` sends nothing.
@@ -50,7 +50,7 @@ With each go: the build, where in the game it was (`where`, `place`), map, size,
 
 ## Bug reports
 
-**Report a bug** is on the title screen, in the game menu, in the box after an error, and on **F8**. The player writes a text and chooses whether to add a picture of the battlefield and the battle itself. "Show everything that is sent" lists the rest: the same facts as above. If it cannot be sent, they can copy or download it.
+**Report a bug** is in the game menu, in the box after an error, and on **F8**, also on the title screen. The player writes a text and chooses whether to add a picture of the battlefield and the battle itself. "Show everything that is sent" lists the rest: the same facts as above. If it cannot be sent, they can copy or download it.
 
 The picture shows the battlefield without the panels, so neither names nor chat are in it. People in the battle are called Player 1, Player 2 and so on in the attached file.
 

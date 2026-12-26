@@ -20,6 +20,7 @@ Age of Tyrants is a 2.5D isometric real-time strategy game in the style of Age o
 - [Factions](./factions.md): all eight factions, their bonuses, unique units and unique technologies.
 - [Maps](./maps.md): the five maps, three sizes and ways to win.
 - [Computer players](./computers.md): the four levels, how computers think and how computer allies fight together.
+- [Report a bug](./bugs.md): what to do when something goes wrong.
 
 ## Together
 

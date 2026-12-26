@@ -51,10 +51,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     port,
     strictPort: true,
-    proxy: {
-      '/play': { target: `ws://localhost:${port + 1}`, ws: true },
-      '/docs': { target: `http://localhost:${port + 2}`, ws: true },
-    },
+    proxy: { '/play': { target: `ws://localhost:${port + 1}`, ws: true } },
   },
   worker: { format: 'es' },
   define: {

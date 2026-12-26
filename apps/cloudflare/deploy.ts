@@ -1,4 +1,5 @@
-// Puts the built game, its docs and the Worker on Cloudflare: see docs/hosting.md. It needs a built game and a login.
+// Puts the built game and the Worker on Cloudflare: see docs/hosting.md. It needs a built game and a login. With the word
+// `docs` it puts the website with the docs there instead.
 // The first time it also makes the secret of the server. After that the secret stays as it is, only at Cloudflare.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -25,8 +26,12 @@ function stop(why: string): never {
   process.exit(1);
 }
 
-if (!existsSync(here('../site/dist/index.html'))) {
-  stop('There is no built game. Run pnpm build first.');
+const args = process.argv.slice(2);
+const docs = args[0] === 'docs';
+const more = docs ? args.slice(1) : args;
+
+if (!existsSync(here(`../${docs ? 'docs' : 'web'}/dist/index.html`))) {
+  stop('There is nothing built. Run pnpm build first.');
 }
 // the first time a page of Cloudflare opens in the browser, with a button to allow this
 const loggedIn = () => wrangler(['whoami', '--json'], true).status === 0;
@@ -39,12 +44,15 @@ if (!loggedIn()) {
   }
 }
 
+if (docs) {
+  process.exit(wrangler(['deploy', '--config', '../docs/wrangler.jsonc', ...more]).status ?? 1);
+}
+
 const listed = wrangler(['secret', 'list', '--format', 'json'], true);
 const said = `${listed.stdout}${listed.stderr}`;
 if (listed.status !== 0 && !/does not exist|not found|10007/i.test(said)) {
   stop(said);
 }
-const more = process.argv.slice(2);
 if (listed.status === 0 && said.includes(`"${SECRET}"`)) {
   process.exit(wrangler(['deploy', ...more]).status ?? 1);
 }

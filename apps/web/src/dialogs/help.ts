@@ -1,6 +1,6 @@
 // How to play.
 import type { Game } from '../game/game.ts';
-import { $ } from '../page/dom.ts';
+import { docs } from '../page/docs.ts';
 import { btn } from '../screens/parts.ts';
 
 /** What a player can do, and how. */
@@ -81,10 +81,6 @@ function howToWatch(friends: boolean): string {
     list.filter(([what]) => !friends || !OWN_PACE.includes(what)),
   );
 }
-
-/** The docs that lie beside the game, or else those of the website. */
-const docs = (): string =>
-  import.meta.env.DEV ? 'docs/' : $<HTMLLinkElement>('link[rel=help]').href;
 
 /** During a battle that is watched it says how to watch. */
 export const helpDialog = (g: Game): string =>

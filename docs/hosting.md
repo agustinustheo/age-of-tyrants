@@ -1,6 +1,6 @@
 # Running the server for friends
 
-One small server does everything: it hands out the built game with its docs and passes messages between the players of a room. Friends open its address, or an invitation link, and play.
+One small server does everything: it hands out the built game and passes messages between the players of a room. Friends open its address, or an invitation link, and play.
 
 A room exists only on the server where it was opened. So one public server, whose address everybody uses, is what makes playing together simple.
 
@@ -15,9 +15,11 @@ pnpm install
 pnpm cloudflare
 ```
 
-That builds the game and its docs and puts them on Cloudflare. The first time, a page opens in the browser to log in and allow it, and the terminal asks for the name of your address. The game is then at `https://age-of-tyrants.<that name>.workers.dev`, and the docs are at `/docs/` there. The same command later puts a new version there.
+That builds the game and puts it on Cloudflare. The first time, a page opens in the browser to log in and allow it, and the terminal asks for the name of your address. The game is then at `https://age-of-tyrants.<that name>.workers.dev`. The same command later puts a new version there.
 
 Where `pnpm` runs builds on another machine, bring the build back as [AGENTS.md](../AGENTS.md) shows, then run `node apps/cloudflare/deploy.ts` here.
+
+Help on the title screen leads to the docs of the original game. To have your own copy of them too, run `pnpm cloudflare:docs`, which puts them at `https://help-age-of-tyrants.<that name>.workers.dev`, and write that address into `link rel=help` in `apps/web/index.html`.
 
 For error reports and statistics, set `VITE_SENTRY_DSN` and `VITE_POSTHOG_KEY` when you build: see [telemetry.md](telemetry.md). They are part of the page, so Cloudflare itself needs no keys. The server on Cloudflare sends no reports of its own.
 
@@ -102,7 +104,7 @@ For your own server they are environment variables. All have a default.
 | `ALLOWED_ORIGINS` | Other websites whose pages may use this server, with commas between them, like `https://me.github.io`. `*` allows all. The server's own pages always may                                                         | none                                   |
 | `LIST_ROOMS`      | `yes` shows every open battle to everyone who opens the game. With `no` only those with the link or the code can join                                                                                            | `yes`, in the image `no`               |
 | `MAX_ROOMS`       | Most rooms at once                                                                                                                                                                                               | 300                                    |
-| `WEB_DIR`         | Folder with the built game and its docs                                                                                                                                                                          | `apps/site/dist`                       |
+| `WEB_DIR`         | Folder with the built game                                                                                                                                                                                       | `apps/web/dist`                        |
 | `SENTRY_DSN`      | Sends crashes of the server to this Sentry project. `SENTRY_ENVIRONMENT` labels them                                                                                                                             | unset: nothing is sent                 |
 
 Make a secret with `openssl rand -hex 32`.

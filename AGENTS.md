@@ -13,8 +13,7 @@ A real-time strategy game in the browser. [README.md](README.md) says what the g
 | `packages/assets`    | The only home of pictures and sounds                                                                             | nothing                                              |
 | `packages/telemetry` | Error reports, bug reports and play statistics. The only code that knows Sentry and PostHog                      | nothing                                              |
 | `apps/web`           | Everything with a page: drawing, panels, input, menus, sound, storage                                            | every package                                        |
-| `apps/docs`          | The website at `/docs/`: the pages in Markdown, their look, and the model viewer                                 | sim, models, assets                                  |
-| `apps/site`          | Puts the built game and the built docs into one folder, `dist`, which both servers hand out                      | nothing                                              |
+| `apps/docs`          | The website with the docs: the pages in Markdown, their look, the trailer and the model viewer                   | sim, models, assets                                  |
 | `apps/server`        | Serves the build and passes messages on. It does not know the game                                               | net (`/relay`), rooms and telemetry (`/server`) only |
 | `apps/cloudflare`    | The same as a Worker of Cloudflare: an object for each room, and one that knows of them all                      | net (`/relay`) and rooms only                        |
 
@@ -44,9 +43,9 @@ In `apps/web/src`:
 - **Recordings guard it.** Tests compare battles, maps and models with recordings. When one differs, find out why. Record again only when the change is meant to change play or looks: the first lines of `test/record.ts` in `packages/sim` and `packages/models` say how.
 - **Old maps stay as they were.** `cfg.land` in a battle says which rules laid out its map and set the distances computer players think in: `map/generate.ts` and `limits.ts`. The table is `LANDS` in `data/land.ts`: 2 is the first wide land of Standard and Large, 3 is the small land with fish near every shore and a pond near every home, 4 is the wide land with the same, and 5 is the vast land of today's Standard and Large, with twice the tiles, where every seed draws a land of its own (`map/vast/`) and throws unfair ones away. New battles get 3 or 5. Without a number a battle keeps the first rules, as every old save does. Change a map, or the tiles of a size, only behind a new number: players with different versions meet in a room, and the number is how they notice (`packages/net/src/messages/field.ts`).
 - **`apps/web/dist` stays a static folder.** It must work on any plain file server, at any path, without `apps/server`. Keep addresses relative, and get pictures and sounds from `@tyrants/assets`.
-- **The game goes without the docs.** `apps/web/dist` is also published alone, so nothing in it may need them. `apps/site/build.ts` is the only place that puts the two together. The link in How to play leads to the docs beside the game, or else to those of the website.
+- **The game and its docs are two websites.** `apps/web/dist` works alone, so nothing in it may need the docs. Help on the title screen leads to them: the address is `link rel=help` in `apps/web/index.html`, and the way back is `GAME` in `apps/docs/.vitepress/places.ts`.
 - **The pages in `apps/web/dev` are for us.** `pnpm dev` shows them, and `pnpm --filter @tyrants/web stages` builds them into `apps/web/dev/dist`. No other build has them, so they never reach a website.
-- **Only `/docs/models` loads three.js.** `ModelViewer.vue` fetches the viewer when it is on the screen. Import nothing from `@tyrants/models` or three anywhere else in `apps/docs`. `docs/hosting.md` and `docs/telemetry.md` are pages of the docs too, so write their text there.
+- **Only the page of the model viewer loads three.js.** `ModelViewer.vue` fetches the viewer when it is on the screen. Import nothing from `@tyrants/models` or three anywhere else in `apps/docs`. `docs/hosting.md` and `docs/telemetry.md` are pages of the docs too, so write their text there.
 - **Old saves and settings must load.** Keep the `tyrants.*` names in `page/storage.ts`, the `tyrants` database in `saves/shelf.ts` and the format in `packages/sim/src/save.ts` readable. When the format gains something, teach `check-save.ts` about it, and raise `SAVE_FORMAT` if an older game could not open it.
 - **A code never opens a room by itself.** Only the servers do, and they ask `mayOpen` in `packages/rooms/src/open.ts`. Who cannot come in hears why: the reasons are in `packages/net/src/messages/relay.ts` and their words in `online/words.ts`.
 - **Both servers behave the same.** What one of them must do is tested for both in `packages/rooms/test/suite.ts`. A room on Cloudflare sleeps and forgets its memory: use no timers there, pin what it needs to its connections, and write to storage rarely. `docs/hosting.md` says what the free plan holds, and every message to the server counts.
@@ -70,7 +69,7 @@ Run `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` and `pnpm format`. 
 Where builds run on another machine, this brings the result back:
 
 ```sh
-pnpm exec sh -c 'pnpm build >&2; tar cz apps/site/dist apps/server/dist | base64' | base64 -d | tar xz
+pnpm exec sh -c 'pnpm build >&2; tar cz apps/web/dist apps/docs/dist apps/server/dist | base64' | base64 -d | tar xz
 PORT=5173 node apps/server/dist/main.js
 ```
 

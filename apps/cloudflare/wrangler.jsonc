@@ -9,11 +9,9 @@
   // wrangler tells Cloudflare nothing about how it is used
   "send_metrics": false,
 
-  // The game and its docs. Cloudflare hands these files out without starting the Worker, and does not count them.
+  // The game itself. Cloudflare hands these files out without starting the Worker, and does not count them.
   "assets": {
-    "directory": "../site/dist",
-    // An address under /docs/ that does not exist gets the page of the docs that says so
-    "not_found_handling": "404-page",
+    "directory": "../web/dist",
     // Only /play and /healthz start the Worker. The others are for all who look for holes: they get "not found" from
     // the files, so that they do not use up the requests of the day.
     "run_worker_first": ["/play", "/healthz", "!/*.*", "!/*/*"],

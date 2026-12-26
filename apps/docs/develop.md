@@ -44,7 +44,6 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 | `apps/cloudflare`    | Cloudflare Worker and Durable Objects version of the same server                              |
 | `apps/video`         | Scripts that record and edit the trailer from the real game                                   |
 | `apps/docs`          | This VitePress documentation site, with the model viewer                                      |
-| `apps/site`          | Joins the game and the docs into the one folder the servers serve                             |
 | `packages/sim`       | Deterministic simulation: rules, balance, maps, pathfinding, save format and computer players |
 | `packages/net`       | Multiplayer match logic: turns, checksums, drift repair, seat proofs and spectating           |
 | `packages/rooms`     | Shared server rules: room admission, limits and settings                                      |
@@ -55,26 +54,27 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 
 ## Commands
 
-| Command             | What it does                                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `pnpm dev`          | Runs the game with hot reload on port 5173 and the friends server on port 5174                         |
-| `pnpm build`        | Builds the game, the docs, both together in `apps/site/dist`, and the servers                          |
-| `pnpm start`        | Builds and serves the game locally                                                                     |
-| `pnpm host`         | Builds and serves the game to the local network                                                        |
-| `pnpm cloudflare`   | Builds and deploys to Cloudflare (see [Hosting](./hosting.md))                                         |
-| `pnpm test`         | Runs all test suites                                                                                   |
-| `pnpm typecheck`    | Type-checks all packages, apps and scripts                                                             |
-| `pnpm lint`         | Runs oxlint with warnings treated as errors                                                            |
-| `pnpm format`       | Formats every file with Prettier                                                                       |
-| `pnpm format:check` | Verifies formatting without writing changes                                                            |
-| `pnpm pace`         | Measures how quickly computer players develop                                                          |
-| `pnpm person`       | Runs a scripted player of normal pace against the computer, with and without helper tools              |
-| `pnpm battles`      | Plays full computer battles across chosen maps, sizes and levels and prints summaries                  |
-| `pnpm levels`       | Matches two computer levels (or a level and the scripted person) and prints win counts and order rates |
-| `pnpm everyone`     | Places the scripted person among several computers and logs who attacks whom                           |
-| `pnpm calls`        | Compares battles with and without ally help calls                                                      |
-| `pnpm teams`        | Runs team battles to check faction balance and allied coordination                                     |
-| `pnpm watching`     | Runs the watch director on battles and logs camera cuts (`pnpm watching log=1`)                        |
+| Command                | What it does                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------ |
+| `pnpm dev`             | Runs the game with hot reload on port 5173 and the friends server on port 5174                         |
+| `pnpm build`           | Builds the game, the docs and the server                                                               |
+| `pnpm start`           | Builds and serves the game locally                                                                     |
+| `pnpm host`            | Builds and serves the game to the local network                                                        |
+| `pnpm cloudflare`      | Builds and deploys to Cloudflare (see [Hosting](./hosting.md))                                         |
+| `pnpm cloudflare:docs` | Builds these docs and puts them on Cloudflare                                                          |
+| `pnpm test`            | Runs all test suites                                                                                   |
+| `pnpm typecheck`       | Type-checks all packages, apps and scripts                                                             |
+| `pnpm lint`            | Runs oxlint with warnings treated as errors                                                            |
+| `pnpm format`          | Formats every file with Prettier                                                                       |
+| `pnpm format:check`    | Verifies formatting without writing changes                                                            |
+| `pnpm pace`            | Measures how quickly computer players develop                                                          |
+| `pnpm person`          | Runs a scripted player of normal pace against the computer, with and without helper tools              |
+| `pnpm battles`         | Plays full computer battles across chosen maps, sizes and levels and prints summaries                  |
+| `pnpm levels`          | Matches two computer levels (or a level and the scripted person) and prints win counts and order rates |
+| `pnpm everyone`        | Places the scripted person among several computers and logs who attacks whom                           |
+| `pnpm calls`           | Compares battles with and without ally help calls                                                      |
+| `pnpm teams`           | Runs team battles to check faction balance and allied coordination                                     |
+| `pnpm watching`        | Runs the watch director on battles and logs camera cuts (`pnpm watching log=1`)                        |
 
 ## Tests and recordings
 

@@ -100,9 +100,7 @@ server.listen(port, config.bind, () => {
     log('ready', { port, address: publicUrl ?? 'not set' });
     return;
   }
-  console.log(
-    `Age of Tyrants: http://localhost:${port}\nDocs:           http://localhost:${port}/docs/`,
-  );
+  console.log(`Age of Tyrants: http://localhost:${port}`);
   if (network) {
     const urls = onNetwork(port).map((a) => `  ${a}`);
     console.log(`Friends on your network can open:\n${urls.join('\n') || '  (no network found)'}`);

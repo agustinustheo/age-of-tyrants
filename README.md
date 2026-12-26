@@ -2,15 +2,15 @@
 
 [![CI](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml/badge.svg)](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml)
 [![Play](https://img.shields.io/badge/play-in_the_browser-a62b1f)](https://age-of-tyrants.agustinustheoo.workers.dev)
-[![Docs](https://img.shields.io/badge/docs-read-c9a227)](https://age-of-tyrants.agustinustheoo.workers.dev/docs/)
+[![Docs](https://img.shields.io/badge/docs-read-c9a227)](https://help-age-of-tyrants.agustinustheoo.workers.dev)
 [![Code: AGPL-3.0](https://img.shields.io/badge/code-AGPL--3.0-3d6b8f)](LICENSE)
 [![Art: CC BY-SA 4.0](https://img.shields.io/badge/art-CC_BY--SA_4.0-3d6b8f)](packages/assets/LICENSE)
 
 A 2.5D isometric real-time strategy game in the style of Age of Empires 2, with dinosaur cavalry, boats and flying units. It runs in the browser on Three.js and is written in TypeScript.
 
-**[Play in the browser](https://age-of-tyrants.agustinustheoo.workers.dev)** · **[Read the docs](https://age-of-tyrants.agustinustheoo.workers.dev/docs/)**
+**[Play in the browser](https://age-of-tyrants.agustinustheoo.workers.dev)** · **[Read the docs](https://help-age-of-tyrants.agustinustheoo.workers.dev)**
 
-[![Watch the trailer: one minute, with sound](docs/trailer.jpg)](https://age-of-tyrants.agustinustheoo.workers.dev/docs/trailer)
+[![Watch the trailer: one minute, with sound](docs/trailer.jpg)](https://help-age-of-tyrants.agustinustheoo.workers.dev/trailer)
 
 <table>
   <tr>
@@ -47,7 +47,7 @@ Run `pnpm host` to open it to everyone on your local network, or set `PORT` to u
 
 ## Documentation
 
-The full guide lives at [age-of-tyrants.agustinustheoo.workers.dev/docs](https://age-of-tyrants.agustinustheoo.workers.dev/docs/):
+The full guide lives at [help-age-of-tyrants.agustinustheoo.workers.dev](https://help-age-of-tyrants.agustinustheoo.workers.dev):
 
 - **Playing:** [Your first battle](apps/docs/start.md), [Controls](apps/docs/controls.md), [Economy](apps/docs/economy.md), [Combat](apps/docs/combat.md), [Factions](apps/docs/factions.md), [Maps](apps/docs/maps.md) and [Computer players](apps/docs/computers.md).
 - **Together:** [Play with friends](apps/docs/friends.md) and [Watch a battle](apps/docs/watch.md).

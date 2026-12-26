@@ -1,0 +1,3 @@
+# The docs were here for a moment
+/docs https://help-age-of-tyrants.agustinustheoo.workers.dev/ 301
+/docs/* https://help-age-of-tyrants.agustinustheoo.workers.dev/:splat 301

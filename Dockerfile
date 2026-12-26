@@ -5,13 +5,13 @@ RUN npm install --global pnpm@10.30.1
 COPY . .
 # error reports and statistics, all optional: see docs/telemetry.md
 ARG VITE_SENTRY_DSN VITE_POSTHOG_KEY VITE_POSTHOG_HOST VITE_ENVIRONMENT GIT_COMMIT RAILWAY_GIT_COMMIT_SHA
-RUN pnpm install --frozen-lockfile && GIT_COMMIT="${GIT_COMMIT:-$RAILWAY_GIT_COMMIT_SHA}" pnpm build
+RUN pnpm install --frozen-lockfile && GIT_COMMIT="${GIT_COMMIT:-$RAILWAY_GIT_COMMIT_SHA}" pnpm exec turbo run build --filter=@tyrants/web --filter=@tyrants/server
 
 FROM node:22-alpine
 WORKDIR /app
 COPY --from=build /src/apps/server/package.json apps/server/
 COPY --from=build /src/apps/server/dist apps/server/dist
-COPY --from=build /src/apps/site/dist apps/site/dist
+COPY --from=build /src/apps/web/dist apps/web/dist
 # strangers share this server, so open battles are not shown to everyone
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=8080 LIST_ROOMS=no
 EXPOSE 8080

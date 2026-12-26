@@ -1,0 +1,11 @@
+{
+  "$schema": "../cloudflare/node_modules/wrangler/config-schema.json",
+  // The website with the docs, at https://help-age-of-tyrants.<your name>.workers.dev. Only files: no Worker runs.
+  "name": "help-age-of-tyrants",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "send_metrics": false,
+  "assets": { "directory": "./dist", "not_found_handling": "404-page" },
+  "observability": { "enabled": false },
+}

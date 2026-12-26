@@ -232,3 +232,39 @@
   padding-inline: 24px;
   text-align: center;
 }
+
+/* ---- the trailer */
+.film {
+  position: relative;
+}
+.film video {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #000;
+}
+.film button {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  cursor: pointer;
+}
+.film button[disabled] {
+  cursor: progress;
+}
+.film button span {
+  padding: 12px 26px 15px;
+  background: var(--red);
+  color: #efeae0;
+  font: 700 26px/1.1 var(--head);
+  font-variant-numeric: tabular-nums;
+}
+.film button:not([disabled]):hover span {
+  background: #bb3625;
+}
+.film button:focus-visible {
+  outline: 3px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}

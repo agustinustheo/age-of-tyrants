@@ -141,22 +141,6 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2))
 
-  apps/site:
-    dependencies:
-      '@tyrants/docs':
-        specifier: workspace:*
-        version: link:../docs
-      '@tyrants/web':
-        specifier: workspace:*
-        version: link:../web
-    devDependencies:
-      '@types/node':
-        specifier: 'catalog:'
-        version: 22.20.8
-      typescript:
-        specifier: 'catalog:'
-        version: 7.1.2
-
   apps/video:
     devDependencies:
       '@tyrants/assets':

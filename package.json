@@ -7,9 +7,10 @@
   "scripts": {
     "dev": "turbo run dev",
     "build": "turbo run build",
-    "start": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js",
-    "host": "turbo run build --output-logs=errors-only && node apps/server/dist/main.js --host",
-    "cloudflare": "turbo run build --output-logs=errors-only && node apps/cloudflare/deploy.ts",
+    "start": "turbo run build --filter=!@tyrants/docs --output-logs=errors-only && node apps/server/dist/main.js",
+    "host": "turbo run build --filter=!@tyrants/docs --output-logs=errors-only && node apps/server/dist/main.js --host",
+    "cloudflare": "turbo run build --filter=!@tyrants/docs --output-logs=errors-only && node apps/cloudflare/deploy.ts",
+    "cloudflare:docs": "turbo run build --filter=@tyrants/docs --output-logs=errors-only && node apps/cloudflare/deploy.ts docs",
     "test": "turbo run test",
     "typecheck": "turbo run typecheck && tsc -p scripts",
     "lint": "oxlint --deny-warnings",
