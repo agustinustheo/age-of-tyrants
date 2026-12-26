@@ -25,7 +25,7 @@ export interface Events {
   battle_saved: BattleFacts & { minutes_in: number };
   battle_finished: BattleFacts & {
     result: 'won' | 'lost' | 'left';
-    /** How it was won or lost: conquest, wonder or relics. */
+    /** How it was won or lost: conquest, town (the last Town Center fell too early to build another), wonder or relics. */
     why: string;
     /** Time in the battle, and minutes the player sat at it since it was opened. */
     minutes: number;
@@ -39,7 +39,7 @@ export interface Events {
   watch_finished: BattleFacts & {
     /** Seen to the end, or left before it. */
     result: 'over' | 'left';
-    /** How it ended: conquest, wonder, relics or time. */
+    /** How it ended: conquest, town, wonder, relics or time. */
     why: string;
     minutes: number;
     minutes_watched: number;

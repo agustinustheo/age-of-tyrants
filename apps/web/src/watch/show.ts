@@ -185,7 +185,9 @@ export class Show {
       return own.sort((a, b) => b.relics - a.relics)[0] ?? null;
     }
     const lost = this.history.marks.findLast((m) => m.k === 'defeat');
-    return why === 'conquest' && lost?.k === 'defeat' ? scout.home[lost.p] : null;
+    return (why === 'conquest' || why === 'town') && lost?.k === 'defeat'
+      ? scout.home[lost.p]
+      : null;
   }
 
   private flushFights(): void {

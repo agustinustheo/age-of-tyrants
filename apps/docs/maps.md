@@ -25,7 +25,7 @@ Play solo against 1 to 5 computers in free-for-all or even teams, or open a room
 
 ## Three ways to win
 
-- **Conquest**: Destroy every enemy's units and key buildings (walls, houses, farms and towers alone cannot keep a defeated kingdom alive).
+- **Conquest**: Destroy every enemy's units and key buildings (walls, houses, farms and towers alone cannot keep a defeated kingdom alive). A kingdom whose Town Center falls before the Fang Age cannot build another and loses at once, unless an ally still has one or has reached the Fang Age.
 - **Wonder**: Raise a **Wonder** in the Tyrant Age and keep it standing for **200 seconds**. Every kingdom is warned the moment it is finished.
 - **Amber relics**: Bring every amber relic on the map into your Shrines with Shamans and hold them for **200 seconds**.
 

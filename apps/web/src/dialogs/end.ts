@@ -11,10 +11,12 @@ import { watchEnd } from './watch-end.ts';
 const WON: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'Your Wonder still stands.',
   relics: 'The relics are yours.',
+  town: "The enemy's last Town Center fell before the Fang Age, so they could not rebuild.",
 };
 const LOST: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'An enemy Wonder outlasted you.',
   relics: 'The enemy kept every relic.',
+  town: 'Your last Town Center fell before the Fang Age, so you could not rebuild.',
 };
 
 export function endDialog(g: Game): string {

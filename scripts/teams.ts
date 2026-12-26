@@ -280,7 +280,7 @@ function print(rs: Result[], o: Record<string, string>): void {
   ];
   for (const [name, l] of grounds.filter(([, l]) => l.length)) {
     const ended = l.filter((r) => r.won !== null);
-    const ways = ['conquest', 'relics', 'wonder', 'open']
+    const ways = ['conquest', 'town', 'relics', 'wonder', 'open']
       .map((e) => `${e} ${pct(l.filter((r) => r.why === e).length, l.length)}`)
       .join(', ');
     console.log(

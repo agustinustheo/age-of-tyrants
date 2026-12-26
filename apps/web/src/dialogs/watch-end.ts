@@ -54,6 +54,8 @@ function reason({ why }: Outcome, show: Show, many: boolean): string {
       return 'Their Wonder stood for 200 seconds.';
     case 'relics':
       return 'They held every relic for 200 seconds.';
+    case 'town':
+      return 'The last enemy Town Center fell before the Fang Age and could not be rebuilt.';
     default:
       return 'No enemy is left on the field.';
   }

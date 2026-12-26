@@ -13,7 +13,7 @@ import { updateSight } from './sight.ts';
 import { forNear, rebuildGrid, separate } from './space.ts';
 import { steadyWork } from './steady.ts';
 import { DT } from './time.ts';
-import type { HoldReason, Unit, WinReason } from './types.ts';
+import type { HoldReason, Player, Unit, WinReason } from './types.ts';
 import { updateUnit } from './units.ts';
 import type { World } from './world.ts';
 
@@ -122,6 +122,10 @@ export function everySecond(world: World): void {
   if (world.over) {
     return;
   }
+  const fallen = lostTowns(world);
+  for (const p of fallen) {
+    defeat(world, p, 'town');
+  }
   const relicsAll =
     world.blds.reduce((s, b) => s + b.relics, 0) +
     world.ress.filter((r) => r.type === 'relic').length +
@@ -172,8 +176,25 @@ export function everySecond(world: World): void {
   }
   const teams = new Set(world.players.filter((p) => p.id && !p.dead).map((p) => p.team));
   if (teams.size === 1) {
-    win(world, [...teams][0], 'conquest');
+    win(world, [...teams][0], fallen.length ? 'town' : 'conquest');
   }
+}
+
+/**
+ * Who is beaten because their side has no Town Center and nobody on it may build one yet. When that is true of every side
+ * left, nobody is: then they fight to the last.
+ */
+function lostTowns(world: World): Player[] {
+  const left = world.players.filter((p) => p.id && !p.dead);
+  const goesOn = new Set(
+    left
+      .filter(
+        (p) =>
+          p.age >= BUILDINGS.tc.age || world.blds.some((b) => b.owner === p.id && b.type === 'tc'),
+      )
+      .map((p) => p.team),
+  );
+  return goesOn.size ? left.filter((p) => !goesOn.has(p.team)) : [];
 }
 
 export function win(world: World, team: number, why: WinReason): void {

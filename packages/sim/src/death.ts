@@ -7,9 +7,9 @@ import { bCost, pay } from './rules.ts';
 import type { Building, Damage, Player, Unit } from './types.ts';
 import type { World } from './world.ts';
 
-export function defeat(world: World, p: Player): void {
+export function defeat(world: World, p: Player, why?: 'town'): void {
   p.dead = true;
-  world.ev.push({ t: 'defeat', p: p.id });
+  world.ev.push({ t: 'defeat', p: p.id, ...(why && { why }) });
   for (const x of [...world.blds]) {
     if (x.owner === p.id) {
       removeBuilding(world, x);

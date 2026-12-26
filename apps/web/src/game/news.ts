@@ -169,12 +169,17 @@ function tell(g: Battle, e: GameEvent): void {
       ui.log(`${text}. 200 seconds remain.`, !mine);
       break;
     }
-    case 'defeat':
-      ui.log(mine ? 'You have been defeated.' : `${w.players[e.p].name} has been defeated.`, mine);
+    case 'defeat': {
+      const how =
+        e.why === 'town'
+          ? `: ${mine ? 'your' : 'their'} last Town Center fell before the Fang Age.`
+          : '.';
+      ui.log(`${mine ? 'You have' : `${w.players[e.p].name} has`} been defeated${how}`, mine);
       if (mine && !w.over) {
-        g.finish({ won: false });
+        g.finish({ won: false, why: e.why });
       }
       break;
+    }
     case 'over':
       g.finish({ won: e.team === w.players[me].team, why: e.why });
       break;

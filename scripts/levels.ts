@@ -135,7 +135,7 @@ function print(rs: Result[]): void {
     const wins = (k: string, of = l) =>
       of.filter((r) => r.sides.some((s) => s.won && s.level === k)).length;
     const ended = l.filter((r) => r.end !== 'open');
-    const ways = ['conquest', 'relics', 'wonder']
+    const ways = ['conquest', 'town', 'relics', 'wonder']
       .map((e) => `${e} ${share(l.filter((r) => r.end === e).length, l.length)}`)
       .join(', ');
     const won =

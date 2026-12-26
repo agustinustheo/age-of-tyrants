@@ -556,8 +556,9 @@ export interface Player {
 }
 
 // ---- what happened, for the page to show and play
-export type WinReason = 'wonder' | 'relics' | 'conquest';
-export type HoldReason = Exclude<WinReason, 'conquest'>;
+/** `town`: the last Town Center of the others fell before they could build another. */
+export type WinReason = 'wonder' | 'relics' | 'conquest' | 'town';
+export type HoldReason = Extract<WinReason, 'wonder' | 'relics'>;
 export interface Verdict {
   team: number;
   why: WinReason;
@@ -585,7 +586,8 @@ export type GameEvent =
   | { t: 'hint'; p: number; what: HintKind; k?: ResourceKey }
   | { t: 'gone'; e: Resource }
   | { t: 'age' | 'tech'; p: number; id: TechId }
-  | { t: 'defeat'; p: number }
+  /** `why` is only there when the last Town Center fell too early to build another. */
+  | { t: 'defeat'; p: number; why?: 'town' }
   | { t: 'herd'; x: number; z: number; p: number }
   | { t: 'hold'; p: number; why: HoldReason }
   | { t: 'over'; team: number; why: WinReason }

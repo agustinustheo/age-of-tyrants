@@ -29,6 +29,6 @@ Train toward 15 or 20 villagers. Advancing to the **Feather Age** requires **500
 
 In the Feather Age, build a **Barracks** to unlock the **Archery Range**, **Raptor Pens** and **Aerie**. Build a **Mining Camp** beside gold and research **Double-Bit Axe** at your Lumber Camp.
 
-Field **Spearmen** alongside **Archers** for your first force: Spearmen halt enemy mounts while Archers deal with foot soldiers and flyers. Lay **Farms** around your Town Center as wild food runs low. When raiders arrive, press `H` and ring the **Town bell** (`V`) to shelter your villagers inside and return fire.
+Field **Spearmen** alongside **Archers** for your first force: Spearmen halt enemy mounts while Archers deal with foot soldiers and flyers. Lay **Farms** around your Town Center as wild food runs low. When raiders arrive, press `H` and ring the **Town bell** (`V`) to shelter your villagers inside and return fire. Guard your Town Center until the **Fang Age**: you cannot build another before then, so losing it ends the battle.
 
 For starting stocks, gather speeds and age costs, see [Economy and ages](/numbers/economy).
