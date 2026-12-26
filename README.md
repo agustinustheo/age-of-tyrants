@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="apps/web/public/icon.svg" alt="Age of Tyrants" width="120">
+<a href="https://age-of-tyrants.agustinustheoo.workers.dev"><img src="apps/web/public/icon.svg" alt="Age of Tyrants" width="120"></a>
 
 # Age of Tyrants
 
@@ -20,23 +20,22 @@ Start with four villagers and a raptor scout, and end with a T-Rex at your neigh
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/town.jpg" alt="A town on the islands, with the controls"><br>Raise a town</td>
-    <td width="50%"><img src="docs/sea.jpg" alt="Ships, crocodile riders and flyers fight in a strait"><br>Fight at sea</td>
+    <td width="50%"><a href="https://help-age-of-tyrants.agustinustheoo.workers.dev/start"><img src="docs/town.jpg" alt="A town on the islands, with the controls"></a><br>Raise a town</td>
+    <td width="50%"><a href="https://help-age-of-tyrants.agustinustheoo.workers.dev/combat"><img src="docs/sea.jpg" alt="Ships, crocodile riders and flyers fight in a strait"></a><br>Fight at sea</td>
   </tr>
   <tr>
-    <td width="50%"><img src="docs/snow.jpg" alt="Archers and a crocodile rider at the walls of a castle in the snow"><br>Hold the castle</td>
-    <td width="50%"><img src="docs/allies.jpg" alt="Two allied fleets sail up to a town while its army waits on the shore"><br>Allies strike together</td>
+    <td width="50%"><a href="https://help-age-of-tyrants.agustinustheoo.workers.dev/combat"><img src="docs/snow.jpg" alt="Archers and a crocodile rider at the walls of a castle in the snow"></a><br>Hold the castle</td>
+    <td width="50%"><a href="https://help-age-of-tyrants.agustinustheoo.workers.dev/computers"><img src="docs/allies.jpg" alt="Two allied fleets sail up to a town while its army waits on the shore"></a><br>Allies strike together</td>
   </tr>
 </table>
 
 ## Why play it
 
-Age of Tyrants is a browser real-time strategy game with no install and no account. You raise a town across four ages while fielding knights on Tyrannosaurs, amphibious crocodile riders, Stegosaurus catapults and powder-dropping Quetzals.
+Leave a flock of tame Protoceratops unguarded, and an enemy scout can ride past and walk off with your dinner. Down by the shore, giant crocodile riders swim in to raid your woodcutters, then slip back into the water before your spearmen get there.
 
-- **Eight kingdoms with real teeth.** Lead T-Rex shock cavalry, invisible velociraptor archers, walking Brachiosaurus fortresses or skeletal armies that raise the fallen.
-- **Play solo, with friends or just watch.** Fight up to five fair computer players whose allies actually answer your call for help (`N`), open a room for up to six players with a code of five letters or digits, or let the automatic camera direct a battle between computers.
-- **Less clicking around.** Idle villagers find safe work on their own while respecting every order you give, buildings repeat-train with a right-click, and clicking the next age early saves up for it automatically.
-- **Every battle draws a new map.** Fight over golden plains, river crossings, island chains, desert dunes and frozen fjords, and win by conquest, a Wonder or every amber relic.
+Before long, a Triceratops is smashing your gate while Skybombers fly over the wall to drop powder kegs on your houses. Iron Dominion knights on T-Rexes charge through the gap, or a Brachiosaurus walks up with an archer fortress on its back. Those are two of the eight factions. Press `N` when things go badly, and your computer ally actually turns up to help.
+
+Every battle draws a new map. It runs free in your browser with nothing to install and no account. Play alone against computers, or with friends in a room for up to six. You can also sit back and watch the computer kingdoms fight.
 
 Read the full guide at [help-age-of-tyrants.agustinustheoo.workers.dev](https://help-age-of-tyrants.agustinustheoo.workers.dev): [Your first battle](https://help-age-of-tyrants.agustinustheoo.workers.dev/start), [Factions](https://help-age-of-tyrants.agustinustheoo.workers.dev/factions), [Combat](https://help-age-of-tyrants.agustinustheoo.workers.dev/combat), [The numbers](https://help-age-of-tyrants.agustinustheoo.workers.dev/numbers/) and the [3D model viewer](https://help-age-of-tyrants.agustinustheoo.workers.dev/models).
 
