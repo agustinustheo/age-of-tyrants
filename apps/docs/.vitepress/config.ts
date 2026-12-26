@@ -29,6 +29,11 @@ export default defineConfig({
         { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: '', href },
       ]),
   ],
+  // the tables of numbers are wide, so they get the room of the list at the side
+  transformPageData: ({ relativePath, frontmatter }) =>
+    relativePath.startsWith('numbers/')
+      ? { frontmatter: { ...frontmatter, aside: false, pageClass: 'numbers' } }
+      : undefined,
   markdown: {
     image: { lazyLoad: true },
     config: (md) => {

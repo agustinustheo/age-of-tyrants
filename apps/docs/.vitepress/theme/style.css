@@ -118,6 +118,13 @@
     padding: 7px 9px;
   }
 }
+.numbers .VPDoc.has-sidebar .container .content,
+.numbers .VPDoc.has-sidebar .container .content-container {
+  max-width: 1040px;
+}
+.numbers .vp-doc :is(th, td) {
+  padding: 6px 10px;
+}
 .vp-doc blockquote > p {
   font-size: inherit;
 }
