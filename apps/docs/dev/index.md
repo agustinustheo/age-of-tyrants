@@ -1,37 +1,35 @@
 ---
-title: Develop
-description: Run Age of Tyrants locally, understand the workspace layout, commands, tests and visual dev pages.
+title: Work on the game
+description: Run Age of Tyrants locally, explore the workspace, run tests and open visual dev pages.
 ---
 
-# Develop
+# Work on the game
 
-Age of Tyrants is a strict TypeScript pnpm workspace orchestrated by Turborepo, built with Vite and tested with Vitest. Read `AGENTS.md` in the repository root for architecture rules and coding conventions before editing code.
+You need [Node](https://nodejs.org) 22.18 or newer and [pnpm](https://pnpm.io) 10. Read [AGENTS.md](../../../AGENTS.md) before changing code.
 
-## Running locally
-
-You need [Node](https://nodejs.org) 22.18 or newer and [pnpm](https://pnpm.io) 10.
+## Run it locally
 
 ```sh
 pnpm install     # once
-pnpm dev         # live web app on port 5173, friends server on port 5174
+pnpm dev         # game with hot reload on port 5173, friends server on 5174
 ```
 
-To test a production build locally:
+To test a production build:
 
 ```sh
 pnpm start       # builds and serves at http://localhost:5173
-pnpm host        # same, listening for everyone on your local network
+pnpm host        # same, open to everyone on your local network
 ```
 
-Set `PORT` to use another port. The game loads fonts from Google Fonts and falls back to a system serif when offline.
+Set `PORT` to use another port. The game loads fonts from Google Fonts and falls back to a system serif offline.
 
-`apps/web/dist` is a static folder that works on any plain file server at any path. Only playing with friends needs a server. `apps/server/dist/main.js` is bundled into a single dependency-free file; after `pnpm build`, you can start it directly with:
+`apps/web/dist` is a plain static folder that runs on any file server at any path. Only playing with friends needs a server. `apps/server/dist/main.js` bundles into one file with no runtime dependencies; after `pnpm build`, you can start it directly:
 
 ```sh
 PORT=8080 node apps/server/dist/main.js --host
 ```
 
-For production deployment (Cloudflare, Railway or Docker), see [Hosting](./hosting.md). For Sentry and PostHog build settings, see [Telemetry](./telemetry.md).
+For public deployment, see [Run a server](./hosting.md). For Sentry and PostHog build keys, see [Reports and statistics](./telemetry.md).
 
 ## Workspace layout
 
@@ -43,14 +41,14 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 | `apps/server`        | Node server that serves the built web app and relays room messages                            |
 | `apps/cloudflare`    | Cloudflare Worker and Durable Objects version of the same server                              |
 | `apps/video`         | Scripts that record and edit the trailer from the real game                                   |
-| `apps/docs`          | This VitePress documentation site, with the model viewer                                      |
+| `apps/docs`          | This VitePress documentation site and the model viewer                                        |
 | `packages/sim`       | Deterministic simulation: rules, balance, maps, pathfinding, save format and computer players |
 | `packages/net`       | Multiplayer match logic: turns, checksums, drift repair, seat proofs and spectating           |
 | `packages/rooms`     | Shared server rules: room admission, limits and settings                                      |
 | `packages/models`    | Procedural 3D models and skin painting built on Three.js                                      |
 | `packages/assets`    | Paintings (`art/` generated from `concept/`) and public-domain audio (`audio/CREDITS.md`)     |
 | `packages/telemetry` | Error reports, bug reports and play statistics (sends nothing without keys)                   |
-| `docs`, `scripts`    | Shared documentation images, hosting/telemetry notes and balance scripts                      |
+| `docs`, `scripts`    | Shared documentation images, hosting and telemetry guides, and balance scripts                |
 
 ## Commands
 
@@ -59,14 +57,14 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 | `pnpm dev`             | Runs the game with hot reload on port 5173 and the friends server on port 5174                         |
 | `pnpm build`           | Builds the game, the docs and the server                                                               |
 | `pnpm start`           | Builds and serves the game locally                                                                     |
-| `pnpm host`            | Builds and serves the game to the local network                                                        |
-| `pnpm cloudflare`      | Builds and deploys to Cloudflare (see [Hosting](./hosting.md))                                         |
-| `pnpm cloudflare:docs` | Builds these docs and puts them on Cloudflare                                                          |
+| `pnpm host`            | Builds and serves the game on your local network                                                       |
+| `pnpm cloudflare`      | Builds and deploys the game to Cloudflare (see [Run a server](./hosting.md))                           |
+| `pnpm cloudflare:docs` | Builds these docs and deploys them to Cloudflare                                                       |
 | `pnpm test`            | Runs all test suites                                                                                   |
 | `pnpm typecheck`       | Type-checks all packages, apps and scripts                                                             |
 | `pnpm lint`            | Runs oxlint with warnings treated as errors                                                            |
 | `pnpm format`          | Formats every file with Prettier                                                                       |
-| `pnpm format:check`    | Verifies formatting without writing changes                                                            |
+| `pnpm format:check`    | Checks formatting without writing changes                                                              |
 | `pnpm pace`            | Measures how quickly computer players develop                                                          |
 | `pnpm person`          | Runs a scripted player of normal pace against the computer, with and without helper tools              |
 | `pnpm battles`         | Plays full computer battles across chosen maps, sizes and levels and prints summaries                  |
@@ -78,17 +76,13 @@ Packages are imported by package name (such as `@tyrants/sim`) and consumed as T
 
 ## Tests and recordings
 
-`pnpm test` verifies:
+`pnpm test` guards simulation determinism, map generation, 3D model geometry, save compatibility, multiplayer sync and shared server rules across Node and Cloudflare. Recorded battles and maps live in `packages/sim/test/`, and recorded models and clipping checks live in `packages/models/test/`.
 
-- **31 whole recorded battles** and **110 recorded maps** in `packages/sim/test/` to catch unintended simulation or map drift
-- **283 recorded models** in `packages/models/test/` (54 units, 6 shots, 39 nature models and 184 buildings), plus checks for mesh scale and weapon, cape or shield clipping
-- Special gameplay mechanics, save compatibility, multiplayer matches with lag and dropped messages, and shared server behaviour across Node and Cloudflare
-
-When a recording test fails, investigate why first. Only update recordings when a gameplay or visual change is intentional; the top comments in `packages/sim/test/record.ts` and `packages/models/test/record.ts` explain how.
+When a recording test differs, find out why before touching anything. Only re-record when a gameplay or visual change is intentional; the top comments in `packages/sim/test/record.ts` and `packages/models/test/record.ts` explain how.
 
 ## Visual dev pages
 
-While `pnpm dev` is running, several staging pages under `apps/web/dev/` help inspect visuals:
+While `pnpm dev` runs, staging pages under `apps/web/dev/` let you inspect visuals directly:
 
 - `dev/sheet.html`: units and buildings in-game
 - `dev/scale.html`: units and buildings lined up at true scale
@@ -97,4 +91,4 @@ While `pnpm dev` is running, several staging pages under `apps/web/dev/` help in
 - `dev/people.html`: men and women performing every task
 - `dev/turns.html`: turning and facing checks
 
-To inspect individual 3D models interactively, open the [Model viewer](./models.md).
+To spin individual 3D models interactively, open the [Model viewer](/models).

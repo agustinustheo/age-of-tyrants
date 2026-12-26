@@ -39,49 +39,74 @@ export default defineConfig({
   themeConfig: {
     nav: [
       { text: 'Play the game', link: GAME, target: '_self', noIcon: true },
-      { text: 'Docs', link: '/start', activeMatch: '^/(?!models|trailer|$).+' },
+      {
+        text: 'Guide',
+        link: '/start',
+        activeMatch:
+          '^/(start|controls|economy|combat|factions|maps|computers|friends|watch|bugs)$',
+      },
+      { text: 'Numbers', link: '/numbers/', activeMatch: '^/numbers/' },
       { text: 'Models', link: '/models' },
       { text: 'Trailer', link: '/trailer' },
+      { text: 'Developers', link: '/dev/', activeMatch: '^/dev/' },
       { text: 'Source code', link: SOURCE, noIcon: true },
     ],
-    sidebar: [
-      {
-        text: 'Play',
-        items: [
-          { text: 'Your first battle', link: '/start' },
-          { text: 'Controls', link: '/controls' },
-          { text: 'Economy', link: '/economy' },
-          { text: 'Combat', link: '/combat' },
-          { text: 'Factions', link: '/factions' },
-          { text: 'Maps and winning', link: '/maps' },
-          { text: 'Computer players', link: '/computers' },
-          { text: 'Report a bug', link: '/bugs' },
-        ],
-      },
-      {
-        text: 'Together',
-        items: [
-          { text: 'Play with friends', link: '/friends' },
-          { text: 'Watch a battle', link: '/watch' },
-        ],
-      },
-      {
-        text: 'See',
-        items: [
-          { text: 'Model viewer', link: '/models' },
-          { text: 'Trailer', link: '/trailer' },
-        ],
-      },
-      {
-        text: 'Build',
-        items: [
-          { text: 'Work on the game', link: '/develop' },
-          { text: 'How it works', link: '/how-it-works' },
-          { text: 'Run a server', link: '/hosting' },
-          { text: 'Reports and statistics', link: '/telemetry' },
-        ],
-      },
-    ],
+    sidebar: {
+      '/': [
+        {
+          text: 'Play',
+          items: [
+            { text: 'Your first battle', link: '/start' },
+            { text: 'Controls', link: '/controls' },
+            { text: 'Economy', link: '/economy' },
+            { text: 'Combat', link: '/combat' },
+            { text: 'Factions', link: '/factions' },
+            { text: 'Maps and winning', link: '/maps' },
+            { text: 'Computer players', link: '/computers' },
+          ],
+        },
+        {
+          text: 'Together',
+          items: [
+            { text: 'Play with friends', link: '/friends' },
+            { text: 'Watch a battle', link: '/watch' },
+          ],
+        },
+        {
+          text: 'More',
+          items: [
+            { text: 'The numbers', link: '/numbers/' },
+            { text: 'Model viewer', link: '/models' },
+            { text: 'Trailer', link: '/trailer' },
+            { text: 'Report a bug', link: '/bugs' },
+          ],
+        },
+      ],
+      '/numbers/': [
+        {
+          text: 'The numbers',
+          items: [
+            { text: 'Overview', link: '/numbers/' },
+            { text: 'Economy and ages', link: '/numbers/economy' },
+            { text: 'Units and counters', link: '/numbers/units' },
+            { text: 'Buildings and upgrades', link: '/numbers/upgrades' },
+            { text: 'Factions', link: '/numbers/factions' },
+            { text: 'Maps and computers', link: '/numbers/maps-and-computers' },
+          ],
+        },
+      ],
+      '/dev/': [
+        {
+          text: 'For developers',
+          items: [
+            { text: 'Work on the game', link: '/dev/' },
+            { text: 'How it works', link: '/dev/how-it-works' },
+            { text: 'Run a server', link: '/dev/hosting' },
+            { text: 'Reports and statistics', link: '/dev/telemetry' },
+          ],
+        },
+      ],
+    },
     outline: { level: [2, 3] },
     search: { provider: 'local' },
   },
