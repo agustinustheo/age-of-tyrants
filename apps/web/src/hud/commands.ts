@@ -200,7 +200,7 @@ function unitCommands(g: Battle, us: Unit[], out: Slots): void {
   out[4] = {
     icon: svg('garrison'),
     name: 'Garrison',
-    text: 'Enter a town center, tower, castle or transport. Garrisoned archers add arrows.',
+    text: 'Enter a town center, tower, castle or transport. Everyone inside a building adds arrows.',
     on: g.mode?.t === 'garrison',
     run: () => g.setMode({ t: 'garrison' }),
   };

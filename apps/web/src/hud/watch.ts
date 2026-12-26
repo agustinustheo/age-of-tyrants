@@ -45,7 +45,7 @@ const COLUMNS: readonly { icon: Glyph; tip: Tip }[] = [
   { icon: 'up', tip: { name: 'Age', text: 'From I to IV.' } },
   { icon: 'pop', tip: { name: 'Population', text: 'Everyone this player has.' } },
   { icon: 'sword', tip: { name: 'Army', text: 'Soldiers, siege weapons and warships.' } },
-  { icon: 'axe', tip: { name: 'Economy', text: 'Villagers, traders and fishing ships.' } },
+  { icon: 'axe', tip: { name: 'Economy', text: 'Villagers and fishing ships.' } },
   {
     icon: 'star',
     tip: { name: 'Score', text: 'What was gathered, trained, learned and destroyed.' },

@@ -266,7 +266,7 @@ const common = [
     1,
     { f: 100, g: 50 },
     30,
-    'Archers, galleys and towers +1 attack and range.',
+    'Arrows and javelins, also from ships and buildings: +1 attack and a little more range.',
     [
       ['u', 'shooter', 'atk', '+', 1],
       ['u', 'shooter', 'range', '+', 0.7],
@@ -282,7 +282,7 @@ const common = [
     2,
     { f: 200, g: 100 },
     40,
-    'Archers, galleys and towers +1 attack and range.',
+    'Arrows and javelins, also from ships and buildings: +1 attack and a little more range.',
     [
       ['u', 'shooter', 'atk', '+', 1],
       ['u', 'shooter', 'range', '+', 0.7],
@@ -298,7 +298,7 @@ const common = [
     3,
     { f: 300, g: 200 },
     50,
-    'Archers, galleys and towers +1 attack and range.',
+    'Arrows and javelins, also from ships and buildings: +1 attack and a little more range.',
     [
       ['u', 'shooter', 'atk', '+', 1],
       ['u', 'shooter', 'range', '+', 0.7],
@@ -859,7 +859,7 @@ const common = [
     3,
     { f: 300, g: 200 },
     55,
-    'Missile units, cannon and bombs +2 attack.',
+    'Everyone who shoots or drops bombs +2 attack, towers and castles +1.',
     [
       ['u', 'ranged', 'atk', '+', 2],
       ['b', 'arrows', 'atk', '+', 1],

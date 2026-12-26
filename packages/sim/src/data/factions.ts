@@ -51,7 +51,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
     motto: 'You do not find the forest. The forest finds you.',
     perks: [
       'Woodcutters work 25% faster',
-      'Foot archers cost 15% less and have +1 range',
+      'Foot archers cost 15% less, and they and Skirmishers have +1 range',
       'Buildings cost 10% less wood',
     ],
     fx: [
@@ -63,7 +63,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
     ],
     tech: [
       'Canopy Volleys',
-      'Archers and Shade Agents fire 25% faster.',
+      'The whole archery range and Shade Agents fire 28% faster.',
       [['u', 'archer', 'rate', '*', 0.78]],
     ],
     ai: {
@@ -129,7 +129,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
     ],
     tech: [
       'Grave Pact',
-      'Risen Bones last longer, +25 hit points, +4 attack.',
+      'The slain rise more often. Risen Bones +25 hit points, +4 attack.',
       [
         ['u', 'skeleton', 'hp', '+', 25],
         ['u', 'skeleton', 'atk', '+', 4],
@@ -166,7 +166,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
     ],
     tech: [
       'Berserkergang',
-      'All infantry regenerate, Frostclaws twice as fast.',
+      'All infantry heal by themselves, Frostclaws the fastest.',
       [
         ['u', 'infantry', 'regen', '+', 0.8],
         ['u', 'frostclaw', 'regen', '+', 1.2],
@@ -237,7 +237,7 @@ const SOURCE: Record<FactionId, FactionSource> = {
     ],
     tech: [
       'Way of the Crest',
-      'Crest Samurai and infantry +3 attack.',
+      'Crest Samurai +3 attack, infantry +2.',
       [
         ['u', 'jadeCrest', 'atk', '+', 3],
         ['u', 'infantry', 'atk', '+', 2],

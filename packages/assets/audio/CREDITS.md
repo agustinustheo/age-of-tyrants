@@ -35,4 +35,4 @@ Cut, layered and re-pitched from:
 - [35 wooden cracks/hits/destructions](https://opengameart.org/content/35-wooden-crackshitsdestructions) by Independent.nu: falling buildings
 - [Chunky Explosion](https://opengameart.org/content/chunky-explosion) by Joth, [Dull explosion](https://opengameart.org/content/dull-explosion) by qubodup, [Breaking Rock](https://opengameart.org/content/breaking-rock) by themightyglider
 
-The clicks, horns and chimes are synthesised in `js/audio.js`, which also makes a stand-in for every recording that cannot be loaded.
+The clicks, horns and chimes are synthesised in `apps/web/src/audio`, which also makes a stand-in for every recording that cannot be loaded.
