@@ -44,10 +44,9 @@ export function readConfig(env: Settings, args: readonly string[]): Config {
     web: env.WEB_DIR
       ? resolve(env.WEB_DIR)
       : fileURLToPath(new URL('../../web/dist', import.meta.url)),
-    // Railway tells a service its own address
-    publicUrl: readPublicUrl(env, env.RAILWAY_PUBLIC_DOMAIN),
+    publicUrl: readPublicUrl(env),
     origins: readOrigins(env),
-    proxies: whole(env, 'TRUST_PROXY', env.RAILWAY_SERVICE_ID ? 1 : 0, 0, 10),
+    proxies: whole(env, 'TRUST_PROXY', 0, 0, 10),
     secret: env.ROOM_SECRET?.trim() || null,
     maxRooms: whole(env, 'MAX_ROOMS', 300, 1, 100_000),
     listRooms: yes(env, 'LIST_ROOMS', true),

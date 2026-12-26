@@ -32,16 +32,20 @@ test('settings', () => {
     listRooms: true,
   });
   expect(readConfig({}, ['--host']).bind).toBe('0.0.0.0');
-  const railway = readConfig(
+  const hosted = readConfig(
     {
       PORT: '8080',
       HOST: '0.0.0.0',
-      RAILWAY_SERVICE_ID: 'x',
-      RAILWAY_PUBLIC_DOMAIN: 'x.up.railway.app',
+      PUBLIC_URL: 'https://play.example.com/',
+      TRUST_PROXY: '1',
     },
     [],
   );
-  expect(railway).toMatchObject({ port: 8080, publicUrl: 'https://x.up.railway.app', proxies: 1 });
+  expect(hosted).toMatchObject({
+    port: 8080,
+    publicUrl: 'https://play.example.com',
+    proxies: 1,
+  });
   expect(
     readConfig({ ALLOWED_ORIGINS: 'https://a.example, https://b.example/x' }, []).origins,
   ).toEqual(['https://a.example', 'https://b.example']);

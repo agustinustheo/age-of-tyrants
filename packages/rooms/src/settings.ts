@@ -42,9 +42,9 @@ function originOf(name: string, text: string): string {
   return url.origin;
 }
 
-/** Where players open the game, or null. `fallback` is an address the host itself knows. */
-export function readPublicUrl(env: Settings, fallback = ''): string | null {
-  const address = env.PUBLIC_URL?.trim() || fallback.trim();
+/** Where players open the game, or null. */
+export function readPublicUrl(env: Settings): string | null {
+  const address = env.PUBLIC_URL?.trim();
   const full = address && !address.includes('://') ? `https://${address}` : address;
   return full ? originOf('PUBLIC_URL', full) : null;
 }
