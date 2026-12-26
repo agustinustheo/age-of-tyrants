@@ -22,6 +22,26 @@
   letter-spacing: -0.01em;
   text-shadow: 0 4px 22px #0009;
 }
+.title .mark {
+  display: block;
+  width: min(0.88em, 18vh);
+  margin: 0 0 0.12em 0.04em;
+  filter: drop-shadow(0 4px 11px #0009);
+}
+/* below it a battle to carry on with takes room too, and nobody should have to scroll here */
+.title:has(.latest) .mark {
+  width: min(0.88em, 18vh, 100vh - 680px);
+}
+@media (max-height: 520px) {
+  .title .mark {
+    display: none;
+  }
+}
+@media (max-height: 760px) {
+  .title:has(.latest) .mark {
+    display: none;
+  }
+}
 .title p {
   font-size: 21px;
   max-width: 50ch;

@@ -24,7 +24,7 @@ export function drawTitle(g: Game): void {
     helpButton(),
   ];
   $('#menu').innerHTML =
-    `<div class="title" style="--art:url(${painting('title')})"><h1>Age of<br>Tyrants</h1><div><p>Raise a town, breed an army of saurians, and take the field by land, water and air.</p><div id="latest"></div><div class="row">${buttons.join('')}</div></div></div>`;
+    `<div class="title" style="--art:url(${painting('title')})"><h1><img class="mark" src="./icon.svg" alt="">Age of<br>Tyrants</h1><div><p>Raise a town, breed an army of saurians, and take the field by land, water and air.</p><div id="latest"></div><div class="row">${buttons.join('')}</div></div></div>`;
   showLatest(g);
   if (seat) {
     void g.friends.checkSeat();
