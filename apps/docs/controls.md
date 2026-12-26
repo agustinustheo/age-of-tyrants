@@ -48,7 +48,7 @@ Hold `Shift` while clicking a unit button or pressing its key to queue **5** at 
 | Draw a line of walls or palisades         | Left-click and drag while placing                        |
 | Scroll or zoom                            | Middle-drag or screen edge; wheel or trackpad to zoom    |
 
-A plain right-click never shelters troops inside a building by accident. Use `Alt` + right-click, **Garrison** (`T`) or the **Town bell** (`V`).
+A plain right-click never shelters units inside a building by accident. Use `Alt` + right-click or **Garrison** (`T`) for selected units; the **Town bell** (`V`) calls only villagers inside.
 
 ## Groups, camera and pace
 
