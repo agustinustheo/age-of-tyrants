@@ -34,7 +34,7 @@ Start with four villagers and a raptor scout, and end with a T-Rex at your neigh
 Age of Tyrants is a browser real-time strategy game with no install and no account. You raise a town across four ages while fielding knights on Tyrannosaurs, amphibious crocodile riders, Stegosaurus catapults and powder-dropping Quetzals.
 
 - **Eight kingdoms with real teeth.** Lead T-Rex shock cavalry, invisible velociraptor archers, walking Brachiosaurus fortresses or skeletal armies that raise the fallen.
-- **Play solo, with friends or just watch.** Fight up to five fair computer players whose allies actually answer your call for help (`N`), open a room for six friends with a code of five letters or digits, or let the automatic camera direct a battle between computers.
+- **Play solo, with friends or just watch.** Fight up to five fair computer players whose allies actually answer your call for help (`N`), open a room for up to six players with a code of five letters or digits, or let the automatic camera direct a battle between computers.
 - **Less clicking around.** Idle villagers find safe work on their own while respecting every order you give, buildings repeat-train with a right-click, and clicking the next age early saves up for it automatically.
 - **Every battle draws a new map.** Fight over golden plains, river crossings, island chains, desert dunes and frozen fjords, and win by conquest, a Wonder or every amber relic.
 
