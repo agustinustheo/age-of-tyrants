@@ -1,7 +1,7 @@
 ---
 title: Age of Tyrants
 titleTemplate: Guide
-description: Raise a town from four villagers and march a T-Rex through your neighbour's gate.
+description: 'Civilisation-building real-time strategy: raise a walled town and command dinosaurs against rival castles.'
 layout: home
 cards:
   - title: 'Your first battle'
@@ -44,7 +44,7 @@ cards:
 
 # Age of Tyrants
 
-Raise a town from four villagers and march a T-Rex through your neighbour's gate.
+Civilisation-building real-time strategy: raise a walled town and command dinosaurs against rival castles.
 
 <PlayButtons />
 

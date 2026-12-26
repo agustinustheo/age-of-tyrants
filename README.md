@@ -4,7 +4,7 @@
 
 # Age of Tyrants
 
-Start with four villagers and a raptor scout, and end with a T-Rex at your neighbour's gate.
+A civilisation-building real-time strategy game in the browser: run an economy through four ages and command dinosaur armies. Eight kingdoms each fight differently, backing the ground war with warships and flyers.
 
 [![CI](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml/badge.svg)](https://github.com/agustinustheo/age-of-tyrants/actions/workflows/ci.yml)
 [![Play](https://img.shields.io/badge/play-in_the_browser-a62b1f)](https://age-of-tyrants.agustinustheoo.workers.dev)
@@ -29,13 +29,13 @@ Start with four villagers and a raptor scout, and end with a T-Rex at your neigh
   </tr>
 </table>
 
-## Why play it
+## Rule the Four Ages
 
-Leave a flock of tame Protoceratops unguarded, and an enemy scout can ride past and walk off with your dinner. Down by the shore, giant crocodile riders swim in to raid your woodcutters, then slip back into the water before your spearmen get there.
+Begin in the Nesting Age with four villagers at your Town Center and a raptor scout. Herd Protoceratops for food and fell timber for palisades. Launch Galleys and Pteranodon scouts in the Feather Age. By the Fang and Tyrant Ages, Triceratops batter stone gates and War Galleys contest the straits. Overhead, Quetzalcoatlus bombers drop black powder on rival roofs.
 
-Before long, a Triceratops is smashing your gate while Skybombers fly over the wall to drop powder kegs on your houses. Iron Dominion knights on T-Rexes charge through the gap, or a Brachiosaurus walks up with an archer fortress on its back. Those are two of the eight factions. Press `N` when things go badly, and your computer ally actually turns up to help.
+Choose one of eight kingdoms with distinct perks and Castle champions, including armoured Iron Dominion knights on tyrannosaurs and the Ivory Sultanate's Brachiosaurus fortress. Win by conquest, or by holding a Wonder or every amber relic in your Shrines.
 
-Every battle draws a new map. It runs free in your browser with nothing to install and no account. Play alone against computers, or with friends in a room for up to six. You can also sit back and watch the computer kingdoms fight.
+Play free in the browser with no install and no account. Face computer kingdoms alone on a fresh map, or share a room of up to six with friends. Watch computer empires or friends fight.
 
 Read the full guide at [help-age-of-tyrants.agustinustheoo.workers.dev](https://help-age-of-tyrants.agustinustheoo.workers.dev): [Your first battle](https://help-age-of-tyrants.agustinustheoo.workers.dev/start), [Factions](https://help-age-of-tyrants.agustinustheoo.workers.dev/factions), [Combat](https://help-age-of-tyrants.agustinustheoo.workers.dev/combat), [The numbers](https://help-age-of-tyrants.agustinustheoo.workers.dev/numbers/) and the [3D model viewer](https://help-age-of-tyrants.agustinustheoo.workers.dev/models).
 
