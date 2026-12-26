@@ -61,7 +61,7 @@ Age of Tyrants is an independent project by a third party. It is not associated 
 ## Licence
 
 - **The code** is free software under the [GNU Affero General Public License, version 3](LICENSE). You may play it, change it, share it and host it. If you share a changed version, or let people play one over a network, you must offer them its source code under the same licence.
-- **The pictures** in `packages/assets/art`, `packages/assets/concept` and `docs` are under [Creative Commons Attribution-ShareAlike 4.0](packages/assets/LICENSE). Credit "Age of Tyrants" when you use them.
+- **The pictures** in `packages/assets/art` and `docs` are under [Creative Commons Attribution-ShareAlike 4.0](packages/assets/LICENSE). Credit "Age of Tyrants" when you use them.
 - **The sounds** in `packages/assets/audio` are in the public domain (CC0): see [CREDITS.md](packages/assets/audio/CREDITS.md).
 - **The name** "Age of Tyrants" is not part of these licences. Give a changed version another name.
 

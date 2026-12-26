@@ -9,7 +9,7 @@ Press `F1` (or `/`) in any battle for the in-game key list, `F2` for the tech tr
 
 ## The ten keys that matter
 
-Learn these ten first and you can play comfortably from your very first battle.
+Start with these ten keys to run a town and command an army.
 
 | What you want to do                | Key or click                                   |
 | ---------------------------------- | ---------------------------------------------- |
@@ -48,7 +48,7 @@ Hold `Shift` while clicking a unit button or pressing its key to queue **5** at 
 | Draw a line of walls or palisades         | Left-click and drag while placing                        |
 | Scroll or zoom                            | Middle-drag or screen edge; wheel or trackpad to zoom    |
 
-A plain right-click never hides troops inside a building by accident. Use `Alt` + right-click, **Garrison** (`T`) or the **Town bell** (`V`).
+A plain right-click never shelters troops inside a building by accident. Use `Alt` + right-click, **Garrison** (`T`) or the **Town bell** (`V`).
 
 ## Groups, camera and pace
 
@@ -63,7 +63,7 @@ A plain right-click never hides troops inside a building by accident. Use `Alt` 
 | Remove one / all selected     | `Del` (or `Backspace`) / `Shift` + `Del`                             |
 | Chat in a friends match       | `Enter`                                                              |
 
-Finished buildings other than walls ask for a second press of `Del` within a few seconds so you never flatten your own Castle by mistake.
+Finished buildings other than walls ask for a second press of `Del` within a few seconds so you never demolish your own Castle by mistake.
 
 ## Jump to buildings
 

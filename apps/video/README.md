@@ -52,7 +52,7 @@ The shots were staged for the game as it was when the trailer was made: who stan
 
 ## Changing a painting
 
-The paintings come from `packages/assets/concept/`. To use others:
+The paintings come from `packages/assets/art/`. To use others:
 
 ```sh
 node apps/video/edit.mjs --art /path/to/folder
