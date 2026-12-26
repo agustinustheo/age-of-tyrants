@@ -23,10 +23,10 @@ The web game takes them when it is built:
 
 Put them in `apps/web/.env.production.local`, which Git ignores, or in the environment of the build. The first two are public: everybody can read them in the built game. `SENTRY_AUTH_TOKEN` is secret.
 
-Where `pnpm` runs builds on another machine, that machine does not see the environment of yours. Set them inside the command, as here, and check the result with `grep -rl ingest apps/web/dist`:
+Where `pnpm` runs builds on another machine, that machine does not see the environment of yours. Set them inside the command, as here, and check the result with `grep -rl ingest apps/site/dist`:
 
 ```sh
-pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/web/dist apps/server/dist | base64' | base64 -d | tar xz
+pnpm exec sh -c 'export VITE_SENTRY_DSN=… VITE_POSTHOG_KEY=…; pnpm build >&2; tar cz apps/site/dist apps/server/dist | base64' | base64 -d | tar xz
 ```
 
 The server in `apps/server` reads its own settings when it starts: `SENTRY_DSN` turns on reports of its crashes, and `SENTRY_ENVIRONMENT` labels them. The one in `apps/cloudflare` sends nothing.

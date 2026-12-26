@@ -1,5 +1,7 @@
 // What every server has to do, whichever it is: who gets into a room, that messages are passed on, and what nobody may do.
 // The tests of each server run this against a real one.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { FromRelay, OpenRoom, ToRelay } from '@tyrants/net/relay';
 import { addressFor, newCode, readToRelay, RELAY_PATH } from '@tyrants/net/relay';
 import { beforeAll, expect, test } from 'vitest';
@@ -75,6 +77,17 @@ export class Page {
   }
 }
 
+/** A small website with the shape of the real one: the game, and its docs beside it. */
+export function writeSite(folder: string): void {
+  mkdirSync(join(folder, 'assets'), { recursive: true });
+  mkdirSync(join(folder, 'docs', 'assets'), { recursive: true });
+  writeFileSync(join(folder, 'index.html'), '<title>x</title>');
+  writeFileSync(join(folder, 'docs', 'index.html'), 'the docs');
+  writeFileSync(join(folder, 'docs', 'combat.html'), 'how to fight');
+  writeFileSync(join(folder, 'docs', '404.html'), 'no such page');
+  writeFileSync(join(folder, 'docs', 'assets', 'combat.md.D9xQ_1ab.js'), 'let x');
+}
+
 interface Server {
   port: number;
   /** Headers that make the server believe someone asks from this address. */
@@ -97,6 +110,25 @@ export function checkServer(start: () => Promise<Server>): void {
     return p;
   };
   const ad = (now = 'open') => ({ host: 'Ana', map: 'river', n: 2, now });
+
+  test('hands out the docs beside the game', async () => {
+    const get = (path: string) => fetch(`http://127.0.0.1:${server.port}${path}`);
+    for (const [path, status, text] of [
+      ['/docs/', 200, 'the docs'],
+      ['/docs/combat', 200, 'how to fight'],
+      ['/docs/nothing', 404, 'no such page'],
+      ['/docs/nothing/here', 404, 'no such page'],
+    ] as const) {
+      const r = await get(path);
+      expect([r.status, await r.text()], path).toEqual([status, text]);
+      expect(r.headers.get('content-type')).toContain('text/html');
+    }
+    const folder = await get('/docs?x=1');
+    expect(new URL(folder.url).pathname).toBe('/docs/');
+    expect(await folder.text()).toBe('the docs');
+    const asset = await get('/docs/assets/combat.md.D9xQ_1ab.js');
+    expect(asset.headers.get('cache-control')).toContain('immutable');
+  });
 
   test('passes messages in a room, and lists open battles', async () => {
     const list = await page({ list: 1 });

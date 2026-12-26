@@ -6,7 +6,7 @@ import { defineConfig } from 'vitest/config';
 import { releaseName } from '../../scripts/release.ts';
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
-/** Port of the pages while developing. The server that passes on messages between players takes the next one. */
+/** Port of the game while developing. The server that passes on messages takes the next one, and the docs the one after. */
 const port = Number(process.env.PORT) || 5173;
 
 const release = releaseName();
@@ -34,14 +34,16 @@ function sourceMaps(mode: string) {
     : null;
 }
 
-/** The model viewer and the pages for visual checks. VITE_MODEL_VIEWER=off leaves them out, for a public website. */
-function modelPages(mode: string): string[] {
-  if (loadEnv(mode, here('.')).VITE_MODEL_VIEWER === 'off') {
-    return [];
-  }
-  const dev = readdirSync(here('dev')).filter((f) => f.endsWith('.html'));
-  return [here('models.html'), ...dev.map((f) => here(`dev/${f}`))];
-}
+/** The game, or with `--mode stages` the pages for visual checks: those go to a folder that no website is made from. */
+const pages = (mode: string) =>
+  mode === 'stages'
+    ? {
+        outDir: 'dev/dist',
+        input: readdirSync(here('dev'))
+          .filter((f) => f.endsWith('.html'))
+          .map((f) => here(`dev/${f}`)),
+      }
+    : { outDir: 'dist', input: here('index.html') };
 
 export default defineConfig(({ mode }) => ({
   // relative addresses, so that the built folder works at any path of any plain file server
@@ -49,7 +51,10 @@ export default defineConfig(({ mode }) => ({
   server: {
     port,
     strictPort: true,
-    proxy: { '/play': { target: `ws://localhost:${port + 1}`, ws: true } },
+    proxy: {
+      '/play': { target: `ws://localhost:${port + 1}`, ws: true },
+      '/docs': { target: `http://localhost:${port + 2}`, ws: true },
+    },
   },
   worker: { format: 'es' },
   define: {
@@ -60,12 +65,11 @@ export default defineConfig(({ mode }) => ({
   plugins: [sourceMaps(mode)],
   build: {
     target: 'es2022',
+    outDir: pages(mode).outDir,
     // sounds and pictures stay files: they load when they are needed
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 1200,
-    rolldownOptions: {
-      input: [here('index.html'), ...modelPages(mode)],
-    },
+    rolldownOptions: { input: pages(mode).input },
   },
   test: { include: ['test/**/*.test.ts'], testTimeout: 60_000 },
 }));

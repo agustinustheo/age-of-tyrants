@@ -31,6 +31,10 @@
 .box .col .btn {
   width: 100%;
 }
+.box a {
+  color: inherit;
+  font-weight: 600;
+}
 .box h3 {
   font: 700 24px/1.1 var(--head);
   margin: 12px 0 3px;

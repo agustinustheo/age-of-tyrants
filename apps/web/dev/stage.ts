@@ -21,7 +21,7 @@ export function openStage(): THREE.WebGLRenderer {
   return r;
 }
 
-/** A scene with the light of the model viewer. `half` is how far the shadows reach. */
+/** A scene with the light of the model viewer of the docs. `half` is how far the shadows reach. */
 export function lit(
   at: [x: number, y: number, z: number],
   half: number,

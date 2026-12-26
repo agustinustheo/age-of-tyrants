@@ -21,7 +21,6 @@ export function drawTitle(g: Game): void {
     btn('saves', 'Saved battles'),
     friendBtn('friends', 'Play with friends'),
     btn('help', 'How to play'),
-    import.meta.env.VITE_MODEL_VIEWER === 'off' ? '' : btn('models', 'Model viewer'),
     btn('report', 'Report a bug'),
   ];
   $('#menu').innerHTML =

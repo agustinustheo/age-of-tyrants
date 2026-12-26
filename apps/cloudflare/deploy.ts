@@ -1,4 +1,4 @@
-// Puts the built game and the Worker on Cloudflare: see docs/hosting.md. It needs a built game and a login.
+// Puts the built game, its docs and the Worker on Cloudflare: see docs/hosting.md. It needs a built game and a login.
 // The first time it also makes the secret of the server. After that the secret stays as it is, only at Cloudflare.
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -25,11 +25,8 @@ function stop(why: string): never {
   process.exit(1);
 }
 
-if (!existsSync(here('../web/dist/index.html'))) {
+if (!existsSync(here('../site/dist/index.html'))) {
   stop('There is no built game. Run pnpm build first.');
-}
-if (existsSync(here('../web/dist/models.html'))) {
-  stop('This build has the model viewer in it. Build it with VITE_MODEL_VIEWER=off for a website.');
 }
 // the first time a page of Cloudflare opens in the browser, with a button to allow this
 const loggedIn = () => wrangler(['whoami', '--json'], true).status === 0;

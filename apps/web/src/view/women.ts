@@ -1,10 +1,8 @@
 // About half of the villagers and archers are women. It is the same unit with another picture, so the battle knows
 // nothing about it: who is one follows from the unit's number, on every computer and after loading.
 import type { UnitModel } from '@tyrants/models';
-import { UNIT_MODELS } from '@tyrants/models';
+import { UNIT_MODELS, WOMAN } from '@tyrants/models';
 
-/** The model of a woman has the name of the man's, with this behind it. */
-const WOMAN = 'Woman';
 const women = new Map(
   UNIT_MODELS.flatMap((t): [UnitModel, UnitModel][] => {
     const w = UNIT_MODELS.find((k) => k === t + WOMAN);
@@ -21,6 +19,3 @@ export function isWoman(id: number): boolean {
 
 /** The model that shows this unit, for a unit or for what a villager does. */
 export const modelFor = (t: UnitModel, id: number): UnitModel => (isWoman(id) && women.get(t)) || t;
-
-/** The name without the ending: a unit of the tables, or what a villager does. */
-export const plainName = (t: string): string => (t.endsWith(WOMAN) ? t.slice(0, -WOMAN.length) : t);

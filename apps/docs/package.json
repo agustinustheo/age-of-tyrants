@@ -1,0 +1,27 @@
+{
+  "name": "@tyrants/docs",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fontsource/grenze": "6.0.0",
+    "@fontsource/grenze-gotisch": "6.0.0",
+    "@tyrants/assets": "workspace:*",
+    "@tyrants/models": "workspace:*",
+    "@tyrants/sim": "workspace:*",
+    "three": "catalog:",
+    "vue": "3.5.43"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@types/three": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitepress": "2.0.0-alpha.21"
+  }
+}

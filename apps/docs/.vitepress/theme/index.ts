@@ -1,0 +1,19 @@
+import '@fontsource/grenze-gotisch/700.css';
+import '@fontsource/grenze/400.css';
+import '@fontsource/grenze/400-italic.css';
+import '@fontsource/grenze/600.css';
+import type { Theme } from 'vitepress';
+import DefaultTheme from 'vitepress/theme-without-fonts';
+import Frame from './Frame.vue';
+import ModelViewer from './ModelViewer.vue';
+import PlayButtons from './PlayButtons.vue';
+import './style.css';
+
+export default {
+  extends: DefaultTheme,
+  Layout: Frame,
+  enhanceApp({ app }) {
+    app.component('ModelViewer', ModelViewer);
+    app.component('PlayButtons', PlayButtons);
+  },
+} satisfies Theme;

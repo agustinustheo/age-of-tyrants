@@ -33,9 +33,6 @@ const ACTIONS = {
   },
   title: (g) => g.go({ at: 'title' }),
   help: (g) => g.openDialog('help'),
-  models: () => {
-    location.href = 'models.html';
-  },
   go: (g) => {
     wait('go', 'Drawing the armies…', () => tryStart(g, () => startNew(g)));
   },
