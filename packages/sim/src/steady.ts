@@ -15,7 +15,7 @@ import { reachable } from './movement.ts';
 import { give, unpen } from './orders.ts';
 import { rectDist } from './path.ts';
 import { place } from './placement.ts';
-import { bCost, bldOk, tCost } from './rules.ts';
+import { bCost, bldOk, can, tCost } from './rules.ts';
 import type {
   Building,
   Entity,
@@ -44,8 +44,13 @@ const DANGER = { for: 1200, near: 9, places: 12 };
 const FOE = 10;
 /** Tiles from a drop-off to the work, from a villager to the work, and to a building site. */
 const TRIP = 15;
+/** The same for wood, gold and stone when there is none that close. */
+const FAR = 30;
 const WALK = 34;
 const SITE = 26;
+/** Tiles around where the player sent someone in which they look for work first, and ticks they then stay with it. */
+const HERE = 7;
+const KEPT = 3600;
 /** With a longer way home than this a camp is worth its wood. */
 const LONG = 7;
 /** Ticks until the same hint may come again, and until any may. */
@@ -55,6 +60,8 @@ const QUIET = 900;
 const CHOSEN = 0.65;
 /** The wood that farms leave to the player. Nobody lays out farms when something other than food is chosen. */
 export const FARM_LEAVES: Partial<Record<Focus, number>> = { balanced: 150, f: 40 };
+/** The wood that is left after an empty farm is sown again by someone new. */
+const SOWN_LEAVES: Record<Focus, number> = { balanced: 40, f: 0, w: 150, g: 150, s: 150 };
 /** Most farms that wait for their builder. */
 const FARMS = 3;
 
@@ -127,6 +134,10 @@ interface Work {
   extra: number;
 }
 
+/** A farm on which nothing grows until it is sown again. */
+const isEmpty = (e: Entity | undefined): boolean =>
+  e?.k === 'b' && e.type === 'farm' && e.done && e.food <= 0;
+
 /** One look around. What takes long is only worked out when somebody needs it. */
 class Look {
   readonly world: World;
@@ -138,6 +149,8 @@ class Look {
   /** Gatherers sent to each thing. */
   readonly sent = new Map<number, number>();
   readonly blds: Building[];
+  /** Those whom the player sent to where they are now. */
+  readonly led = new Set<Unit>();
   /** The bell has rung, and some are still in shelter. */
   readonly bell: boolean;
   private foes: Fighter[] | null = null;
@@ -211,13 +224,26 @@ class Look {
     return (this.works[k] ??= this.search(k));
   }
 
+  /** Whether there is wood to sow one more empty farm. Those who are on their way to one need theirs. */
+  sows(leaves: number): boolean {
+    const { p } = this;
+    const price = amount(bCost(p, 'farm'), 'w');
+    const due = this.blds.filter((b) => isEmpty(b) && this.sent.get(b.id)).length;
+    return p.res.w >= price * (due + 1) + leaves;
+  }
+
   private search(k: ResourceKey): Work[] {
+    const near = this.within(k, TRIP);
+    return near.length || k === 'f' ? near : this.within(k, FAR);
+  }
+
+  private within(k: ResourceKey, most: number): Work[] {
     const { world, p } = this;
     const drops = this.blds
       .filter((b) => b.done && BUILDINGS[b.type].drop?.includes(k))
       .map((b) => rectOf(b));
     const out: Work[] = [];
-    const add = (e: Entity, res: GatherType, extra: number, most = TRIP) => {
+    const add = (e: Entity, res: GatherType, extra: number, limit = most) => {
       if (!p.exp[(e.z | 0) * world.N + (e.x | 0)]) {
         return;
       }
@@ -225,7 +251,7 @@ class Look {
       for (const r of drops) {
         trip = Math.min(trip, rectDist(e.x, e.z, r));
       }
-      if (trip <= most && this.safe(e)) {
+      if (trip <= limit && this.safe(e)) {
         out.push({ e, res, trip, extra });
       }
     };
@@ -294,7 +320,14 @@ export function steadyWork(world: World, p: Player): void {
   if (l.bell) {
     return;
   }
-  const free = l.crew.filter((u) => isFree(world, u));
+  const free = l.crew.filter((u) => {
+    const led = !!u.stay && !u.auto; // those who failed to get somewhere by themselves wait too
+    const is = isFree(world, u);
+    if (is && led) {
+      l.led.add(u);
+    }
+    return is;
+  });
   for (const u of l.boats) {
     if (isFree(world, u)) {
       fishOn(l, u);
@@ -306,6 +339,10 @@ export function steadyWork(world: World, p: Player): void {
   const lack = (k: ResourceKey) => share[k] * Math.max(n, 6) - l.by[k];
   if (!left.length) {
     moveOne(l, lack);
+  }
+  // who stands on an empty farm without wood to sow it has nothing to do either
+  if (!can(p, bCost(p, 'farm'))) {
+    left.push(...l.crew.filter((u) => waits(world, u)));
   }
   for (const v of left.slice(0, 8)) {
     employ(l, v, share, lack);
@@ -327,6 +364,14 @@ function isFree(world: World, u: Unit): boolean {
   }
   u.stay = undefined;
   return true;
+}
+
+/** On a farm that has given all it had, until there is wood. */
+function waits(world: World, u: Unit): boolean {
+  const o = u.ord;
+  const farm =
+    o?.t === 'gather' && o.res === 'farm' && !u.q.length ? world.getBuilding(o.id) : null;
+  return !!farm && isEmpty(farm) && farm.wk === u.id && rectDist(u.x, u.z, rectOf(farm)) <= 0;
 }
 
 function fishOn(l: Look, u: Unit): void {
@@ -401,19 +446,26 @@ function leave(l: Look, u: Unit): void {
 }
 
 /** The best work of this kind for this villager: a short way home, not far to go, and not crowded. */
-function best(l: Look, v: Unit, k: ResourceKey): Work | null {
-  const { world } = l;
+function best(
+  l: Look,
+  v: Unit,
+  k: ResourceKey,
+  o: { leaves?: number; around?: number } = {},
+): Work | null {
+  const { world, plan } = l;
   const land = landOf(world, v);
-  const rate = (w: Work) =>
-    2 * w.trip + 0.6 * hypot(w.e.x - v.x, w.e.z - v.z) + w.extra + 1.6 * (l.sent.get(w.e.id) ?? 0);
+  const { leaves = SOWN_LEAVES[plan.focus ?? 'balanced'], around = WALK } = o;
+  const away = (w: Work) => hypot(w.e.x - v.x, w.e.z - v.z);
+  const rate = (w: Work) => 2 * w.trip + 0.6 * away(w) + w.extra + 1.6 * (l.sent.get(w.e.id) ?? 0);
+  const sows = k === 'f' && l.sows(leaves);
   let found: Work | null = null;
   let m = 1e9;
   for (const w of l.work(k)) {
     const r = rate(w);
     if (
       r < m &&
-      hypot(w.e.x - v.x, w.e.z - v.z) < WALK &&
-      !(w.res === 'farm' && l.sent.get(w.e.id)) &&
+      away(w) < around &&
+      !(w.res === 'farm' && (l.sent.get(w.e.id) || (isEmpty(w.e) && !sows))) &&
       (w.res === 'fish' ? reachable(world, v, w.e) : world.nav.touches(rectOf(w.e), 0, land))
     ) {
       m = r;
@@ -428,13 +480,19 @@ function employ(l: Look, v: Unit, share: Purse, lack: (k: ResourceKey) => number
   if (world.nav.pocket(v.x, v.z, 0)) {
     unpen(world, p.id, [v.id]);
   }
+  if (l.led.has(v) && workHere(l, v)) {
+    return;
+  }
   let hungry = false;
+  let busy = false;
   for (const k of [...KEYS].sort(
     (a, b) => Number(share[b] > 0) - Number(share[a] > 0) || lack(b) - lack(a),
   )) {
     const w = best(l, v, k);
     if (w) {
+      leave(l, v);
       start(l, v, w, k);
+      busy = true;
       break;
     }
     if (k === 'f') {
@@ -445,10 +503,35 @@ function employ(l: Look, v: Unit, share: Purse, lack: (k: ResourceKey) => number
       hungry = laid === null;
     }
   }
+  // better the last wood into a farm than nobody at work
+  const farm = busy || v.ord ? null : best(l, v, 'f', { leaves: 0 });
+  if (farm) {
+    start(l, v, farm, 'f');
+  }
   // who has farms knows how it goes
   if (hungry && !l.unsafe && (!v.ord || !l.blds.some((b) => b.type === 'farm'))) {
     hint(world, p, 'food');
   }
+}
+
+/** The player led them here, so they take what is close, and stay with it for a while. */
+function workHere(l: Look, v: Unit): boolean {
+  let found: [Work, ResourceKey] | null = null;
+  let m = 1e9;
+  for (const k of KEYS) {
+    const w = best(l, v, k, { around: HERE });
+    const D = w && hypot(w.e.x - v.x, w.e.z - v.z);
+    if (w && D !== null && D < m) {
+      m = D;
+      found = [w, k];
+    }
+  }
+  if (!found) {
+    return false;
+  }
+  start(l, v, ...found);
+  v.auto = l.world.tick + KEPT;
+  return true;
 }
 
 function start(l: Look, v: Unit, w: Work, k: ResourceKey): void {

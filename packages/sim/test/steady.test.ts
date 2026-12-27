@@ -1,6 +1,6 @@
 // Villagers who work by themselves, by what the player chose.
 import { describe, expect, test } from 'vitest';
-import type { Building, GameEvent, Resource, ResourceKey, Unit } from '../src/index.ts';
+import type { Building, Focus, GameEvent, Resource, ResourceKey, Unit } from '../src/index.ts';
 import { landFor, readSave, World, type MapId, type ResourceType } from '../src/index.ts';
 
 const MAPS: MapId[] = ['plains', 'river', 'isles', 'dunes', 'fjord'];
@@ -380,6 +380,86 @@ describe('when food runs out', () => {
     w.players[1].res.w = 200;
     run(w, 20);
     expect(farm.food).toBeGreaterThan(100);
+  });
+});
+
+describe('when there is no wood to sow the farms again', () => {
+  /** Seven farmers on farms that have given all they had, and hardly any stock. No tree is closer than this. */
+  const fallow = (trees: number, focus: Focus | null) => {
+    const w = mk();
+    const T = home(w);
+    noHerds(w);
+    const away = (r: Resource) => Math.hypot(r.x - T.x, r.z - T.z);
+    clear(w, (r) => isFood(r) || away(r) < (r.type === 'tree' ? trees : 9));
+    built(w, 'mill', -6, 0);
+    w.players[1].exp.fill(1);
+    more(w, 3);
+    const farms = crew(w).map((v, i) => {
+      const x = T.tx - 6 + (i % 4) * 3;
+      const farm = w.addBuilding('farm', 1, x, T.tz + 5 + Math.floor(i / 4) * 3, true);
+      w.exec(1, ['smart', [v.id], farm.x, farm.z, farm.id]);
+      return farm;
+    });
+    w.hash();
+    run(w, 10);
+    for (const f of farms) {
+      f.food = 0.1;
+    }
+    Object.assign(w.players[1].res, { f: 15, w: 3 });
+    run(w, 1);
+    w.exec(1, ['steady', focus]);
+    return w;
+  };
+  const farmers = (w: World) =>
+    crew(w).filter((u) => u.ord?.t === 'gather' && u.ord.res === 'farm').length;
+
+  test.each([9, 19])('they cut wood, with the trees %i tiles away', (trees) => {
+    const w = fallow(trees, 'balanced');
+    run(w, 20);
+    expect(farmers(w)).toBe(0);
+    expect(on(w, 'w').length).toBeGreaterThan(5);
+    run(w, 200);
+    expect(farmers(w)).toBeGreaterThan(1); // and then they sow again
+    expect(w.players[1].res.f).toBeGreaterThan(80);
+  });
+
+  test('whoever chose wood gets a stock of it before anybody farms', () => {
+    const w = fallow(19, 'w');
+    let most = 0;
+    run(w, 180, () => {
+      if (!farmers(w)) {
+        most = Math.max(most, w.players[1].res.w);
+      }
+    });
+    expect(most).toBeGreaterThan(150);
+  });
+
+  test('without the choice they wait, and whoever is sent to the trees stays there', () => {
+    const w = fallow(9, null);
+    const tree = nearest(w, 'tree');
+    const sent = crew(w).slice(0, 3);
+    w.exec(1, ['smart', sent.map((v) => v.id), tree.x, tree.z, tree.id]);
+    const others = farmers(w);
+    expect(others).toBeGreaterThan(2);
+    run(w, 120);
+    expect(farmers(w)).toBe(others);
+    expect(sent.every((v) => v.ord?.t === 'gather' && v.ord.res === 'tree')).toBe(true);
+  });
+
+  test('whoever is led to the trees works there and not on a farm', () => {
+    const w = fallow(19, 'balanced');
+    for (const b of w.blds) {
+      if (b.type === 'farm') {
+        b.food = 100;
+      }
+    }
+    const tree = nearest(w, 'tree');
+    const [v] = crew(w);
+    w.exec(1, ['move', [v.id], tree.x, tree.z, 'move']);
+    run(w, 90);
+    expect(v.ord).toMatchObject({ t: 'gather', res: 'tree' });
+    run(w, 60);
+    expect(v.ord).toMatchObject({ t: 'gather', res: 'tree' });
   });
 });
 

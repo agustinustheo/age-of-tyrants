@@ -17,7 +17,7 @@ Harvest wild food before farming. Claim tame Protoceratops by walking past them,
 
 ## Villagers without orders
 
-Press `I` or click a resource in the top bar to direct idle villagers. On **Balanced**, they gather what the town lacks, finish placed buildings, lay farms as wild food runs thin and keep clear of recent raids. Click food, wood, gold or stone at the top to turn free hands to that resource, then click again to return to Balanced.
+Press `I` or click a resource in the top bar to direct idle villagers. On **Balanced**, they gather what the town lacks, finish placed buildings, lay farms as wild food runs thin and keep clear of recent raids. Farmers leave an empty farm to cut wood when there is none to reseed it. Click food, wood, gold or stone at the top to turn free hands to that resource, then click again to return to Balanced. Choose **Off** with `I` then `6` to give every order yourself.
 
 Your direct orders come first: a villager sent to gather or build keeps at it, while one only moved somewhere waits about 30 seconds before returning to work.
 

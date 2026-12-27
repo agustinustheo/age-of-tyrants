@@ -66,7 +66,7 @@ Villagers carry **10** per trip; Fishing Boats carry **20**. Drop-off buildings 
 
 ## Villagers without orders
 
-Manual move or stop orders pause auto-work on that villager for **30 seconds**.
+Manual move or stop orders pause auto-work on that villager for **30 seconds**; after that, the villager takes work within **7 tiles** of that spot first and stays with it for about **3 minutes**. When no trees, gold or stone lie within **15 tiles** of a drop-off, idle villagers walk up to **30 tiles** to gather them.
 
 | Mode     | Key | Share on chosen | Auto-farms (wood kept in reserve) |
 | -------- | --- | --------------- | --------------------------------- |
