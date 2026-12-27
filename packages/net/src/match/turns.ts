@@ -10,8 +10,13 @@ export function giveOrder(m: Match, c: MatchCommand): void {
   if (m.watches) {
     return;
   }
+  // what is left out goes as 0. null stays, because it is a choice: it switches the work without orders off
   const [op, ...args] = c.map((v: unknown) =>
-    typeof v === 'number' && !Number.isInteger(v) ? Math.round(v * 100) / 100 : (v ?? 0),
+    typeof v === 'number' && !Number.isInteger(v)
+      ? Math.round(v * 100) / 100
+      : v === undefined
+        ? 0
+        : v,
   );
   const q = ++m.q;
   const order: SentOrder = [q, op as string, ...args];

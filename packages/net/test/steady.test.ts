@@ -64,3 +64,34 @@ test('steady work and repeat training over a poor line', async () => {
   await table.go(5);
   expect(agree([a, b])).toBeGreaterThan(0);
 });
+
+test('whoever switches it off, host or guest, has villagers who stand', async () => {
+  const table = new Table(0.05, 0.05, 7);
+  const a = table.seat('Ana', 'ka', { map: 'plains', seed: 12, speed: 3 });
+  const b = table.seat('Bo', 'kb', null, 'sapphire');
+  await table.go(3);
+  b.m.me({ ready: true });
+  await table.go(2);
+  a.m.start();
+  await table.go(3);
+  const busy = (p: Seated) =>
+    [a, b].map(
+      (seen) =>
+        world(seen).units.filter((u) => u.owner === p.m.slot && u.type === 'villager' && u.ord)
+          .length,
+    );
+  for (const p of [a, b]) {
+    p.m.order(['steady', 'f']);
+  }
+  await table.go(6);
+  for (const p of [a, b]) {
+    expect(Math.min(...busy(p))).toBeGreaterThan(2);
+    p.m.order(['steady', null]);
+  }
+  await table.go(6);
+  for (const p of [a, b]) {
+    expect(busy(p)).toEqual([0, 0]);
+    expect(world(p).players[p.m.slot].plan?.focus).toBeUndefined();
+  }
+  expect(agree([a, b])).toBeGreaterThan(0);
+});
