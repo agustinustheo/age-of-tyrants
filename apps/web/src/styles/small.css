@@ -12,6 +12,9 @@
   #hud.allied #mini {
     margin-top: 46px;
   }
+  #work {
+    width: 356px;
+  }
   #call {
     height: 44px;
     min-width: 108px;

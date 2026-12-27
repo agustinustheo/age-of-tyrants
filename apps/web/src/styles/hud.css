@@ -479,13 +479,52 @@
 #idle.open {
   border-color: #fff;
 }
+/* Where there is room, both buttons have a place of their own beside the map. */
+@media (min-width: 1081px) {
+  #mapbox {
+    width: auto;
+    display: grid;
+    grid-template: 78px 78px / 92px 324px;
+    gap: 6px 8px;
+  }
+  #mini {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  #idle,
+  #call {
+    position: static;
+    min-width: 0;
+    height: auto;
+    padding: 4px;
+    gap: 3px;
+    justify-content: center;
+    line-height: 1.1;
+  }
+  #idle {
+    grid-area: 1 / 1;
+    flex-wrap: wrap;
+    align-content: center;
+  }
+  #idle span:empty {
+    display: none;
+  }
+  #idle i {
+    flex: 1 0 100%;
+    flex-direction: column;
+    gap: 3px;
+  }
+  #call {
+    grid-area: 2 / 1;
+    flex-direction: column;
+  }
+}
 /* What villagers do by themselves, above the map. */
 #work {
   position: fixed;
   right: 8px;
   bottom: 194px;
   z-index: 6;
-  width: 356px;
+  width: 440px;
   padding: 9px 11px 11px;
   background: var(--stone) var(--grain);
   background-blend-mode: overlay;
