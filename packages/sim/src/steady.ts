@@ -84,18 +84,21 @@ export function ordered(world: World, pid: number, ids: readonly number[]): void
   }
 }
 
-/** The player chose what matters, or wants nobody to work by themselves: then all who do put their work down. */
+/**
+ * The player chose what matters, or wants nobody to work by themselves. Then every villager puts their work down, also
+ * those who were sent to it, so that the player can hand it all out anew.
+ */
 export function setFocus(world: World, p: Player, focus: Focus | null): void {
   p.plan = { ...p.plan, focus: focus ?? undefined };
   for (const u of world.units) {
-    if (u.owner !== p.id || !u.auto) {
+    if (u.owner !== p.id || !(u.auto || (!focus && u.type === 'villager'))) {
       continue;
     }
     if (focus) {
       u.auto = 1; // they may change at once
       continue;
     }
-    u.auto = undefined;
+    u.auto = u.stay = undefined;
     if (u.inside || u.ord?.t === 'garrison') {
       u.prev = null; // first to safety, but not back to work
     } else {

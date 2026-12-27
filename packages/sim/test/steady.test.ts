@@ -145,7 +145,7 @@ test('nobody moves without the choice, or when it is taken back', () => {
   expect(v.ord).toBeNull();
 });
 
-test('when it is taken back, those who found work by themselves stop and the others go on', () => {
+test('when it is taken back, everyone stops, also who was sent, and again when it is chosen again', () => {
   const w = mk();
   more(w, 4);
   const [sent] = crew(w);
@@ -153,14 +153,19 @@ test('when it is taken back, those who found work by themselves stop and the oth
   w.exec(1, ['smart', [sent.id], tree.x, tree.z, tree.id]);
   w.exec(1, ['steady', 'balanced']);
   run(w, 30);
-  const others = crew(w).filter((u) => u !== sent);
-  expect(others.every((u) => u.ord)).toBe(true);
-  const load = others.map((u) => u.carry?.n ?? 0);
+  expect(crew(w).every((u) => u.ord)).toBe(true);
+  expect(sent.auto).toBeUndefined();
+  const load = crew(w).map((u) => u.carry?.n ?? 0);
   w.exec(1, ['steady', null]);
-  expect(others.map((u) => u.carry?.n ?? 0)).toEqual(load);
+  expect(crew(w).map((u) => u.carry?.n ?? 0)).toEqual(load);
   run(w, 60);
-  expect(others.every((u) => !u.ord && !u.auto)).toBe(true);
-  expect(on(w, 'w')).toEqual([sent]);
+  expect(crew(w).every((u) => !u.ord && !u.auto)).toBe(true);
+  w.exec(1, ['smart', [sent.id], tree.x, tree.z, tree.id]);
+  run(w, 5);
+  expect(crew(w).filter((u) => u.ord)).toEqual([sent]);
+  w.exec(1, ['steady', null]);
+  run(w, 5);
+  expect(crew(w).every((u) => !u.ord)).toBe(true);
   w.exec(1, ['steady', 'balanced']);
   run(w, 3);
   expect(crew(w).every((u) => u.ord)).toBe(true);
@@ -441,7 +446,9 @@ describe('when there is no wood to sow the farms again', () => {
     }
     Object.assign(w.players[1].res, { f: 15, w: 3 });
     run(w, 1);
-    w.exec(1, ['steady', focus]);
+    if (focus) {
+      w.exec(1, ['steady', focus]);
+    }
     return w;
   };
   const farmers = (w: World) =>

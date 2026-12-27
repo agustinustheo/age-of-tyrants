@@ -49,8 +49,8 @@ const CHOICES: readonly { focus: Focus | null; name: string; text: string; told:
   {
     focus: null,
     name: 'Off',
-    text: 'Villagers who found their own work stop at once, while those you sent keep working. Nobody takes new work by themselves.',
-    told: 'Free villagers wait for your orders.',
+    text: 'Every villager stops at once, even those you sent, and nobody takes work by themselves. Choose Off again to stop everyone.',
+    told: 'All villagers have stopped and wait for your orders.',
   },
 ];
 
@@ -166,8 +166,10 @@ export class WorkPanel {
     // a new battle begins with the choice of the last one. In a match the order needs a battle that runs
     if (!this.asked && (!g.net || g.w.tick > 0)) {
       this.asked = true;
-      if (!p.plan && !p.dead && g.w.tick < 400) {
-        g.cmd(['steady', readWork()]);
+      const last = readWork();
+      // a battle begins with Off, and choosing that would stop everyone
+      if (last && !p.plan && !p.dead && g.w.tick < 400) {
+        g.cmd(['steady', last]);
       }
     }
     const { focus } = this;
