@@ -49,7 +49,7 @@ const CHOICES: readonly { focus: Focus | null; name: string; text: string; told:
   {
     focus: null,
     name: 'Off',
-    text: 'Villagers keep the work they have now until you order otherwise. Nobody takes new work by themselves.',
+    text: 'Villagers who found their own work stop at once, while those you sent keep working. Nobody takes new work by themselves.',
     told: 'Free villagers wait for your orders.',
   },
 ];

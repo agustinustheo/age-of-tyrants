@@ -110,11 +110,12 @@ function battleKey(g: Battle, e: KeyboardEvent, c: string): void {
   if (!e.ctrlKey && !e.metaKey && !e.altKey) {
     g.keys.add(c);
   }
-  const digit = /^Digit(\d)$/.exec(c)?.[1];
-  if (digit && g.ui.work.open) {
-    g.ui.work.choose(Number(digit) - 1);
+  const choice = g.ui.work.open && /^(?:Digit|Numpad)(\d)$/.exec(c)?.[1];
+  if (choice) {
+    g.ui.work.choose(Number(choice) - 1);
     return;
   }
+  const digit = /^Digit(\d)$/.exec(c)?.[1];
   if (digit) {
     groupKey(g, e, digit);
     return;

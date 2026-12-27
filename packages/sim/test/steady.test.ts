@@ -145,6 +145,40 @@ test('nobody moves without the choice, or when it is taken back', () => {
   expect(v.ord).toBeNull();
 });
 
+test('when it is taken back, those who found work by themselves stop and the others go on', () => {
+  const w = mk();
+  more(w, 4);
+  const [sent] = crew(w);
+  const tree = nearest(w, 'tree');
+  w.exec(1, ['smart', [sent.id], tree.x, tree.z, tree.id]);
+  w.exec(1, ['steady', 'balanced']);
+  run(w, 30);
+  const others = crew(w).filter((u) => u !== sent);
+  expect(others.every((u) => u.ord)).toBe(true);
+  const load = others.map((u) => u.carry?.n ?? 0);
+  w.exec(1, ['steady', null]);
+  expect(others.map((u) => u.carry?.n ?? 0)).toEqual(load);
+  run(w, 60);
+  expect(others.every((u) => !u.ord && !u.auto)).toBe(true);
+  expect(on(w, 'w')).toEqual([sent]);
+  w.exec(1, ['steady', 'balanced']);
+  run(w, 3);
+  expect(crew(w).every((u) => u.ord)).toBe(true);
+});
+
+test('taken back while the bell rings, they still go to shelter, and stand there afterwards', () => {
+  const w = mk();
+  w.exec(1, ['steady', 'balanced']);
+  run(w, 20);
+  w.exec(1, ['bell']);
+  w.exec(1, ['steady', null]);
+  run(w, 30);
+  expect(crew(w).every((u) => u.inside)).toBe(true);
+  w.exec(1, ['bell']);
+  run(w, 30);
+  expect(crew(w).every((u) => !u.inside && !u.ord)).toBe(true);
+});
+
 test('an order from the player stands, whatever they choose later', () => {
   const w = mk();
   const [a, b] = crew(w);

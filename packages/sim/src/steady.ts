@@ -84,12 +84,22 @@ export function ordered(world: World, pid: number, ids: readonly number[]): void
   }
 }
 
-/** The player chose what matters, or wants nobody to work by themselves. */
+/** The player chose what matters, or wants nobody to work by themselves: then all who do put their work down. */
 export function setFocus(world: World, p: Player, focus: Focus | null): void {
   p.plan = { ...p.plan, focus: focus ?? undefined };
   for (const u of world.units) {
-    if (u.owner === p.id && u.auto) {
+    if (u.owner !== p.id || !u.auto) {
+      continue;
+    }
+    if (focus) {
       u.auto = 1; // they may change at once
+      continue;
+    }
+    u.auto = undefined;
+    if (u.inside || u.ord?.t === 'garrison') {
+      u.prev = null; // first to safety, but not back to work
+    } else {
+      give(world, u, null);
     }
   }
 }
