@@ -54,6 +54,8 @@ const CHOICES: readonly { focus: Focus | null; name: string; text: string; told:
   },
 ];
 
+const TITLE = 'Villagers without orders';
+
 const face = (f: Focus | null): string =>
   f === 'balanced' ? svg('scales') : f ? symbol(f) : svg('stop');
 
@@ -71,12 +73,12 @@ export class WorkPanel {
     this.g = g;
     this.ui = ui;
     this.button.onclick = () => this.toggle();
-    const tip: Tip = {
-      name: 'Villagers without orders',
+    const tips = CHOICES.map((c): Tip => ({
+      name: `${TITLE}: ${c.name}`,
       key: 'I',
       text: 'Choose what they do by themselves. The number counts those who stand about: . selects the next one.',
-    };
-    onHover(ui, this.button, () => (this.open ? null : tip));
+    }));
+    onHover(ui, this.button, () => (this.open ? null : tips[this.chosen]));
     onPress(this.box, (e) => {
       const b = under(e, 'button');
       if (b?.dataset.n) {
@@ -107,6 +109,11 @@ export class WorkPanel {
 
   private get focus(): Focus | null {
     return this.g.w.players[this.g.me].plan?.focus ?? null;
+  }
+
+  /** Its place in the list. */
+  private get chosen(): number {
+    return CHOICES.findIndex((c) => c.focus === this.focus);
   }
 
   get open(): boolean {
@@ -168,10 +175,8 @@ export class WorkPanel {
     this.button.classList.toggle('has', idle > 0);
     this.button.classList.toggle('open', this.open);
     this.button.setAttribute('aria-expanded', String(this.open));
-    const name = CHOICES.find((c) => c.focus === focus)?.name;
-    this.label.write(
-      `${svg('idle')}<span>${idle || !focus ? idle : ''}</span>${focus ? `<i>${face(focus)}<b>${name}</b></i>` : '<i><b>idle</b></i>'}`,
-    );
+    this.button.setAttribute('aria-label', `${TITLE}: ${CHOICES[this.chosen].name}`);
+    this.label.write(`${focus ? face(focus) : svg('idle')}${idle ? `<em>${idle}</em>` : ''}`);
     if (this.open) {
       this.slate.write(this.panel(focus, idle));
     }
@@ -186,6 +191,6 @@ export class WorkPanel {
     const show = idle
       ? `<button type="button" class="idle">${svg('idle')}Show ${idle === 1 ? 'the one who stands' : `the ${idle} who stand`} about<kbd>.</kbd></button>`
       : '';
-    return `<h4>Villagers without orders</h4><div class="choices">${buttons}</div><p>${now?.text ?? ''}</p>${show}`;
+    return `<h4>${TITLE}</h4><div class="choices">${buttons}</div><p>${now?.text ?? ''}</p>${show}`;
   }
 }

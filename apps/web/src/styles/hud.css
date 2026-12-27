@@ -405,46 +405,28 @@
   touch-action: none;
   cursor: crosshair;
 }
-#idle {
+/* One sign each, like the commands. Above the map, or beside it where there is room. */
+#idle,
+#call {
   position: absolute;
-  left: 6px;
-  top: 6px;
+  top: 5px;
+  width: 34px;
   height: 34px;
-  padding: 0 8px 0 6px;
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  font-weight: 600;
-  background: #0009;
-  border: 1px solid #fff4;
+  font-size: 22px;
+}
+#idle {
+  left: 9px;
 }
 #idle.has {
   background: var(--cloth);
+}
+#idle:hover,
+#idle.open,
+#call:hover {
   border-color: #fff;
 }
-#idle svg {
-  font-size: 19px;
-}
 #call {
-  position: absolute;
-  right: 4px;
-  top: 4px;
-  min-width: 102px;
-  height: 32px;
-  padding: 0 8px 0 6px;
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-  background: #0009;
-  border: 1px solid #fff4;
-}
-#call svg {
-  font-size: 20px;
-  flex: none;
+  right: 9px;
 }
 #call.calm {
   color: var(--dim);
@@ -457,65 +439,29 @@
 #call.wait {
   background: linear-gradient(90deg, #fff3 var(--left), #0009 var(--left));
 }
-#call:hover {
-  border-color: #fff;
-}
 @keyframes calling {
   50% {
     background: #ff5a43;
     box-shadow: 0 0 12px 3px #ff5a43;
   }
 }
-#idle i {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  font-style: normal;
-}
-#idle b {
-  font-weight: 600;
-}
-#idle:hover,
-#idle.open {
-  border-color: #fff;
-}
-/* Where there is room, both buttons have a place of their own beside the map. */
 @media (min-width: 1081px) {
   #mapbox {
     width: auto;
     display: grid;
-    grid-template: 78px 78px / 92px 324px;
-    gap: 6px 8px;
+    grid-template: 52px 52px 1fr / 52px 324px;
+    gap: 3px 8px;
   }
   #mini {
-    grid-area: 1 / 2 / 3 / 3;
+    grid-area: 1 / 2 / 4 / 3;
   }
   #idle,
   #call {
-    position: static;
-    min-width: 0;
-    height: auto;
-    padding: 4px;
-    gap: 3px;
-    justify-content: center;
-    line-height: 1.1;
-  }
-  #idle {
-    grid-area: 1 / 1;
-    flex-wrap: wrap;
-    align-content: center;
-  }
-  #idle span:empty {
-    display: none;
-  }
-  #idle i {
-    flex: 1 0 100%;
-    flex-direction: column;
-    gap: 3px;
-  }
-  #call {
-    grid-area: 2 / 1;
-    flex-direction: column;
+    position: relative;
+    inset: auto;
+    width: 52px;
+    height: 52px;
+    font-size: 28px;
   }
 }
 /* What villagers do by themselves, above the map. */
@@ -524,7 +470,7 @@
   right: 8px;
   bottom: 194px;
   z-index: 6;
-  width: 440px;
+  width: 400px;
   padding: 9px 11px 11px;
   background: var(--stone) var(--grain);
   background-blend-mode: overlay;

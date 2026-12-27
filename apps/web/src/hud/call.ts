@@ -28,7 +28,7 @@ export class CallButton {
     this.g = g;
     this.ui = ui;
     this.button.setAttribute('aria-label', NAME);
-    this.button.innerHTML = `${svg('horn')}<span></span>`;
+    this.button.innerHTML = `${svg('horn')}<em></em>`;
     onPress(this.button, () => {
       callAllies(g);
       this.refresh();
@@ -60,13 +60,9 @@ export class CallButton {
       return;
     }
     this.shown = now;
-    button.className = state;
+    button.className = `c ${state}`;
     button.style.setProperty('--left', `${(wait / CALL_WAIT) * 100}%`);
-    $('span', button).textContent = wait
-      ? `${wait} s`
-      : state === 'ready'
-        ? 'Call allies'
-        : 'Allies';
+    $('em', button).textContent = wait ? String(wait) : '';
     this.tip = {
       name: NAME,
       key: 'N',
