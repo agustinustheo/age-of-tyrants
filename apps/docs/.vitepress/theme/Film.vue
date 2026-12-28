@@ -28,9 +28,12 @@ async function load(): Promise<Blob> {
 }
 
 async function play(): Promise<void> {
+  if (state.value === 'loading' || state.value === 'open') return;
   state.value = 'loading';
   try {
-    src.value = URL.createObjectURL(await load());
+    const blob = await load();
+    if (stop.signal.aborted) return;
+    src.value = URL.createObjectURL(blob);
     state.value = 'open';
     await nextTick();
     film.value?.focus();

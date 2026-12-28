@@ -279,7 +279,10 @@ function harmless(v: unknown, depth = 0): boolean {
   return (
     depth < 12 &&
     Object.entries(v).every(
-      ([k, x]) => /^\w{1,40}$/.test(k) && ((k === 'name' && name(x)) || harmless(x, depth + 1)),
+      ([k, x]) =>
+        /^\w{1,40}$/.test(k) &&
+        !/^(__proto__|constructor|prototype)$/.test(k) &&
+        ((k === 'name' && name(x)) || harmless(x, depth + 1)),
     )
   );
 }

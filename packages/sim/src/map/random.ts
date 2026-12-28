@@ -23,28 +23,27 @@ export function rng(seed: number): Random {
 }
 
 export function noise2(seed: number): Noise {
+  const sd = Math.imul(seed, 1274126177);
   const h = (x: number, y: number): number => {
-    let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1274126177);
+    let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + sd;
     n = Math.imul(n ^ (n >>> 13), 1274126177);
     return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
-  };
-  const sm = (t: number): number => t * t * (3 - 2 * t);
-  const n = (x: number, y: number): number => {
-    const xi = Math.floor(x);
-    const yi = Math.floor(y);
-    const u = sm(x - xi);
-    const v = sm(y - yi);
-    return (
-      (h(xi, yi) * (1 - u) + h(xi + 1, yi) * u) * (1 - v) +
-      (h(xi, yi + 1) * (1 - u) + h(xi + 1, yi + 1) * u) * v
-    );
   };
   return (x, y, o = 3) => {
     let s = 0;
     let a = 0.5;
     let t = 0;
     for (let i = 0; i < o; i++) {
-      s += n(x, y) * a;
+      const xi = Math.floor(x);
+      const yi = Math.floor(y);
+      const fx = x - xi;
+      const fy = y - yi;
+      const u = fx * fx * (3 - 2 * fx);
+      const v = fy * fy * (3 - 2 * fy);
+      const val =
+        (h(xi, yi) * (1 - u) + h(xi + 1, yi) * u) * (1 - v) +
+        (h(xi, yi + 1) * (1 - u) + h(xi + 1, yi + 1) * u) * v;
+      s += val * a;
       t += a;
       a *= 0.5;
       x = x * 2.03 + 17;

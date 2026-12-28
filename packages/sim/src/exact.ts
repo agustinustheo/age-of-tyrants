@@ -40,10 +40,20 @@ function atan(x: number): number {
     k = 0.5235987755982989;
   }
   const y = x * x;
-  let s = 0;
-  for (let n = 21; n > 0; n -= 2) {
-    s = 1 / n - y * s;
-  }
+  const s =
+    1 -
+    y *
+      (1 / 3 -
+        y *
+          (1 / 5 -
+            y *
+              (1 / 7 -
+                y *
+                  (1 / 9 -
+                    y *
+                      (1 / 11 -
+                        y *
+                          (1 / 13 - y * (1 / 15 - y * (1 / 17 - y * (1 / 19 - y * (1 / 21))))))))));
   return k + x * s;
 }
 

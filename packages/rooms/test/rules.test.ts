@@ -134,6 +134,9 @@ test('a bucket goes on where it was', () => {
   all.sweep();
   expect(all.of('a').take()).toBe(false);
   expect(all.of('b').take()).toBe(true);
+  const capped = new Buckets(1, 1 / 3600, 2);
+  ['k1', 'k2', 'k3'].forEach((k) => capped.of(k).take());
+  expect(['k2', 'k3', 'k1'].map((k) => capped.of(k).empty)).toEqual([true, true, false]);
 });
 
 test('what one connection may send', () => {
@@ -152,10 +155,12 @@ test('who is asking', () => {
   expect(sameSite('https://a.example', ['a.example'], [])).toBe(true);
   expect(sameSite('https://b.example', ['a.example'], [])).toBe(false);
   expect(sameSite('null', ['a.example'], [])).toBe(false);
+  expect(sameSite('file://', [''], [])).toBe(false);
   expect(sameSite('https://b.example', ['a.example'], ['https://b.example'])).toBe(true);
   expect(sameSite('https://b.example', [], ['*'])).toBe(true);
   expect(home('::ffff:1.2.3.4')).toBe('1.2.3.4');
   expect(home('2001:db8:1:2:3:4:5:6')).toBe('2001:db8:1:2');
+  expect(home('2001:0DB8:0001:0002:0003:0004:0005:0006')).toBe('2001:db8:1:2');
   expect(home('2001:db8::1')).toBe('2001:db8:0:0');
 });
 

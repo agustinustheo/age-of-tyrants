@@ -271,26 +271,21 @@ function spread(
   places: readonly Spot[],
   n: number,
   wide: number,
-  others: Spot[],
+  blocked: Uint8Array,
 ): Spot[] {
-  const far =
-    (d: number) =>
-    ([x, z]: Spot, list: Spot[]): boolean =>
-      list.every(([a, b]) => sq(a - x) + sq(b - z) >= sq(d));
-  const free = far(APART);
-  const mixed = places.filter((at) => free(at, others));
+  const mixed = places.filter(([x, z]) => !blocked[z * m.N + x]);
   for (let i = mixed.length - 1; i > 0; i--) {
     const k = Math.floor(m.R() * (i + 1));
     [mixed[i], mixed[k]] = [mixed[k], mixed[i]];
   }
   const out: Spot[] = [];
   for (let gap = wide; gap >= APART; gap -= 0.5) {
-    const apart = far(gap);
+    const g2 = gap * gap;
     for (const at of mixed) {
       if (out.length >= n) {
         return out;
       }
-      if (apart(at, out)) {
+      if (out.every(([a, b]) => sq(a - at[0]) + sq(b - at[1]) >= g2)) {
         out.push(at);
       }
     }
@@ -332,13 +327,13 @@ function dockPlaces(m: Draft, h: Disc): Rect[] {
 const within = ([x, z]: Spot, r: Rect): boolean => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 
 /** The shoals of a pond near home: as many for everyone, and none where they would leave no room for a dock. */
-function stockHome(m: Draft, h: Disc, water: Water, others: Spot[]): Spot[] {
+function stockHome(m: Draft, h: Disc, water: Water, blocked: Uint8Array): Spot[] {
   const docks = dockPlaces(m, h);
   let best: Spot[] = [];
   for (let k = 0; k < 12 && best.length < HOME_SHOALS; k++) {
     const dock = docks[Math.floor(m.R() * docks.length)];
     const places = dock ? water.shore.filter((at) => !within(at, dock)) : water.shore;
-    const shoals = spread(m, places, HOME_SHOALS, 4, others);
+    const shoals = spread(m, places, HOME_SHOALS, 4, blocked);
     if (shoals.length > best.length) {
       best = shoals;
     }
@@ -348,9 +343,20 @@ function stockHome(m: Draft, h: Disc, water: Water, others: Spot[]): Spot[] {
 
 /** Shoals in every water: most near the edge, for villagers, and some far out, for boats. */
 export function stockWaters(m: Draft): void {
-  const area = sq(m.N / 96);
+  const { N } = m;
+  const area = sq(N / 96);
   // vast land has fishing grounds out at sea already
   const shoals = m.things.filter((t) => t.t === 'fish').map((t): Spot => [t.x, t.z]);
+  const blocked = new Uint8Array(N * N);
+  const add = (list: Spot[], push = true) => {
+    for (const at of list) {
+      for (let b = Math.max(0, at[1] - 1); b <= Math.min(N - 1, at[1] + 1); b++) {
+        blocked.fill(1, b * N + Math.max(0, at[0] - 1), b * N + Math.min(N - 1, at[0] + 1) + 1);
+      }
+      if (push) shoals.push(at);
+    }
+  };
+  add(shoals, false);
   const there = shoals.length;
   for (const water of waters(m)) {
     const { shore, open } = water;
@@ -359,23 +365,23 @@ export function stockWaters(m: Draft): void {
       [...shore, ...open].some(([x, z]) => hypot(x - h.x, z - h.z) < 3),
     );
     if (home) {
-      shoals.push(...stockHome(m, home, water, shoals));
+      add(stockHome(m, home, water, blocked));
     } else if (n <= POND) {
       const few = Math.max(3, Math.min(6, Math.round(n / 7)));
       let best: Spot[] = [];
       for (let k = 0; k < 6 && best.length < few; k++) {
-        const found = spread(m, shore, few, 5, shoals);
+        const found = spread(m, shore, few, 5, blocked);
         best = found.length > best.length ? found : best;
       }
-      shoals.push(...best);
+      add(best);
     } else {
-      shoals.push(...spread(m, shore, Math.round(shore.length / SHORE), 7, shoals));
+      add(spread(m, shore, Math.round(shore.length / SHORE), 7, blocked));
       const deep = Math.round(Math.min(open.length / OPEN, 48 * area));
-      shoals.push(...spread(m, open, deep, 5, shoals));
+      add(spread(m, open, deep, 5, blocked));
     }
   }
   for (const [x, z] of shoals.slice(there)) {
-    m.used[z * m.N + x] = 1;
+    m.used[z * N + x] = 1;
     m.things.push({ t: 'fish', x, z });
   }
 }

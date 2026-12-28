@@ -5,7 +5,7 @@
 import { readSave } from './check-save.ts';
 import { Finds } from './finds.ts';
 import { Nav } from './path.ts';
-import { pack, restore, saveWorld, unpack } from './save.ts';
+import { pack, packWorld, restore, unpack } from './save.ts';
 import { rebuildGrid } from './space.ts';
 import type { Runs, SavedWorld, Spot } from './types.ts';
 import type { FieldCopy } from './ways.ts';
@@ -61,20 +61,7 @@ function namesOf(comp: Int32Array): number[] {
 export function copyWorld(world: World): WorldCopy {
   const { nav, ress, units } = world;
   return {
-    ...saveWorld(world),
-    // someone may fall between two ticks, and is taken away on the next
-    units: units.map(({ path: _, ...rest }) => rest),
-    ress: ress.map((r) => [
-      r.id,
-      r.type,
-      r.x,
-      r.z,
-      r.amt,
-      r.max,
-      r.a,
-      r.dir,
-      +r.v.toFixed(2), // it only picks the picture
-    ]),
+    ...packWorld(world, true),
     more: {
       paths: units.flatMap((u) => (u.path ? [[u.id, u.path]] : [])),
       work: ress.flatMap((r) =>
@@ -96,7 +83,7 @@ export function pasteWorld(world: World, copy: WorldCopy): void {
   const { more } = copy;
   world.nav = new Nav(world.N, world.map.ter);
   world.occ.fill(0);
-  world.ents = new Map();
+  world.ents.clear();
   world.units = [];
   world.blds = [];
   world.ress = [];

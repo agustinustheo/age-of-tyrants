@@ -75,13 +75,13 @@ export function manageFerries(t: Turn): void {
 function carryOn(t: Turn, f: Ferry): boolean {
   const { world, p } = t;
   const ship = world.getUnit(f.ship);
-  if (!ship || ship.dead) {
+  if (!ship || ship.dead || ship.owner !== p.id) {
     return false;
   }
   const crew = f.crew
     .map((i) => world.getUnit(i))
     .filter((u) => u !== undefined)
-    .filter((u) => !u.dead);
+    .filter((u) => !u.dead && u.owner === p.id);
   const late = world.time - f.t;
   const next = (step: Ferry['step']) => {
     f.step = step;

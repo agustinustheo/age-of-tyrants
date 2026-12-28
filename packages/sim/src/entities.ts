@@ -13,11 +13,46 @@ export function domainIndex(type: UnitId): DomainIndex | undefined {
   return d === 'air' ? undefined : DOM[d];
 }
 
+const UnitBox = function (this: Record<string, unknown>) {
+  this.k = this.type = this.stance = '';
+  this.id = this.owner = this.x = this.z = this.px = this.pz = this.r = this.dir = 0;
+  this.hp = this.max = this.cd = this.sw = this.inside = this.stuck = this.sn = 0;
+  this.born = this.vx = this.vz = 0;
+  this.ord = this.path = this.q = null;
+  this.dead = this.busy = this.mv = this.want = this.still = this._s = this._t = undefined;
+  this.life = this.vcap = this.tgt = this.spot = this.skip = this.carry = this.relic = undefined;
+  this.prev = this.gar = this.pass = this.wander = this.run = this.foe = this.hid = undefined;
+  this.lastAtk = this.lastHit = this.home = this.face = this.hitDone = this.aim = undefined;
+  this.gx = this.gz = this.pi = this.part = this.rp = this.auto = this.stay = undefined;
+} as unknown as new () => Unit;
+
+const BldBox = function (this: Record<string, unknown>) {
+  this.k = this.type = '';
+  this.id = this.owner = this.tx = this.tz = this.w = this.d = this.rot = 0;
+  this.x = this.z = this.r = this.max = this.hp = this.prog = this.cd = 0;
+  this.food = this.wk = this.relics = this.born = this.fire = 0;
+  this.done = false;
+  this.q = this.rally = this.gar = null;
+  this.dead = this._s = this.known = this.held = this.nb = this.nb2 = undefined;
+  this.wt = this.wk2 = this.told = this.rep = this.due = this.lastHit = undefined;
+} as unknown as new () => Building;
+
+export function unitShape(world: World, src: Omit<Unit, 'path'>): Unit {
+  return Object.assign(new UnitBox(), src, {
+    path: null,
+    _s: world.players[src.owner].us[src.type],
+  });
+}
+
+export function buildingShape(world: World, src: Building): Building {
+  return Object.assign(new BldBox(), src, { _s: world.players[src.owner].bs[src.type] });
+}
+
 export function addUnit(world: World, type: UnitId, owner: number, x: number, z: number): Unit {
   const d = world.players[owner].us[type];
-  const u: Unit = {
+  const u = Object.assign(new UnitBox(), {
     id: world.nid++,
-    k: 'u',
+    k: 'u' as const,
     type,
     owner,
     x,
@@ -28,22 +63,14 @@ export function addUnit(world: World, type: UnitId, owner: number, x: number, z:
     r: d.r,
     hp: d.hp,
     max: d.hp,
-    ord: null,
     q: [],
-    cd: 0,
     sw: -1,
-    stance: d.cat === 'villager' || d.cat === 'monk' ? 'passive' : 'aggressive',
-    path: null,
-    inside: 0,
-    stuck: 0,
-    sn: 0,
+    stance:
+      d.cat === 'villager' || d.cat === 'monk' ? ('passive' as const) : ('aggressive' as const),
     born: world.tick,
-    vx: 0,
-    vz: 0,
-  };
-  if (type === 'skeleton') {
-    u.life = 45;
-  }
+    life: type === 'skeleton' ? 45 : undefined,
+    _s: d,
+  });
   world.ents.set(u.id, u);
   world.units.push(u);
   return u;
@@ -74,7 +101,9 @@ export function markFootprint(world: World, e: Building, on: boolean): void {
   if (on) {
     world.nav.shut++;
   }
-  world.nav.change();
+  if (!d.walk) {
+    world.nav.change();
+  }
 }
 
 export function addBuilding(
@@ -89,9 +118,9 @@ export function addBuilding(
   const d = world.players[owner].bs[type];
   const w = rot ? d.d : d.w;
   const h = rot ? d.w : d.d;
-  const b: Building = {
+  const b = Object.assign(new BldBox(), {
     id: world.nid++,
-    k: 'b',
+    k: 'b' as const,
     type,
     owner,
     tx,
@@ -107,20 +136,14 @@ export function addBuilding(
     done: !!done,
     prog: done ? 1 : 0,
     q: [],
-    rally: null,
     gar: [],
-    cd: 0,
-    food: 0,
-    wk: 0,
-    relics: 0,
+    food: type === 'farm' ? (d.food ?? 0) + world.players[owner].m.farmFood : 0,
     born: world.tick,
-    fire: 0,
-  };
-  if (type === 'farm') {
-    b.food = (d.food ?? 0) + world.players[owner].m.farmFood;
-  }
+    _s: d,
+  });
   world.ents.set(b.id, b);
   world.blds.push(b);
+  world.bVer++;
   markFootprint(world, b, true);
   if (!d.walk) {
     const r = rectOf(b);
@@ -146,6 +169,12 @@ export function addBuilding(
   return b;
 }
 
+const ResBox = function (this: Record<string, unknown>) {
+  this.k = this.type = '';
+  this.id = this.owner = this.x = this.z = this.amt = this.max = this.r = this.wk = this.v = 0;
+  this.wk2 = this.wt = this.a = this.dir = this.dead = undefined;
+} as unknown as new () => Resource;
+
 export function addRes(
   world: World,
   type: ResourceType,
@@ -156,19 +185,15 @@ export function addRes(
   z?: number,
 ): Resource {
   const solid = type === 'tree' || type === 'berry' || type === 'gold' || type === 'stone';
-  const r: Resource = {
-    id: world.nid++,
-    k: 'r',
-    type,
-    owner: 0,
-    x: x ?? tx + 0.5,
-    z: z ?? tz + 0.5,
-    amt,
-    max: amt,
-    r: 0.4,
-    wk: 0,
-    v: world.R(),
-  };
+  const r = new ResBox();
+  r.id = world.nid++;
+  r.k = 'r';
+  r.type = type;
+  r.x = x ?? tx + 0.5;
+  r.z = z ?? tz + 0.5;
+  r.amt = r.max = amt;
+  r.r = 0.4;
+  r.v = world.R();
   world.ents.set(r.id, r);
   world.ress.push(r);
   world.finds.add(r);

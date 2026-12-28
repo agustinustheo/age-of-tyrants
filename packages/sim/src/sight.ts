@@ -1,12 +1,9 @@
 // What each player can see.
 import { BUILDINGS } from './data/buildings.ts';
-import { UNITS } from './data/units.ts';
 import { hypot } from './exact.ts';
 import { forNear } from './space.ts';
 import type { Entity, Player } from './types.ts';
 import type { World } from './world.ts';
-
-export type CircleRow = [row: number, half: number];
 
 export function sees(world: World, pid: number, t: Entity): boolean {
   const p = world.players[pid];
@@ -30,56 +27,75 @@ export function sees(world: World, pid: number, t: Entity): boolean {
   return !!p.vis[(t.z | 0) * N + (t.x | 0)];
 }
 
-/** The rows of a round patch, remembered by radius. */
-function circle(world: World, R: number): CircleRow[] {
-  return (world.circles[R] ||= (() => {
-    const o: CircleRow[] = [];
+/** The rows of a round patch, remembered by half-tile radius as flat [row, half] pairs. */
+function circle(world: World, key: number): Int16Array {
+  let c = world.circles[key];
+  if (!c) {
+    const R = key / 2;
+    const o: number[] = [];
     for (let b = -Math.ceil(R); b <= R; b++) {
-      const w = Math.floor(Math.sqrt(Math.max(0, R * R - b * b)));
-      o.push([b, w]);
+      o.push(b, Math.floor(Math.sqrt(Math.max(0, R * R - b * b))));
     }
-    return o;
-  })());
+    c = world.circles[key] = new Int16Array(o);
+  }
+  return c;
+}
+
+function stamp(world: World, cx: number, cz: number, r: number, v: Uint8Array, e: Uint8Array) {
+  const N = world.N;
+  const c = circle(world, Math.round(r * 2));
+  const x = cx | 0;
+  const z = cz | 0;
+  for (let k = 0; k < c.length; k += 2) {
+    const q = z + c[k];
+    if (q < 0 || q >= N) {
+      continue;
+    }
+    const w = c[k + 1];
+    const row = q * N;
+    const end = row + (x + w < N ? x + w : N - 1);
+    for (let a = row + (x > w ? x - w : 0); a <= end; a++) {
+      v[a] = 1;
+      e[a] = 1;
+    }
+  }
 }
 
 export function updateSight(world: World, p: Player): void {
-  const { N } = world;
-  const v = p.vis.fill(0);
+  const { N, units, blds, players } = world;
   const e = p.exp;
-  const disc = (cx: number, cz: number, r: number) => {
-    const c = circle(world, Math.round(r * 2) / 2);
-    const x = cx | 0;
-    const z = cz | 0;
-    for (const [b, w] of c) {
-      const q = z + b;
-      if (q < 0 || q >= N) {
-        continue;
-      }
-      const a0 = Math.max(0, x - w);
-      const a1 = Math.min(N - 1, x + w);
-      for (let a = a0; a <= a1; a++) {
-        v[q * N + a] = 1;
-        e[q * N + a] = 1;
+  const team = p.team;
+  const cache = (world.bVis[p.id] ??= { ver: -1, vis: new Uint8Array(N * N) });
+  if (cache.ver !== world.bVer) {
+    cache.vis.fill(0);
+    for (const b of blds) {
+      if (players[b.owner].team === team) {
+        stamp(world, b.x, b.z, b.done ? world.S(b).los + b.w / 2 : 2, cache.vis, e);
       }
     }
-  };
-  for (const u of world.units) {
-    if (u.owner && !u.dead && !u.inside && world.players[u.owner].team === p.team) {
-      disc(u.x, u.z, world.S(u).los);
-      if (u.owner === p.id && UNITS[u.type].stealth) {
+    cache.ver = world.bVer;
+  }
+  const v = p.vis;
+  v.set(cache.vis);
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (u.owner && !u.dead && !u.inside && players[u.owner].team === team) {
+      const d = u._s ?? world.S(u);
+      stamp(world, u.x, u.z, d.los, v, e);
+      if (u.owner === p.id && d.stealth) {
         let seen = world.tick - (u.lastAtk ?? -999) < 70;
         if (!seen) {
           forNear(world, u.x, u.z, 2.4, (w) => {
-            if (w.owner && world.foe(w.owner, u.owner)) {
+            if (w.owner && players[w.owner].team !== team) {
               seen = true;
             }
           });
         }
         if (!seen) {
-          for (const b of world.blds) {
+          for (const b of blds) {
             if (
-              BUILDINGS[b.type].arrows &&
-              world.foe(b.owner, u.owner) &&
+              (b._s ?? BUILDINGS[b.type]).arrows &&
+              players[b.owner].team !== team &&
               hypot(b.x - u.x, b.z - u.z) < 5
             ) {
               seen = true;
@@ -91,13 +107,8 @@ export function updateSight(world: World, p: Player): void {
       }
     }
   }
-  for (const b of world.blds) {
-    if (world.players[b.owner].team === p.team) {
-      disc(b.x, b.z, b.done ? world.S(b).los + b.w / 2 : 2);
-    }
-  }
   if (!world.cfg.players[p.id - 1].ai) {
-    for (const b of world.blds) {
+    for (const b of blds) {
       if (sees(world, p.id, b)) {
         b.known = (b.known ?? 0) | (1 << p.id);
       }

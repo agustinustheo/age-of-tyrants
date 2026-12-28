@@ -4,8 +4,8 @@ import { buildingGeo, FISHER, natureGeo, plainName, unitGeo, unitOf } from '@tyr
 import type { BuildingId, FactionId } from '@tyrants/sim';
 import { BUILDINGS, UNITS } from '@tyrants/sim';
 import type { Sheet } from './bake.ts';
-import { bake } from './bake.ts';
-import type { Frame } from './pack.ts';
+import { bake, tryBake } from './bake.ts';
+import type { BakeOptions, Frame } from './pack.ts';
 
 /** Pictures of a unit in each of 8 directions: standing, walking, a swing, and falling. */
 export const DIRS = 8;
@@ -23,8 +23,12 @@ function thrust(i: number, rest: number): Frame {
   return { vr, ...(first < i ? { as: rest + F.atk + first } : {}) };
 }
 
-/** `vr` picks the tools a villager holds. `only` leaves out all but one of the 8 directions. */
-export function bakeUnit(type: UnitModel, vr = 0, scale = 1, only?: number): Sheet {
+function unitSpec(
+  type: UnitModel,
+  vr = 0,
+  scale = 1,
+  only?: number,
+): [geos: ReturnType<typeof unitGeo>[], fr: Frame[], o: BakeOptions] {
   const known = unitOf(type);
   const fisher = plainName(type) === 'fisher';
   const load = !known && !fisher;
@@ -68,19 +72,40 @@ export function bakeUnit(type: UnitModel, vr = 0, scale = 1, only?: number): She
       });
     }
   }
-  return bake([unitGeo(type)], fr, {
-    shadow: !air && !sea,
-    flap: air,
-    margin: fisher ? 0.14 : air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
-    poses: fisher,
-    scale,
-  });
+  return [
+    [unitGeo(type)],
+    fr,
+    {
+      shadow: !air && !sea,
+      flap: air,
+      margin: fisher ? 0.14 : air ? 0.4 : d.r > 0.5 ? 0.3 : 0.22,
+      poses: fisher,
+      scale,
+    },
+  ];
 }
+
+/** `vr` picks the tools a villager holds. `only` leaves out all but one of the 8 directions. */
+export const bakeUnit = (type: UnitModel, vr = 0, scale = 1, only?: number): Sheet =>
+  bake(...unitSpec(type, vr, scale, only));
+
+export const tryBakeUnit = (
+  type: UnitModel,
+  vr = 0,
+  scale = 1,
+  only?: number,
+  maxHeight?: number,
+): Sheet | null => tryBake(...unitSpec(type, vr, scale, only), maxHeight);
 
 /** Frames of a building: finished, three stages of work, rubble, and the turning mill. */
 export const BF = { full: 0, s1: 1, s2: 2, s3: 3, rubble: 4, spin: 5 };
 
-export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0, scale = 1): Sheet {
+function buildingSpec(
+  type: BuildingId,
+  style: FactionId,
+  rot: 0 | 1 = 0,
+  scale = 1,
+): [geos: ReturnType<typeof buildingGeo>[], fr: Frame[], o: BakeOptions] {
   const d = BUILDINGS[type];
   const yaw = rot ? Math.PI / 2 : 0;
   const size = Math.max(d.w, d.d);
@@ -98,17 +123,34 @@ export function bakeBuilding(type: BuildingId, style: FactionId, rot: 0 | 1 = 0,
       fr.push({ ...b, time: ((i / 8) * (Math.PI / 2)) / 0.9 });
     }
   }
-  return bake([buildingGeo(type, style), buildingGeo('scaffold', style)], fr, {
-    margin: 0.08,
-    deep: type === 'dock',
-    shadow: type !== 'dock',
-    scale,
-  });
+  return [
+    [buildingGeo(type, style), buildingGeo('scaffold', style)],
+    fr,
+    { margin: 0.08, deep: type === 'dock', shadow: type !== 'dock', scale },
+  ];
 }
+
+export const bakeBuilding = (
+  type: BuildingId,
+  style: FactionId,
+  rot: 0 | 1 = 0,
+  scale = 1,
+): Sheet => bake(...buildingSpec(type, style, rot, scale));
+
+export const tryBakeBuilding = (
+  type: BuildingId,
+  style: FactionId,
+  rot: 0 | 1 = 0,
+  scale = 1,
+): Sheet | null => tryBake(...buildingSpec(type, style, rot, scale));
 
 const TREES: readonly NatureModel[] = ['oak', 'redwood', 'fern', 'palm', 'pine'];
 
-export function bakeNature(kind: NatureModel, v: number, scale = 1): Sheet {
+function natureSpec(
+  kind: NatureModel,
+  v: number,
+  scale = 1,
+): [geos: ReturnType<typeof natureGeo>[], fr: Frame[], o: BakeOptions] {
   const tree = TREES.includes(kind);
   const fr: Frame[] = [{ yaw: v * 2 }];
   if (tree) {
@@ -121,10 +163,20 @@ export function bakeNature(kind: NatureModel, v: number, scale = 1): Sheet {
       fr.push({ yaw: i * 0.39, time: i });
     }
   }
-  return bake([natureGeo(kind, v)], fr, {
-    shadow: kind !== 'fish' && kind !== 'tuft',
-    leaf: tree || kind === 'bush',
-    margin: 0.14,
-    scale,
-  });
+  return [
+    [natureGeo(kind, v)],
+    fr,
+    {
+      shadow: kind !== 'fish' && kind !== 'tuft',
+      leaf: tree || kind === 'bush',
+      margin: 0.14,
+      scale,
+    },
+  ];
 }
+
+export const bakeNature = (kind: NatureModel, v: number, scale = 1): Sheet =>
+  bake(...natureSpec(kind, v, scale));
+
+export const tryBakeNature = (kind: NatureModel, v: number, scale = 1): Sheet | null =>
+  tryBake(...natureSpec(kind, v, scale));

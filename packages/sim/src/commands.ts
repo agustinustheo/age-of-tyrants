@@ -37,15 +37,22 @@ const own = <K extends string>(table: Record<K, unknown>, k: unknown): k is K =>
 const isInt = (v: unknown): v is number => Number.isInteger(v);
 const isMoveKind = (v: unknown): v is MoveKind => MOVE_KINDS.includes(v);
 const isTraded = (v: unknown): v is TradeKey => TRADED.includes(v);
-const idList = (v: unknown): number[] =>
-  Array.isArray(v) ? [...new Set<unknown>(v)].filter(isInt).slice(0, 400) : [];
+const idList = (v: unknown): number[] => {
+  const seen = new Set<number>();
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length && seen.size < 400; i++) {
+      if (isInt(v[i])) seen.add(v[i]);
+    }
+  }
+  return [...seen];
+};
 const idOf = (v: unknown): number => (isInt(v) ? v : 0);
 const formation = (v: unknown): FormationId => (own(FORMATIONS, v) ? v : 'line');
 
 export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dry = false): Answer {
   const p = world.players[pid];
   const [op, a, b, d, e, f, g, h] = c;
-  if (!pid) {
+  if (pid === 0) {
     return system(world, c, dry);
   }
   if (!p || p.dead) {

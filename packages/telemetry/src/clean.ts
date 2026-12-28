@@ -3,17 +3,21 @@
 const MOST = 600;
 
 /** Browsers quote what they could not read in the message, which may be someone's chat. */
-const QUOTED_JSON = /^(.*?JSON[^"']*|Unexpected token.*?),? ["'].*$/s;
+const QUOTED_JSON = /^(.*?(?:Unexpected token|JSON)[^"']*),? ["'].*$/s;
 
 export function cleanText(text: string): string {
   return (
     text
-      .replace(QUOTED_JSON, (whole, start: string) => (/JSON/.test(whole) ? start : whole))
-      // room codes in addresses
+      .replace(QUOTED_JSON, '$1')
+      // room codes and keys in addresses, plain or URL-encoded
       .replace(/([?&](?:room|join|key)=)[^&\s"'#]+/gi, '$1…')
+      .replace(/((?:[?&]|%3f|%26|\b)(?:room|join|key)%3d)(?:(?!%26|%23)[^&\s"'#])+/gi, '$1…')
       // the address of the server, which may be someone's own computer
       .replace(/\b(?:https?|wss?):\/\/[^/\s"')]+/gi, '')
       .replace(/file:\/\/\S*\//g, '')
+      // OS user folders
+      .replace(/(\/(?:Users|home)\/)[^/\s"'`,;:)]+/gi, '$1…')
+      .replace(/([A-Z]:\\Users\\)[^\\\s"'`,;:)]+/gi, '$1…')
       .slice(0, MOST)
   );
 }

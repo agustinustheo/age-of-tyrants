@@ -103,8 +103,9 @@ export class Sprites {
         },
         ...o,
       });
+    const g = this.grow(way ? 8 : 32);
     const add = (m: THREE.Material, ord: number) => {
-      const x = new THREE.Mesh(new THREE.InstancedBufferGeometry(), m);
+      const x = new THREE.Mesh(g, m);
       x.frustumCulled = false;
       x.renderOrder = ord;
       scene.add(x);
@@ -121,7 +122,6 @@ export class Sprites {
       if (way === 'plan') {
         add(mk(BODY), layer + 0.1);
       }
-      this.grow(8);
       return;
     }
     if (shadow) {
@@ -132,10 +132,9 @@ export class Sprites {
       add(mk(GHOST, { depthFunc: THREE.GreaterDepth, depthWrite: false }), 6);
       this.through = this.meshes[this.meshes.length - 1];
     }
-    this.grow(32);
   }
 
-  private grow(cap: number): void {
+  private grow(cap: number): THREE.InstancedBufferGeometry {
     const old = this.a;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute(
@@ -158,6 +157,7 @@ export class Sprites {
     for (const m of this.meshes) {
       m.geometry = g;
     }
+    return g;
   }
 
   begin(): void {

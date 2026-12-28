@@ -167,4 +167,10 @@ export class Batch {
       a.needsUpdate = true;
     }
   }
+
+  dispose(): void {
+    this.scene.remove(this.mesh);
+    this.mesh.geometry.dispose();
+    this.mesh.dispose();
+  }
 }

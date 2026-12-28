@@ -87,6 +87,9 @@ export class Sculpt extends Field {
     const wb = two(o.wb);
     const rt = o.rt ? two(o.rt).map((v) => v * f) : [Math.min(...R0), Math.min(...R1)];
     const k = (o.k ?? 0.05) * (o.kabs ? 1 : f);
+    const r0m = Math.max(...R0, ...R1, ...rt);
+    const rmax = r0m * (o.sq ? 1.19 : 1);
+    const rmin = Math.min(...R0, ...R1, ...rt);
     this.P.push({
       ax: a[0],
       ay: a[1],
@@ -121,7 +124,11 @@ export class Sculpt extends Field {
       mx: (a[0] + b[0]) / 2,
       my: (a[1] + b[1]) / 2,
       mz: (a[2] + b[2]) / 2,
-      br: L / 2 + Math.max(...R0, ...R1, ...rt) + k,
+      br: L / 2 + r0m + k,
+      rmax,
+      rmin,
+      br0: L / 2 + rmax,
+      rat: rmax / rmin,
     });
   }
 
@@ -152,118 +159,106 @@ export class Sculpt extends Field {
     return this;
   }
 
+  private wa = new Float64Array(16);
+  private wb = new Float64Array(16);
+  private ds = new Float64Array(64);
+  private us = new Float64Array(64);
+
   // joints, colour and tag at a point on the skin
   skin(x: number, y: number, z: number, L?: Part[]): Skin {
     const sx = x < 0 ? -1 : 1;
-    const ax = Math.abs(x);
-    L ||= this.near(x, y, z, 0.12);
-    let W = 0;
-    let best = -1;
-    let bw = -1;
-    let tag: Tag = 0;
-    let td = 1e9;
-    let cw = 0;
+    const ax = x < 0 ? -x : x;
+    const parts = L ?? this.near(x, y, z, 0.12);
+    const n = parts.length;
     const R = this.rigs;
-    const wa = R.map(() => 0);
-    const wb = R.map(() => 0);
-    const c = [0, 0, 0];
-    const ds: (number | null)[] = [];
+    const nr = R.length;
+    if (nr > this.wa.length) {
+      this.wa = new Float64Array(nr);
+      this.wb = new Float64Array(nr);
+    }
+    if (n > this.ds.length) {
+      this.ds = new Float64Array(n * 2);
+      this.us = new Float64Array(n * 2);
+    }
+    const { wa, wb, ds, us } = this;
+    wa.fill(0, 0, nr);
+    wb.fill(0, 0, nr);
     let dm = 1e9;
     let near: Tag = 0;
-    for (const p of L) {
-      if (p.cut) {
-        ds.push(null);
-        continue;
-      }
+    let anyCol = false;
+    for (let i = 0; i < n; i++) {
+      const p = parts[i];
+      if (p.cut) continue;
       const d = this.d1(p, ax, y, z);
-      ds.push(d, this.u);
+      ds[i] = d;
+      us[i] = this.u;
+      if (p.c) anyCol = true;
       if (d < dm) {
         dm = d;
         near = p.tag;
       }
     }
     const sig = !this.soft && (near === 'jaw' || near === 'head') ? 0.009 : this.sig; // skull and jaw part cleanly
-    let i = 0;
-    for (const p of L) {
-      if (p.cut) {
-        i++;
-        continue;
-      }
-      const d = ds[i++] as number;
-      const u = ds[i++] as number;
-      const e = Math.exp(-(d - dm) / sig);
+    let W = 0;
+    let cw = 0;
+    let plain = 0;
+    let c0 = 0;
+    let c1 = 0;
+    let c2 = 0;
+    for (let i = 0; i < n; i++) {
+      const p = parts[i];
+      if (p.cut) continue;
+      const dd = ds[i] - dm;
+      const e = dd === 0 ? 1 : Math.exp(-dd / sig);
       W += e;
       if (p.rig >= 0) {
+        const u = us[i];
         wa[p.rig] += e * (p.wa0 + (p.wa1 - p.wa0) * u);
         wb[p.rig] += e * (p.wb0 + (p.wb1 - p.wb0) * u);
       }
-      if (p.c) {
-        const q = Math.exp(-(d - dm) / 0.012);
-        c[0] += p.c[0] * q;
-        c[1] += p.c[1] * q;
-        c[2] += p.c[2] * q;
-        cw += q;
-      } else {
-        cw += 0;
-      }
-      if (d < td) {
-        td = d;
-        tag = p.tag;
+      if (anyCol) {
+        const q = dd === 0 ? 1 : Math.exp(-dd / 0.012);
+        if (p.c) {
+          c0 += p.c[0] * q;
+          c1 += p.c[1] * q;
+          c2 += p.c[2] * q;
+          cw += q;
+        } else plain += q;
       }
     }
-    let plain = 0;
-    i = 0;
-    for (const p of L) {
-      if (p.cut) {
-        i++;
-        continue;
-      }
-      const d = ds[i] as number;
-      i += 2;
-      if (!p.c) {
-        plain += Math.exp(-(d - dm) / 0.012);
-      }
-    }
-    R.forEach((_, k) => {
-      const v = Math.max(wa[k], wb[k]);
+    let best = -1;
+    let bw = -1;
+    for (let k = 0; k < nr; k++) {
+      const v = wa[k] > wb[k] ? wa[k] : wb[k];
       if (v > bw) {
         bw = v;
         best = k;
       }
-    });
+    }
     const r = best >= 0 && bw > 0 ? R[best] : null;
     const o: Skin = {
       bob: this.bob,
-      tag,
+      tag: near,
       cw: cw / (cw + plain || 1),
-      c: cw ? c.map((v) => v / cw) : null,
+      c: cw ? [c0 / cw, c1 / cw, c2 / cw] : null,
     };
-    if (!r) {
-      return o;
-    }
+    if (!r) return o;
     W ||= 1;
     let va = wa[best] / W;
     let vb = wb[best] / W;
-    const flip = (j: Joint): Joint =>
-      sx < 0 && r.mirror ? [MIR[j[0]] ?? j[0], -j[1], j[2], j[3]] : j;
     if (r.mirror) {
       const m = smooth(0, 0.07, ax);
       va *= m;
       vb *= m;
     }
-    const amp = (j: Joint): number => j[4] ?? 1;
-    if (r.a) {
-      const j = flip(r.a);
-      o.a = [...j.slice(0, 4), va * amp(r.a)];
-    }
-    if (r.b) {
-      const j = flip(r.b);
-      o.b = [...j.slice(0, 4), vb * amp(r.b)];
-    }
-    if (r.leg) {
-      o.bob = this.bob * (1 - vb);
-    }
-    if (this.lip && o.a && tag === 'head') {
+    const jnt = (j: Joint, v: number): Joint =>
+      sx < 0 && r.mirror
+        ? [MIR[j[0]] ?? j[0], -j[1], j[2], j[3], v * (j[4] ?? 1)]
+        : [j[0], j[1], j[2], j[3], v * (j[4] ?? 1)];
+    if (r.a) o.a = jnt(r.a, va);
+    if (r.b) o.b = jnt(r.b, vb);
+    if (r.leg) o.bob = this.bob * (1 - vb);
+    if (this.lip && o.a && near === 'head') {
       const m = this.lip.joint(y, z);
       if (m) {
         o.b = o.a;

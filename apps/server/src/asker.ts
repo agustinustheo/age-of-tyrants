@@ -2,12 +2,21 @@
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
 import { home, sameSite } from '@tyrants/rooms';
 
-const first = (v: string | string[] | undefined): string =>
-  ((Array.isArray(v) ? v[0] : v) ?? '').split(',')[0].trim();
+const fromRight = (v: string | string[] | undefined, n: number): string => {
+  const c = String(v ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return c[Math.max(0, c.length - n)] ?? '';
+};
 
-/** A proxy may have changed Host, and then says what it was. Only a program can make that up, not a page. */
-export const mayUse = (headers: IncomingHttpHeaders, allowed: readonly string[]): boolean =>
-  sameSite(headers.origin, [headers.host, first(headers['x-forwarded-host'])], allowed);
+/** A proxy may have changed Host, and then says what it was. Only believe it when proxies are trusted. */
+export const mayUse = (h: IncomingHttpHeaders, allowed: readonly string[], proxies = 0): boolean =>
+  sameSite(
+    h.origin,
+    proxies > 0 ? [h.host, fromRight(h['x-forwarded-host'], proxies)] : [h.host],
+    allowed,
+  );
 
 /** `proxies` is how many of them stand in front of this server. Each adds the address it was asked from. */
 export function addressOf(q: IncomingMessage, proxies: number): string {
@@ -15,10 +24,7 @@ export function addressOf(q: IncomingMessage, proxies: number): string {
   if (!proxies) {
     return home(direct);
   }
-  const real = first(q.headers['x-real-ip']);
-  const chain = String(q.headers['x-forwarded-for'] ?? '')
-    .split(',')
-    .map((a) => a.trim())
-    .filter(Boolean);
-  return home(real || chain[Math.max(0, chain.length - proxies)] || direct);
+  const ip =
+    fromRight(q.headers['x-forwarded-for'], proxies) || fromRight(q.headers['x-real-ip'], 1);
+  return home(ip || direct);
 }

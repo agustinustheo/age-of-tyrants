@@ -1,19 +1,7 @@
 // Where everyone starts, and the land, water and hills between them.
 import { cos, hypot, sin } from '../exact.ts';
-import type { Spot } from '../types.ts';
 import type { Draft } from './types.ts';
-import { inside, isLand, nearestStart, startDistance, TER } from './types.ts';
-
-const WAYS: readonly Spot[] = [
-  [1, 0],
-  [-1, 0],
-  [0, 1],
-  [0, -1],
-  [1, 1],
-  [-1, -1],
-  [1, -1],
-  [-1, 1],
-];
+import { nearestStart, startDistance, TER } from './types.ts';
 
 /** Puts the players on a ring. */
 export function placeStarts(m: Draft): void {
@@ -267,47 +255,52 @@ export function layGround(m: Draft): void {
 
 /** Heights on the corners between tiles. */
 export function raiseHills(m: Draft, rise?: (x: number, z: number) => number): Float32Array {
-  const V = m.N + 1;
+  const { N, ter } = m;
+  const V = N + 1;
   const hgt = new Float32Array(V * V);
+  const scale = m.kind === 'dunes' ? 9 : 7.5;
+  const wet = (a: number, b: number) => a >= 0 && b >= 0 && a < N && b < N && ter[b * N + a] >= 3;
   for (let z = 0; z < V; z++) {
     for (let x = 0; x < V; x++) {
       let s = 0;
       let k = 0;
       let land = 1;
-      const around: Spot[] = [
-        [x - 1, z - 1],
-        [x, z - 1],
-        [x - 1, z],
-        [x, z],
-      ];
-      for (const [a, b] of around) {
-        if (inside(m, a, b)) {
-          const t = m.ter[b * m.N + a];
+      for (let b = Math.max(0, z - 1); b <= Math.min(N - 1, z); b++) {
+        for (let a = Math.max(0, x - 1); a <= Math.min(N - 1, x); a++) {
+          const t = ter[b * N + a];
           s += t === TER.WATER ? -1.15 : t === TER.SHALLOW ? -0.3 : 0;
           k++;
-          if (t >= 2 && t <= 4) {
-            land = 0;
-          }
+          if (t >= 2) land = 0;
         }
       }
       let h = s / k;
       if (land) {
         const sd = startDistance(m, x, z);
-        const flat = Math.min(1, Math.max(0, (sd - 9) / 9));
-        let wd = 6;
-        for (let r = 1; r < 6 && wd === 6; r++) {
-          for (const [p, q] of WAYS) {
-            const a = x + p * r;
-            const b = z + q * r;
-            if (inside(m, a, b) && !isLand(m, b * m.N + a)) {
+        if (sd > 9) {
+          let wd = 6;
+          for (let r = 1; r < 6; r++) {
+            if (
+              wet(x + r, z) ||
+              wet(x - r, z) ||
+              wet(x, z + r) ||
+              wet(x, z - r) ||
+              wet(x + r, z + r) ||
+              wet(x - r, z - r) ||
+              wet(x + r, z - r) ||
+              wet(x - r, z + r)
+            ) {
               wd = r;
               break;
             }
           }
+          if (wd > 1) {
+            const e = Math.max(0, m.F(x * 0.055 + 40, z * 0.055 + 7, 3) - 0.5) * scale;
+            h +=
+              Math.min(e + (rise?.(x, z) ?? 0), 2.4) *
+              Math.min(1, (sd - 9) / 9) *
+              Math.min(1, (wd - 1) / 5);
+          }
         }
-        const e =
-          Math.max(0, m.F(x * 0.055 + 40, z * 0.055 + 7, 3) - 0.5) * (m.kind === 'dunes' ? 9 : 7.5);
-        h += Math.min(e + (rise?.(x, z) ?? 0), 2.4) * flat * Math.min(1, (wd - 1) / 5);
       }
       hgt[z * V + x] = h;
     }

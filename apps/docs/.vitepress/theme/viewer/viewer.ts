@@ -129,12 +129,12 @@ export function openViewer(root: HTMLElement): () => void {
   let entry = ENTRIES.find((e) => e.id === 'tyrantRider') ?? ENTRIES[0];
   let shown = batchOf(geometryOf(entry));
   let box = boxOf(geometryOf(entry));
+  const manMaterial = unitMaterial({});
   /** Stands beside anything that is not a person. */
-  const man = batchOf(unitGeo('villager'), unitMaterial({}));
+  const man = batchOf(unitGeo('villager'), manMaterial);
 
   function show(): void {
-    scene.remove(shown.mesh);
-    shown.mesh.dispose();
+    shown.dispose();
     const g = geometryOf(entry);
     shown = batchOf(g);
     box = boxOf(g);
@@ -191,31 +191,30 @@ export function openViewer(root: HTMLElement): () => void {
   canvas.onpointerup = canvas.onpointercancel = (e) => {
     held.delete(e.pointerId);
   };
-  canvas.addEventListener(
-    'wheel',
-    (e) => {
-      e.preventDefault();
-      zoomBy(1 + Math.sign(e.deltaY) * 0.08);
-    },
-    { passive: false },
-  );
+  const onWheel = (e: WheelEvent): void => {
+    e.preventDefault();
+    zoomBy(1 + Math.sign(e.deltaY) * 0.08);
+  };
+  canvas.addEventListener('wheel', onWheel, { passive: false });
 
   // ---- the loop
   let last = performance.now();
   let t = 0;
   let frame = 0;
 
-  function fit(): void {
+  function fit(): boolean {
     const { clientWidth: w, clientHeight: h } = canvas;
-    if (
-      canvas.width !== Math.round(w * devicePixelRatio) ||
-      canvas.height !== Math.round(h * devicePixelRatio)
-    ) {
-      renderer.setPixelRatio(devicePixelRatio);
+    if (w <= 0 || h <= 0) {
+      return false;
+    }
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
     }
+    return true;
   }
 
   function aim(side: number, lift: number): void {
@@ -234,14 +233,16 @@ export function openViewer(root: HTMLElement): () => void {
 
   function loop(now: number): void {
     frame = requestAnimationFrame(loop);
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
     last = now;
+    if (!fit()) {
+      return;
+    }
     t += dt;
     UNI.uTime.value = t;
     if (spin.checked) {
       yaw += dt * 0.4;
     }
-    fit();
     const unit = entry.k === 'u';
     const air = entry.k === 'u' && unitOf(entry.id)?.domain === 'air';
     const lift = air ? 0.9 : 0;
@@ -275,6 +276,10 @@ export function openViewer(root: HTMLElement): () => void {
 
   return () => {
     cancelAnimationFrame(frame);
+    canvas.removeEventListener('wheel', onWheel);
+    for (const x of [shown, man, disc.geometry, disc.material, material, manMaterial, depth]) {
+      x.dispose();
+    }
     renderer.dispose();
     // browsers allow only a few pictures in 3D at once
     renderer.forceContextLoss();

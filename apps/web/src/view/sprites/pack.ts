@@ -71,6 +71,9 @@ const dot = (a: readonly number[], x: number, y: number, z: number) =>
 const flapped = (g: ModelGeometry, ph: number) => {
   const { position, aA, aB, aX } = g.attributes;
   const Q = position.array.slice();
+  const aAarr = aA.array;
+  const aBarr = aB.array;
+  const aXarr = aX.array;
   const up = Math.sin(ph) * 0.5 + 0.12;
   const tip = Math.sin(ph - 1) * 0.55;
   const turn: Record<number, number> = {
@@ -80,20 +83,31 @@ const flapped = (g: ModelGeometry, ph: number) => {
     [A.TIPR]: -tip,
   };
   for (let i = 0; i < position.count; i++) {
-    for (const [pv, w] of [
-      [aA, aX.getX(i)],
-      [aB, aX.getY(i)],
-    ] as const) {
-      const t = turn[Math.round(pv.getW(i))];
-      if (!t || !w) {
-        continue;
-      }
-      const c = Math.cos(t * w);
-      const q = Math.sin(t * w);
-      const x = Q[i * 3] - pv.getX(i);
-      const y = Q[i * 3 + 1] - pv.getY(i);
-      Q[i * 3] = pv.getX(i) + x * c - y * q;
-      Q[i * 3 + 1] = pv.getY(i) + x * q + y * c;
+    const i3 = i * 3;
+    const i4 = i * 4;
+    const wA = aXarr[i4];
+    const tA = wA ? turn[Math.round(aAarr[i4 + 3])] : 0;
+    if (tA) {
+      const c = Math.cos(tA * wA);
+      const q = Math.sin(tA * wA);
+      const px = aAarr[i4];
+      const py = aAarr[i4 + 1];
+      const x = Q[i3] - px;
+      const y = Q[i3 + 1] - py;
+      Q[i3] = px + x * c - y * q;
+      Q[i3 + 1] = py + x * q + y * c;
+    }
+    const wB = aXarr[i4 + 1];
+    const tB = wB ? turn[Math.round(aBarr[i4 + 3])] : 0;
+    if (tB) {
+      const c = Math.cos(tB * wB);
+      const q = Math.sin(tB * wB);
+      const px = aBarr[i4];
+      const py = aBarr[i4 + 1];
+      const x = Q[i3] - px;
+      const y = Q[i3 + 1] - py;
+      Q[i3] = px + x * c - y * q;
+      Q[i3 + 1] = py + x * q + y * c;
     }
   }
   return Q;
@@ -118,6 +132,9 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
   const P1 = PPU * (o.scale ?? 1);
   const pad = 2 + Math.ceil((o.margin ?? 0.08) * P1);
   const memo: Record<string, Box> = {};
+  const flapMemo = o.flap
+    ? geos.map(() => new Map<number, Float32Array | ArrayLike<number>>())
+    : null;
   const hull = (f: Frame): Box => {
     const key = [
       f.yaw || 0,
@@ -138,7 +155,19 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       if (gi && !f.extra) {
         continue;
       }
-      const P = o.flap ? flapped(geos[gi], f.phase || 0) : geos[gi].attributes.position.array;
+      let P: ArrayLike<number>;
+      if (flapMemo) {
+        const ph = f.phase || 0;
+        const cache = flapMemo[gi];
+        let hit = cache.get(ph);
+        if (!hit) {
+          hit = flapped(geos[gi], ph);
+          cache.set(ph, hit);
+        }
+        P = hit;
+      } else {
+        P = geos[gi].attributes.position.array;
+      }
       const extra = gi ? f.extra : undefined;
       const s = (gi ? extra?.s : f.s) || 1;
       const sy = extra?.sy || 1;
@@ -187,8 +216,12 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
   return frames.map(hull);
 }
 
+/** Whether both the destination sheet and its 2x supersampled row fit inside the GPU limit. */
+export const fitsTex = (p: Packed, maxTex: number): boolean =>
+  p.W * 2 <= maxTex && p.H <= maxTex && (p.rows[0]?.h ?? 0) * 2 <= maxTex;
+
 /** Shelf packing, tallest first. */
-export function pack(frames: Frame[], box: Box[]): Packed {
+export function pack(frames: Frame[], box: Box[], maxWidth = 4096): Packed {
   const n = frames.length;
   const order = box
     .map((_, i) => i)
@@ -196,7 +229,7 @@ export function pack(frames: Frame[], box: Box[]): Packed {
     .sort((a, b) => box[b].h - box[a].h || a - b);
   const area = order.reduce((t, i) => t + box[i].w * box[i].h, 0);
   const lim = Math.min(
-    4096,
+    maxWidth,
     Math.max(256, ...box.map((b) => b.w), Math.ceil(Math.sqrt(area) * 1.15)),
   );
   const rows: Row[] = [];

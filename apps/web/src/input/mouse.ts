@@ -133,7 +133,12 @@ function touchMove(g: Battle, e: PointerEvent, was: Spot): boolean {
   touches.set(e.pointerId, [x, y]);
   if (touches.size === 2 && pinch) {
     pan(g.v, (was[0] - x) / 2, (was[1] - y) / 2);
-    zoomTo(g.v, (pinch.z * between()) / pinch.d, ...middle(), zoomRange());
+    const d = between();
+    if (pinch.d > 0) {
+      zoomTo(g.v, (pinch.z * d) / pinch.d, ...middle(), zoomRange());
+    } else if (d > 0) {
+      pinch = { d, z: g.v.zoom };
+    }
     return true;
   }
   const d = g.pointer.drag;

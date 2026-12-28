@@ -6,6 +6,8 @@ export const TEXT = 1;
 export const CLOSE = 8;
 export const PING = 9;
 export const PONG = 10;
+const EMPTY = Buffer.alloc(0);
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
 
 /** The answer to the key in a browser's request. */
 export const acceptKey = (key: string): string =>
@@ -31,25 +33,41 @@ interface Handlers {
   ping(body: Buffer): void;
   /** The other end says goodbye. */
   close(body: Buffer): void;
-  /** Too long, or not a frame a browser would send. */
-  broken(): void;
+  /** Too long (1009), invalid UTF-8 (1007), or not a frame a browser would send (1002). */
+  broken(code: number): void;
+  stopped?(): boolean;
 }
 
 /** Takes bytes as they come in and calls back for every whole message of at most `most` bytes. */
 export function frameReader(most: number, on: Handlers): (chunk: Buffer) => void {
-  let buf: Buffer = Buffer.alloc(0);
+  let buf: Buffer = EMPTY;
   let parts: Buffer[] = [];
   let size = 0;
+  let done = false;
+  const fail = (code: number) => {
+    done = true;
+    buf = EMPTY;
+    parts = [];
+    on.broken(code);
+  };
   return (chunk) => {
+    if (done || !chunk.length || on.stopped?.()) {
+      return;
+    }
     buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
-    while (buf.length >= 2) {
-      const last = buf[0] & 128;
+    while (!done && !on.stopped?.() && buf.length >= 2) {
+      const last = (buf[0] & 128) !== 0;
       const op = buf[0] & 15;
+      const control = op >= 8;
       let L = buf[1] & 127;
       let at = 2;
-      if (!(buf[1] & 128)) {
-        on.broken();
-        return;
+      if (
+        (buf[0] & 0x70) !== 0 ||
+        !(buf[1] & 128) ||
+        (op !== MORE && op !== TEXT && op !== CLOSE && op !== PING && op !== PONG) ||
+        (control && (!last || L > 125 || (op === CLOSE && L === 1)))
+      ) {
+        return fail(1002);
       }
       if (L === 126) {
         if (buf.length < 4) {
@@ -61,12 +79,17 @@ export function frameReader(most: number, on: Handlers): (chunk: Buffer) => void
         if (buf.length < 10) {
           return;
         }
-        L = Number(buf.readBigUInt64BE(2));
+        const big = buf.readBigUInt64BE(2);
+        L = big > BigInt(most) ? most + 1 : Number(big);
         at = 10;
       }
-      if (L + size > most) {
-        on.broken();
-        return;
+      if (!control) {
+        if ((op === TEXT) === !!parts.length || parts.length >= 64) {
+          return fail(1002);
+        }
+        if (L + size > most) {
+          return fail(1009);
+        }
       }
       if (buf.length < at + 4 + L) {
         return;
@@ -76,10 +99,11 @@ export function frameReader(most: number, on: Handlers): (chunk: Buffer) => void
       for (let i = 0; i < L; i++) {
         body[i] ^= mask[i & 3];
       }
-      buf = buf.subarray(at + 4 + L);
+      buf = buf.length === at + 4 + L ? EMPTY : buf.subarray(at + 4 + L);
       if (op === CLOSE) {
-        on.close(body);
-        return;
+        done = true;
+        buf = EMPTY;
+        return on.close(body);
       }
       if (op === PING) {
         on.ping(body);
@@ -88,16 +112,18 @@ export function frameReader(most: number, on: Handlers): (chunk: Buffer) => void
       if (op === PONG) {
         continue;
       }
-      if (op !== MORE && op !== TEXT) {
-        on.broken();
-        return;
-      }
       parts.push(body);
       size += L;
       if (last) {
-        on.message(Buffer.concat(parts).toString());
+        let text: string;
+        try {
+          text = UTF8.decode(parts.length === 1 ? parts[0] : Buffer.concat(parts));
+        } catch {
+          return fail(1007);
+        }
         parts = [];
         size = 0;
+        on.message(text);
       }
     }
   };

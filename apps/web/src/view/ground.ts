@@ -8,6 +8,7 @@ import { SUN, TOS } from './projection.ts';
 
 /** Tiles along one side of a piece of the ground. Pieces outside the picture are not drawn. */
 const PIECE = 24;
+const OFF = [-0.4, -0.4, 0.4, -0.4, -0.4, 0.4, 0.4, 0.4, 0, 0] as const;
 
 export function paintGround(w: World, biome: Biome): THREE.Group {
   const B = BIOME[biome];
@@ -37,34 +38,36 @@ export function paintGround(w: World, biome: Biome): THREE.Group {
       pos[k] = x;
       pos[k + 1] = h;
       pos[k + 2] = z;
-      const o = [0, 0, 0];
-      let W = 0;
+      let o0 = 0;
+      let o1 = 0;
+      let o2 = 0;
       const du = (Fz(x * 0.8 + 9, z * 0.8, 2) - 0.5) * 1.5;
       const dv = (Fz(x * 0.8, z * 0.8 + 9, 2) - 0.5) * 1.5;
       const m = Fz(x * 0.16, z * 0.16, 3);
-      for (const [a, b] of [
-        [-0.4, -0.4],
-        [0.4, -0.4],
-        [-0.4, 0.4],
-        [0.4, 0.4],
-        [0, 0],
-      ]) {
-        const u = x + a + du;
-        const v = z + b + dv;
+      const gm = Math.min(1, Math.max(0, (m - 0.35) * 3));
+      for (let oi = 0; oi < 10; oi += 2) {
+        const u = x + OFF[oi] + du;
+        const v = z + OFF[oi + 1] + dv;
         const q = Math.max(0, Math.min(N - 1, u | 0));
         const p = Math.max(0, Math.min(N - 1, v | 0));
         const t = ter[p * N + q];
         const P = pal[t];
-        for (let d = 0; d < 3; d++) {
-          o[d] += t === 0 ? P[d] + (g2[d] - P[d]) * Math.min(1, Math.max(0, (m - 0.35) * 3)) : P[d];
+        if (t === 0) {
+          o0 += P[0] + (g2[0] - P[0]) * gm;
+          o1 += P[1] + (g2[1] - P[1]) * gm;
+          o2 += P[2] + (g2[2] - P[2]) * gm;
+        } else {
+          o0 += P[0];
+          o1 += P[1];
+          o2 += P[2];
         }
-        W++;
       }
       const sl = Math.hypot(w.height(x + 0.5, z) - h, w.height(x, z + 0.5) - h);
       const s = h > 0.2 ? Math.min(0.8, Math.max(0, (sl - 0.2) * 6)) : 0;
-      for (let d = 0; d < 3; d++) {
-        c[k + d] = (o[d] / W) * (1 - s) + rk[d] * s;
-      }
+      const inv = (1 - s) / 5;
+      c[k] = o0 * inv + rk[0] * s;
+      c[k + 1] = o1 * inv + rk[1] * s;
+      c[k + 2] = o2 * inv + rk[2] * s;
     }
   }
   const idx = new Uint32Array((V - 1) * (V - 1) * 6);
@@ -85,9 +88,41 @@ export function paintGround(w: World, biome: Biome): THREE.Group {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   g.setIndex(new THREE.BufferAttribute(idx, 1));
   g.computeVertexNormals();
+  const norm = g.getAttribute('normal').array as Float32Array;
+  g.dispose();
+  const posBuf = new THREE.InterleavedBuffer(pos, 3);
+  const normBuf = new THREE.InterleavedBuffer(norm, 3);
+  const colBuf = new THREE.InterleavedBuffer(c, 3);
+  const idxCache = new Map<number, THREE.BufferAttribute>();
+  const indexOf = (pw: number, ph: number): THREE.BufferAttribute => {
+    const key = (ph << 12) | pw;
+    let attr = idxCache.get(key);
+    if (!attr) {
+      const arr =
+        ph * V + pw <= 65535 ? new Uint16Array(pw * ph * 6) : new Uint32Array(pw * ph * 6);
+      let p = 0;
+      for (let v = 0; v < ph; v++) {
+        const row = v * V;
+        for (let u = 0; u < pw; u++) {
+          const a = row + u;
+          const b = a + 1;
+          const d = a + V;
+          const e = d + 1;
+          arr[p++] = a;
+          arr[p++] = d;
+          arr[p++] = b;
+          arr[p++] = b;
+          arr[p++] = d;
+          arr[p++] = e;
+        }
+      }
+      attr = new THREE.BufferAttribute(arr, 1);
+      idxCache.set(key, attr);
+    }
+    return attr;
+  };
   const m = new THREE.ShaderMaterial({
     depthTest: false,
     depthWrite: false,
@@ -107,19 +142,15 @@ export function paintGround(w: World, biome: Biome): THREE.Group {
   const all = new THREE.Group();
   const P = PIECE * S;
   for (let j = 0; j < V - 1; j += P) {
+    const ph = Math.min(V - 1 - j, P);
     for (let i = 0; i < V - 1; i += P) {
+      const pw = Math.min(V - 1 - i, P);
       const piece = new THREE.BufferGeometry();
-      piece.setAttribute('position', g.getAttribute('position'));
-      piece.setAttribute('normal', g.getAttribute('normal'));
-      piece.setAttribute('color', g.getAttribute('color'));
-      const own: number[] = [];
-      for (let v = j; v < Math.min(V - 1, j + P); v++) {
-        const row = v * (V - 1) * 6;
-        for (let k = row + i * 6; k < row + Math.min(V - 1, i + P) * 6; k++) {
-          own.push(idx[k]);
-        }
-      }
-      piece.setIndex(new THREE.BufferAttribute(new Uint32Array(own), 1));
+      const base = (j * V + i) * 3;
+      piece.setAttribute('position', new THREE.InterleavedBufferAttribute(posBuf, 3, base));
+      piece.setAttribute('normal', new THREE.InterleavedBufferAttribute(normBuf, 3, base));
+      piece.setAttribute('color', new THREE.InterleavedBufferAttribute(colBuf, 3, base));
+      piece.setIndex(indexOf(pw, ph));
       const r = PIECE / 2;
       // the ground is never more than a few tiles high or deep
       piece.boundingSphere = new THREE.Sphere(

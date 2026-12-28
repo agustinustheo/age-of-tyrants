@@ -1,6 +1,7 @@
 // Where models are photographed for their sprites: lights, a camera, and the shader that turns the picture into pixel art.
 import { depthMaterial, U as UNI, unitMaterial, VERT_HEAD } from '@tyrants/models';
 import * as THREE from 'three';
+import { letGo } from '../let-go.ts';
 import { FWD, SHX, SHZ, SUN } from '../projection.ts';
 
 export interface Studio {
@@ -17,12 +18,23 @@ export interface Studio {
   qs: THREE.Scene;
   blit: THREE.ShaderMaterial;
   qc: THREE.Camera;
+  /** Largest texture/renderbuffer edge this GPU accepts. */
+  maxTex: number;
 }
 
 let studio: Studio | null = null;
 
+/** Disposes the studio's GPU resources. */
+export function closeStudio(renderer?: THREE.WebGLRenderer): void {
+  if (!studio || (renderer && studio.renderer !== renderer)) return;
+  for (const x of [studio.mat, studio.dep, studio.sh, studio.big]) x.dispose();
+  letGo(studio.qs);
+  studio = null;
+}
+
 /** Call this once, before any sprite is baked. */
 export function openStudio(renderer: THREE.WebGLRenderer): void {
+  closeStudio();
   const sc = new THREE.Scene();
   const sun = new THREE.DirectionalLight('#fff0d4', 3.5);
   sun.position.copy(SUN).multiplyScalar(50);
@@ -65,7 +77,13 @@ export function openStudio(renderer: THREE.WebGLRenderer): void {
   const qm = new THREE.Mesh(q, blit);
   qm.frustumCulled = false;
   qs.add(qm);
-  studio = { renderer, sc, mat, dep, sh, cam, big, qs, blit, qc: new THREE.Camera() };
+  const gl = renderer.getContext();
+  const rb = gl.getParameter(gl.MAX_RENDERBUFFER_SIZE) as number;
+  const maxTex = Math.min(
+    renderer.capabilities.maxTextureSize,
+    rb > 0 ? rb : renderer.capabilities.maxTextureSize,
+  );
+  studio = { renderer, sc, mat, dep, sh, cam, big, qs, blit, qc: new THREE.Camera(), maxTex };
 }
 
 export function theStudio(): Studio {

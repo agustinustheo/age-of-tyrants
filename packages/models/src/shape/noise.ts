@@ -18,9 +18,6 @@ const RND = new Float32Array(4096);
     RND[i] = s / 4294967296;
   }
 }
-const hash = (x: number, y: number, z: number): number =>
-  RND[((Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) >>> 7) & 4095];
-
 export const noise = (x: number, y: number, z: number): number => {
   const i = Math.floor(x);
   const j = Math.floor(y);
@@ -31,14 +28,20 @@ export const noise = (x: number, y: number, z: number): number => {
   u = u * u * (3 - 2 * u);
   v = v * v * (3 - 2 * v);
   w = w * w * (3 - 2 * w);
-  const a = hash(i, j, k);
-  const b = hash(i, j + 1, k);
-  const c = hash(i, j, k + 1);
-  const d = hash(i, j + 1, k + 1);
-  const e = a + (hash(i + 1, j, k) - a) * u;
-  const f = b + (hash(i + 1, j + 1, k) - b) * u;
-  const g = c + (hash(i + 1, j, k + 1) - c) * u;
-  const h = d + (hash(i + 1, j + 1, k + 1) - d) * u;
+  const ix0 = Math.imul(i, 73856093);
+  const ix1 = (ix0 + 73856093) | 0;
+  const iy0 = Math.imul(j, 19349663);
+  const iy1 = (iy0 + 19349663) | 0;
+  const iz0 = Math.imul(k, 83492791);
+  const iz1 = (iz0 + 83492791) | 0;
+  const a = RND[((ix0 ^ iy0 ^ iz0) >>> 7) & 4095];
+  const b = RND[((ix0 ^ iy1 ^ iz0) >>> 7) & 4095];
+  const c = RND[((ix0 ^ iy0 ^ iz1) >>> 7) & 4095];
+  const d = RND[((ix0 ^ iy1 ^ iz1) >>> 7) & 4095];
+  const e = a + (RND[((ix1 ^ iy0 ^ iz0) >>> 7) & 4095] - a) * u;
+  const f = b + (RND[((ix1 ^ iy1 ^ iz0) >>> 7) & 4095] - b) * u;
+  const g = c + (RND[((ix1 ^ iy0 ^ iz1) >>> 7) & 4095] - c) * u;
+  const h = d + (RND[((ix1 ^ iy1 ^ iz1) >>> 7) & 4095] - d) * u;
   const m = e + (f - e) * v;
   return m + (g + (h - g) * v - m) * w;
 };

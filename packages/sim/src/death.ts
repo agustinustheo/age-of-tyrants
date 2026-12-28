@@ -102,6 +102,7 @@ export function removeBuilding(world: World, b: Building, silent = false, by = 0
   b.dead = true;
   world.ents.delete(b.id);
   world.blds.splice(world.blds.indexOf(b), 1);
+  world.bVer++;
   markFootprint(world, b, false);
   const p = world.players[b.owner];
   if (!silent) {

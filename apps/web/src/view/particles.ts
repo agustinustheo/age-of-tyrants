@@ -111,6 +111,15 @@ export class Particles {
     this.P.length = 0;
   }
 
+  dispose(): void {
+    this.clear();
+    for (const c of [...this.layers, this.strokes]) {
+      c.m.removeFromParent();
+      c.m.geometry.dispose();
+      (c.m.material as THREE.Material).dispose();
+    }
+  }
+
   dot(...d: Dot): void {
     this.dots.push(d);
   }

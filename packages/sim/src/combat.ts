@@ -12,7 +12,7 @@ import { canHit } from './orders.ts';
 import { rectDist } from './path.ts';
 import { LATER, LOOKOUT, rank, willFight } from './shore.ts';
 import { sees } from './sight.ts';
-import { forNear } from './space.ts';
+import { forNear, rebuildBldGrid } from './space.ts';
 import { takeStand } from './stand.ts';
 import { DT } from './time.ts';
 import type { Damage, Fighter, Unit } from './types.ts';
@@ -30,11 +30,12 @@ const PSPEED: Record<Missile, number> = {
 
 /** Soldiers and towers leave animals alone by themselves, but for a hunter that is after one of their side. */
 export function harmless(world: World, owner: number, v: Unit): boolean {
-  if (UNITS[v.type].cat !== 'animal') {
+  const d = v._s ?? UNITS[v.type];
+  if (d.cat !== 'animal') {
     return false;
   }
   const prey = v.foe ? world.getUnit(v.foe) : undefined;
-  return !UNITS[v.type].hostile || !prey || prey.dead || world.foe(owner, prey.owner);
+  return !d.hostile || !prey || prey.dead || world.foe(owner, prey.owner);
 }
 
 export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter | null {
@@ -42,59 +43,111 @@ export function acquire(world: World, u: Unit, d: UnitStats, R: number): Fighter
   let bs = 1e9;
   const siege = d.siegeDmg || d.id === 'breacher';
   const lookout = u.ord && d.domain === 'water' && !siege && R >= d.los ? LOOKOUT : 0;
-  forNear(world, u.x, u.z, R + 1 + lookout, (v) => {
-    if (v.id === u.skip && world.tick % 100 < 80) {
-      return;
+  const rad = R + 1 + lookout;
+  const rad2 = rad * rad;
+  const { HC, head, cellTeam, nxt, units, blds, players, tick } = world;
+  const { x: ux, z: uz, owner } = u;
+  const myTeam = players[owner].team;
+  const myCell = myTeam + 1;
+  const skipId = tick % 100 < 80 ? (u.skip ?? 0) : 0;
+  for (
+    let gy = Math.max(0, ((uz - rad) / 2) | 0);
+    gy <= Math.min(HC - 1, ((uz + rad) / 2) | 0);
+    gy++
+  ) {
+    const row = gy * HC;
+    for (
+      let gx = Math.max(0, ((ux - rad) / 2) | 0);
+      gx <= Math.min(HC - 1, ((ux + rad) / 2) | 0);
+      gx++
+    ) {
+      const ct = cellTeam[row + gx];
+      if (ct === 0 || ct === myCell) {
+        continue;
+      }
+      for (let i = head[row + gx]; i >= 0; i = nxt[i]) {
+        const v = units[i];
+        if (v.dead || v.inside || v.owner === owner || players[v.owner].team === myTeam) {
+          continue;
+        }
+        const dd = (v.x - ux) * (v.x - ux) + (v.z - uz) * (v.z - uz);
+        if (dd > rad2 || v.id === skipId || !canHit(u, v)) {
+          continue;
+        }
+        const e = v._s ?? UNITS[v.type];
+        if ((e.cat === 'animal' && harmless(world, owner, v)) || !sees(world, owner, v)) {
+          continue;
+        }
+        const D = Math.sqrt(dd);
+        const later = rank(world, d, v);
+        if (D < d.minRange || (D > R + 1 && later)) {
+          continue;
+        }
+        const s =
+          D +
+          later * LATER +
+          (e.cat === 'villager' ? 1.5 : 0) -
+          (d.bonus[e.cat] || e.tags.some((t) => d.bonus[t]) ? 1.6 : 0) +
+          (d.id === 'breacher' ? 30 : 0);
+        if (s < bs && willFight(world, u, d, v)) {
+          bs = s;
+          best = v;
+        }
+      }
     }
-    if (v.owner === u.owner || !world.foe(u.owner, v.owner) || !canHit(u, v)) {
-      return;
-    }
-    const e = UNITS[v.type];
-    if (harmless(world, u.owner, v)) {
-      return;
-    }
-    if (!sees(world, u.owner, v)) {
-      return;
-    }
-    const D = hypot(v.x - u.x, v.z - u.z);
-    const later = rank(world, d, v);
-    if (D < d.minRange || (D > R + 1 && later)) {
-      return;
-    }
-    let s =
-      D +
-      later * LATER +
-      (e.cat === 'villager' ? 1.5 : 0) -
-      (d.bonus[e.cat] || e.tags.some((t) => d.bonus[t]) ? 1.6 : 0);
-    if (d.id === 'breacher') {
-      s += 30;
-    }
-    if (s < bs && willFight(world, u, d, v)) {
-      bs = s;
-      best = v;
-    }
-  });
+  }
   if (best && !siege) {
     return best;
   }
-  for (const b of world.blds) {
-    if (!world.foe(u.owner, b.owner) || b.dead) {
-      continue;
-    }
-    const D = rectDist(u.x, u.z, rectOf(b));
-    if (D > R) {
-      continue;
-    }
-    const s =
-      D +
-      (siege ? -4 : 12) +
-      (BUILDINGS[b.type].wall ? 12 : 0) -
-      (d.domain === 'water' && b.type === 'dock' ? 6 : 0) -
-      (BUILDINGS[b.type].arrows ? 2 : 0) +
-      (b.type === 'farm' ? 20 : 0);
-    if (s < bs && b.id !== u.skip && sees(world, u.owner, b) && reachable(world, u, b)) {
-      bs = s;
-      best = b;
+  if (world.bGridVer !== world.bVer) {
+    rebuildBldGrid(world);
+  }
+  const { BC, bHead, bCellTeam, bNxt } = world;
+  const br = R + 3;
+  for (
+    let gy = Math.max(0, ((uz - br) | 0) >> 4);
+    gy <= Math.min(BC - 1, ((uz + br) | 0) >> 4);
+    gy++
+  ) {
+    const row = gy * BC;
+    for (
+      let gx = Math.max(0, ((ux - br) | 0) >> 4);
+      gx <= Math.min(BC - 1, ((ux + br) | 0) >> 4);
+      gx++
+    ) {
+      const ct = bCellTeam[row + gx];
+      if (ct === 0 || ct === myCell) {
+        continue;
+      }
+      for (let i = bHead[row + gx]; i >= 0; i = bNxt[i]) {
+        const b = blds[i];
+        if (b.dead || players[b.owner].team === myTeam) {
+          continue;
+        }
+        const dx = b.tx > ux ? b.tx - ux : ux > b.tx + b.w ? ux - (b.tx + b.w) : 0;
+        const dz = b.tz > uz ? b.tz - uz : uz > b.tz + b.d ? uz - (b.tz + b.d) : 0;
+        const D = dx > R || dz > R ? R + 1 : hypot(dx, dz);
+        if (D > R) {
+          continue;
+        }
+        const bd = b._s ?? BUILDINGS[b.type];
+        const s =
+          D +
+          (siege ? -4 : 12) +
+          (bd.wall ? 12 : 0) -
+          (d.domain === 'water' && b.type === 'dock' ? 6 : 0) -
+          (bd.arrows ? 2 : 0) +
+          (b.type === 'farm' ? 20 : 0);
+        if (
+          (s < bs || (s === bs && best?.k === 'b' && b.id < best.id)) &&
+          b.id !== u.skip &&
+          sees(world, owner, b) &&
+          reachable(world, u, b)
+        ) {
+          bs = s;
+          best = b;
+        }
+      }
     }
   }
   return best;

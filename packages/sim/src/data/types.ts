@@ -95,6 +95,7 @@ export interface UnitDef extends UnitSource {
 export interface UnitStats extends UnitDef {
   mAr: number;
   pAr: number;
+  dom: 0 | 1 | 2 | undefined;
 }
 
 export interface BuildingSource extends Named {

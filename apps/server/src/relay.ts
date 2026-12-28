@@ -260,7 +260,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
     for (const end of ['error', 'close', 'end']) {
       socket.on(end, () => bye(c));
     }
-    if (!mayUse(q.headers, [...o.origins, ...o.urls])) {
+    if (!mayUse(q.headers, [...o.origins, ...o.urls], o.proxies)) {
       log('refused a page from another website');
       refuse(c, 'site');
       return;
@@ -271,12 +271,17 @@ export function relay(server: Server, o: RelayOptions): Relay {
     }
     const read = frameReader(LONGEST, {
       message: (text) => hear(c, text),
-      ping: (body) => put(c, frame(PONG, body)),
+      ping: (body) => {
+        if (c.allowance.take(body.length) === 'fine') {
+          put(c, frame(PONG, body));
+        }
+      },
       close: (body) => {
         const code = body.length >= 2 ? body.readUInt16BE(0) : 1000;
         bye(c, { code: code === LEFT ? LEFT : 1000, left: code === LEFT });
       },
-      broken: () => bye(c, { code: 1009 }),
+      broken: (code) => bye(c, { code }),
+      stopped: () => c.gone,
     });
     socket.on('data', (chunk: Buffer) => {
       if (!c.gone) {
@@ -292,7 +297,7 @@ export function relay(server: Server, o: RelayOptions): Relay {
     const path = (q.url ?? '/').split('?')[0];
     const no = stopping
       ? '503 Service Unavailable'
-      : path !== RELAY_PATH || !key
+      : path !== RELAY_PATH || !key || q.headers.upgrade?.toLowerCase() !== 'websocket'
         ? '404 Not Found'
         : '';
     if (no || !key) {

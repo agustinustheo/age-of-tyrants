@@ -1,11 +1,20 @@
 import { expect, test } from 'vitest';
 import { cleanFile, cleanText, toError } from '../src/clean.ts';
+import { scrub } from '../src/scrub.ts';
 
 test('room codes and addresses leave an error text', () => {
   expect(cleanText('Cannot open wss://10.0.0.7:5173/play?room=k7mpq&x=1')).toBe(
     'Cannot open /play?room=…&x=1',
   );
   expect(cleanText('at https://play.example.org/?join=k7mpq')).toBe('at /?join=…');
+  expect(cleanText('?join%3dk7mpq%26x=1 /Users/ann/a.js')).toBe('?join%3d…%26x=1 /Users/…/a.js');
+  expect(cleanText('Unexpected token \'x\', "secret"')).not.toContain('secret');
+  const loop: Record<string, unknown> = { p: '/home/ann/a.ts' };
+  loop.s = loop;
+  expect(scrub({ message: 'https://x/?room=abc', extra: { loop } })).toEqual({
+    message: '/?room=…',
+    extra: { loop: { p: '/home/…/a.ts', s: '[circular]' } },
+  });
 });
 
 test('text that could not be read is not quoted', () => {

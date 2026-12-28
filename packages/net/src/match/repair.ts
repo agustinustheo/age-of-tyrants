@@ -1,8 +1,8 @@
 // Putting a player back in step: everyone starts again from the host's state on the same turn, and whoever had drifted
 // or fallen behind is sent that state in pieces.
-import type { SavedWorld, World } from '@tyrants/sim';
+import type { World } from '@tyrants/sim';
+import { readSave } from '@tyrants/sim';
 import type { Message } from '../messages/match.ts';
-import { CHUNK } from '../messages/match.ts';
 import { overhear, sweep } from './log.ts';
 import type { Match, Parcel } from './match.ts';
 import { squeeze, unsqueeze } from './squeeze.ts';
@@ -36,16 +36,19 @@ export function reloadAll(m: Match, w: World, n: number, to: unknown[]): void {
       m,
       text,
       n,
-      to.filter((s) => typeof s === 'number'),
-    );
+      to.filter((s): s is number => typeof s === 'number'),
+    ).catch((e: unknown) => m.fault(e, 'the state for repair'));
   }
 }
 
 async function sendState(m: Match, text: string, n: number, to: number[]): Promise<void> {
   const z = await squeeze(text);
+  if (!m.host || m.dead || !m.w || (m.blob && m.blob.n > n)) {
+    return;
+  }
   const d: string[] = [];
-  for (let i = 0; i < z.length; i += CHUNK) {
-    d.push(z.slice(i, i + CHUNK));
+  for (let i = 0; i < z.length; i += m.link.piece) {
+    d.push(z.slice(i, i + m.link.piece));
   }
   m.blob = { n, to, d };
   ship(m, m.blob);
@@ -78,9 +81,16 @@ export async function takePiece(m: Match, p: Extract<Message, { t: 'S' }>): Prom
     return;
   }
   try {
-    const state: SavedWorld = JSON.parse(await unsqueeze(s.d.join('')));
+    const state = readSave(JSON.parse(await unsqueeze(s.d.join(''))));
     if (m.snap !== s || !m.w || m.host) {
       return;
+    }
+    if (
+      typeof state === 'string' ||
+      state.cfg.size !== m.w.N ||
+      state.players.length !== m.w.players.length
+    ) {
+      throw new Error('The state from the host does not match this battle');
     }
     m.w.reload(state);
   } catch (e) {

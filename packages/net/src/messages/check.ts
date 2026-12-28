@@ -15,9 +15,14 @@ export function pick<K extends string>(table: Record<K, unknown>, k: unknown, fa
   return typeof k === 'string' && Object.hasOwn(table, k) ? (k as K) : fallback;
 }
 
+/** Coerce primitives without calling user-supplied toString/valueOf. */
+export const asText = (v: unknown): string =>
+  typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '';
+export const asNumber = (v: unknown): number => (typeof v === 'number' ? v : NaN);
+
 /** Text from another player: no control, zero-width or direction characters, and at most n long. */
 export const clean = (s: unknown, n = 20): string =>
-  String(s ?? '')
+  asText(s)
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g, '')
     .trim()

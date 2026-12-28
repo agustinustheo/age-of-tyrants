@@ -22,7 +22,6 @@ import { canPlace } from './placement.ts';
 import { bCost, bldOk, can, researching, tCost, techOk, techsAt, unitOk } from './rules.ts';
 import { checksum, reloadWorld, restore, saveWorld } from './save.ts';
 import { nature, newPlayer, populate } from './setup.ts';
-import type { CircleRow } from './sight.ts';
 import { sees, updateSight } from './sight.ts';
 import { smart } from './smart.ts';
 import { rebuildGrid } from './space.ts';
@@ -82,11 +81,21 @@ export class World {
   /** The grid behind forNear: cells along one side, first unit of each cell, next unit in the same cell. */
   readonly HC: number;
   readonly head: Int32Array;
-  nxt: number[] = [];
+  readonly cellTeam: Int16Array;
+  usedCells: Int32Array;
+  usedCount = 0;
+  nxt: Int32Array;
+  readonly BC: number;
+  readonly bHead: Int32Array;
+  readonly bCellTeam: Int16Array;
+  bNxt: Int32Array;
+  bVer = 0;
+  bGridVer = -1;
   /** Player 0 is nature. */
   readonly players: Player[];
-  /** Shapes of what a unit sees, by radius. */
-  readonly circles: Record<number, CircleRow[]> = {};
+  /** Shapes of what a unit sees, by half-tile radius. */
+  readonly circles: (Int16Array | undefined)[] = [];
+  readonly bVis: { ver: number; vis: Uint8Array }[] = [];
 
   constructor(cfg: BattleConfig, load?: SavedWorld | null) {
     this.cfg = cfg;
@@ -98,7 +107,14 @@ export class World {
     this.finds = new Finds(this.N);
     this.occ = new Int32Array(this.N * this.N);
     this.HC = Math.ceil(this.N / 2);
-    this.head = new Int32Array(this.HC * this.HC);
+    this.head = new Int32Array(this.HC * this.HC).fill(-1);
+    this.cellTeam = new Int16Array(this.HC * this.HC);
+    this.usedCells = new Int32Array(256);
+    this.nxt = new Int32Array(256);
+    this.BC = Math.ceil(this.N / 16);
+    this.bHead = new Int32Array(this.BC * this.BC).fill(-1);
+    this.bCellTeam = new Int16Array(this.BC * this.BC);
+    this.bNxt = new Int32Array(256);
     this.players = [nature(), ...cfg.players.map((seat, i) => newPlayer(cfg, seat, i + 1))];
     for (const p of this.players) {
       if (p.id) {
@@ -134,13 +150,19 @@ export class World {
     return e?.k === 'u' ? e : undefined;
   }
 
+  target(u: Unit, id: number): Entity | undefined {
+    const t = u._t;
+    return t && t.id === id && !t.dead ? t : (u._t = this.ents.get(id));
+  }
+
   /** A unit or building as its owner has it. */
   S(e: Unit): UnitStats;
   S(e: Building): BuildingStats;
   S(e: Fighter): UnitStats | BuildingStats;
   S(e: Fighter): UnitStats | BuildingStats {
-    const p = this.players[e.owner];
-    return e.k === 'u' ? p.us[e.type] : p.bs[e.type];
+    return (
+      e._s ?? (e.k === 'u' ? this.players[e.owner].us[e.type] : this.players[e.owner].bs[e.type])
+    );
   }
 
   /** Are players a and b against each other? */
