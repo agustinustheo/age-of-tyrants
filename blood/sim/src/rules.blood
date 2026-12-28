@@ -1,0 +1,111 @@
+/// Resource costs, prerequisites, and technology application matching `packages/sim/src/rules.ts`.
+namespace tyrants.sim
+
+pub fn can_pay(p: Player, cost: Cost) -> bool {
+    let ks = cost.keys()
+    for i in 0..ks.len() { if p.res.get(ks[i]) < cost.amount(ks[i]) { return false } }
+    true
+}
+
+pub fn pay(mut p: Player, cost: Cost, s: f64 = 1.0) {
+    let ks = cost.keys()
+    for i in 0..ks.len() { p.res.add(ks[i], -(cost.amount(ks[i]) * s)) }
+}
+
+pub fn refund(mut p: Player, cost: Cost, s: f64 = 1.0) { pay(mut p, cost, -s) }
+
+pub fn b_cost(p: Player, btype: BuildingId) -> Cost {
+    let c = building_def(btype).cost
+    if c.has_w && c.w != 0.0 { c.w = js_round(c.w * p.m.bld_wood) }
+    c
+}
+
+pub fn t_cost(p: Player, id: TechId) -> Cost {
+    let td = tech_def(id); let c = td.cost
+    if td.age_up is .None {
+        let ks = c.keys()
+        for i in 0..ks.len() { c.set(ks[i], js_round((c.amount(ks[i]) * p.m.tech_cost) / 5.0) * 5.0) }
+    }
+    c
+}
+
+priv fn needs_age(age: u8) -> str { "Needs the ${AGES[age.to_u64()]}" }
+
+pub fn has_building(w: World, pid: i32, btype: BuildingId) -> bool {
+    for i in 0..w.blds.len() {
+        if !w.blds[i].dead && w.blds[i].owner == pid && w.blds[i].type_id == btype && w.blds[i].done { return true }
+    }
+    false
+}
+
+pub fn researching(w: World, pid: i32, id: TechId) -> bool {
+    for i in 0..w.blds.len() {
+        if w.blds[i].dead || w.blds[i].owner != pid { continue }
+        for qi in 0..w.blds[i].q.len() {
+            if w.blds[i].q[qi] is .Tech { id: qid, .. } && qid == id { return true }
+        }
+    }
+    false
+}
+
+pub fn bld_ok(w: World, pid: i32, btype: BuildingId) -> Option<str> {
+    let d = building_def(btype)
+    if d.age > w.players[pid.to_u64()].age { return .Some(needs_age(d.age)) }
+    if d.req is .Some(rq) && !has_building(w, pid, rq) { return .Some("Needs a ${building_def(rq).name}") }
+    .None
+}
+
+pub fn unit_ok(p: Player, utype: UnitId) -> Option<str> {
+    let a = unit_age(utype)
+    if a > p.age { .Some(needs_age(a)) } else { .None }
+}
+
+pub fn tech_ok(w: World, pid: i32, id: TechId) -> Option<str> {
+    let td = tech_def(id); let p_u = pid.to_u64()
+    if w.players[p_u].has_tech(id) { return .Some("Done") }
+    if td.faction is .Some(fac) && fac != w.players[p_u].faction { return .Some("Other faction") }
+    let age = w.players[p_u].age
+    if td.age > age { return .Some(needs_age(td.age)) }
+    if td.req is .Some(rq) && !w.players[p_u].has_tech(rq) { return .Some("Needs ${tech_def(rq).name}") }
+    if td.age_up is .Some(au) {
+        if au != age + 1u8 { return .Some("Done") }
+        let distinct: Vec<BuildingId> = []; let has_castle = false
+        for bi in 0..w.blds.len() {
+            if w.blds[bi].dead || w.blds[bi].owner != pid || !w.blds[bi].done { continue }
+            let bt = w.blds[bi].type_id
+            if bld_age(bt) == age && !bld_wall(bt) && bt != .House && bt != .Farm && bt != .Tc {
+                if !distinct.contains(bt) { distinct.push(bt) }
+                if bt == .Castle { has_castle = true }
+            }
+        }
+        if age == 0u8 && has_building(w, pid, .House) && !distinct.contains(.House) { distinct.push(.House) }
+        if distinct.len() < 2u64 && !(age == 2u8 && has_castle) { return .Some("Needs two buildings of the current age") }
+    }
+    .None
+}
+
+pub fn techs_at(p: Player, bld: BuildingId) -> Vec<TechDef> {
+    let ids = all_tech_ids(); let out: Vec<TechDef> = []
+    for i in 0..ids.len() {
+        let td = tech_def(ids[i])
+        let ok_fac = td.faction is .None || (td.faction is .Some(fac) && fac == p.faction)
+        let ok_req = td.req is .None || (td.req is .Some(rq) && p.has_tech(rq))
+        let ok_age = td.age_up is .None || (td.age_up is .Some(au) && au == p.age + 1u8)
+        if td.at == bld && !p.has_tech(td.id) && ok_fac && ok_req && ok_age { out.push(move td) }
+    }
+    out
+}
+
+pub fn apply_tech(mut w: World, pid: i32, id: TechId) {
+    let p_u = pid.to_u64()
+    w.players[p_u].add_tech(id)
+    let td = tech_def(id)
+    if td.age_up is .Some(au) {
+        w.players[p_u].age = au
+        for bi in 0..w.blds.len() {
+            if !w.blds[bi].dead && w.blds[bi].owner == pid { w.blds[bi].max = w.players[p_u].bs[w.blds[bi].type_id.index()].hp }
+        }
+    }
+    compute_stats(mut w, pid)
+    w.ev.push(if td.age_up is .Some(_) { .Age { p: pid, id } } else { .Tech { p: pid, id } })
+}

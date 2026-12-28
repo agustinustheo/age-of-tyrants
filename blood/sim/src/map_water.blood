@@ -1,0 +1,360 @@
+/// Home ponds and shore fish stocking matching `packages/sim/src/map/water.ts`.
+namespace tyrants.sim
+
+priv const POND_AWAY: f64 = 15.0
+priv const POND_DEEP: u64 = 32u64
+priv const POND_SHALLOWS: u64 = 30u64
+priv const HOME_SHOALS: u64 = 6u64
+priv const NEAR_BANK: f64 = 3.6
+priv const FAR_BANK: f64 = 1.6
+priv const SMALL_POND_MAX: u64 = 120u64
+priv const SHOAL_APART: f64 = 2.0
+priv const SHORE_PER_SHOAL: f64 = 10.0
+priv const OPEN_PER_SHOAL: f64 = 40.0
+priv const MIN_GROUND: i32 = 40
+
+@derive(Copy)
+priv struct PondEdge { x: i32, z: i32, y: f64 }
+priv struct WaterBody { shore: Vec<Spot>, open: Vec<Spot> }
+priv struct Grounds { piece: Vec<i32>, size: Vec<i32> }
+priv struct DockRect { x0: i32, z0: i32, x1: i32, z1: i32 }
+
+pub fn place_home_ponds(mut m: Draft) {
+    if !(m.kind is .Plains | .Dunes) { return }
+    let neighbour = PI / 2.0 - PI / imax(2, m.players).to_f64()
+    let r1 = m.r.next()
+    let sign = if m.r.next() < 0.5 { 1.0 } else { -1.0 }
+    let turn = (neighbour + 0.56 + r1 * 0.3) * sign
+    let ct = cos(turn)
+    let st = sin(turn)
+    let c = m.n.to_f64() / 2.0
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]
+        let dx = c - s.x.to_f64()
+        let dz = c - s.z.to_f64()
+        let l0 = hypot(dx, dz)
+        let l = if l0 == 0.0 { 1.0 } else { l0 }
+        let a = dx / l
+        let b = dz / l
+        m.homes.push(Disc { x: s.x.to_f64() + (a * ct - b * st) * POND_AWAY, z: s.z.to_f64() + (a * st + b * ct) * POND_AWAY, r: 4.4 })
+    }
+}
+
+@overflow(wrap)
+priv fn shape_pond(mut m: Draft) -> Vec<Spot> {
+    let a = m.r.next() * TAU
+    let bend_sign = if m.r.next() < 0.5 { 1.0 } else { -1.0 }
+    let bend = bend_sign * (0.5 + m.r.next() * 0.8)
+    let b0 = Disc { x: cos(a) * 0.0, z: sin(a) * 0.0, r: 1.7 }
+    let along1 = 2.1 + m.r.next()
+    let r1 = 0.9 + m.r.next() * 0.8
+    let b1 = Disc { x: cos(a + bend * 0.5) * along1, z: sin(a + bend * 0.5) * along1, r: r1 }
+    let along2 = -1.8 - m.r.next()
+    let r2 = 0.7 + m.r.next() * 0.7
+    let b2 = Disc { x: cos(a - bend * 0.5) * along2, z: sin(a - bend * 0.5) * along2, r: r2 }
+    let rough = m.r.next() * 900.0
+    let wet: Vec<Spot> = []
+    let side_dim: i32 = 129
+    let seen = Vec.filled<u8>((side_dim * side_dim).to_u64(), 0u8)
+    seen[(64i32 * side_dim + 64i32).to_u64()] = 1u8
+    let edge: Vec<PondEdge> = [PondEdge { x: 0, z: 0, y: 0.0 }]
+    let dx_s: [i32; 4] = [1, -1, 0, 0]
+    let dz_s: [i32; 4] = [0, 0, 1, -1]
+    let target = POND_DEEP + POND_SHALLOWS
+    while wet.len() < target {
+        let low: u64 = 0u64
+        for i in 0..edge.len() { if edge[i].y < edge[low].y { low = i } }
+        let picked = edge.remove_copy(low) ?? PondEdge { x: 0, z: 0, y: 0.0 }
+        wet.push(Spot { x: picked.x, z: picked.z })
+        for si in 0..4u64 {
+            let nx = picked.x + dx_s[si]
+            let nz = picked.z + dz_s[si]
+            let su = ((nz + 64) * side_dim + (nx + 64)).to_u64()
+            if seen[su] == 0u8 {
+                seen[su] = 1u8
+                let nxf = nx.to_f64()
+                let nzf = nz.to_f64()
+                let d0 = hypot(nxf - b0.x, nzf - b0.z) - b0.r
+                let d1 = hypot(nxf - b1.x, nzf - b1.z) - b1.r
+                let d2 = hypot(nxf - b2.x, nzf - b2.z) - b2.r
+                let y = fmin(fmin(d0, d1), d2) + (m.f.eval(nxf * 0.27 + rough, nzf * 0.27 + 67.0, 2u64) - 0.5) * 3.4
+                edge.push(PondEdge { x: nx, z: nz, y })
+            }
+        }
+    }
+    wet
+}
+
+@overflow(wrap)
+priv fn dig_pond(mut m: Draft, h: Disc, home: Point) {
+    let n = m.n
+    let shape = shape_pond(mut m)
+    let sx: f64 = 0.0
+    let sz: f64 = 0.0
+    for i in 0..POND_DEEP { sx += shape[i].x.to_f64(); sz += shape[i].z.to_f64() }
+    let x0 = js_round(h.x).to_i32()
+    let z0 = js_round(h.z).to_i32()
+    for z in (z0 - 11)..(z0 + 12) {
+        for x in (x0 - 11)..(x0 + 12) {
+            if inside(m, x, z) && hypot(x.to_f64() - h.x, z.to_f64() - h.z) < 11.0 {
+                let idx = (z * n + x).to_u64()
+                if m.ter[idx] >= TER_SAND { m.ter[idx] = TER_GRASS }
+            }
+        }
+    }
+    let dx = js_round(h.x - sx / POND_DEEP.to_f64()).to_i32()
+    let dz = js_round(h.z - sz / POND_DEEP.to_f64()).to_i32()
+    let wet_list: Vec<i32> = []
+    let wet_mask = Vec.filled<u8>((n * n).to_u64(), 0u8)
+    for k in 0..shape.len() {
+        let i = (dz + shape[k].z) * n + (dx + shape[k].x)
+        let iu = i.to_u64()
+        if wet_mask[iu] == 0u8 { wet_mask[iu] = 1u8; wet_list.push(i) }
+        m.ter[iu] = if k < POND_DEEP { TER_WATER } else { TER_SHALLOW }
+    }
+    let h_home = hypot(h.x - home.x.to_f64(), h.z - home.z.to_f64()) + 1.0
+    for z in (z0 - 13)..(z0 + 14) {
+        for x in (x0 - 13)..(x0 + 14) {
+            if !inside(m, x, z) { continue }
+            let iu = (z * n + x).to_u64()
+            if wet_mask[iu] != 0u8 { continue }
+            let d: f64 = 1e9
+            let xf = x.to_f64()
+            let zf = z.to_f64()
+            for wi in 0..wet_list.len() {
+                let w = wet_list[wi]
+                d = fmin(d, hypot((w % n).to_f64() - xf, (w / n).to_f64() - zf))
+            }
+            if d < 1.2 + m.f.eval(xf * 0.4, zf * 0.4, 1u64) * 0.9 { m.ter[iu] = TER_SAND }
+            let near = hypot(xf - home.x.to_f64(), zf - home.z.to_f64()) < h_home
+            if d < (if near { NEAR_BANK } else { FAR_BANK }) { m.used[iu] = 1u8 }
+        }
+    }
+}
+
+pub fn dig_home_ponds(mut m: Draft) {
+    let count = m.homes.len()
+    for i in 0..count { dig_pond(mut m, m.homes[i], m.starts[i]) }
+    for i in 0..count { m.oases.push(m.homes[i]) }
+}
+
+@overflow(wrap)
+priv fn water_flood(m: Draft, s: i32, mut mark: Vec<i32>, id: i32, joins: u64 -> bool, each: (i32, i32) -> ()) -> i32 {
+    let n = m.n
+    let n1 = n - 1
+    let open: Vec<i32> = [s]
+    let count: i32 = 0
+    mark[s.to_u64()] = id
+    while open.len() > 0u64 {
+        let i = open[open.len() - 1u64]
+        open.truncate(open.len() - 1u64)
+        let z = i / n
+        let x = i - z * n
+        count += 1
+        each(x, z)
+        if x < n1 { let ju = (i + 1).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i + 1) } }
+        if x > 0 { let ju = (i - 1).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i - 1) } }
+        if z < n1 { let ju = (i + n).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i + n) } }
+        if z > 0 { let ju = (i - n).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i - n) } }
+    }
+    count
+}
+
+@overflow(wrap)
+priv fn water_grounds(m: Draft) -> Grounds {
+    let n = m.n
+    let total = (n * n).to_u64()
+    let shut = Vec.filled<u8>(total, 0u8)
+    for i in 0..m.things.len() {
+        let t = m.things[i]
+        if t.t.is_solid() { shut[(t.z * n + t.x).to_u64()] = 1u8 }
+    }
+    let piece = Vec.filled<i32>(total, 0)
+    let size: Vec<i32> = [0]
+    for s in 0..(n * n) {
+        let su = s.to_u64()
+        if piece[su] == 0 && shut[su] == 0u8 && m.ter[su] != TER_WATER {
+            let id = size.len().to_i32()
+            let cnt = water_flood(m, s, mut piece, id, { j => shut[j] == 0u8 && m.ter[j] != TER_WATER }, { _x, _z => () })
+            size.push(cnt)
+        }
+    }
+    Grounds { piece, size }
+}
+
+@overflow(wrap)
+priv fn water_can_fish(m: Draft, g: Grounds, x: i32, z: i32, least: i32) -> bool {
+    let n = m.n
+    for b in (-1i32)..2i32 {
+        let zb = z + b
+        if zb < 0 || zb >= n { continue }
+        for a in (-1i32)..2i32 {
+            let xa = x + a
+            if xa >= 0 && xa < n {
+                let p = g.piece[(zb * n + xa).to_u64()]
+                if p != 0 && g.size[p.to_u64()] >= least { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn find_waters(m: Draft) -> Vec<WaterBody> {
+    let n = m.n
+    let g = water_grounds(m)
+    let seen = Vec.filled<i32>((n * n).to_u64(), 0)
+    let out: Vec<WaterBody> = []
+    for s in 0..(n * n) {
+        let su = s.to_u64()
+        if seen[su] != 0 || m.ter[su] != TER_WATER { continue }
+        let tiles: Vec<Spot> = []
+        let _cnt = water_flood(m, s, mut seen, 1, { j => m.ter[j] == TER_WATER }, { x, z =>
+            if x > 1 && z > 1 && x < n - 2 && z < n - 2 { tiles.push(Spot { x, z }) }
+        })
+        let has_big = false
+        for i in 0..tiles.len() { if water_can_fish(m, g, tiles[i].x, tiles[i].z, MIN_GROUND) { has_big = true; break } }
+        let least = if has_big { MIN_GROUND } else { 1 }
+        let shore: Vec<Spot> = []
+        let open: Vec<Spot> = []
+        for i in 0..tiles.len() {
+            if water_can_fish(m, g, tiles[i].x, tiles[i].z, least) { shore.push(tiles[i]) } else { open.push(tiles[i]) }
+        }
+        if tiles.len() > 0u64 { out.push(WaterBody { shore, open }) }
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn far_from_all(at: Spot, list: [Spot], d2: f64) -> bool {
+    let ax = at.x.to_f64()
+    let az = at.z.to_f64()
+    for i in 0..list.len() {
+        let a = list[i].x.to_f64() - ax
+        let b = list[i].z.to_f64() - az
+        if a * a + b * b < d2 { return false }
+    }
+    true
+}
+
+@overflow(wrap)
+priv fn spread_shoals(mut m: Draft, places: [Spot], n: u64, wide: f64, others: [Spot]) -> Vec<Spot> {
+    let apart2 = sq(SHOAL_APART)
+    let mixed: Vec<Spot> = []
+    for i in 0..places.len() { if far_from_all(places[i], others, apart2) { mixed.push(places[i]) } }
+    if mixed.len() > 1u64 {
+        let i = mixed.len() - 1u64
+        while i > 0u64 {
+            let k = std.f64.floor(m.r.next() * (i + 1u64).to_f64()).to_u64()
+            let tmp = mixed[i]
+            mixed[i] = mixed[k]
+            mixed[k] = tmp
+            i -= 1u64
+        }
+    }
+    let out: Vec<Spot> = []
+    let gap = wide
+    while gap >= SHOAL_APART {
+        let gap2 = sq(gap)
+        for i in 0..mixed.len() {
+            if out.len() >= n { return out }
+            if far_from_all(mixed[i], out.view_of(), gap2) { out.push(mixed[i]) }
+        }
+        gap -= 0.5
+    }
+    out
+}
+
+priv fn dock_places(m: Draft, h: Disc) -> Vec<DockRect> {
+    let out: Vec<DockRect> = []
+    let z = js_round(h.z).to_i32() - 9
+    while z.to_f64() <= h.z + 7.0 {
+        let x = js_round(h.x).to_i32() - 9
+        while x.to_f64() <= h.x + 7.0 {
+            if inside(m, x - 2, z - 2) && inside(m, x + 4, z + 4) {
+                let water: i32 = 0
+                let land: i32 = 0
+                let sea: i32 = 0
+                for b in (-1i32)..4i32 {
+                    for a in (-1i32)..4i32 {
+                        let i = ((z + b) * m.n + (x + a)).to_u64()
+                        if a >= 0 && b >= 0 && a < 3 && b < 3 { if !is_land(m, i) { water += 1 } }
+                        else if m.ter[i] == TER_WATER { sea += 1 } else { land += 1 }
+                    }
+                }
+                if water > 5 && land > 3 && sea > 3 { out.push(DockRect { x0: x, z0: z, x1: x + 2, z1: z + 2 }) }
+            }
+            x += 1
+        }
+        z += 1
+    }
+    out
+}
+
+priv fn stock_home(mut m: Draft, h: Disc, water: WaterBody, others: [Spot]) -> Vec<Spot> {
+    let docks = dock_places(m, h)
+    let best: Vec<Spot> = []
+    let k: i32 = 0
+    while k < 12 && best.len() < HOME_SHOALS {
+        let r = m.r.next()
+        let places: Vec<Spot> = []
+        if docks.len() > 0u64 {
+            let dock = docks[std.f64.floor(r * docks.len().to_f64()).to_u64()]
+            for i in 0..water.shore.len() {
+                let s = water.shore[i]
+                if !(s.x >= dock.x0 && s.x <= dock.x1 && s.z >= dock.z0 && s.z <= dock.z1) { places.push(s) }
+            }
+        } else {
+            for i in 0..water.shore.len() { places.push(water.shore[i]) }
+        }
+        let shoals = spread_shoals(mut m, places.view_of(), HOME_SHOALS, 4.0, others)
+        if shoals.len() > best.len() { best = move shoals }
+        k += 1
+    }
+    best
+}
+
+priv fn water_matches_home(water: WaterBody, h: Disc) -> bool {
+    for i in 0..water.shore.len() { if hypot(water.shore[i].x.to_f64() - h.x, water.shore[i].z.to_f64() - h.z) < 3.0 { return true } }
+    for i in 0..water.open.len() { if hypot(water.open[i].x.to_f64() - h.x, water.open[i].z.to_f64() - h.z) < 3.0 { return true } }
+    false
+}
+
+pub fn stock_waters(mut m: Draft) {
+    let area = sq(m.n.to_f64() / 96.0)
+    let shoals: Vec<Spot> = []
+    for i in 0..m.things.len() { if m.things[i].t is .Fish { shoals.push(Spot { x: m.things[i].x, z: m.things[i].z }) } }
+    let there = shoals.len()
+    let list = find_waters(m)
+    for wi in 0..list.len() {
+        let water = list[wi]
+        let n = water.shore.len() + water.open.len()
+        let home_opt: Option<Disc> = .None
+        for hi in 0..m.homes.len() { if water_matches_home(water, m.homes[hi]) { home_opt = .Some(m.homes[hi]); break } }
+        if home_opt is .Some(home) {
+            let added = stock_home(mut m, home, water, shoals.view_of())
+            for i in 0..added.len() { shoals.push(added[i]) }
+        } else if n <= SMALL_POND_MAX {
+            let few = imax(3, imin(6, js_round(n.to_f64() / 7.0).to_i32())).to_u64()
+            let best: Vec<Spot> = []
+            let k: i32 = 0
+            while k < 6 && best.len() < few {
+                let found = spread_shoals(mut m, water.shore.view_of(), few, 5.0, shoals.view_of())
+                if found.len() > best.len() { best = move found }
+                k += 1
+            }
+            for i in 0..best.len() { shoals.push(best[i]) }
+        } else {
+            let shore_n = js_round(water.shore.len().to_f64() / SHORE_PER_SHOAL).to_u64()
+            let near_added = spread_shoals(mut m, water.shore.view_of(), shore_n, 7.0, shoals.view_of())
+            for i in 0..near_added.len() { shoals.push(near_added[i]) }
+            let deep_n = js_round(fmin(water.open.len().to_f64() / OPEN_PER_SHOAL, 48.0 * area)).to_u64()
+            let open_added = spread_shoals(mut m, water.open.view_of(), deep_n, 5.0, shoals.view_of())
+            for i in 0..open_added.len() { shoals.push(open_added[i]) }
+        }
+    }
+    for i in there..shoals.len() {
+        let s = shoals[i]
+        m.used[(s.z * m.n + s.x).to_u64()] = 1u8
+        m.things.push(Thing { t: .Fish, x: s.x, z: s.z, owner: .None })
+    }
+}

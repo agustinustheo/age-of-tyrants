@@ -1,0 +1,39 @@
+/// Seat ownership hash-lock chain matching `packages/net/src/match/proof.ts`.
+namespace tyrants.net
+
+pub const PROOF_STEPS: u64 = 1000u64
+pub const PROOF_MISSED: u64 = 50u64
+
+pub fn sha256_hex(text: str) -> str {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    std.enc.hex_str_in(std.crypto.sha256(b.view_of()), std.enc.Case.Lower)
+}
+
+priv fn scramble(s: str) -> str {
+    let full = sha256_hex(s)
+    full[0u64..32u64].clone()
+}
+
+pub fn tag_of(key: str) -> str {
+    let full = sha256_hex("tag $key")
+    full[0u64..14u64].clone()
+}
+
+pub fn locks_of(key: str) -> Vec<str> {
+    let all: Vec<str> = Vec.with_capacity(PROOF_STEPS)
+    all.push(scramble(key))
+    while all.len() < PROOF_STEPS {
+        all.push(scramble(all[all.len() - 1u64]))
+    }
+    all
+}
+
+pub fn opens(shown: str, lock: str) -> bool {
+    let s = shown.clone()
+    for _i in 0u64..PROOF_MISSED {
+        s = scramble(s)
+        if s == lock { return true }
+    }
+    false
+}

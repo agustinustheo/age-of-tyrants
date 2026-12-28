@@ -1,0 +1,164 @@
+/// Native audio FFI bridge and GameEvent -> `.mp3` SFX mapper with cooldown throttling.
+namespace tyrants.client
+
+pub extern service TyrantsHostAudio {
+    fn play_audio(path: [u8], volume: f32, loop_flag: i32) -> i32 = "tyrants_host_play_audio"
+    fn stop_music() = "tyrants_host_stop_music"
+    fn set_muted(muted: i32) = "tyrants_host_set_muted"
+}
+
+priv fn str_bytes(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..std.text.len(s) { out.push(std.text.byte(s, i)) }
+    out
+}
+
+@derive(Copy, Show)
+pub struct ClipSpec {
+    pub takes: u32
+    pub volume: f32
+    pub gap_sec: f64
+}
+
+pub fn clip_spec(group: str) -> ClipSpec {
+    if group == "clash" { ClipSpec { takes: 5u32, volume: 0.50f32, gap_sec: 0.06 } }
+    else if group == "thud" { ClipSpec { takes: 3u32, volume: 0.60f32, gap_sec: 0.07 } }
+    else if group == "arrow" { ClipSpec { takes: 3u32, volume: 0.30f32, gap_sec: 0.055 } }
+    else if group == "cannon" || group == "boom" { ClipSpec { takes: 2u32, volume: 0.80f32, gap_sec: 0.08 } }
+    else if group == "tree" { ClipSpec { takes: 4u32, volume: 0.42f32, gap_sec: 0.13 } }
+    else if group == "gold" { ClipSpec { takes: 3u32, volume: 0.30f32, gap_sec: 0.13 } }
+    else if group == "stone" { ClipSpec { takes: 2u32, volume: 0.36f32, gap_sec: 0.13 } }
+    else if group == "build" { ClipSpec { takes: 3u32, volume: 0.32f32, gap_sec: 0.13 } }
+    else if group == "farm" { ClipSpec { takes: 2u32, volume: 0.16f32, gap_sec: 0.20 } }
+    else if group == "fish" { ClipSpec { takes: 4u32, volume: 0.15f32, gap_sec: 0.38 } }
+    else if group == "die" { ClipSpec { takes: 4u32, volume: 0.42f32, gap_sec: 0.07 } }
+    else if group == "roar" { ClipSpec { takes: 4u32, volume: 0.75f32, gap_sec: 0.26 } }
+    else if group == "fall" { ClipSpec { takes: 1u32, volume: 0.80f32, gap_sec: 0.30 } }
+    else if group == "raptor" { ClipSpec { takes: 4u32, volume: 0.36f32, gap_sec: 0.16 } }
+    else if group == "ptero" { ClipSpec { takes: 2u32, volume: 0.34f32, gap_sec: 0.26 } }
+    else if group == "ruin" { ClipSpec { takes: 2u32, volume: 0.80f32, gap_sec: 0.20 } }
+    else if group == "splash" { ClipSpec { takes: 1u32, volume: 0.35f32, gap_sec: 0.12 } }
+    else if group == "coin" { ClipSpec { takes: 2u32, volume: 0.35f32, gap_sec: 0.08 } }
+    else if group == "steel" { ClipSpec { takes: 4u32, volume: 0.28f32, gap_sec: 0.09 } }
+    else if group == "wood" { ClipSpec { takes: 2u32, volume: 0.30f32, gap_sec: 0.09 } }
+    else if group == "bell" { ClipSpec { takes: 1u32, volume: 0.60f32, gap_sec: 0.80 } }
+    else if group == "built" { ClipSpec { takes: 1u32, volume: 0.45f32, gap_sec: 0.10 } }
+    else { ClipSpec { takes: 1u32, volume: 0.45f32, gap_sec: 0.04 } }
+}
+
+pub fn event_clip_name(ev: tyrants.sim.GameEvent, me: i32, my_team: i32) -> Option<str> {
+    match ev {
+        .Clash { big, b, .. } => .Some(if b { "thud" } else if big { "roar" } else { "clash" })
+        .Shot { kind, .. } => .Some(match kind {
+            .Arrow | .Javelin => "arrow", .Cannon => "cannon", .Rock => "thud", .Bomb => "boom", .Fire => "splash",
+        })
+        .Boom { .. } => .Some("boom")
+        .Die { type_id, .. } => .Some(match type_id {
+            .TyrantRider | .BoneTyrant | .SiegeWarden | .Breacher | .Spinethrower | .Powderback => "fall"
+            .Flanker | .WildRaptor | .Frostclaw | .RiverReaper | .DuneRunner | .RoyalGuard => "raptor"
+            .Skyback | .Skylancer | .Skybomber | .StormQuetzal => "ptero"
+            _ => "die"
+        })
+        .Built { p, .. } => if p == me { .Some("built") } else { .None }
+        .Trained { p, type_id, .. } => if p != me { .None } else {
+            .Some(match type_id {
+                .Flanker | .RoyalGuard | .DuneRunner | .Frostclaw | .TyrantRider | .BoneTyrant | .RiverReaper => "raptor"
+                .Skyback | .Skylancer | .Skybomber | .StormQuetzal => "ptero"
+                .Galley | .FireShip | .CannonGalleon | .FishingShip | .Transport | .TideRider => "wood"
+                .Shaman => "bell"
+                _ => "steel"
+            })
+        }
+        .Work { k, .. } => .Some(match k {
+            .Build => "build"
+            .Gather(g) => match g {
+                .Tree => "tree", .Gold => "gold", .Stone => "stone",
+                .Farm | .Berry => "farm", .Fish => "fish", .Carcass => "thud",
+            }
+        })
+        .Age { p, .. } | .Alarm { p, .. } => if p == me { .Some("bell") } else { .None }
+        .Tech { p, .. } | .Relic { p, .. } => if p == me { .Some("coin") } else { .None }
+        .Herd { p, .. } => if p == me { .Some("roar") } else { .None }
+        .Ruin { .. } => .Some("ruin")
+        .Over { team, .. } => .Some(if team == my_team { "win" } else { "lose" })
+        .Converted { .. } => .Some("bell")
+        .Raise { .. } => .Some("raptor")
+        _ => .None
+    }
+}
+
+pub struct AudioPlayer {
+    pub assets_root: str
+    pub muted: bool
+    pub sfx_vol: f32
+    pub music_vol: f32
+    pub last_played: Vec<(str, f64)>
+    pub take_idx: Vec<(str, u32)>
+    pub current_music: str
+}
+
+pub fn AudioPlayer.new(assets_root: str) -> AudioPlayer {
+    AudioPlayer { assets_root: assets_root.clone(), muted: false, sfx_vol: 0.75f32, music_vol: 0.40f32, last_played: [], take_idx: [], current_music: "" }
+}
+
+priv fn AudioPlayer.can_play(mut ap: AudioPlayer, group: str, gap_sec: f64, now_sec: f64) -> bool {
+    for i in 0..ap.last_played.len() {
+        if ap.last_played[i].0 == group {
+            if now_sec - ap.last_played[i].1 < gap_sec { return false }
+            ap.last_played[i] = (group.clone(), now_sec)
+            return true
+        }
+    }
+    ap.last_played.push((group.clone(), now_sec))
+    true
+}
+
+priv fn AudioPlayer.next_take(mut ap: AudioPlayer, group: str, takes: u32) -> u32 {
+    if takes <= 1u32 { return 1u32 }
+    for i in 0..ap.take_idx.len() {
+        if ap.take_idx[i].0 == group {
+            let n = (ap.take_idx[i].1 + 1u32) % takes
+            ap.take_idx[i] = (group.clone(), n)
+            return n + 1u32
+        }
+    }
+    ap.take_idx.push((group.clone(), 0u32))
+    1u32
+}
+
+pub fn AudioPlayer.resolve_sfx_clip(mut ap: AudioPlayer, group: str, now_sec: f64) -> Option<(str, f32)> {
+    if ap.muted || ap.assets_root.len() == 0u64 || ap.sfx_vol <= 0.001f32 { return .None }
+    let spec = clip_spec(group)
+    if group == "win" || group == "lose" || group == "title" {
+        return .Some((audio_path(ap.assets_root, group), spec.volume * ap.sfx_vol))
+    }
+    if !ap.can_play(group, spec.gap_sec, now_sec) { return .None }
+    let take = ap.next_take(group, spec.takes)
+    .Some((audio_path(ap.assets_root, "${group}${take}"), spec.volume * ap.sfx_vol))
+}
+
+pub fn AudioPlayer.play_sfx(mut ap: AudioPlayer, group: str, now_sec: f64) needs { TyrantsHostAudio } {
+    if group == "win" || group == "lose" {
+        ap.play_music(group, false)
+        return
+    }
+    if ap.resolve_sfx_clip(group, now_sec) is .Some(pair) {
+        let _ok = TyrantsHostAudio.play_audio(str_bytes(pair.0), pair.1, 0i32)
+    }
+}
+
+pub fn AudioPlayer.play_music(mut ap: AudioPlayer, track: str, loop_music: bool) needs { TyrantsHostAudio } {
+    if ap.assets_root.len() == 0u64 || (loop_music && ap.current_music == track) { return }
+    ap.current_music = track.clone()
+    let _ok = TyrantsHostAudio.play_audio(str_bytes(audio_path(ap.assets_root, track)), ap.music_vol, if loop_music { 1i32 } else { 0i32 })
+}
+
+pub fn AudioPlayer.stop_music(mut ap: AudioPlayer) needs { TyrantsHostAudio } {
+    ap.current_music = ""
+    TyrantsHostAudio.stop_music()
+}
+
+pub fn AudioPlayer.set_muted(mut ap: AudioPlayer, muted: bool) needs { TyrantsHostAudio } {
+    ap.muted = muted
+    TyrantsHostAudio.set_muted(if muted { 1i32 } else { 0i32 })
+}

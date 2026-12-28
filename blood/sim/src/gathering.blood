@@ -1,0 +1,344 @@
+/// Gathering resources and bringing them home matching `packages/sim/src/gathering.ts`.
+namespace tyrants.sim
+
+priv const FROM_BANK: f64 = 0.6
+priv const CAST: f64 = 1.3
+
+priv fn gather_rate(gt: GatherType) -> f64 {
+    match gt { .Tree => 0.6, .Berry => 0.58, .Carcass => 0.68, .Farm => 0.6, .Gold => 0.55, .Stone => 0.54, .Fish => 0.7 }
+}
+
+priv fn res_key_of(gt: GatherType) -> ResourceKey {
+    match gt { .Tree => .W, .Gold => .G, .Stone => .S, _ => .F }
+}
+
+priv fn skill_m(m: Economy, gt: GatherType) -> f64 {
+    match gt { .Tree => m.gw, .Gold => m.gg, .Stone => m.gs, .Farm => m.gfarm, .Fish => m.gfish, .Carcass => m.ghunt, .Berry => m.gberry }
+}
+
+priv fn entity_id(w: World, er: EntityRef) -> i32 {
+    match er { .Unit(ui) => w.units[ui].id, .Building(bi) => w.blds[bi].id, .Resource(ri) => w.ress[ri].id }
+}
+
+pub fn unload_res(mut w: World, ui: u64) {
+    let .Value(ld) = w.units[ui].carry else { return }
+    let p_u = w.units[ui].owner.to_u64()
+    let eco = match w.players[p_u].ai_level { .Some(lvl) => diff_eco(lvl), .None => 1.0 }
+    let n = ld.n * eco
+    w.players[p_u].res.add(ld.k, n)
+    w.players[p_u].stat.gathered = w.players[p_u].stat.gathered + n
+    w.units[ui].carry = .Null
+}
+
+pub fn find_drop(w: World, ui: u64, k: ResourceKey) -> Option<u64> {
+    let best: Option<u64> = .None
+    let m: f64 = 1.0e9
+    let u_owner = w.units[ui].owner
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let water = w.units[ui].type_id == .FishingShip
+    let dom: u8 = if water { 1u8 } else { 0u8 }
+    let c = w.nav.comp_at(ux, uz, dom)
+    for bi in 0..w.blds.len() {
+        let bt = w.blds[bi].type_id
+        if w.blds[bi].owner == u_owner && w.blds[bi].done && bld_accepts_drop(bt, k) && (!water || bt == .Dock) {
+            let rect = rect_of_ref(w, .Building(bi))
+            let d = rect_dist(ux, uz, rect)
+            if d < m && w.nav.touches(rect, dom, c) { m = d; best = .Some(bi) }
+        }
+    }
+    best
+}
+
+pub fn find_res(w: World, ui: u64, gt: GatherType, x: f64, z: f64, r_lim: f64 = 12.0) -> Option<EntityRef> {
+    let best: Option<EntityRef> = .None
+    let m: f64 = 1.0e9
+    let u_owner = w.units[ui].owner
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let dom: u8 = if gt == .Fish && w.units[ui].type_id != .Villager { 1u8 } else { 0u8 }
+    let c = w.nav.comp_at(ux, uz, dom)
+    let n = w.n
+    if gt == .Farm {
+        for bi in 0..w.blds.len() {
+            if w.blds[bi].owner == u_owner && w.blds[bi].type_id == .Farm && w.blds[bi].done && w.blds[bi].wk == 0i32 {
+                let d = hypot(w.blds[bi].x - x, w.blds[bi].z - z)
+                if d < m && d < r_lim + 6.0 { m = d; best = .Some(.Building(bi)) }
+            }
+        }
+        return best
+    }
+    let found_r = find_nearest_res(w, x, z, r_lim, { r, cur_best =>
+        if GatherType.from_resource(r.type_id) != .Some(gt) { return std.f64.INFINITY }
+        let wt = match r.wt { .Some(v) => if v != 0i32 { v } else { -99i32 }, .None => -99i32 }
+        let d = hypot(r.x - x, r.z - z) + (if w.tick - wt < 30i32 { 1.4 * r.wk.to_f64() } else { 0.0 })
+        if d <= cur_best && w.players[u_owner.to_u64()].exp[(js_to_i32(r.z) * n + js_to_i32(r.x)).to_u64()] != 0u8 && w.nav.touches(rect_of_res(r), dom, c) { d }
+        else { std.f64.INFINITY }
+    })
+    if found_r is .Some(ri) {
+        let wt = match w.ress[ri].wt { .Some(v) => if v != 0i32 { v } else { -99i32 }, .None => -99i32 }
+        m = hypot(w.ress[ri].x - x, w.ress[ri].z - z) + (if w.tick - wt < 30i32 { 1.4 * w.ress[ri].wk.to_f64() } else { 0.0 })
+        best = .Some(.Resource(ri))
+    }
+    if gt == .Carcass {
+        for vi in 0..w.units.len() {
+            let vt = w.units[vi].type_id
+            if unit_food_base(vt) != 0.0 && ((w.units[vi].owner == 0i32 && !unit_has_atk(vt)) || w.units[vi].owner == u_owner) {
+                let d = hypot(w.units[vi].x - x, w.units[vi].z - z) + 2.0
+                if d < m && d < r_lim && (!w.limits.fish || w.nav.comp_at(w.units[vi].x, w.units[vi].z, 0u8) == c) { m = d; best = .Some(.Unit(vi)) }
+            }
+        }
+    }
+    best
+}
+
+priv fn reach_of(w: World, ri: u64) -> f64 {
+    let rt = w.ress[ri].type_id
+    if rt == .Carcass { if w.limits.fish && w.nav.comp_at(w.ress[ri].x, w.ress[ri].z, 0u8) == 0i32 { 1.5 } else { 0.75 } }
+    else if rt == .Fish { CAST }
+    else { 0.8 }
+}
+
+priv fn bank_spot(w: World, ui: u64, ri: u64) -> Option<PointF> {
+    let team = w.players[w.units[ui].owner.to_u64()].team
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let c = w.nav.comp_at(ux, uz, 0u8)
+    let water = rect_of_ref(w, .Resource(ri))
+    let taken: Vec<PointF> = []
+    for vi in 0..w.units.len() {
+        if vi != ui && w.units[vi].type_id == .Villager {
+            if w.units[vi].ord is .Some(.Gather(gv)) && gv.res == .Fish {
+                if gv.fx is .Some(fx) && gv.fz is .Some(fz) && rect_dist(fx, fz, water) < 2.0 { taken.push(PointF { x: fx, z: fz }) }
+            }
+        }
+    }
+    let best: Option<PointF> = .None
+    let m: f64 = 1.0e9
+    let z = std.f64.floor(water.z0) - 0.75
+    let z_end = water.z1 + 1.0
+    let x_start = std.f64.floor(water.x0) - 0.75
+    let x_end = water.x1 + 1.0
+    while z < z_end {
+        let x = x_start
+        while x < x_end {
+            let off = rect_dist(x, z, water)
+            if off <= CAST - 0.2 && w.nav.comp_at(x, z, 0u8) == c && w.nav.pass(x, z, 0u8, team) {
+                let d = hypot(x - ux, z - uz) + off
+                for ti in 0..taken.len() { d = d + 6.0 * fmax(0.0, 0.7 - hypot(taken[ti].x - x, taken[ti].z - z)) }
+                if d < m { m = d; best = .Some(PointF { x, z }) }
+            }
+            x = x + 0.5
+        }
+        z = z + 0.5
+    }
+    best
+}
+
+priv fn go_to_bank(mut w: World, ui: u64, mut o: GatherOrder, ri: u64) -> (Progress, GatherOrder) {
+    let water = rect_of_ref(w, .Resource(ri))
+    let team = w.players[w.units[ui].owner.to_u64()].team
+    let need_spot = match (o.fx, o.fz) {
+        (.Some(fx), .Some(fz)) => rect_dist(fx, fz, water) > CAST || !w.nav.pass(fx, fz, 0u8, team)
+        _ => true
+    }
+    if need_spot {
+        let .Some(q) = bank_spot(w, ui, ri) else { return (.Stuck, o) }
+        o.fx = .Some(q.x); o.fz = .Some(q.z); w.units[ui].path = .None
+    } else if w.units[ui].sn > 1.0 && rect_dist(w.units[ui].x, w.units[ui].z, water) <= CAST {
+        o.fx = .Some(w.units[ui].x); o.fz = .Some(w.units[ui].z); w.units[ui].sn = 0.0
+    }
+    let fx = o.fx ?? w.units[ui].x
+    let fz = o.fz ?? w.units[ui].z
+    (go(mut w, ui, Rect { x0: fx, z0: fz, x1: fx, z1: fz }, 0.2), o)
+}
+
+pub fn gather(mut w: World, ui: u64, o_in: GatherOrder) {
+    let o = o_in
+    let u_owner = w.units[ui].owner
+    let u_id = w.units[ui].id
+    let p_u = u_owner.to_u64()
+    if o.res == .Carcass && w.remap.len() > 0u64 {
+        if w.remap_get(o.id) is .Some(carcass) { o.id = carcass; w.units[ui].path = .None }
+    }
+    let t_opt = w.get_ref(o.id)
+    let key = res_key_of(o.res)
+    let cap = (if w.units[ui].type_id == .FishingShip { 20.0 } else { 10.0 }) * w.players[p_u].m.carry
+    if w.units[ui].carry is .Value(ld) && ld.k != key { w.units[ui].carry = .Null }
+    let full = match w.units[ui].carry { .Value(ld) => ld.n >= cap - 0.01, _ => false }
+    let is_drop = o.ph is .Some(.Drop)
+    if is_drop || full {
+        if !is_drop {
+            o.ph = .Some(.Drop)
+            w.units[ui].path = .None
+            o.site = .Some(match find_drop(w, ui, key) { .Some(si) => w.blds[si].id, .None => 0i32 })
+            if t_opt is .Some(tr) {
+                let (lx, lz) = match tr {
+                    .Unit(ti) => (w.units[ti].x, w.units[ti].z)
+                    .Building(bi) => (w.blds[bi].x, w.blds[bi].z)
+                    .Resource(ri) => (w.ress[ri].x, w.ress[ri].z)
+                }
+                o.lx = .Some(lx); o.lz = .Some(lz)
+            }
+            if o.res == .Fish { o.fx = .None; o.fz = .None }
+        }
+        let s_id = o.site ?? 0i32
+        let s_opt: Option<u64> = if s_id != 0i32 { w.bld_idx(s_id) } else { .None }
+        if match s_opt { .Some(si) => w.blds[si].dead, .None => true } {
+            let .Some(ni) = find_drop(w, ui, key) else { w.units[ui].ord = .None; return }
+            o.site = .Some(w.blds[ni].id); w.units[ui].path = .None; w.units[ui].ord = .Some(.Gather(o)); return
+        }
+        let .Some(si) = s_opt else { return }
+        match go_to(mut w, ui, .Building(si), 0.92) {
+            .At => {
+                unload_res(mut w, ui)
+                o.ph = .Some(.Zero)
+                w.units[ui].path = .None
+                if w.units[ui].q.len() > 0u64 { next_order(mut w, ui) } else { w.units[ui].ord = .Some(.Gather(o)) }
+            }
+            .Stuck => {
+                w.units[ui].path = .None
+                let nfl = (o.fl ?? 0i32) + 1i32
+                o.fl = .Some(nfl)
+                if nfl > 4i32 { next_order(mut w, ui) } else { w.units[ui].ord = .Some(.Gather(o)) }
+            }
+            .Go => { w.units[ui].ord = .Some(.Gather(o)) }
+        }
+        return
+    }
+    let bad_t = match t_opt {
+        .None => true
+        .Some(.Unit(ti)) => w.units[ti].dead
+        .Some(.Resource(ri)) => w.ress[ri].dead
+        .Some(.Building(bi)) => w.blds[bi].dead || w.blds[bi].owner != u_owner || (w.blds[bi].wk != 0i32 && w.blds[bi].wk != u_id)
+    }
+    if bad_t {
+        let sr = if o.res == .Tree { 18.0 } else { 11.0 }
+        if find_res(w, ui, o.res, o.lx ?? w.units[ui].x, o.lz ?? w.units[ui].z, sr) is .Some(n_ref) {
+            o.id = entity_id(w, n_ref); w.units[ui].path = .None; w.units[ui].ord = .Some(.Gather(o)); return
+        }
+        if match w.units[ui].carry { .Value(ld) => ld.n > 0.0, _ => false } {
+            o.ph = .Some(.Drop)
+            let s_opt = find_drop(w, ui, key)
+            o.site = .Some(match s_opt { .Some(si) => w.blds[si].id, .None => 0i32 })
+            let nfl = (o.fl ?? 0i32) + 1i32
+            o.fl = .Some(nfl)
+            if s_opt is .None || nfl > 2i32 { next_order(mut w, ui) } else { w.units[ui].ord = .Some(.Gather(o)) }
+        } else { next_order(mut w, ui) }
+        return
+    }
+    let .Some(t_ref) = t_opt else { return }
+    if t_ref is .Unit(ti) {
+        let t_owner = w.units[ti].owner
+        let t_herd = unit_is_herd(w.units[ti].type_id)
+        if t_owner != 0i32 && t_owner != u_owner && !t_herd { next_order(mut w, ui); return }
+        if t_herd {
+            w.units[ti].owner = u_owner
+            let a = go_to(mut w, ui, .Unit(ti), 0.7)
+            match a {
+                .At => { w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true); kill(mut w, ti, .None) }
+                .Stuck => next_order(mut w, ui)
+                .Go => {}
+            }
+            if !(a is .Stuck) { w.units[ui].ord = .Some(.Gather(o)) }
+            return
+        }
+        match go_to(mut w, ui, .Unit(ti), 3.2) {
+            .At => {
+                w.units[ui].busy = .Some(true)
+                w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(w.units[ti].x - w.units[ui].x, w.units[ti].z - w.units[ui].z), 0.35)
+                if w.units[ui].cd <= 0.0 && w.units[ui].sw < 0.0 {
+                    w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(false); w.units[ui].cd = 1.6; w.units[ui].aim = .Some(w.units[ti].id)
+                }
+            }
+            .Stuck => { next_order(mut w, ui); return }
+            .Go => {}
+        }
+        o.lx = .Some(w.units[ti].x); o.lz = .Some(w.units[ti].z); w.units[ui].ord = .Some(.Gather(o))
+        return
+    }
+    let (tx, tz) = match t_ref {
+        .Building(bi) => (w.blds[bi].x, w.blds[bi].z)
+        .Resource(ri) => (w.ress[ri].x, w.ress[ri].z)
+        .Unit(ti) => (w.units[ti].x, w.units[ti].z)
+    }
+    o.lx = .Some(tx); o.lz = .Some(tz)
+    let kind: GatherType = match t_ref {
+        .Building(_) => .Farm
+        .Resource(ri) => GatherType.from_resource(w.ress[ri].type_id) ?? o.res
+        .Unit(_) => o.res
+    }
+    let a_code: i32 = 0i32
+    match t_ref {
+        .Building(bi) => {
+            if !w.blds[bi].done { next_order(mut w, ui); return }
+            w.blds[bi].wk = u_id
+            if (o.fx ?? 0.0) == 0.0 || w.tick % 160i32 == u_id % 160i32 {
+                o.fx = .Some(w.blds[bi].tx.to_f64() + 0.5 + w.r.next() * 2.0)
+                o.fz = .Some(w.blds[bi].tz.to_f64() + 0.5 + w.r.next() * 2.0)
+            }
+            let fx = o.fx ?? 0.0
+            let fz = o.fz ?? 0.0
+            a_code = match go(mut w, ui, Rect { x0: fx, z0: fz, x1: fx, z1: fz }, 0.3) { .At => 1i32, .Stuck => -1i32, .Go => 0i32 }
+            if a_code == 0i32 && rect_dist(w.units[ui].x, w.units[ui].z, rect_of_ref(w, .Building(bi))) <= 0.0 { a_code = 2i32 }
+        }
+        .Resource(ri) => {
+            let p_res = if w.ress[ri].type_id == .Fish && w.units[ui].type_id == .Villager {
+                let pair = go_to_bank(mut w, ui, mut o, ri)
+                o = pair.1
+                pair.0
+            } else { go_to(mut w, ui, .Resource(ri), reach_of(w, ri)) }
+            a_code = match p_res { .At => 1i32, .Stuck => -1i32, .Go => 0i32 }
+        }
+        .Unit(_) => {}
+    }
+    if a_code < 0i32 {
+        let nfl = (o.fl ?? 0i32) + 1i32
+        o.fl = .Some(nfl)
+        if find_res(w, ui, o.res, w.units[ui].x, w.units[ui].z, 12.0) is .Some(n_ref) && entity_id(w, n_ref) != entity_id(w, t_ref) && nfl < 4i32 {
+            o.id = entity_id(w, n_ref); w.units[ui].path = .None; w.units[ui].ord = .Some(.Gather(o))
+        } else { next_order(mut w, ui) }
+        return
+    }
+    if a_code == 0i32 { w.units[ui].ord = .Some(.Gather(o)); return }
+    if a_code != 2i32 {
+        w.units[ui].busy = .Some(true)
+        if !(t_ref is .Building(_)) { w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(tx - w.units[ui].x, tz - w.units[ui].z), 0.3) }
+    }
+    match t_ref {
+        .Building(bi) => {
+            if !(w.blds[bi].wt is .Some(wt) && wt == w.tick) { w.blds[bi].wt = .Some(w.tick); w.blds[bi].wk2 = .Some(0i32) }
+        }
+        .Resource(ri) => {
+            if !(w.ress[ri].wt is .Some(wt) && wt == w.tick) { w.ress[ri].wt = .Some(w.tick); w.ress[ri].wk2 = .Some(0i32) }
+            let nwk = (w.ress[ri].wk2 ?? 0i32) + 1i32
+            w.ress[ri].wk2 = .Some(nwk); w.ress[ri].wk = nwk
+        }
+        .Unit(_) => {}
+    }
+    if w.units[ui].sw < 0.0 && a_code != 2i32 && (w.tick + u_id) % 22i32 == 0i32 {
+        w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true)
+        w.ev.push(.Work { k: .Gather(kind), x: w.units[ui].x, z: w.units[ui].z })
+    }
+    let avail = match t_ref { .Building(bi) => w.blds[bi].food, .Resource(ri) => w.ress[ri].amt, .Unit(_) => 0.0 }
+    let spd = if kind == .Fish && w.units[ui].type_id == .Villager { FROM_BANK } else { gather_rate(kind) * skill_m(w.players[p_u].m, kind) }
+    let take = fmin(spd * DT, avail)
+    let cur_n = match w.units[ui].carry { .Value(ld) => ld.n, _ => 0.0 }
+    w.units[ui].carry = .Value(Load { k: key, n: cur_n + take, r: .Some(kind) })
+    w.units[ui].ord = .Some(.Gather(o))
+    match t_ref {
+        .Building(bi) => {
+            w.blds[bi].food = w.blds[bi].food - take
+            if w.blds[bi].food <= 0.001 {
+                let c = b_cost(w.players[p_u], .Farm)
+                if can_pay(w.players[p_u], c) { pay(mut w.players[p_u], c); w.blds[bi].food = 175.0 + w.players[p_u].m.farm_food }
+                else {
+                    w.blds[bi].food = 0.0
+                    if (w.blds[bi].told ?? 0u8) == 0u8 { w.blds[bi].told = .Some(1u8); w.ev.push(.Fallow { p: u_owner, x: w.blds[bi].x, z: w.blds[bi].z }) }
+                }
+            } else { w.blds[bi].told = .Some(0u8) }
+        }
+        .Resource(ri) => { w.ress[ri].amt = w.ress[ri].amt - take; if w.ress[ri].amt <= 0.001 { remove_res(mut w, ri) } }
+        .Unit(_) => {}
+    }
+}

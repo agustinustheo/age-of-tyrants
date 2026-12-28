@@ -1,0 +1,186 @@
+/// How units die and buildings fall matching `packages/sim/src/death.ts`.
+namespace tyrants.sim
+
+pub fn defeat(mut w: World, pid: i32, town: bool = false) {
+    w.players[pid.to_u64()].dead = true
+    w.ev.push(.Defeat { p: pid, town })
+    let b_ids: Vec<i32> = []
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].owner == pid && !w.blds[bi].dead {
+            b_ids.push(w.blds[bi].id)
+        }
+    }
+    for i in 0..b_ids.len() {
+        if w.bld_idx(b_ids[i]) is .Some(bi) {
+            remove_building(mut w, bi)
+        }
+    }
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == pid && !w.units[ui].dead {
+            kill(mut w, ui, .None)
+        }
+    }
+}
+
+pub fn destroy(mut w: World, pid: i32, ids: [i32]) {
+    for i in 0..ids.len() {
+        let er_opt = w.get_ref(ids[i])
+        match er_opt {
+            .Some(.Building(bi)) => {
+                if w.blds[bi].owner == pid {
+                    if !w.blds[bi].done {
+                        let cost = b_cost(w.players[pid.to_u64()], w.blds[bi].type_id)
+                        let share = -(1.0 - w.blds[bi].prog)
+                        pay(mut w.players[pid.to_u64()], cost, share)
+                    }
+                    remove_building(mut w, bi)
+                }
+            }
+            .Some(.Unit(ui)) => {
+                if w.units[ui].owner == pid {
+                    kill(mut w, ui, .None)
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+pub fn kill(mut w: World, ui: u64, dmg_opt: Option<Damage>) {
+    if w.units[ui].dead {
+        return
+    }
+    drop_order(mut w, ui)
+    w.units[ui].dead = true
+    w.units[ui].hp = 0.0
+    let u_id = w.units[ui].id
+    let u_type = w.units[ui].type_id
+    let u_owner = w.units[ui].owner
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let udir = w.units[ui].dir
+    let ur = w.units[ui].r
+    let u_inside = w.units[ui].inside
+    let u_relic = w.units[ui].relic ?? 0u8
+    w.ent_clear(u_id)
+    let u_cat = unit_cat(u_type)
+    let u_food = unit_food_base(u_type)
+    w.ev.push(.Die { type_id: u_type, x: ux, z: uz, dir: udir, owner: u_owner, id: u_id })
+    if u_inside != 0i32 {
+        match w.get_ref(u_inside) {
+            .Some(.Building(bi)) => {
+                let kept: Vec<i32> = []
+                for gi in 0..w.blds[bi].gar.len() {
+                    if w.blds[bi].gar[gi] != u_id {
+                        kept.push(w.blds[bi].gar[gi])
+                    }
+                }
+                w.blds[bi].gar = move kept
+            }
+            .Some(.Unit(hi)) => {
+                if w.units[hi].gar is .Some(gar) {
+                    let kept: Vec<i32> = []
+                    for gi in 0..gar.len() {
+                        if gar[gi] != u_id {
+                            kept.push(gar[gi])
+                        }
+                    }
+                    w.units[hi].gar = .Some(move kept)
+                }
+            }
+            _ => {}
+        }
+    }
+    let cargo_ids: Vec<i32> = []
+    if w.units[ui].gar is .Some(gar) {
+        for gi in 0..gar.len() {
+            cargo_ids.push(gar[gi])
+        }
+    }
+    for ci in 0..cargo_ids.len() {
+        if w.unit_idx(cargo_ids[ci]) is .Some(vi) {
+            kill(mut w, vi, dmg_opt)
+        }
+    }
+    if u_relic != 0u8 {
+        let _ = add_res(mut w, .Relic, js_to_i32(ux), js_to_i32(uz), 0.0, .Some(ux), .Some(uz))
+    }
+    if u_food != 0.0 {
+        let ci = add_res(mut w, .Carcass, 0i32, 0i32, u_food, .Some(ux), .Some(uz))
+        w.ress[ci].a = .Some(u_type)
+        w.ress[ci].dir = .Some(udir)
+        w.ress[ci].r = ur
+        let cid = w.ress[ci].id
+        w.remap_set(u_id, cid)
+    }
+    if u_cat != .Animal {
+        w.players[u_owner.to_u64()].stat.lost += 1i32
+    }
+    if dmg_opt is .Some(m) && m.owner != 0i32 && u_owner != 0i32 && u_cat != .Animal {
+        let q_u = m.owner.to_u64()
+        w.players[q_u].stat.kills += 1i32
+        let q_raise = w.players[q_u].m.raise
+        let raisable = u_cat is .Villager | .Infantry | .Archer | .Cavalry | .Monk
+        if q_raise != 0.0 && raisable && u_type != .Skeleton && unit_domain(u_type) == .Land {
+            if w.r.next() < q_raise {
+                let skels: i32 = 0i32
+                for vi in 0..w.units.len() {
+                    if w.units[vi].owner == m.owner && w.units[vi].type_id == .Skeleton {
+                        skels += 1i32
+                    }
+                }
+                if skels < 25i32 {
+                    let si = add_unit(mut w, .Skeleton, m.owner, ux, uz)
+                    if w.players[q_u].has_tech(.UtPale) {
+                        w.units[si].life = .Some(90.0)
+                    }
+                    w.ev.push(.Raise { x: ux, z: uz })
+                }
+            }
+        }
+    }
+}
+
+pub fn remove_building(mut w: World, bi: u64, silent: bool = false, by: i32 = 0i32) {
+    if bi >= w.blds.len() || w.blds[bi].dead {
+        return
+    }
+    w.blds[bi].dead = true
+    let b_id = w.blds[bi].id
+    let b_type = w.blds[bi].type_id
+    let b_owner = w.blds[bi].owner
+    let bx = w.blds[bi].x
+    let bz = w.blds[bi].z
+    let bw = w.blds[bi].w
+    let bd = w.blds[bi].d
+    let b_done = w.blds[bi].done
+    let b_relics = w.blds[bi].relics
+    w.ent_clear(b_id)
+    mark_footprint(mut w, bi, false)
+    if !silent {
+        let p_u = b_owner.to_u64()
+        for qi in 0..w.blds[bi].q.len() {
+            let jc = match w.blds[bi].q[qi] {
+                .Unit { c, .. } => c
+                .Tech { c, .. } => c
+            }
+            pay(mut w.players[p_u], jc, -1.0)
+        }
+    }
+    let _ = eject_bld(mut w, bi)
+    let _ = w.blds.try_remove(bi)
+    for i in bi..w.blds.len() {
+        w.ent_set(w.blds[i].id, .Building(i))
+    }
+    let ri: i32 = 0i32
+    while ri < b_relics {
+        let _ = add_res(mut w, .Relic, 0i32, 0i32, 0.0, .Some(bx + (ri - 1i32).to_f64() * 0.8), .Some(bz))
+        ri += 1i32
+    }
+    if by != 0i32 {
+        w.players[by.to_u64()].stat.razed += 1i32
+    }
+    if !silent {
+        w.ev.push(.Ruin { type_id: b_type, x: bx, z: bz, w: bw, d: bd, owner: b_owner, done: b_done })
+    }
+}

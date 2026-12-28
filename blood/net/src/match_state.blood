@@ -1,0 +1,262 @@
+/// State container and core helpers for the lockstep match controller (`packages/net/src/match/match.ts`).
+namespace tyrants.net
+
+@derive(Eq, Show)
+pub struct Who {
+    pub name: str
+    pub key: str
+    pub faction: tyrants.sim.FactionId
+    pub team: i64
+    pub ready: bool
+    pub watches: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct RoomOptions {
+    pub map: tyrants.sim.MapId
+    pub size: tyrants.sim.MapSizeId
+    pub seed: i64
+    pub start: tyrants.sim.StartId
+    pub speed: f64
+}
+
+pub fn RoomOptions.default() -> RoomOptions {
+    RoomOptions { map: .Plains, size: .Standard, seed: 7i64, start: .Standard, speed: 1.5 }
+}
+
+@derive(Eq, Show)
+pub struct Parcel { pub n: i64, pub to: Vec<i64>, pub d: Vec<str> }
+
+@derive(Eq, Show)
+pub struct Incoming { pub n: i64, pub d: Vec<Option<str>>, pub got: i64 }
+
+@derive(Copy, Show)
+pub struct Progress { pub at: i64, pub top: i64, pub t: f64 }
+
+@derive(Copy, Show)
+pub struct GaveCopy { pub at: f64, pub n: i64 }
+
+@derive(Show)
+pub struct PackedCopy { pub n: i64, pub d: Vec<str>, pub at: f64 }
+
+@derive(Eq, Show)
+pub struct CopyRound { pub to: Vec<str>, pub i: u64, pub n: i64, pub d: Vec<str> }
+
+pub struct Service {
+    pub wants: std.Set<str>
+    pub turns: Map<str, f64>
+    pub gave: Map<str, GaveCopy>
+    pub copy: Option<PackedCopy>
+    pub packing: bool
+    pub round: Option<CopyRound>
+    pub began: f64
+}
+
+pub struct Lookout {
+    pub early: bool
+    pub copy: Option<Incoming>
+    pub heard: f64
+    pub got: f64
+    pub asked: i64
+    pub what: Option<i64>
+    pub at: f64
+    pub gap: f64
+    pub alone: f64
+    pub sum: Option<(i64, u32)>
+    pub differs: bool
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum MatchTimer { Lob, Hi, Pend, Need, Ack, Snap, Piece }
+
+@derive(Copy, Show)
+pub struct MatchTimers {
+    pub lob: f64, pub hi: f64, pub pend: f64, pub need: f64, pub ack: f64, pub snap: f64, pub piece: f64
+}
+
+pub fn MatchTimers.init() -> MatchTimers {
+    MatchTimers { lob: -1.0e9, hi: -1.0e9, pend: -1.0e9, need: -1.0e9, ack: -1.0e9, snap: -1.0e9, piece: -1.0e9 }
+}
+
+pub struct Match {
+    pub who: Who
+    pub tag: str
+    pub locks: Vec<str>
+    pub watches: bool
+    pub lookout: Lookout
+    pub host: bool
+    pub playing: bool
+    pub slot: i64
+    pub lob: Option<Lobby>
+    pub lob_cfg: Option<tyrants.sim.BattleConfig>
+    pub refused: Option<str>
+    pub outdated: bool
+    pub dead: bool
+    pub now: f64
+    pub last: Option<f64>
+    pub timers: MatchTimers
+    pub q: i64
+    pub was: Option<str>
+    pub born: Option<f64>
+    pub seed: Option<i64>
+    pub stale: Option<i64>
+    pub lost: f64
+    pub since: f64
+    pub shown: str
+    pub twin: f64
+    pub behind: f64
+    pub waits: Option<str>
+    pub drift: i64
+    pub resynced: i64
+    pub link_id: Option<str>
+    pub link_up: bool
+    pub link_peers: Vec<str>
+    pub link_piece: u64
+    pub outbound: Vec<OutboundMsg>
+    pub events: Vec<MatchEvent>
+    pub rng_state: u32
+    // Battle state reset by `fresh()`
+    pub log: Map<i64, Turn>
+    pub base: i64
+    pub pos: i64
+    pub top: i64
+    pub max: i64
+    pub left: i64
+    pub acc: f64
+    pub hacc: f64
+    pub pend: Vec<SentOrder>
+    pub inbox: Vec<TurnOrder>
+    pub inq: Map<i64, i64>
+    pub seenq: Map<i64, i64>
+    pub sums: std.OrderedMap<i64, u32>
+    pub st: Map<i64, Progress>
+    pub synced: i64
+    pub snap: Option<Incoming>
+    pub spoilt: i64
+    pub said: std.Set<str>
+    pub blob: Option<Parcel>
+    pub halt: bool
+    pub paused: Option<str>
+    pub elect: f64
+    pub gone: Map<i64, f64>
+    pub speed: f64
+    pub pace: f64
+    pub hush: bool
+    pub cool: Map<i64, f64>
+    pub service: Service
+}
+
+@overflow(wrap)
+priv fn seed_rng_from_key(tag: str, start_q: i64) -> u32 {
+    let mix = tyrants.sim.hash_text(tag, 0x811c9dc5u32) ^ start_q.to_u32() ^ (start_q >> 16i64).to_u32()
+    if mix == 0u32 { 0x6d2b79f5u32 } else { mix }
+}
+
+@overflow(wrap)
+pub fn Match.next_rand(mut m: Match) -> u32 {
+    let x = m.rng_state
+    x = x ^ (x << 13u32)
+    x = x ^ (x >> 17u32)
+    x = x ^ (x << 5u32)
+    m.rng_state = if x == 0u32 { 0x6d2b79f5u32 } else { x }
+    m.rng_state
+}
+
+pub fn Match.new(
+    who: Who,
+    host_opts: Option<RoomOptions> = .None,
+    start_q: i64 = 0i64,
+    link_id: Option<str> = .None,
+    link_piece: u64 = WS_PIECE,
+) -> Match {
+    let tag = tag_of(who.key)
+    let m = Match {
+        who: who.clone(), tag: tag.clone(), locks: locks_of(who.key), watches: who.watches
+        lookout: new_lookout(), host: host_opts is .Some(_) && !who.watches, playing: false, slot: 0i64
+        lob: .None, lob_cfg: .None, refused: .None, outdated: false, dead: false
+        now: 0.0, last: .None, timers: MatchTimers.init(), q: start_q, was: link_id.clone()
+        born: .None, seed: .None, stale: .None, lost: 0.0, since: -1.0e9, shown: "", twin: 0.0
+        behind: 0.0, waits: .None, drift: 0i64, resynced: 0i64
+        link_id: link_id.clone(), link_up: false, link_peers: []
+        link_piece: if link_piece == 0u64 { WS_PIECE } else { link_piece }
+        outbound: [], events: [], rng_state: seed_rng_from_key(tag, start_q)
+        log: Map.new(), base: 0i64, pos: 0i64, top: 0i64, max: -1i64, left: 0i64, acc: 0.0, hacc: 0.0
+        pend: [], inbox: [], inq: Map.new(), seenq: Map.new(), sums: std.OrderedMap.new()
+        st: Map.new(), synced: -1i64, snap: .None, spoilt: 0i64, said: std.Set.new(), blob: .None
+        halt: false, paused: .None, elect: 0.0, gone: Map.new(), speed: 1.5, pace: 0.0, hush: false
+        cool: Map.new(), service: new_service()
+    }
+    if host_opts is .Some(opts) && m.host { m.lob = .Some(open_room(m, opts)) }
+    m
+}
+
+pub fn Match.fresh(mut m: Match) {
+    m.log = Map.new(); m.pos = 0i64; m.top = 0i64; m.max = -1i64; m.base = 0i64; m.left = 0i64
+    m.acc = 0.0; m.hacc = 0.0; m.pend = []; m.inbox = []; m.inq = Map.new(); m.seenq = Map.new()
+    m.sums = std.OrderedMap.new(); m.st = Map.new(); m.synced = -1i64; m.snap = .None; m.spoilt = 0i64
+    m.said = std.Set.new(); m.blob = .None; m.halt = false; m.paused = .None; m.elect = 0.0
+    m.gone = Map.new(); m.speed = 1.5; m.pace = 0.0; m.hush = false; m.cool = Map.new(); m.service = new_service()
+}
+
+pub fn Match.sync_link(mut m: Match, id: Option<str>, up: bool, peers: Vec<str>, piece: u64 = WS_PIECE) {
+    m.link_id = id.clone(); m.link_up = up; m.link_peers = peers.clone()
+    if piece > 0u64 { m.link_piece = piece }
+}
+
+pub fn Match.drain_outbound(mut m: Match) -> Vec<OutboundMsg> { std.mem.replace(mut m.outbound, []) }
+pub fn Match.drain_events(mut m: Match) -> Vec<MatchEvent> { std.mem.replace(mut m.events, []) }
+pub fn Match.seat_opt(m: Match, slot: i64) -> Option<Seat> {
+    match m.lob { .Some(l) => seat_by_slot(l.seats.view_of(), slot), .None => .None }
+}
+pub fn Match.my_seat(m: Match) -> Option<Seat> { m.seat_opt(m.slot) }
+pub fn Match.here(m: Match, p: Option<str>) -> bool {
+    match p { .Some(id) => id.len() > 0u64 && str_slice_contains(m.link_peers.view_of(), id), .None => false }
+}
+
+pub fn Match.every(mut m: Match, k: MatchTimer, s: f64) -> bool {
+    let last = match k {
+        .Lob => m.timers.lob, .Hi => m.timers.hi, .Pend => m.timers.pend, .Need => m.timers.need
+        .Ack => m.timers.ack, .Snap => m.timers.snap, .Piece => m.timers.piece
+    }
+    if m.now - last < s { return false }
+    match k {
+        .Lob => m.timers.lob = m.now, .Hi => m.timers.hi = m.now, .Pend => m.timers.pend = m.now
+        .Need => m.timers.need = m.now, .Ack => m.timers.ack = m.now, .Snap => m.timers.snap = m.now
+        .Piece => m.timers.piece = m.now
+    }
+    true
+}
+
+pub fn Match.send(mut m: Match, msg: Message) { m.outbound.push(.Send { msg: msg.clone(), to: .None }) }
+pub fn Match.send_to(mut m: Match, msg: Message, to: Option<Vec<str>>) {
+    m.outbound.push(.Send { msg: msg.clone(), to: to.clone() })
+}
+pub fn Match.emit_note(mut m: Match, text: str, warn: bool = false) { m.events.push(.Note { text: text.clone(), warn: warn }) }
+pub fn Match.emit_say(mut m: Match, player: i32, text: str) { m.events.push(.Say { player: player, text: text.clone() }) }
+pub fn Match.emit_wait(mut m: Match, text: Option<str>) { m.events.push(.Wait(text.clone())) }
+pub fn Match.emit_state(mut m: Match) { m.events.push(.StateChanged) }
+pub fn Match.emit_drift(mut m: Match, what: DriftKind, turn: i32, behind: i32) {
+    m.events.push(.Drift { what: what, turn: turn, behind: behind })
+}
+pub fn Match.fault(mut m: Match, where_at: str, msg: str) {
+    m.events.push(.Fault { where_at: where_at.clone(), msg: msg.clone() })
+}
+pub fn Match.changed(mut m: Match) { m.timers.lob = -1.0e9; m.events.push(.RoomChanged) }
+pub fn Match.why(m: Match) -> Option<str> {
+    match m.lob { .Some(l) => why_not_start(l.size, l.seats.view_of()), .None => .None }
+}
+pub fn Match.leave(mut m: Match) { if !m.watches { m.send(.Bye) }; m.playing = false; m.dead = true }
+pub fn Match.alpha(m: Match) -> f64 {
+    if m.paused is .Some(_) || m.halt { 1.0 } else { std.f64.min(1.0, m.acc / tyrants.sim.DT) }
+}
+pub fn Match.latest_sum(m: Match) -> Option<(i64, u32)> {
+    let n = m.sums.len()
+    if n == 0u64 { return .None }
+    match (m.sums.key_view_at(n - 1u64), m.sums.value_view_at(n - 1u64)) {
+        (.Some(k), .Some(v)) => .Some((k.to_owned(), v.to_owned()))
+        _ => .None
+    }
+}
+pub fn Match.latest_sum_wire(m: Match) -> Option<(f64, f64)> {
+    match m.latest_sum() { .Some(p) => .Some((p.0.to_f64(), p.1.to_f64())), .None => .None }
+}

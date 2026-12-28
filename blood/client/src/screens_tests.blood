@@ -1,0 +1,139 @@
+/// Headless `ui.Scene` tests verifying every screen, dialog overlay, and message dispatch.
+namespace tyrants.client
+
+priv struct ScreenTestState {
+    priv ui_state: ClientUiState
+    priv last_launch_skirmish: bool
+    priv last_launch_watch: bool
+    priv last_quit: bool
+}
+
+priv fn draw_test_root(ts: ScreenTestState, mut v: ui.View<UiMsg>) {
+    match ts.ui_state.place {
+        .Title => draw_title_screen(ts.ui_state, mut v)
+        .Setup | .WatchSetup => draw_setup_screen(ts.ui_state, mut v)
+        .Saves => draw_saves_screen(ts.ui_state, mut v)
+        .OnlineFind => draw_online_find_screen(ts.ui_state, mut v)
+        .OnlineRoom => draw_online_room_screen(ts.ui_state, mut v)
+        _ => v.col("battle_stub", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ui_palette().bg_deep) }) }) { mut v => v.label("Battle") }
+    }
+    draw_dialog_overlay(ts.ui_state, mut v)
+}
+
+priv fn on_test_msg(mut ts: ScreenTestState, move msg: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
+    match msg {
+        .GoPlace(pl) => {
+            ts.ui_state.place = pl; ts.ui_state.dialog = .None
+            if pl == .WatchSetup { ts.ui_state.setup.watch_mode = true } else if pl == .Setup { ts.ui_state.setup.watch_mode = false }
+        }
+        .OpenDialog(d) => ts.ui_state.dialog = d
+        .CloseDialog => ts.ui_state.dialog = .None
+        .Quit => ts.last_quit = true
+        .SetMap(m) => ts.ui_state.setup.map = m
+        .SetSize(sz) => ts.ui_state.setup.size = sz
+        .SetStart(st) => ts.ui_state.setup.start = st
+        .SetSpeed(spd) => ts.ui_state.setup.speed = spd
+        .RollSeed => ts.ui_state.setup.roll_seed()
+        .AddSeat => ts.ui_state.setup.add_seat()
+        .RemoveSeat(i) => ts.ui_state.setup.remove_seat(i)
+        .CycleSeatFaction(i) => ts.ui_state.setup.cycle_seat_faction(i)
+        .CycleSeatTeam(i) => ts.ui_state.setup.cycle_seat_team(i)
+        .CycleSeatAi(i) => ts.ui_state.setup.cycle_seat_ai(i)
+        .PickPlayerFaction(fid) => if ts.ui_state.setup.seats.len() > 0u64 { ts.ui_state.setup.seats[0].faction = fid }
+        .LaunchSkirmish => ts.last_launch_skirmish = true
+        .LaunchWatch => ts.last_launch_watch = true
+        .ToggleMute => ts.ui_state.muted = !ts.ui_state.muted
+        .SelectTechFaction(fid) => ts.ui_state.tech_tree_faction = fid
+        .SelectHelpTab(tab) => ts.ui_state.help_tab = tab
+        _ => {}
+    }
+    move cmds
+}
+
+priv fn make_test_state() -> ScreenTestState {
+    let s = ClientUiState.default()
+    s.saves = [SaveEntry { path: "/tmp/save-1.json", name: "River Crossing", map_name: "The Long River", tick: 2400i32, time_sec: 125.0, players: 3i32 }]
+    s.online.open_rooms = [tyrants.net.OpenRoom { code: "F7K3M", host: "Varric", map: "plains", n: 2i32, now: .Open, run: false }]
+    s.online.room_code = "F7K3M"
+    s.online.is_host = true
+    s.online.can_start = false
+    s.online.why_not_start = "Waiting for everyone to be ready."
+    s.online.seats_display = [
+        tyrants.net.Seat { k: .Human, p: .Some("p1"), g: .Some("g1"), x: .None, n: .Some("Varric"), f: .Iron, m: 1i64, d: .None, r: true, v: .Some(5i64), ai: false, told: false },
+        tyrants.net.Seat { k: .Cpu, p: .None, g: .None, x: .None, n: .None, f: .Emerald, m: 2i64, d: .Some(.Hard), r: true, v: .None, ai: true, told: false },
+    ]
+    s.online.viewers_display = [tyrants.net.Viewer { p: "v1", n: "Scout" }]
+    s.end_summary = .Some(EndSummary {
+        verdict_title: "Victory", reason_text: "No enemy banner is left on the field.", duration_text: "12:34",
+        rows: [
+            EndStatsRow { name: "You", faction_name: "Iron Dominion", color: "#c62f1f", team: 1i32, won: true, dead: false, kills: 42i32, lost: 11i32, razed: 6i32, gathered: 5400i32, trained: 58i32, converted: 3i32, score: 1840i32 },
+            EndStatsRow { name: "Sylwen", faction_name: "Emerald Collective", color: "#2f8f4e", team: 2i32, won: false, dead: true, kills: 11i32, lost: 42i32, razed: 0i32, gathered: 3100i32, trained: 39i32, converted: 0i32, score: 620i32 },
+        ],
+        is_watch: false,
+    })
+    ScreenTestState { ui_state: move s, last_launch_skirmish: false, last_launch_watch: false, last_quit: false }
+}
+
+test "all screens and dialog overlays render cleanly in headless ui.Scene" {
+    let ts = make_test_state()
+    let w = ui.Scene.open<UiMsg>(2048, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let places: [Place; 6] = [.Title, .Setup, .WatchSetup, .Saves, .OnlineFind, .OnlineRoom]
+    for i in 0..6u64 { ts.ui_state.place = places[i]; ts.ui_state.dialog = .None; let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root) }
+    ts.ui_state.place = .Battle
+    let dialogs: [Dialog; 4] = [.Menu, .TechTree, .Help, .End]
+    for i in 0..4u64 { ts.ui_state.dialog = dialogs[i]; let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root) }
+    ts.ui_state.dialog = .Help
+    for tab in 0..5u64 { ts.ui_state.help_tab = tab.to_u8(); let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root) }
+    ts.ui_state.dialog = .TechTree
+    for fi in 0..tyrants.sim.FACTION_COUNT {
+        if tyrants.sim.FactionId.from_index(fi) is .Some(fid) {
+            ts.ui_state.tech_tree_faction = fid
+            let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root)
+        }
+    }
+    assert sh.presented > 0u64
+}
+
+test "all screens and dialogs pass ui.lint_layout without dropped primitives or overflow" {
+    let ts = make_test_state()
+    let w = ui.Scene.open<UiMsg>(2048, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let cfg = ui.LayoutLintConfig { viewport: ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 } }
+    let places: [Place; 6] = [.Title, .Setup, .WatchSetup, .Saves, .OnlineFind, .OnlineRoom]
+    for i in 0..6u64 {
+        ts.ui_state.place = places[i]; ts.ui_state.dialog = .None
+        let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root)
+        assert ui.lint_layout(w, cfg).len() == 0u64
+    }
+    ts.ui_state.place = .Battle
+    let dialogs: [Dialog; 4] = [.Menu, .TechTree, .Help, .End]
+    for i in 0..4u64 {
+        ts.ui_state.dialog = dialogs[i]
+        let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root)
+        assert ui.lint_layout(w, cfg).len() == 0u64
+    }
+}
+
+test "title to setup faction pick roll seed and launch skirmish dispatch" {
+    let ts = make_test_state()
+    let w = ui.Scene.open<UiMsg>(2048, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root)
+    assert ts.ui_state.place == .Title
+    w.input_with(mut ts, .Activate { id: ui.key("title").child("hero").child("menu_card").child("primary_actions").child("skirmish") }, draw_test_root, on_test_msg)
+    assert ts.ui_state.place == .Setup
+    let _ = w.step_with(ts, mut sh, ui.OutlineText {}, draw_test_root)
+    w.input_with(mut ts, .Activate { id: ui.key("setup").child("body").child("left_col").child("fac_grid").index(4u64) }, draw_test_root, on_test_msg)
+    assert ts.ui_state.setup.seats[0].faction == .Frost
+    let old_seed = ts.ui_state.setup.seed
+    w.input_with(mut ts, .Activate { id: ui.key("setup").child("body").child("right_col").child("seed_speed_row").child("seed_box").child("roll_seed") }, draw_test_root, on_test_msg)
+    assert ts.ui_state.setup.seed != old_seed
+    w.input_with(mut ts, .Activate { id: ui.key("setup").child("body").child("right_col").child("cta_row").child("launch_skirmish") }, draw_test_root, on_test_msg)
+    assert ts.last_launch_skirmish
+    let cfg = ts.ui_state.setup.to_battle_config()
+    let expected_land = tyrants.sim.land_for(ts.ui_state.setup.size, 1i32)
+    assert cfg.size == expected_land.0 && cfg.land == .Some(expected_land.1) && cfg.seed == ts.ui_state.setup.seed
+    assert cfg.players.len() == 2u64 && cfg.players[0].faction == .Frost && cfg.players[0].ai == .None && cfg.players[1].ai == .Some(.Normal)
+    assert cfg.players[0].color != cfg.players[1].color
+}

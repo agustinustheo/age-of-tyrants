@@ -1,0 +1,453 @@
+/// Allied coordination and attack pacts matching `packages/sim/src/ai/allies.ts`.
+namespace tyrants.sim
+
+struct Together { asks: f64, joins: f64, waits: f64, late: f64, holds: f64, loyal: bool }
+
+priv fn way_of_player(w: World, pid: i32) -> Together {
+    match w.players[pid.to_u64()].ai_level ?? .Normal {
+        .Easy => Together { asks: 0.1, joins: 0.1, waits: 0.0, late: 40.0, holds: 0.0, loyal: false }
+        .Normal => Together { asks: 0.5, joins: 0.4, waits: 35.0, late: 25.0, holds: 10.0, loyal: false }
+        .Hard => Together { asks: 0.85, joins: 0.8, waits: 80.0, late: 5.0, holds: 40.0, loyal: true }
+        .Brutal => Together { asks: 0.97, joins: 0.95, waits: 90.0, late: 0.0, holds: 45.0, loyal: true }
+    }
+}
+
+priv const AI_ALLY_ENOUGH: f64 = 0.6
+priv const AI_ALLY_FEWEST: f64 = 6.0
+priv const AI_ALLY_PLENTY: f64 = 30.0
+priv const AI_ALLY_BETWEEN: f64 = 1.5
+priv const AI_ALLY_STRONGER: f64 = 1.5
+priv const AI_ALLY_AROUND: f64 = 27.0
+priv const AI_ALLY_CLEAR: f64 = 17.0
+priv const AI_ALLY_APART: f64 = 1.7
+priv const AI_ALLY_DELAY: f64 = 12.0
+priv const AI_ALLY_SAIL: f64 = 1.5
+priv const AI_ALLY_BOARDING: f64 = 50.0
+priv const AI_ALLY_FIELD: f64 = 26.0
+priv const AI_ALLY_BATTLE: i32 = 5i32
+priv const AI_ALLY_AGAIN: f64 = 90.0
+
+@derive(Copy, Eq, Show)
+pub enum AskResult { Pact, Wait, No }
+
+priv fn ally_far(a: PointF, b: PointF) -> f64 { hypot(a.x - b.x, a.z - b.z) }
+
+pub fn ai_mates(w: World, pid: i32) -> Vec<i32> {
+    let team = w.players[pid.to_u64()].team
+    let out: Vec<i32> = []
+    for qi in 1..w.players.len() {
+        let qid = w.players[qi].id
+        if qid != 0i32 && qid != pid && !w.players[qi].dead && w.players[qi].team == team { out.push(qid) }
+    }
+    out
+}
+
+priv fn ally_enemies(w: World, pid: i32) -> Vec<i32> {
+    let team = w.players[pid.to_u64()].team
+    let out: Vec<i32> = []
+    for qi in 1..w.players.len() {
+        let qid = w.players[qi].id
+        if qid != 0i32 && !w.players[qi].dead && w.players[qi].team != team { out.push(qid) }
+    }
+    out
+}
+
+priv fn ally_town_of(w: World, q_pid: i32) -> Option<u64> {
+    let first_non_wall: Option<u64> = .None
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead || w.blds[bi].owner != q_pid { continue }
+        if w.blds[bi].type_id == .Tc { return .Some(bi) }
+        if first_non_wall is .None && !bld_wall(w.blds[bi].type_id) { first_non_wall = .Some(bi) }
+    }
+    first_non_wall
+}
+
+priv fn ally_soldiers_of(w: World, q_pid: i32) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == q_pid && !w.units[ui].dead && is_military(w.units[ui].type_id) { out.push(ui) }
+    }
+    out
+}
+
+priv fn ally_fights_at(w: World, q_pid: i32, town: PointF) -> bool {
+    let n: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == q_pid && !w.units[ui].dead && is_military(w.units[ui].type_id) && ally_far(PointF { x: w.units[ui].x, z: w.units[ui].z }, town) < AI_ALLY_FIELD {
+            n += 1i32
+        }
+    }
+    n >= AI_ALLY_BATTLE
+}
+
+pub fn ai_chosen_foe(w: World, pid: i32) -> Option<i32> {
+    let us: Vec<i32> = [pid]
+    let m = ai_mates(w, pid)
+    for i in 0..m.len() { us.push(m[i]) }
+    let si: u64 = 1u64
+    while si < us.len() {
+        let key = us[si]
+        let j = si
+        while j > 0u64 && key < us[j - 1u64] { us[j] = us[j - 1u64]; j -= 1u64 }
+        us[j] = key
+        si += 1u64
+    }
+    let es = ally_enemies(w, pid)
+    let them: Vec<(i32, PointF)> = []
+    for i in 0..es.len() { if ally_town_of(w, es[i]) is .Some(bi) { them.push((es[i], PointF { x: w.blds[bi].x, z: w.blds[bi].z })) } }
+    if them.len() == 0u64 { return .None }
+    if them.len() == 1u64 { return .Some(them[0u64].0) }
+    let homes: Vec<PointF> = []
+    for i in 0..us.len() {
+        match w.players[us[i].to_u64()].ai {
+            .Some(ai) => homes.push(ai.home)
+            .None => if ally_town_of(w, us[i]) is .Some(bi) { homes.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) }
+        }
+    }
+    let n = w.n
+    let p_u = pid.to_u64()
+    let rows: Vec<(i32, f64, f64, bool, bool, bool)> = []
+    let guards_sum: f64 = 0.0
+    for ti in 0..them.len() {
+        let q_pid = them[ti].0
+        let town = them[ti].1
+        let army = ally_soldiers_of(w, q_pid)
+        let away: i32 = 0i32
+        for ai_idx in 0..army.len() {
+            let ui = army[ai_idx]
+            let ux = w.units[ui].x
+            let uz = w.units[ui].z
+            if w.players[p_u].vis[(js_to_i32(uz) * n + js_to_i32(ux)).to_u64()] != 0u8 {
+                for hi in 0..homes.len() { if ally_far(homes[hi], PointF { x: ux, z: uz }) < AI_ALLY_FIELD { away += 1i32; break } }
+            }
+        }
+        let way: f64 = 0.0
+        for hi in 0..homes.len() { way += ally_far(homes[hi], town) }
+        let any_fought = false
+        let human_fought = false
+        let chosen = false
+        for mi in 0..us.len() {
+            let mp = us[mi]
+            if ally_fights_at(w, mp, town) { any_fought = true; if w.players[mp.to_u64()].ai is .None { human_fought = true } }
+            if w.players[mp.to_u64()].ai is .Some(mai) && mai.attack != 0u8 && mai.foe == q_pid { chosen = true }
+        }
+        let g = (army.len().to_i32() - away).to_f64()
+        guards_sum += g
+        rows.push((q_pid, way, g, any_fought, human_fought, chosen))
+    }
+    let avg_guards = guards_sum / rows.len().to_f64()
+    let best_id = rows[0u64].0
+    let least: f64 = 1.0e30
+    for i in 0..rows.len() {
+        let r = rows[i]
+        let score = r.1 * (0.6 + 0.4 * ((r.2 + 6.0) / (avg_guards + 6.0))) * (if r.4 { 0.4 } else if r.3 { 0.65 } else { 1.0 }) * (if r.5 { 0.7 } else { 1.0 })
+        if score < least { least = score; best_id = r.0 }
+    }
+    .Some(best_id)
+}
+
+pub fn ai_is_loyal(w: World, pid: i32) -> bool { way_of_player(w, pid).loyal && ai_mates(w, pid).len() > 0u64 }
+
+priv fn ally_partner_count(w: World, pid: i32, pact: Pact) -> i32 {
+    let m = ai_mates(w, pid)
+    let n: i32 = 0i32
+    for i in 0..m.len() {
+        if w.players[m[i].to_u64()].ai is .Some(qai) { if qai.pact is .Some(qp) && qp.by == pact.by && qp.since == pact.since { n += 1i32 } }
+    }
+    n
+}
+
+priv fn ally_is_ready(w: World, q_pid: i32, force: i32) -> bool {
+    let p_u = q_pid.to_u64()
+    let .Some(ai) = w.players[p_u].ai else { return false }
+    let .Some(plan) = ai.plan else { return false }
+    let threatened = match ai.threat { .Some(th) => w.tick.to_f64() - th.t < 200.0, .None => false }
+    let need = fmax(AI_ALLY_FEWEST, fmin(AI_ALLY_PLENTY, ai.target * plan.size * AI_ALLY_ENOUGH))
+    ai.attack == 0u8 && ai.pact is .None && !threatened && (ai.wave > 0i32 || w.time > (ai.rest ?? 0.0)) && (w.players[p_u].age > 0u8 || w.players[p_u].ai_level == .Some(.Brutal)) && force.to_f64() >= need
+}
+
+priv fn ally_at_home(w: World, q_pid: i32) -> Vec<u64> {
+    let helping = ai_helpers(w, q_pid)
+    let all: Vec<u64> = []
+    let raw = ally_soldiers_of(w, q_pid)
+    for i in 0..raw.len() {
+        let ui = raw[i]
+        if w.units[ui].inside == 0i32 && !helping.contains(w.units[ui].id) && unit_domain(w.units[ui].type_id) != .Water { all.push(ui) }
+    }
+    let reach = match w.players[q_pid.to_u64()].ai { .Some(ai) => ai.reach, .None => false }
+    if reach || !w.limits.wide { return all }
+    let non_land: Vec<u64> = []
+    let foot: Vec<u64> = []
+    for i in 0..all.len() {
+        if unit_domain(w.units[all[i]].type_id) != .Land { non_land.push(all[i]) } else { foot.push(all[i]) }
+    }
+    let transports: u64 = 0u64
+    for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == q_pid && w.units[ui].type_id == .Transport { transports += 1u64 } }
+    let seats = transports * 12u64
+    let take = if foot.len() < seats { foot.len() } else { seats }
+    for i in 0..take { non_land.push(foot[i]) }
+    non_land
+}
+
+priv fn count_non_water_soldiers(w: World, q_pid: i32) -> i32 {
+    let n: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == q_pid && !w.units[ui].dead && is_military(w.units[ui].type_id) && unit_domain(w.units[ui].type_id) != .Water { n += 1i32 }
+    }
+    n
+}
+
+pub fn ai_presses_on(w: World, t: AiTurn) -> bool {
+    let wave = match w.players[t.pid.to_u64()].ai { .Some(ai) => ai.wave, .None => 0i32 }
+    let us = ai_mates(w, t.pid)
+    if wave == 0i32 || us.len() == 0u64 || !way_of_player(w, t.pid).loyal { return false }
+    let our_count = count_non_water_soldiers(w, t.pid)
+    for mi in 0..us.len() { our_count += count_non_water_soldiers(w, us[mi]) }
+    let them = ally_enemies(w, t.pid)
+    let their_count: i32 = 0i32
+    for ei in 0..them.len() { their_count += count_non_water_soldiers(w, them[ei]) }
+    our_count.to_f64() > their_count.to_f64() * (if them.len() < us.len() + 1u64 { 1.0 } else { AI_ALLY_STRONGER })
+}
+
+pub fn ai_enough_together(w: World, t: AiTurn, plan: AttackPlan, force: i32, need: f64) -> bool {
+    if !way_of_player(w, t.pid).loyal || !ally_is_ready(w, t.pid, force) || plan.ask == .Some(0u8) { return false }
+    let m = ai_mates(w, t.pid)
+    for i in 0..m.len() {
+        let q_pid = m[i]
+        let ask_ok = match w.players[q_pid.to_u64()].ai { .Some(qai) => match qai.plan { .Some(qp) => qp.ask != .Some(0u8), .None => true }, .None => false }
+        let n = if ask_ok { ally_at_home(w, q_pid).len().to_i32() } else { 0i32 }
+        if (n + force).to_f64() >= need * AI_ALLY_BETWEEN && ally_is_ready(w, q_pid, n) { return true }
+    }
+    false
+}
+
+priv fn ally_pick_way(mut w: World) -> i32 {
+    let weights: [f64; 4] = [5.0, 1.5, 1.0, 1.5]
+    let r = w.r.next() * 9.0
+    for i in 0..4u64 { r -= weights[i]; if r <= 0.0 { return i.to_i32() } }
+    0i32
+}
+
+priv fn ally_places_for(mut w: World, town: PointF, party_pids: [i32], beside: bool) -> Vec<f64> {
+    let at: Vec<f64> = []
+    let sum_s: f64 = 0.0
+    let sum_c: f64 = 0.0
+    for i in 0..party_pids.len() {
+        let home = match w.players[party_pids[i].to_u64()].ai { .Some(ai) => ai.home, .None => town }
+        let a = atan2(home.x - town.x, home.z - town.z)
+        at.push(a); sum_s += sin(a); sum_c += cos(a)
+    }
+    let mid = atan2(sum_s, sum_c)
+    let off: Vec<f64> = []
+    let order: Vec<u64> = []
+    for i in 0..at.len() { off.push(atan2(sin(at[i] - mid), cos(at[i] - mid))); order.push(i) }
+    let si: u64 = 1u64
+    while si < order.len() {
+        let key = order[si]
+        let j = si
+        while j > 0u64 && (off[key] < off[order[j - 1u64]] || (off[key] == off[order[j - 1u64]] && key < order[j - 1u64])) { order[j] = order[j - 1u64]; j -= 1u64 }
+        order[j] = key
+        si += 1u64
+    }
+    let gap = if beside { 0.3 } else { AI_ALLY_APART + w.r.next() * 0.7 }
+    let close = false
+    for k in 1..order.len() { if off[order[k]] - off[order[k - 1u64]] < gap { close = true; break } }
+    let out = at.clone()
+    if beside || close {
+        let half = (order.len().to_f64() - 1.0) / 2.0
+        for k in 0..order.len() { out[order[k]] = mid + (k.to_f64() - half) * gap }
+    }
+    out
+}
+
+priv fn ally_dist_to_seg(c: PointF, a: PointF, b: PointF) -> f64 {
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let l = dx * dx + dz * dz
+    let s = if l != 0.0 { fmax(0.0, fmin(1.0, ((c.x - a.x) * dx + (c.z - a.z) * dz) / l)) } else { 0.0 }
+    hypot(c.x - a.x - dx * s, c.z - a.z - dz * s)
+}
+
+priv fn ally_trip_of(mut w: World, q_pid: i32, us: [u64], angle: f64, town_bi: u64) -> (Option<PointF>, f64) {
+    let town_x = w.blds[town_bi].x
+    let town_z = w.blds[town_bi].z
+    let near = rect_of_ref(w, .Building(town_bi))
+    let town_pt = PointF { x: town_x, z: town_z }
+    let home = match w.players[q_pid.to_u64()].ai { .Some(ai) => ai.home, .None => PointF { x: w.units[us[0u64]].x, z: w.units[us[0u64]].z } }
+    let from = w.nav.nearest(home.x, home.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32)
+    let land = match from { .Some(fp) => w.nav.comp_at(fp.x, fp.z, DOM_LAND), .None => 0i32 }
+    let slow = w.players[w.units[us[0u64]].owner.to_u64()].u_speed[w.units[us[0u64]].type_id.index()]
+    for i in 1..us.len() { slow = fmin(slow, w.players[w.units[us[i]].owner.to_u64()].u_speed[w.units[us[i]].type_id.index()]) }
+    let straight = ally_far(home, town_pt) / slow
+    let .Some(fp) = from else { return (.None, ally_far(home, town_pt) / AI_ALLY_SAIL + if w.limits.vast { AI_ALLY_BOARDING } else { 0.0 }) }
+    if land == 0i32 || !w.nav.touches(near, DOM_LAND, land) {
+        return (.None, ally_far(home, town_pt) / AI_ALLY_SAIL + if w.limits.vast { AI_ALLY_BOARDING } else { 0.0 })
+    }
+    let direct = atan2(home.x - town_x, home.z - town_z)
+    let turn = atan2(sin(angle - direct), cos(angle - direct))
+    let es = ally_enemies(w, q_pid)
+    let towns: Vec<PointF> = []
+    for i in 0..es.len() { if ally_town_of(w, es[i]) is .Some(bi) { towns.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) } }
+    let team = w.players[q_pid.to_u64()].team
+    let nf = w.n.to_f64()
+    let shares: [f64; 3] = [1.0, 0.6, 0.25]
+    for si in 0..3u64 {
+        let a = direct + turn * shares[si]
+        let x = town_x + sin(a) * AI_ALLY_AROUND
+        let z = town_z + cos(a) * AI_ALLY_AROUND
+        if x <= 3.0 || z <= 3.0 || x >= nf - 3.0 || z >= nf - 3.0 { continue }
+        let .Some(at) = w.nav.nearest(x, z, DOM_LAND, land, -1i32, 7i32) else { continue }
+        let .Some(way) = w.nav.find(fp.x, fp.z, Rect { x0: at.x, z0: at.z, x1: at.x, z1: at.z }, 1.0, DOM_LAND, team, w.limits.way) else { continue }
+        if w.nav.partial { continue }
+        let length: f64 = 0.0
+        let last = fp
+        let safe = true
+        for wi in 0..way.len() {
+            let next = way[wi]
+            length += ally_far(last, next)
+            if safe { for ti in 0..towns.len() { if ally_dist_to_seg(towns[ti], last, next) <= AI_ALLY_CLEAR { safe = false; break } } }
+            last = next
+        }
+        if safe { return (.Some(at), length / slow) }
+    }
+    (.None, straight * 1.15)
+}
+
+priv fn ally_make_pact(mut w: World, by_pid: i32, town_bi: u64, party_pids: [i32], party_units: [Vec<u64>]) {
+    let town_owner = w.blds[town_bi].owner
+    let town_pt = PointF { x: w.blds[town_bi].x, z: w.blds[town_bi].z }
+    let way = ally_pick_way(mut w)
+    let spots = ally_places_for(mut w, town_pt, party_pids, way == 1i32)
+    let trips: Vec<(Option<PointF>, f64)> = []
+    let max_t: f64 = -1.0e30
+    for i in 0..party_pids.len() {
+        let tr = ally_trip_of(mut w, party_pids[i], party_units[i].view_of(), spots[i], town_bi)
+        if tr.1 > max_t { max_t = tr.1 }
+        trips.push(tr)
+    }
+    let strike = w.time + AI_ALLY_DELAY + max_t
+    for i in 0..party_pids.len() {
+        let q_pid = party_pids[i]
+        let q_u = q_pid.to_u64()
+        let spot = trips[i].0
+        let late = w.r.next() * way_of_player(w, q_pid).late
+        let kind: AttackKind = if i == 1u64 && spot is .Some(_) && (way == 2i32 || way == 3i32) { if way == 2i32 { .Raid } else { .Feint } } else { .Push }
+        let (px, pz): (Option<f64>, Option<f64>) = match spot { .Some(sp) => if kind != .Raid { (.Some(sp.x), .Some(sp.z)) } else { (.None, .None) }, .None => (.None, .None) }
+        let go_t = strike - trips[i].1 + late - (if kind != .Push { 20.0 } else { 0.0 })
+        if std.mem.replace(mut w.players[q_u].ai, .None) is .Some(ai) {
+            ai.foe = town_owner
+            ai.pact = .Some(Pact { by: by_pid, since: w.tick, foe: town_owner, go: go_t, strike: strike + late, x: px, z: pz, there: false })
+            if i != 0u64 || kind != .Push { ai.plan = .Some(AttackPlan { kind, size: match ai.plan { .Some(pl) => pl.size, .None => 1.0 } }) }
+            w.players[q_u].ai = .Some(move ai)
+        }
+    }
+}
+
+priv fn decide_plan_ask(mut w: World, pid: i32, prob: f64) -> u8 {
+    let p_u = pid.to_u64()
+    let val: u8 = 0u8
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        if ai.plan is .Some(pl) {
+            let pl_c = pl
+            let v = pl_c.ask ?? if w.r.next() < prob { 1u8 } else { 0u8 }
+            pl_c.ask = .Some(v); val = v; ai.plan = .Some(pl_c)
+        }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    val
+}
+
+pub fn ai_ask_allies(mut w: World, mut t: AiTurn, force: [i32]) -> AskResult {
+    let pid = t.pid
+    let p_u = pid.to_u64()
+    let mates = ai_mates(w, pid)
+    let others: Vec<i32> = []
+    for i in 0..mates.len() { if w.players[mates[i].to_u64()].ai is .Some(_) { others.push(mates[i]) } }
+    let kind_opt: Option<AttackKind> = match w.players[p_u].ai { .Some(ai) => match ai.plan { .Some(pl) => .Some(pl.kind), .None => .None }, .None => .None }
+    let .Some(kind) = kind_opt else { return .No }
+    if others.len() == 0u64 || kind == .Raid || kind == .Air || kind == .Sea { return .No }
+    let way = way_of_player(w, pid)
+    if decide_plan_ask(mut w, pid, way.asks) == 0u8 { return .No }
+    let ready: Vec<i32> = []
+    for i in 0..others.len() {
+        let q_pid = others[i]
+        if !ally_is_ready(w, q_pid, ally_at_home(w, q_pid).len().to_i32()) { continue }
+        if match w.players[q_pid.to_u64()].ai { .Some(qai) => qai.plan is .Some(_), .None => false } {
+            if decide_plan_ask(mut w, q_pid, way_of_player(w, q_pid).asks) == 1u8 { ready.push(q_pid) }
+        }
+    }
+    if ready.len() == 0u64 {
+        let asked_t: f64 = w.time
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.plan is .Some(pl) { let pl_c = pl; let v = pl_c.asked ?? w.time; pl_c.asked = .Some(v); asked_t = v; ai.plan = .Some(pl_c) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+        return if w.time - asked_t < way.waits { .Wait } else { .No }
+    }
+    if !ai_act(mut w, mut t, AI_CLICK) { return .Wait }
+    let .Some(foe_pid) = ai_chosen_foe(w, pid) else { return .No }
+    let .Some(town_bi) = ally_town_of(w, foe_pid) else { return .No }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.foe = foe_pid; w.players[p_u].ai = .Some(move ai) }
+    let party_pids: Vec<i32> = [pid]
+    let party_units: Vec<Vec<u64>> = [ai_idxs_of(w, force)]
+    for i in 0..ready.len() { party_pids.push(ready[i]); party_units.push(ally_at_home(w, ready[i])) }
+    ally_make_pact(mut w, pid, town_bi, party_pids.view_of(), party_units.view_of())
+    .Pact
+}
+
+pub fn ai_pact_calls(mut w: World, t: AiTurn) -> bool {
+    let p_u = t.pid.to_u64()
+    let pact_opt: Option<Pact> = match w.players[p_u].ai { .Some(ai) => ai.pact, .None => .None }
+    let .Some(pact) = pact_opt else { return false }
+    let foe_dead = !(pact.foe >= 0i32 && pact.foe.to_u64() < w.players.len() && !w.players[pact.foe.to_u64()].dead)
+    if foe_dead || w.time > pact.strike + 45.0 || ally_partner_count(w, t.pid, pact) == 0i32 {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.pact = .None; w.players[p_u].ai = .Some(move ai) }
+        return false
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.foe = pact.foe; w.players[p_u].ai = .Some(move ai) }
+    w.time >= pact.go
+}
+
+pub fn ai_all_there(mut w: World, t: AiTurn, here: bool) -> bool {
+    let p_u = t.pid.to_u64()
+    let pact_opt: Option<Pact> = match w.players[p_u].ai { .Some(ai) => ai.pact, .None => .None }
+    let .Some(pact) = pact_opt else { return true }
+    if here {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.pact is .Some(pp) { let pp_c = pp; pp_c.there = true; ai.pact = .Some(pp_c) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    }
+    let missing = false
+    let m = ai_mates(w, t.pid)
+    for i in 0..m.len() {
+        if w.players[m[i].to_u64()].ai is .Some(qai) {
+            if qai.pact is .Some(qp) && qp.by == pact.by && qp.since == pact.since && !qp.there && qp.x is .Some(_) { missing = true; break }
+        }
+    }
+    here && (!missing || w.time > pact.strike + way_of_player(w, t.pid).holds)
+}
+
+pub fn ai_joins_fight(mut w: World, mut t: AiTurn, force: [i32]) -> bool {
+    let p_u = t.pid.to_u64()
+    if match w.players[p_u].ai { .Some(ai) => ai.pact is .Some(_), .None => true } || !ally_is_ready(w, t.pid, force.len().to_i32()) { return false }
+    let on_cd = match w.players[p_u].ai { .Some(ai) => match ai.joined { .Some(j) => w.time - j < AI_ALLY_AGAIN, .None => false }, .None => false }
+    if on_cd || !ai_free(w, mut t, AI_SEND) { return false }
+    let m = ai_mates(w, t.pid)
+    let es = ally_enemies(w, t.pid)
+    for mi in 0..m.len() {
+        for ei in 0..es.len() {
+            if ally_town_of(w, es[ei]) is .Some(bi) && ally_fights_at(w, m[mi], PointF { x: w.blds[bi].x, z: w.blds[bi].z }) {
+                let joins_p = way_of_player(w, t.pid).joins
+                let r = w.r.next()
+                if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+                    ai.joined = .Some(w.time)
+                    if r < joins_p { ai.foe = es[ei] }
+                    w.players[p_u].ai = .Some(move ai)
+                }
+                return r < joins_p
+            }
+        }
+    }
+    false
+}

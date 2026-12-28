@@ -1,0 +1,38 @@
+/// Unit/building effect selector matching and unlocked unit lookup matching `packages/sim/src/data/select.ts`.
+namespace tyrants.sim
+
+/// Returns whether an effect aimed at `sel` reaches this unit.
+pub fn matches_unit(def: UnitDef, sel: UnitSelector) -> bool {
+    match sel {
+        .All => true
+        .Unit(u) => def.id == u || (u == .Archer && def.cat == .Archer)
+        .Cat(c) => def.cat == c
+        .Tag(t) => (def.tags & t.bit()) != 0u8
+        .ArcherUnit => def.id == .Archer
+        .Shooter => def.proj is .Some(.Arrow | .Javelin)
+        .Ranged => def.proj is .Some(_)
+        .Bomber => def.bomber
+    }
+}
+
+/// Returns whether an effect aimed at `sel` reaches this building.
+pub fn matches_building(def: BuildingDef, sel: BuildingSelector) -> bool {
+    match sel {
+        .All => true
+        .Building(b) => def.id == b
+        .Arrows => def.arrows is .Some(a) && a != 0.0
+    }
+}
+
+/// Returns the units a faction may train at `bld`, substituting `@unique`.
+pub fn unlocked_units(faction: FactionId, bld: BuildingId) -> Vec<UnitId> {
+    let slots = trains_for(bld)
+    let out: Vec<UnitId> = []
+    for i in 0..slots.len() {
+        match slots[i] {
+            .Unit(u) => out.push(u)
+            .Unique => out.push(faction_unique(faction))
+        }
+    }
+    out
+}

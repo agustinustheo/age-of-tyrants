@@ -1,0 +1,11 @@
+/// Cross-engine verification and interop CLI for Age of Tyrants in Blood.
+Package {
+    name: "tyrants.cli"
+    entry: "tyrants.cli.main"
+    caps: [.Fs, .Net, .Clock, .Random, .Process, .Env, .Stdio, .Scheduler]
+    test_caps: [.Fs, .Net, .Clock, .Random, .Process, .Env, .Stdio, .Scheduler]
+    deps: [
+        Dep { name: "tyrants.sim" }
+        Dep { name: "tyrants.net", caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler] }
+    ]
+}

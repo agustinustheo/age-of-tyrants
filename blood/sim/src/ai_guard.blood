@@ -1,0 +1,109 @@
+/// Computer player watching over allied towns matching `packages/sim/src/ai/guard.ts`.
+namespace tyrants.sim
+
+priv const AI_GUARD_MANY: u64 = 4u64
+priv const AI_GUARD_ODDS_AI: f64 = 0.7
+priv const AI_GUARD_ODDS_HUMAN: f64 = 0.9
+priv const AI_GUARD_NEAR: f64 = 18.0
+priv const AI_GUARD_OVER: f64 = 20.0
+priv const AI_GUARD_AGAIN: f64 = 30.0
+priv const AI_GUARD_EMPTY: i32 = 2i32
+priv const AI_GUARD_PARTY: i32 = 10i32
+
+priv fn guard_care(lvl: DifficultyId) -> (f64, f64, f64) {
+    match lvl { .Easy => (0.25, 0.0, 16.0), .Normal => (0.55, 0.1, 10.0), .Hard => (0.9, 0.3, 6.0), .Brutal => (1.0, 0.4, 3.0) }
+}
+
+priv fn guard_is_danger(w: World, t: AiTurn, q_pid: i32, raid: Raid) -> bool {
+    let guards: f64 = 0.0
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner != 0i32 && !w.foe(w.units[ui].owner, t.pid)
+            && is_military(w.units[ui].type_id) && w.units[ui].inside == 0i32
+            && hypot(w.units[ui].x - raid.x, w.units[ui].z - raid.z) < AI_GUARD_NEAR
+        { guards = guards + 1.0 }
+    }
+    let odds = if w.players[q_pid.to_u64()].ai is .Some(_) { AI_GUARD_ODDS_AI } else { AI_GUARD_ODDS_HUMAN }
+    raid.foes.len() >= AI_GUARD_MANY && raid.foes.len().to_f64() > guards * odds
+}
+
+priv fn guard_strikes_home(mut w: World, t: AiTurn, raid: Raid) -> bool {
+    let counts: Vec<(i32, i32)> = []
+    for i in 0..raid.foes.len() {
+        let owner = match raid.foes[i] { .Unit(ui) => w.units[ui].owner, .Building(bi) => w.blds[bi].owner, .Resource(ri) => w.ress[ri].owner }
+        let found = false
+        for ci in 0..counts.len() { if counts[ci].0 == owner { counts[ci] = (owner, counts[ci].1 + 1i32); found = true; break } }
+        if !found { counts.push((owner, 1i32)) }
+    }
+    if counts.len() == 0u64 { return false }
+    let best_foe = counts[0u64].0; let best_cnt = counts[0u64].1
+    for i in 1..counts.len() {
+        let c = counts[i]
+        if c.1 > best_cnt || (c.1 == best_cnt && c.0 < best_foe) { best_foe = c.0; best_cnt = c.1 }
+    }
+    let force: i32 = 0i32
+    for i in 0..t.units.len() {
+        if w.unit_idx(t.units[i]) is .Some(ui) && is_military(w.units[ui].type_id)
+            && w.units[ui].inside == 0i32 && unit_domain(w.units[ui].type_id) != .Water { force += 1i32 }
+    }
+    let foe_mil: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == best_foe && is_military(w.units[ui].type_id) { foe_mil += 1i32 }
+    }
+    let stands = false
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == best_foe && !bld_wall(w.blds[bi].type_id) { stands = true; break }
+    }
+    let p_u = t.pid.to_u64()
+    let blocked = match w.players[p_u].ai {
+        .Some(ai) => ai.attack != 0u8 || ai.pact is .Some(_) || t.threat is .Some(_) || ai.wave == 0i32 || !stands
+        .None => true
+    }
+    if blocked || force < AI_GUARD_PARTY || force < (foe_mil - best_cnt) * AI_GUARD_EMPTY { return false }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.plan = .Some(AttackPlan { kind: .Counter, size: 0.3, ask: .Some(0u8) })
+        ai.foe = best_foe; ai.rest = .Some(w.time); w.players[p_u].ai = .Some(move ai)
+    }
+    true
+}
+
+priv fn hands_left(w: World, p_u: u64) -> f64 {
+    match w.players[p_u].ai { .Some(ai) => match ai.hands { .Some(hs) => hs.left, .None => 0.0 }, .None => 0.0 }
+}
+
+priv fn guard_decide(mut w: World, mut t: AiTurn, q_pid: i32, raid: Raid, mut watch: Watch) -> Watch {
+    let p_u = t.pid.to_u64(); let care = guard_care(w.players[p_u].ai_level ?? .Normal)
+    let on_cd = match watch.done { .Some(d) => w.time - d < AI_GUARD_AGAIN, .None => false }
+    if w.time - watch.t < care.2 || on_cd || !guard_is_danger(w, t, q_pid, raid) || !ai_free(w, mut t, AI_SEND) { return watch }
+    watch.done = .Some(w.time)
+    if w.r.next() < care.1 && guard_strikes_home(mut w, t, raid) { return watch }
+    if w.r.next() < care.0 {
+        let before = hands_left(w, p_u)
+        let _ = ai_answer_call(mut w, t.pid, q_pid, raid, false)
+        t.hands.used = t.hands.used + (before - hands_left(w, p_u))
+    }
+    watch
+}
+
+pub fn ai_watch_allies(mut w: World, mut t: AiTurn) {
+    let others = ai_mates(w, t.pid)
+    if others.len() == 0u64 || !ai_due(w, t, 2i32) { return }
+    let p_u = t.pid.to_u64(); let list: Vec<Watch> = []
+    let .Some(ai_r) = w.players[p_u].ai else { return }
+    if ai_r.watch is .Some(old) {
+        for i in 0..old.len() { if w.time - old[i].last < AI_GUARD_OVER { list.push(old[i]) } }
+    }
+    for oi in 0..others.len() {
+        let q_pid = others[oi]
+        if raid_on(w, q_pid) is .Some(raid) {
+            let idx = list.len(); let found = false
+            for li in 0..list.len() { if list[li].to == q_pid { idx = li; found = true; break } }
+            if !found { list.push(Watch { to: q_pid, t: w.time, last: 0.0, done: .None }) }
+            let item = list[idx]; item.last = w.time
+            list[idx] = guard_decide(mut w, mut t, q_pid, raid, mut item)
+        }
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.watch = if list.len() > 0u64 { .Some(move list) } else { .None }
+        w.players[p_u].ai = .Some(move ai)
+    }
+}

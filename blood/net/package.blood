@@ -1,0 +1,10 @@
+/// Wire-compatible multiplayer, lockstep, spectator sync, and room rules (`packages/net` & `packages/rooms` parity).
+Package {
+    name: "tyrants.net"
+    caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler]
+    test_caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler, .Env]
+    deps: [
+        Dep { name: "tyrants.sim" }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

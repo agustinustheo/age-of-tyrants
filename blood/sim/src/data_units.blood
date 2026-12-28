@@ -1,0 +1,281 @@
+/// All 35 units and zero-alloc static property tables matching `packages/sim/src/data/units.ts`.
+namespace tyrants.sim
+
+priv const UFLAG_PIERCE: u16 = 1u16
+priv const UFLAG_AA: u16 = 2u16
+priv const UFLAG_SIEGE: u16 = 4u16
+priv const UFLAG_BOMBER: u16 = 8u16
+priv const UFLAG_STEALTH: u16 = 16u16
+priv const UFLAG_HERD: u16 = 32u16
+priv const UFLAG_FLEE: u16 = 64u16
+priv const UFLAG_HOSTILE: u16 = 128u16
+priv const UFLAG_HIDDEN: u16 = 256u16
+
+priv const UNIT_CAT_TBL: [Category; 35] = [
+    .Villager, .Infantry, .Infantry, .Archer, .Archer, .Archer, .Cavalry, .Cavalry,
+    .Siege, .Siege, .Siege, .Air, .Air, .Air, .Monk,
+    .Ship, .Ship, .Ship, .Ship, .Ship, .Ship, .Cavalry,
+    .Cavalry, .Archer, .Siege, .Cavalry, .Cavalry, .Cavalry, .Cavalry, .Air,
+    .Infantry, .Animal, .Animal, .Animal, .Animal,
+]
+priv const UNIT_DOM_TBL: [Domain; 35] = [
+    .Land, .Land, .Land, .Land, .Land, .Land, .Land, .Land,
+    .Land, .Land, .Land, .Air, .Air, .Air, .Land,
+    .Water, .Water, .Water, .Water, .Water, .Water, .Amph,
+    .Land, .Land, .Land, .Land, .Land, .Amph, .Land, .Air,
+    .Land, .Land, .Land, .Land, .Land,
+]
+/// Domain index (0=Land, 1=Water, 2=Amph, 255=Air).
+priv const UNIT_DOM_IDX_TBL: [u8; 35] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 255u8, 255u8, 255u8, 0u8,
+    1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 2u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 255u8,
+    0u8, 0u8, 0u8, 0u8, 0u8,
+]
+priv const UNIT_TAGS_TBL: [u8; 35] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, TAG_MOUNTED, TAG_MOUNTED, TAG_MOUNTED,
+    TAG_HEAVY, TAG_HEAVY, TAG_HEAVY, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, TAG_SWIMMER, TAG_MOUNTED | TAG_AMPH | TAG_SWIMMER,
+    TAG_MOUNTED | TAG_HEAVY | TAG_UNIQUE, TAG_UNIQUE, TAG_HEAVY | TAG_UNIQUE, TAG_HEAVY | TAG_UNIQUE,
+    TAG_MOUNTED | TAG_UNIQUE, TAG_MOUNTED | TAG_HEAVY | TAG_AMPH | TAG_SWIMMER | TAG_UNIQUE,
+    TAG_MOUNTED | TAG_UNIQUE, TAG_UNIQUE,
+    0u8, 0u8, 0u8, 0u8, 0u8,
+]
+priv const UNIT_POP_TBL: [f64; 35] = [
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    2.0, 1.0, 3.0, 2.0, 1.0, 2.0, 1.0, 2.0,
+    0.0, 0.0, 0.0, 0.0, 0.0,
+]
+priv const UNIT_RANGE_TBL: [f64; 35] = [
+    0.0, 0.0, 0.0, 4.5, 4.5, 4.0, 0.0, 0.0,
+    0.0, 7.0, 10.0, 2.5, 1.2, 0.5, 8.0,
+    0.0, 0.0, 5.5, 2.0, 11.0, 0.0, 0.0,
+    0.0, 3.5, 6.0, 0.0, 0.0, 0.0, 0.0, 0.6,
+    0.0, 0.0, 0.0, 0.0, 0.0,
+]
+priv const UNIT_AGE_TBL: [u8; 35] = [
+    0u8, 0u8, 1u8, 1u8, 1u8, 2u8, 0u8, 2u8,
+    2u8, 2u8, 3u8, 1u8, 2u8, 3u8, 2u8,
+    0u8, 0u8, 1u8, 1u8, 3u8, 2u8, 1u8,
+    2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8, 2u8,
+    0u8, 0u8, 0u8, 0u8, 0u8,
+]
+priv const UNIT_FLAGS_TBL: [u16; 35] = [
+    0u16, 0u16, 0u16, UFLAG_PIERCE | UFLAG_AA, UFLAG_PIERCE | UFLAG_AA, UFLAG_PIERCE | UFLAG_AA, 0u16, 0u16,
+    0u16, UFLAG_SIEGE, UFLAG_SIEGE, UFLAG_PIERCE | UFLAG_AA, UFLAG_PIERCE | UFLAG_AA, UFLAG_SIEGE | UFLAG_BOMBER, 0u16,
+    0u16, 0u16, UFLAG_PIERCE | UFLAG_AA, 0u16, UFLAG_SIEGE, 0u16, 0u16,
+    0u16, UFLAG_PIERCE | UFLAG_AA | UFLAG_STEALTH, UFLAG_PIERCE | UFLAG_AA, 0u16, 0u16, 0u16, 0u16, UFLAG_SIEGE | UFLAG_BOMBER,
+    UFLAG_HIDDEN, UFLAG_HERD | UFLAG_HIDDEN, UFLAG_FLEE | UFLAG_HIDDEN, UFLAG_HIDDEN, UFLAG_HOSTILE | UFLAG_HIDDEN,
+]
+priv const UNIT_FOOD_TBL: [f64; 35] = [
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+    0.0, 120.0, 160.0, 380.0, 0.0,
+]
+
+pub fn unit_cat(id: UnitId) -> Category { UNIT_CAT_TBL[id.index()] }
+pub fn unit_domain(id: UnitId) -> Domain { UNIT_DOM_TBL[id.index()] }
+pub fn unit_dom_idx(id: UnitId) -> Option<u8> {
+    let v = UNIT_DOM_IDX_TBL[id.index()]
+    if v == 255u8 { .None } else { .Some(v) }
+}
+pub fn unit_tags(id: UnitId) -> u8 { UNIT_TAGS_TBL[id.index()] }
+pub fn unit_pop(id: UnitId) -> f64 { UNIT_POP_TBL[id.index()] }
+pub fn unit_range_base(id: UnitId) -> f64 { UNIT_RANGE_TBL[id.index()] }
+pub fn unit_age(id: UnitId) -> u8 { UNIT_AGE_TBL[id.index()] }
+pub fn unit_food_base(id: UnitId) -> f64 { UNIT_FOOD_TBL[id.index()] }
+pub fn unit_cap_base(id: UnitId) -> f64 { if id == .Transport { 12.0 } else { 0.0 } }
+pub fn unit_is_aa(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_AA) != 0u16 }
+pub fn unit_is_siege(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_SIEGE) != 0u16 }
+pub fn unit_is_stealth(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_STEALTH) != 0u16 }
+pub fn unit_is_herd(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_HERD) != 0u16 }
+pub fn unit_is_flee(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_FLEE) != 0u16 }
+pub fn unit_is_hostile(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_HOSTILE) != 0u16 }
+pub fn unit_is_hidden(id: UnitId) -> bool { (UNIT_FLAGS_TBL[id.index()] & UFLAG_HIDDEN) != 0u16 }
+pub fn unit_has_atk(id: UnitId) -> bool { !(id is .Shaman | .FishingShip | .Transport | .Proto | .Dryo) }
+
+priv fn base_unit(
+    id: UnitId, move name: str, cat: Category, hp: f64, atk: f64, rate: f64,
+    melee_ar: f64, pierce_ar: f64, speed: f64, los: f64, r: f64, h: f64, move desc: str,
+) -> UnitDef {
+    let idx = id.index()
+    let fl = UNIT_FLAGS_TBL[idx]
+    UnitDef {
+        id, name, desc, cat, domain: UNIT_DOM_TBL[idx], hp, atk,
+        range: UNIT_RANGE_TBL[idx], min_range: 0.0, rate, ar: Armour.new(melee_ar, pierce_ar),
+        speed, los, cost: Cost.empty(), time: .None, age: UNIT_AGE_TBL[idx],
+        pop: UNIT_POP_TBL[idx], r, h, tags: UNIT_TAGS_TBL[idx], bonus: Bonus.empty(),
+        proj: .None,
+        pierce: (fl & UFLAG_PIERCE) != 0u16, aa: (fl & UFLAG_AA) != 0u16,
+        splash: .None, siege_dmg: (fl & UFLAG_SIEGE) != 0u16, bomber: (fl & UFLAG_BOMBER) != 0u16,
+        volley: .None, stealth: (fl & UFLAG_STEALTH) != 0u16, regen: .None, cap: .None, food: .None,
+        herd: (fl & UFLAG_HERD) != 0u16, flee: (fl & UFLAG_FLEE) != 0u16,
+        hostile: (fl & UFLAG_HOSTILE) != 0u16, hidden: (fl & UFLAG_HIDDEN) != 0u16,
+    }
+}
+
+pub fn unit_def(id: UnitId) -> UnitDef {
+    match id {
+        .Villager => {
+            let u = base_unit(.Villager, "Villager", .Villager, 30.0, 3.0, 2.0, 0.0, 0.0, 1.0, 5.0, 0.2, 0.8, "Gathers, builds and repairs. Can fish from the shore.")
+            u.cost = Cost.f(50.0); u.time = .Some(20.0); u.bonus = Bonus.from_list([(.Building, 3.0)]); u
+        }
+        .Militia => {
+            let u = base_unit(.Militia, "Militia", .Infantry, 42.0, 4.0, 2.0, 0.0, 1.0, 1.0, 5.0, 0.22, 0.85, "All-round sword infantry.")
+            u.cost = Cost.fg(60.0, 20.0); u.time = .Some(18.0); u.bonus = Bonus.from_list([(.Building, 2.0)]); u
+        }
+        .Spearman => {
+            let u = base_unit(.Spearman, "Spearman", .Infantry, 45.0, 3.0, 2.6, 0.0, 0.0, 1.05, 5.0, 0.22, 0.85, "Cheap answer to anything with claws. Strong against mounts.")
+            u.cost = Cost.fw(35.0, 25.0); u.time = .Some(18.0); u.bonus = Bonus.from_list([(.Mounted, 15.0), (.Heavy, 12.0)]); u
+        }
+        .Archer => {
+            let u = base_unit(.Archer, "Archer", .Archer, 32.0, 4.0, 2.0, 0.0, 0.0, 1.0, 7.0, 0.2, 0.82, "Ranged infantry. Can shoot flyers.")
+            u.cost = Cost.wg(25.0, 45.0); u.time = .Some(26.0); u.proj = .Some(.Arrow); u.bonus = Bonus.from_list([(.Air, 2.0)]); u
+        }
+        .Skirmisher => {
+            let u = base_unit(.Skirmisher, "Skirmisher", .Archer, 34.0, 2.0, 2.8, 0.0, 3.0, 1.02, 7.0, 0.2, 0.82, "Javelins that punish archers and bring down flyers.")
+            u.cost = Cost.fw(25.0, 35.0); u.time = .Some(20.0); u.proj = .Some(.Javelin); u.bonus = Bonus.from_list([(.Archer, 4.0), (.Air, 8.0)]); u
+        }
+        .DuneRunner => {
+            let u = base_unit(.DuneRunner, "Dune Runner", .Archer, 55.0, 6.0, 2.0, 0.0, 1.0, 1.55, 7.0, 0.42, 1.65, "Mounted archer on a Gallimimus. Hit and run.")
+            u.cost = Cost.wg(40.0, 65.0); u.time = .Some(28.0); u.proj = .Some(.Arrow); u.bonus = Bonus.from_list([(.Infantry, 1.0)]); u
+        }
+        .Flanker => {
+            let u = base_unit(.Flanker, "Flanker", .Cavalry, 50.0, 4.0, 2.0, 0.0, 2.0, 1.7, 7.0, 0.42, 1.5, "Fast raptor cavalry for scouting, flanking and pursuit.")
+            u.cost = Cost.f(80.0); u.time = .Some(24.0); u.bonus = Bonus.from_list([(.Monk, 10.0), (.Siege, 5.0), (.Archer, 2.0)]); u
+        }
+        .RoyalGuard => {
+            let u = base_unit(.RoyalGuard, "Royal Guard", .Cavalry, 105.0, 10.0, 1.9, 2.0, 2.0, 1.4, 5.0, 0.6, 2.2, "Elite Allosaurus lancers sworn to the crown.")
+            u.cost = Cost.fg(60.0, 75.0); u.time = .Some(30.0); u
+        }
+        .Breacher => {
+            let u = base_unit(.Breacher, "Breacher", .Siege, 230.0, 8.0, 3.0, 1.0, 14.0, 0.72, 4.0, 0.8, 2.1, "Armoured Triceratops that breaks gates and walls.")
+            u.cost = Cost.wg(160.0, 75.0); u.time = .Some(34.0); u.bonus = Bonus.from_list([(.Building, 95.0), (.Wall, 60.0)]); u
+        }
+        .Spinethrower => {
+            let u = base_unit(.Spinethrower, "Spinethrower", .Siege, 90.0, 38.0, 6.0, 0.0, 6.0, 0.68, 8.0, 0.78, 2.2, "Stegosaurus with a stone thrower. Devastates packed formations.")
+            u.min_range = 2.0; u.cost = Cost.wg(160.0, 135.0); u.time = .Some(40.0); u.proj = .Some(.Rock); u.splash = .Some(1.1); u.bonus = Bonus.from_list([(.Building, 25.0), (.Siege, 12.0)]); u
+        }
+        .Powderback => {
+            let u = base_unit(.Powderback, "Powderback", .Siege, 130.0, 45.0, 6.5, 2.0, 6.0, 0.62, 11.0, 0.78, 2.2, "Ankylosaurus artillery. Outranges castles.")
+            u.min_range = 3.0; u.cost = Cost.wg(225.0, 225.0); u.time = .Some(50.0); u.proj = .Some(.Cannon); u.splash = .Some(0.7); u.bonus = Bonus.from_list([(.Building, 180.0), (.Ship, 40.0)]); u
+        }
+        .Skyback => {
+            let u = base_unit(.Skyback, "Skyback", .Air, 38.0, 4.0, 2.2, 0.0, 0.0, 2.3, 10.0, 0.55, 0.9, "Pteranodon scout. Crosses water, forest and walls.")
+            u.cost = Cost.fg(60.0, 20.0); u.time = .Some(24.0); u.proj = .Some(.Javelin); u.bonus = Bonus.from_list([(.Villager, 2.0)]); u
+        }
+        .Skylancer => {
+            let u = base_unit(.Skylancer, "Skylancer", .Air, 80.0, 8.0, 2.0, 1.0, 1.0, 2.05, 7.0, 0.65, 1.1, "Diving lancer. Hunts other flyers and siege.")
+            u.cost = Cost.fg(70.0, 60.0); u.time = .Some(30.0); u.proj = .Some(.Javelin); u.bonus = Bonus.from_list([(.Air, 12.0), (.Siege, 8.0)]); u
+        }
+        .Skybomber => {
+            let u = base_unit(.Skybomber, "Skybomber", .Air, 95.0, 28.0, 5.0, 0.0, 1.0, 1.55, 7.0, 0.85, 1.1, "Quetzalcoatlus that drops powder kegs on the move. Helpless against other flyers.")
+            u.cost = Cost.fg(100.0, 140.0); u.time = .Some(42.0); u.proj = .Some(.Bomb); u.splash = .Some(1.2); u.bonus = Bonus.from_list([(.Building, 60.0)]); u
+        }
+        .Shaman => {
+            let u = base_unit(.Shaman, "Shaman", .Monk, 32.0, 0.0, 1.0, 0.0, 0.0, 0.8, 9.0, 0.2, 0.9, "Heals the wounded, converts enemies and carries amber relics.")
+            u.cost = Cost.g(100.0); u.time = .Some(38.0); u
+        }
+        .FishingShip => {
+            let u = base_unit(.FishingShip, "Fishing Boat", .Ship, 60.0, 0.0, 2.0, 0.0, 4.0, 1.2, 5.0, 0.65, 1.3, "Gathers fish faster than villagers, also far from the shore. Returns it to a dock.")
+            u.cost = Cost.w(75.0); u.time = .Some(30.0); u
+        }
+        .Transport => {
+            let u = base_unit(.Transport, "Transport Ship", .Ship, 160.0, 0.0, 2.0, 3.0, 8.0, 1.5, 5.0, 1.05, 2.2, "Ferries up to 12 units over water.")
+            u.cost = Cost.w(125.0); u.time = .Some(36.0); u.cap = .Some(12.0); u
+        }
+        .Galley => {
+            let u = base_unit(.Galley, "Galley", .Ship, 125.0, 6.0, 2.6, 0.0, 6.0, 1.45, 8.0, 0.95, 2.3, "Archer warship, the backbone of a fleet. Sinks fire ships before they are close, and shoots at flyers.")
+            u.cost = Cost.wg(90.0, 30.0); u.time = .Some(36.0); u.proj = .Some(.Arrow); u.bonus = Bonus.from_list([(.Ship, 12.0), (.Amph, 5.0), (.Building, 3.0), (.Air, 2.0)]); u
+        }
+        .FireShip => {
+            let u = base_unit(.FireShip, "Fire Ship", .Ship, 130.0, 3.0, 0.5, 0.0, 6.0, 1.4, 5.0, 0.8, 2.0, "Close-range flames. Burns tide riders and everything else that swims.")
+            u.cost = Cost.wg(75.0, 45.0); u.time = .Some(36.0); u.proj = .Some(.Fire); u.bonus = Bonus.from_list([(.Swimmer, 6.0)]); u
+        }
+        .CannonGalleon => {
+            let u = base_unit(.CannonGalleon, "Cannon Galleon", .Ship, 140.0, 40.0, 8.0, 0.0, 6.0, 1.25, 12.0, 1.15, 3.2, "Shore bombardment from beyond castle range.")
+            u.min_range = 2.0; u.cost = Cost.wg(200.0, 150.0); u.time = .Some(46.0); u.proj = .Some(.Cannon); u.splash = .Some(0.6); u.bonus = Bonus.from_list([(.Building, 160.0)]); u
+        }
+        .TideRider => {
+            let u = base_unit(.TideRider, "Tide Rider", .Ship, 120.0, 11.0, 1.9, 1.0, 3.0, 1.85, 6.0, 0.75, 2.0, "Plesiosaur lancer. Fast, and runs down galleys.")
+            u.cost = Cost.fg(80.0, 50.0); u.time = .Some(32.0); u.bonus = Bonus.from_list([(.Ship, 17.0)]); u
+        }
+        .MarshRanger => {
+            let u = base_unit(.MarshRanger, "Marsh Ranger", .Cavalry, 95.0, 8.0, 2.0, 2.0, 3.0, 1.15, 6.0, 0.7, 1.4, "Giant crocodile rider. Raids from river to road.")
+            u.cost = Cost.fg(70.0, 45.0); u.time = .Some(30.0); u.bonus = Bonus.from_list([(.Ship, 4.0), (.Villager, 3.0)]); u
+        }
+        .TyrantRider => {
+            let u = base_unit(.TyrantRider, "Tyrant Rider", .Cavalry, 260.0, 24.0, 2.4, 3.0, 4.0, 1.2, 6.0, 1.0, 3.1, "Tyrannosaurus shock cavalry. Everyone dies.")
+            u.cost = Cost.fg(160.0, 130.0); u.time = .Some(46.0); u.splash = .Some(0.9); u.bonus = Bonus.from_list([(.Infantry, 6.0), (.Building, 15.0)]); u
+        }
+        .ShadeAgent => {
+            let u = base_unit(.ShadeAgent, "Shade Agent", .Archer, 60.0, 9.0, 1.9, 1.0, 2.0, 1.4, 8.0, 0.3, 0.85, "Hooded killer with a trained velociraptor. Unseen until it strikes.")
+            u.cost = Cost.wg(50.0, 60.0); u.time = .Some(24.0); u.proj = .Some(.Arrow); u.bonus = Bonus.from_list([(.Villager, 6.0), (.Monk, 12.0), (.Cavalry, 3.0)]); u
+        }
+        .SiegeWarden => {
+            let u = base_unit(.SiegeWarden, "Siege Warden", .Siege, 420.0, 7.0, 1.1, 2.0, 8.0, 0.72, 9.0, 1.3, 6.6, "Brachiosaurus carrying a fortress of archers.")
+            u.cost = Cost.fwg(200.0, 120.0, 100.0); u.time = .Some(52.0); u.proj = .Some(.Arrow); u.volley = .Some(3.0); u.bonus = Bonus.from_list([(.Building, 4.0), (.Air, 3.0)]); u
+        }
+        .BoneTyrant => {
+            let u = base_unit(.BoneTyrant, "Bone Tyrant", .Cavalry, 190.0, 19.0, 2.2, 1.0, 9.0, 1.25, 6.0, 0.95, 3.0, "Reanimated tyrant. Arrows pass through its ribs.")
+            u.cost = Cost.fg(60.0, 140.0); u.time = .Some(38.0); u.splash = .Some(0.7); u.bonus = Bonus.from_list([(.Villager, 6.0)]); u
+        }
+        .Frostclaw => {
+            let u = base_unit(.Frostclaw, "Frostclaw", .Cavalry, 150.0, 15.0, 1.8, 2.0, 3.0, 1.4, 6.0, 0.68, 2.7, "Therizinosaur berserker. Its wounds close by themselves.")
+            u.cost = Cost.fg(90.0, 75.0); u.time = .Some(30.0); u.regen = .Some(1.0); u.bonus = Bonus.from_list([(.Building, 5.0), (.Infantry, 3.0)]); u
+        }
+        .RiverReaper => {
+            let u = base_unit(.RiverReaper, "River Reaper", .Cavalry, 230.0, 18.0, 2.0, 3.0, 4.0, 1.25, 6.0, 0.95, 3.0, "Spinosaurus heavy cavalry, at home on land and in water.")
+            u.cost = Cost.fg(120.0, 110.0); u.time = .Some(40.0); u.bonus = Bonus.from_list([(.Ship, 20.0), (.Building, 6.0)]); u
+        }
+        .JadeCrest => {
+            let u = base_unit(.JadeCrest, "Crest Samurai", .Cavalry, 120.0, 13.0, 1.35, 2.0, 3.0, 1.5, 6.0, 0.48, 1.9, "Lightning-quick duelist. Cuts down other factions’ champions.")
+            u.cost = Cost.fg(70.0, 80.0); u.time = .Some(26.0); u.bonus = Bonus.from_list([(.Unique, 14.0), (.Heavy, 6.0)]); u
+        }
+        .StormQuetzal => {
+            let u = base_unit(.StormQuetzal, "Storm Quetzal", .Air, 150.0, 36.0, 3.6, 1.0, 3.0, 1.75, 8.0, 1.05, 1.3, "Giant bombardier that rains lit powder.")
+            u.cost = Cost.fg(130.0, 150.0); u.time = .Some(40.0); u.proj = .Some(.Bomb); u.splash = .Some(1.5); u.bonus = Bonus.from_list([(.Building, 45.0)]); u
+        }
+        .Skeleton => {
+            let u = base_unit(.Skeleton, "Risen Bone", .Infantry, 35.0, 5.0, 2.0, 0.0, 2.0, 1.05, 5.0, 0.22, 0.85, "A fallen enemy, called back to serve. Crumbles after a while.")
+            u.time = .Some(1.0); u
+        }
+        .Proto => {
+            let u = base_unit(.Proto, "Protoceratops", .Animal, 8.0, 0.0, 2.0, 0.0, 0.0, 0.7, 3.0, 0.22, 0.4, "A tame herd animal. Walk near it to claim it.")
+            u.food = .Some(120.0); u
+        }
+        .Dryo => {
+            let u = base_unit(.Dryo, "Dryosaurus", .Animal, 6.0, 0.0, 2.0, 0.0, 0.0, 1.5, 4.0, 0.26, 0.7, "Skittish prey. It bolts when hunted.")
+            u.food = .Some(160.0); u
+        }
+        .Pachy => {
+            let u = base_unit(.Pachy, "Pachycephalosaurus", .Animal, 75.0, 7.0, 2.0, 0.0, 0.0, 1.1, 5.0, 0.34, 0.9, "A great deal of food, and it fights back.")
+            u.food = .Some(380.0); u
+        }
+        .WildRaptor => {
+            let u = base_unit(.WildRaptor, "Wild Raptor", .Animal, 28.0, 4.0, 2.0, 0.0, 0.0, 1.2, 4.5, 0.3, 0.75, "It hunts anything that wanders too close.")
+            u.food = .Some(0.0); u
+        }
+    }
+}
+
+pub fn all_unit_defs() -> Vec<UnitDef> {
+    let out: Vec<UnitDef> = []
+    for i in 0..UNIT_COUNT {
+        if UnitId.from_index(i) is .Some(uid) { out.push(unit_def(uid)) }
+    }
+    out
+}
+
+pub fn units_to_json() -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..UNIT_COUNT {
+        if UnitId.from_index(i) is .Some(uid) { entries.push((uid.as_str(), unit_def(uid).to_json())) }
+    }
+    .Obj(move entries)
+}

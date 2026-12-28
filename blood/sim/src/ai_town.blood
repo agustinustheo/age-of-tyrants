@@ -1,0 +1,198 @@
+/// Town planning, building placement, and site builder assignment matching `packages/sim/src/ai/town.ts`.
+namespace tyrants.sim
+
+priv fn town_crew_size(bt: BuildingId) -> i32 {
+    match bt { .Castle => 7i32, .Wonder => 12i32, .Tc => 6i32, .Barracks => 3i32, .House => 1i32, _ => 2i32 }
+}
+
+priv fn town_is_patient(bt: BuildingId) -> bool {
+    bt == .Barracks || bt == .Castle || bt == .Blacksmith || bt == .Dock
+}
+
+priv fn town_wishes(w: World, t: AiTurn) -> Vec<BuildingId> {
+    let p_u = t.pid.to_u64(); let age = w.players[p_u].age; let no_land = t.no_land; let n = t.villagers.len()
+    let plan: Vec<BuildingId> = []
+    if n >= 9u64 && ai_count(w, t, .Lumber) == 0i32 { plan.push(.Lumber) }
+    if t.naval && n >= 10u64 && ai_count(w, t, .Dock) == 0i32 { plan.push(.Dock) }
+    if ai_has_fleet(w, t) && no_land && age >= 2u8 && n > 30u64 && ai_count(w, t, .Dock) == 1i32 { plan.push(.Dock) }
+    if n >= 12u64 && ai_count(w, t, .Mill) == 0i32 { plan.push(.Mill) }
+    if n >= 14u64 && ai_count(w, t, .Barracks) == 0i32 { plan.push(.Barracks) }
+    if n >= 16u64 && ai_count(w, t, .Mining) == 0i32 { plan.push(.Mining) }
+    if age >= 1u8 {
+        let taste = faction_def(w.players[p_u].faction).ai
+        let liked: [(BuildingId, f64); 3] = [(.Stable, taste.cavalry), (.Range, taste.archer), (.Aerie, taste.air + if no_land { 6.0 } else { 0.0 })]
+        for i in 1..3u64 {
+            let key = liked[i]; let j = i
+            while j > 0u64 && key.1 > liked[j - 1u64].1 { liked[j] = liked[j - 1u64]; j -= 1u64 }
+            liked[j] = key
+        }
+        if ai_count(w, t, liked[0u64].0) == 0i32 { plan.push(liked[0u64].0) }
+        if ai_count(w, t, .Blacksmith) == 0i32 { plan.push(.Blacksmith) }
+        if n > 20u64 { for li in 0..3u64 { if ai_count(w, t, liked[li].0) == 0i32 { plan.push(liked[li].0) } } }
+        if n > 26u64 && ai_count(w, t, .Market) == 0i32 { plan.push(.Market) }
+        if n > 30u64 && ai_count(w, t, .Barracks) < 2i32 && !no_land { plan.push(.Barracks) }
+    }
+    if age >= 2u8 {
+        if ai_count(w, t, .Castle) == 0i32 { plan.push(.Castle) }
+        if ai_count(w, t, .Siege) == 0i32 && (!no_land || w.limits.vast) { plan.push(.Siege) }
+        if ai_count(w, t, .University) == 0i32 { plan.push(.University) }
+        if ai_count(w, t, .Shrine) == 0i32 { plan.push(.Shrine) }
+        if no_land && ai_count(w, t, .Aerie) < 3i32 { plan.push(.Aerie) }
+        if n > 34u64 && ai_count(w, t, .Tc) < 2i32 { plan.push(.Tc) }
+        if n > 40u64 {
+            let extra: [BuildingId; 3] = [.Stable, .Range, .Aerie]
+            for ei in 0..3u64 { if ai_count(w, t, extra[ei]) < 2i32 { plan.push(extra[ei]) } }
+        }
+        if ai_count(w, t, .Castle) == 1i32 && age >= 3u8 { plan.push(.Castle) }
+    }
+    if age >= 1u8 && ai_count(w, t, .Tower) < age.to_i32() && w.players[p_u].res.s > 300.0 { plan.push(.Tower) }
+    if age == 3u8 && w.players[p_u].res.w > 2200.0 && w.players[p_u].res.g > 2200.0
+        && w.players[p_u].res.s > 1200.0 && w.time > 1800.0 && ai_count(w, t, .Wonder) == 0i32
+    { plan.push(.Wonder) }
+    if t.tc is .None && ai_count(w, t, .Tc) == 0i32 && age >= 2u8 {
+        let with_tc: Vec<BuildingId> = [.Tc]
+        for pi in 0..plan.len() { with_tc.push(plan[pi]) }
+        return with_tc
+    }
+    plan
+}
+
+pub fn ai_build_town(mut w: World, mut t: AiTurn) {
+    let p_u = t.pid.to_u64()
+    if t.building.len() >= 3u64 + w.players[p_u].age.to_u64() { return }
+    let plan = town_wishes(w, t)
+    for pi in 0..plan.len() {
+        let btype = plan[pi]; let already = false
+        for bi in 0..t.building.len() {
+            if w.bld_idx(t.building[bi]) is .Some(idx) && w.blds[idx].type_id == btype { already = true; break }
+        }
+        if already || bld_ok(w, t.pid, btype) is .Some(_) { continue }
+        if !ai_afford(w, t, b_cost(w.players[p_u], btype)) {
+            if town_is_patient(btype) && !t.saving { break }
+            continue
+        }
+        if btype == .Tc && t.tc is .Some(_) {
+            if ai_outpost(w, t) is .Some(away) && ai_start_building(mut w, mut t, btype, away, 3.0, 11.0) is .Some(_) { break }
+        }
+        let r0 = if btype == .Tower { 8.0 } else { 6.0 }
+        let r1 = if btype == .Dock { if w.limits.vast { 52.0 } else { 34.0 } } else { 20.0 }
+        if ai_start_building(mut w, mut t, btype, t.home, r0, r1) is .Some(_) { break }
+    }
+}
+
+priv fn order_has_id(o: Order, id: i32) -> bool {
+    match o { .Attack(a) => a.id == id, .Gather(g) => g.id == id, .Convert(c) => c.id == id, .Target(tg) => tg.id == id, _ => false }
+}
+
+pub fn ai_send_builders_to_sites(mut w: World, mut t: AiTurn) {
+    for bi in 0..t.building.len() {
+        let bid = t.building[bi]
+        let .Some(bidx) = w.bld_idx(bid) else { continue }
+        let b_pt = PointF { x: w.blds[bidx].x, z: w.blds[bidx].z }; let b_type = w.blds[bidx].type_id
+        let near: Vec<i32> = []
+        if t.abroad.len() > 0u64 {
+            for src in 0..2u64 {
+                let list = if src == 0u64 { t.villagers.view_of() } else { t.abroad.view_of() }
+                for i in 0..list.len() {
+                    if w.unit_idx(list[i]) is .Some(ui) && reachable(w, ui, .Building(bidx)) { near.push(list[i]) }
+                }
+            }
+        } else {
+            for i in 0..t.villagers.len() { near.push(t.villagers[i]) }
+        }
+        let taken = false
+        for i in 0..near.len() {
+            if w.unit_idx(near[i]) is .Some(ui) && w.units[ui].ord is .Some(.Target(tg)) && tg.kind == .Build {
+                if tg.id == bid { taken = true; break }
+                for qi in 0..w.units[ui].q.len() { if order_has_id(w.units[ui].q[qi], bid) { taken = true; break } }
+                if taken { break }
+            }
+        }
+        if !taken {
+            let need = if b_type == .Castle || b_type == .Wonder { 6i32 } else { 2i32 }
+            let v = nearest_villagers(w, near.view_of(), b_pt, need)
+            if v.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { send_builders(mut w, t.pid, v.view_of(), bid) }
+        }
+    }
+}
+
+pub fn ai_start_building(
+    mut w: World, mut t: AiTurn, btype: BuildingId, near: PointF, r0: f64, r1: f64, crew_opt: Option<[i32]> = .None,
+) -> Option<i32> {
+    let pid = t.pid; let p_u = pid.to_u64(); let k = "${btype.as_str()}T"
+    let cd_t: f64 = match w.players[p_u].ai { .Some(ai) => mind_cd_get(ai, k.clone()) ?? 0.0, .None => 0.0 }
+    if bld_ok(w, pid, btype) is .Some(_) || !can_pay(w.players[p_u], b_cost(w.players[p_u], btype)) || cd_t > w.time { return .None }
+    if !ai_free(w, mut t, AI_SEND) { return .None }
+    let from_id: Option<i32> = if w.limits.wide {
+        match crew_opt { .Some(cr) => if cr.len() > 0u64 { .Some(cr[0u64]) } else { .None }, .None => .None }
+    } else { .None }
+    let pad = if btype == .Farm { 0i32 } else { 1i32 }
+    let q = find_place(w, pid, btype, near, r0, r1, pad, from_id)
+    if q is .None && w.limits.wide && from_id is .None && t.no_land { q = find_place(w, pid, btype, near, r0, r1, 0i32, .None) }
+    let .Some((qx, qz)) = q else {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            mind_cd_set(mut ai, k, w.time + 12.0); w.players[p_u].ai = .Some(move ai)
+        }
+        return .None
+    }
+    let .Some(bidx) = place(mut w, pid, btype, qx, qz) else { return .None }
+    let bid = w.blds[bidx].id; let b_pt = PointF { x: w.blds[bidx].x, z: w.blds[bidx].z }
+    let _ = ai_act(mut w, mut t, AI_SEND)
+    match crew_opt {
+        .Some(cr) => send_builders(mut w, pid, cr, bid)
+        .None => { let v = nearest_villagers(w, t.villagers.view_of(), b_pt, town_crew_size(btype)); send_builders(mut w, pid, v.view_of(), bid) }
+    }
+    .Some(bid)
+}
+
+priv fn town_crowded(w: World, btype: BuildingId, x: i32, z: i32, s: i32, pad: i32) -> bool {
+    let n = w.n
+    for b in (z - pad)..(z + s + pad) {
+        for a in (x - pad)..(x + s + pad) {
+            if a < 0i32 || b < 0i32 || a >= n || b >= n { return true }
+            let id = w.occ[(b * n + a).to_u64()]
+            if id != 0i32 {
+                let farm_ok = btype == .Farm && match w.get_ref(id) { .Some(.Building(bi)) => w.blds[bi].type_id == .Farm, _ => false }
+                if !farm_ok { return true }
+            }
+        }
+    }
+    false
+}
+
+pub fn find_place(
+    w: World, pid: i32, btype: BuildingId, near: PointF, r0: f64, r1: f64, pad: i32 = 1i32, crew_id: Option<i32> = .None,
+) -> Option<(i32, i32)> {
+    let s = bld_w(btype); let half = s.to_f64() / 2.0; let is_water = bld_water(btype)
+    let from = match w.players[pid.to_u64()].ai { .Some(ai) => ai.home, .None => near }
+    let base_c: i32 = match w.nav.nearest(from.x, from.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32) {
+        .Some(pt) => w.nav.comp_at(pt.x, pt.z, DOM_LAND), .None => 0i32
+    }
+    let comp: i32 = match crew_id {
+        .Some(cid) => match w.unit_idx(cid) {
+            .Some(ui) => { let cc = w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_LAND); if cc != 0i32 { cc } else { base_c } }
+            .None => base_c
+        }
+        .None => base_c
+    }
+    let best: Option<(i32, i32)> = .None; let bs: f64 = 1.0e9
+    let z = js_to_i32(std.f64.floor(near.z - r1)); let z_max = near.z + r1
+    let x_min = js_to_i32(std.f64.floor(near.x - r1)); let x_max = near.x + r1
+    while z.to_f64() <= z_max {
+        let x = x_min
+        while x.to_f64() <= x_max {
+            let cx = x.to_f64() + half; let cz = z.to_f64() + half
+            let dist_c = fmax(std.f64.abs(cx - near.x), std.f64.abs(cz - near.z))
+            if dist_c >= r0 && dist_c <= r1 {
+                let score = hypot(cx - near.x, cz - near.z) + ((x * 7i32 + z * 13i32) % 5i32).to_f64() * 0.25
+                if score < bs && can_place(w, btype, x, z, 0u8, pid) && (is_water || !town_crowded(w, btype, x, z, s, pad)) {
+                    let rect = Rect { x0: x.to_f64(), z0: z.to_f64(), x1: (x + s).to_f64(), z1: (z + s).to_f64() }
+                    if comp == 0i32 || w.nav.touches(rect, DOM_LAND, comp) { bs = score; best = .Some((x, z)) }
+                }
+            }
+            x += 1i32
+        }
+        z += 1i32
+    }
+    best
+}

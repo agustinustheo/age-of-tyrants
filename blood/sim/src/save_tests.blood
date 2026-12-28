@@ -1,0 +1,111 @@
+/// Golden parity tests for save/load (v1..v5), untrusted save validation, checksum, and spectator copy/paste. Zero `pub` items.
+namespace tyrants.sim
+
+priv fn make_test_cfg(map: MapId, size: i32, seed: i32, land: Option<u8>, start: Option<StartId>, ai: Option<DifficultyId>) -> BattleConfig {
+    BattleConfig {
+        map, size, land, seed, start, pop_cap: .Some(150i32),
+        players: [
+            SeatConfig { name: "P1", faction: .Iron, color: "#c62f1f", team: .Some(1i32), ai },
+            SeatConfig { name: "P2", faction: .Sapphire, color: "#2c5fd0", team: .Some(2i32), ai: .Some(.Hard) },
+        ],
+    }
+}
+
+test "golden 1: old-save.json loads and matches old-save-trace.json[0] exactly" {
+    provide { std.sys.SystemFs } {
+        let save_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save.json") catch { _ => { assert false; return } }
+        let trace_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save-trace.json") catch { _ => { assert false; return } }
+        let doc = std.json.Doc.parse(trace_text) catch { _ => { assert false; return } }
+        let .Some(expected_hash) = (doc.root().at(0u64) ?? doc.root()).as_str() else { assert false; return }
+        assert read_save(save_text) is .Ok
+        let w = World.from_save_json(save_text) catch { _ => { assert false; return } }
+        assert hash_world(w) == expected_hash
+        assert w.tick == 9000i32 && w.nid == 2328i32 && w.units.len() == 134u64 && w.blds.len() == 39u64 && w.ress.len() == 2101u64 && w.players.len() == 4u64
+        let resaved = save_world_json(w); assert read_save(resaved) is .Ok
+        let sum_before = checksum(w)
+        reload_world_json(mut w, resaved) catch { _ => { assert false; return } }
+        assert checksum(w) == sum_before && hash_world(w) == expected_hash
+    }
+}
+
+test "golden 2: fresh worlds save/validate/reload round-trip on all 5 map types, v1 upgrade & Cursor config" {
+    let maps: [MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]
+    let lands: [Option<u8>; 5] = [.None, .Some(2u8), .Some(3u8), .Some(4u8), .Some(5u8)]
+    let sizes: [i32; 5] = [80i32, 96i32, 80i32, 96i32, 139i32]
+    for i in 0..5u64 {
+        let w = World.new_fresh(make_test_cfg(maps[i], sizes[i], 101i32 + i.to_i32() * 7i32, lands[i], .Some(.High), .None))
+        let saved = save_world_json(w); assert read_save(saved) is .Ok
+        let hb = hash_world(w); let sb = checksum(w)
+        let doc = std.json.Doc.parse(saved) catch { _ => { assert false; return } }
+        assert ((doc.root().get("v") ?? doc.root()).as_i64() ?? -1i64).to_i32() == format_of(lands[i])
+        reload_world_json(mut w, saved) catch { _ => { assert false; return } }
+        assert checksum(w) == sb && hash_world(w) == hb
+        let w2 = World.from_save_json(saved) catch { _ => { assert false; return } }
+        assert checksum(w2) == sb && hash_world(w2) == hb
+    }
+    let w1 = World.new_fresh(make_test_cfg(.Plains, 80i32, 17i32, .None, .Some(.Standard), .None))
+    let b0_id = w1.blds[0u64].id
+    let v1 = "{\"v\":1,\"cfg\":{\"map\":\"plains\",\"size\":80,\"seed\":17,\"players\":[{\"name\":\"P1\",\"faction\":\"iron\",\"color\":\"#c62f1f\",\"team\":1,\"ai\":null},{\"name\":\"P2\",\"faction\":\"sapphire\",\"color\":\"#2c5fd0\",\"team\":2,\"ai\":\"hard\"}]},\"tick\":5,\"time\":0.25,\"nid\":10,\"over\":null,\"hold\":{},\"remap\":[],\"projs\":[],\"units\":[],\"blds\":[{\"id\":$b0_id,\"k\":\"b\",\"type\":\"tc\",\"owner\":1,\"tx\":10,\"tz\":10,\"w\":4,\"d\":4,\"rot\":0,\"x\":12,\"z\":12,\"r\":2,\"max\":2400,\"hp\":2400,\"done\":true,\"prog\":1,\"q\":[],\"rally\":null,\"gar\":[],\"cd\":0,\"food\":0,\"wk\":0,\"relics\":0,\"born\":0,\"fire\":0,\"known\":1}],\"ress\":[],\"players\":[{\"res\":{},\"age\":0,\"techs\":[],\"dead\":false,\"exp\":null},{\"res\":{\"f\":200,\"w\":200,\"g\":100,\"s\":200},\"age\":0,\"techs\":[],\"stat\":{\"kills\":0,\"lost\":0,\"razed\":0,\"gathered\":0,\"trained\":0,\"converted\":0},\"market\":{\"f\":100,\"w\":100,\"s\":130},\"dead\":false,\"ai\":null,\"exp\":null},{\"res\":{\"f\":200,\"w\":200,\"g\":100,\"s\":200},\"age\":0,\"techs\":[],\"stat\":{\"kills\":0,\"lost\":0,\"razed\":0,\"gathered\":0,\"trained\":0,\"converted\":0},\"market\":{\"f\":100,\"w\":100,\"s\":130},\"dead\":false,\"ai\":null,\"exp\":null}]}"
+    assert read_save(v1) is .Ok
+    let loaded = World.from_save_json(v1) catch { _ => { assert false; return } }
+    assert loaded.blds.len() == 1u64 && loaded.blds[0u64].known == .Some(2i32) && loaded.players[2u64].ai_level == .Some(.Hard)
+
+    let raw_bytes = std.bytes.of_str("{\"map\":\"fjord\",\"size\":139,\"land\":5,\"seed\":77,\"players\":[{\"name\":\"Ada\",\"faction\":\"sky\",\"color\":\"#fff\",\"team\":1,\"ai\":null},{\"name\":\"Bot\",\"faction\":\"jade\",\"color\":\"#2f8f4e\",\"ai\":\"brutal\"}],\"start\":\"tyrant\",\"popCap\":120,\"speed\":1.5}")
+    let cfg = parse_battle_config(std.json.Cursor.new(raw_bytes.view_of())) catch { _ => { assert false; return } }
+    assert cfg.map == .Fjord && cfg.size == 139i32 && cfg.land == .Some(5u8) && cfg.seed == 77i32 && cfg.start == .Some(.Tyrant)
+    assert cfg.pop_cap == .Some(120i32) && cfg.speed == .Some(1.5) && cfg.players.len() == 2u64 && cfg.players[0u64].name == "Ada" && cfg.players[1u64].ai == .Some(.Brutal)
+}
+
+test "golden 3: exact copy/paste round-trip and validation rejections" {
+    let w = World.new_fresh(make_test_cfg(.Plains, 80i32, 33i32, .Some(3u8), .Some(.High), .Some(.Normal)))
+    let dst = World.new_fresh(make_test_cfg(.Plains, 80i32, 33i32, .Some(3u8), .Some(.High), .Some(.Normal)))
+    w.tick = 123i32; assert w.units.len() >= 2u64
+    let u0_id = w.units[0u64].id
+    w.units[0u64].path = .Some([PointF { x: 10.5, z: 11.5 }, PointF { x: 12.25, z: 13.75 }])
+    w.units[0u64].px = w.units[0u64].x - 0.5; w.units[0u64].pz = w.units[0u64].z + 0.5
+    let dead_u = w.units[1u64].id; w.units[1u64].dead = true; w.ent_clear(dead_u)
+    let r0_id = w.ress[0u64].id
+    w.ress[0u64].x = w.ress[0u64].x + 0.12345; w.ress[0u64].z = w.ress[0u64].z + 0.04321
+    w.ress[0u64].amt = 77.654321; w.ress[0u64].wk = 2i32; w.ress[0u64].wk2 = .Some(1i32); w.ress[0u64].wt = .Some(120i32)
+    let goal = w.map.starts[0u64].z * w.n + w.map.starts[0u64].x
+    let f = Field.new(w.n, goal, 0u8, 1i32, w.tick, w.nav.shut); let _ = f.spread(w.nav, goal + 1i32, 20i32)
+    w.nav.fields = [move f]; w.players[1u64].vis[5u64] = 1u8
+    let copied = copy_world_json(w)
+    assert read_copy(copied, dst) && paste_world_json(mut dst, copied)
+    assert checksum(dst) == checksum(w) && dst.units[0u64].id == u0_id && dst.units[0u64].px == dst.units[0u64].x && dst.units[0u64].pz == dst.units[0u64].z
+    w.units[0u64].px = w.units[0u64].x; w.units[0u64].pz = w.units[0u64].z
+    assert hash_world(dst) == hash_world(w) && dst.ress[0u64].x == w.ress[0u64].x && dst.ress[0u64].amt == 77.654321
+    assert dst.units[0u64].path is .Some(dp) && dp.len() == 2u64 && dp[0u64].x == 10.5 && dp[1u64].z == 13.75
+    assert dst.get_ref(dead_u) is .None && dst.ress[0u64].id == r0_id && dst.ress[0u64].wk == 2i32 && dst.ress[0u64].wk2 == .Some(1i32) && dst.ress[0u64].wt == .Some(120i32)
+    assert dst.players[1u64].vis[5u64] == 1u8 && dst.nav.shut == w.nav.shut && dst.nav.fields.len() == 1u64 && dst.nav.fields[0u64].goal == goal
+
+    w.nav.open(0u64); w.nav.dirty = true; w.nav.changed = false
+    let copied_dirty = copy_world_json(w)
+    assert read_copy(copied_dirty, dst) && paste_world_json(mut dst, copied_dirty) && dst.nav.dirty && !dst.nav.changed && dst.nav.opened.len() == 1u64 && dst.nav.opened[0u64] == 0i32
+
+    assert !read_copy("not json", dst) && !read_copy("null", dst) && !read_copy(save_world_json(w), dst)
+    assert !read_copy(copied.replace("\"more\":{", "\"more\":1,\"x\":{"), dst)
+    assert !read_copy(copied.replace("\"names\":[", "\"names\":[[1,2]],\"_n\":["), dst)
+    assert !read_copy(copied.replace("\"shut\":", "\"shut\":-1,\"_s\":"), dst)
+    assert !read_copy(copied.replace("\"paths\":[", "\"paths\":[[1,[[null,2]]]],\"_p\":["), dst)
+    assert !read_copy(copied_dirty.replace("\"changed\":false", "\"changed\":1"), dst)
+    assert !read_copy(copied, World.new_fresh(make_test_cfg(.Plains, 96i32, 33i32, .Some(3u8), .Some(.High), .Some(.Normal))))
+}
+
+test "golden 4: read_save rejects newer versions, unknown names, and damaged payloads" {
+    let good = save_world_json(World.new_fresh(make_test_cfg(.Plains, 80i32, 5i32, .Some(3u8), .Some(.Standard), .None)))
+    assert read_save(good) is .Ok
+    assert read_save("{\"v\":99}") == .Fault(.Newer) && read_save("{\"v\":6}") == .Fault(.Newer)
+    assert read_save(good.replace("\"faction\":\"iron\"", "\"faction\":\"dragon\"")) == .Fault(.Newer)
+    assert read_save(good.replace("\"type\":\"villager\"", "\"type\":\"spaceship\"")) == .Fault(.Newer)
+    assert read_save(good.replace("\"map\":\"plains\"", "\"map\":\"volcano\"")) == .Fault(.Newer)
+    assert read_save(good.replace("\"type\":\"tc\"", "\"type\":\"skyscraper\"")) == .Fault(.Newer)
+    assert read_save(good.replace("\"techs\":[]", "\"techs\":[\"lasers\"]")) == .Fault(.Newer)
+    assert read_save(good.replace("\"land\":3", "\"land\":99")) == .Fault(.Newer)
+    assert read_save("") == .Fault(.Damaged) && read_save("{broken") == .Fault(.Damaged) && read_save("null") == .Fault(.Damaged) && read_save("[]") == .Fault(.Damaged)
+    assert read_save(good[0..good.len() / 2u64].clone()) == .Fault(.Damaged)
+    assert read_save(good.replace("\"size\":80", "\"size\":999")) == .Fault(.Damaged)
+    assert read_save(good.replace("\"#c62f1f\"", "\"red\"")) == .Fault(.Damaged)
+    assert read_save(good.replace("\"type\":\"villager\"", "\"type\":\"<img src=x>\"")) == .Fault(.Damaged)
+    assert read_save(good.replace("\"hold\":{}", "\"hold\":{\"9relics\":10}")) == .Fault(.Damaged)
+}

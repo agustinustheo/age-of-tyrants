@@ -1,0 +1,183 @@
+/// Rules, maps, difficulties, map sizes, and battle player color assignment matching
+/// `packages/sim/src/data/rules.ts`, `colors.ts`, and `MAP_SIZES` / `landFor` from `land.ts`.
+namespace tyrants.sim
+
+pub const AGES: [str; 4] = ["Nesting Age", "Feather Age", "Fang Age", "Tyrant Age"]
+pub const MAP_SIZE_TILES: [i32; 5] = [80i32, 96i32, 108i32, 120i32, 132i32]
+
+pub fn next_age(age: u8) -> Option<TechId> {
+    match age { 0u8 => .Some(.Age1), 1u8 => .Some(.Age2), 2u8 => .Some(.Age3), _ => .None }
+}
+
+pub fn res_name(k: ResourceKey) -> str {
+    match k { .F => "Food", .W => "Wood", .G => "Gold", .S => "Stone" }
+}
+
+pub fn formation_def(id: FormationId) -> Named {
+    match id {
+        .Line => Named.new("Line", "Broad ranks: melee in front, ranged behind, siege at the rear.")
+        .Box => Named.new("Box", "Sturdy units outside, archers, shamans and siege inside.")
+        .Stagger => Named.new("Spread", "Wide gaps. A bomb or rock still hurts whoever it lands on, but few others. Weak against infantry up close.")
+        .Flank => Named.new("Flank", "Two wings with a wide gap between them, to strike from both sides.")
+    }
+}
+
+pub fn stance_def(id: StanceId) -> Named {
+    match id {
+        .Aggressive => Named.new("Aggressive", "Chase any enemy in sight.")
+        .Defensive => Named.new("Defensive", "Engage nearby enemies, then return to post.")
+        .Stand => Named.new("Stand ground", "Never move; attack only what comes in range.")
+        .Passive => Named.new("No attack", "Hold fire.")
+    }
+}
+
+pub fn opponents(n: i32) -> u64 {
+    if n <= 1i32 { 1u64 } else if n >= 5i32 { 5u64 } else { n.to_u64() }
+}
+
+pub fn map_size_def(id: MapSizeId) -> MapSizeDef {
+    match id {
+        .Small => MapSizeDef { name: "Small", desc: "Your enemies are close by.", tiles: [80i32, 96i32, 108i32, 120i32, 132i32] }
+        .Standard => MapSizeDef { name: "Standard", desc: "Room for several towns, with treasure between you and your enemies.", tiles: [139i32, 167i32, 187i32, 208i32, 229i32] }
+        .Large => MapSizeDef { name: "Large", desc: "Long marches, and the most land to explore.", tiles: [160i32, 192i32, 216i32, 240i32, 264i32] }
+    }
+}
+
+pub fn map_size_tiles(size: MapSizeId, opp: u64) -> i32 {
+    map_size_def(size).tiles[opponents(opp.to_i32()) - 1u64]
+}
+
+pub fn newest_land(size: MapSizeId) -> u8 {
+    match size { .Small => 3u8, .Standard | .Large => 5u8 }
+}
+
+pub fn land_for(size: MapSizeId, foes: i32) -> (i32, u8) {
+    (map_size_tiles(size, opponents(foes)), newest_land(size))
+}
+
+pub fn map_def(id: MapId) -> MapDef {
+    match id {
+        .Plains => MapDef { name: "Golden Steppe", desc: "Open grassland and scattered woods. Fast raids, early battles.", biome: .Steppe }
+        .River => MapDef { name: "The Long River", desc: "A winding river with shallow fords splits the land. Boats and crocodiles matter.", biome: .Forest }
+        .Isles => MapDef { name: "Shattered Isles", desc: "Islands in an open sea. Win with ships, by swimming, or from the sky.", biome: .Forest }
+        .Dunes => MapDef { name: "Dune Sea", desc: "Desert with little water and little wood. Gold is plentiful.", biome: .Desert }
+        .Fjord => MapDef { name: "Frostfjord", desc: "Snowbound pine forest along deep, cold water. Ships matter here.", biome: .Snow }
+    }
+}
+
+priv const DIFF_THINK_TICKS_TBL: [i32; 4] = [52i32, 48i32, 24i32, 12i32]
+priv const DIFF_ECO_TBL: [f64; 4] = [0.65, 1.0, 1.0, 1.4]
+
+pub fn diff_think_ticks(id: DifficultyId) -> i32 { DIFF_THINK_TICKS_TBL[id.index()] }
+pub fn diff_eco(id: DifficultyId) -> f64 { DIFF_ECO_TBL[id.index()] }
+
+pub fn difficulty_def(id: DifficultyId) -> DifficultyDef {
+    match id {
+        .Easy => DifficultyDef { name: "Squire", desc: "Slow and peaceful. Good for a first battle.", apm: 18.0, react: 8.0, keen: .None, eco: 0.65, vills: 22.0, army: 10.0, think: 2.6, start: 0.0, calm: .Some(840.0), grow: .Some(1.0), bands: .Some(true), most: .Some(14.0), troops: .Some(6.0) }
+        .Normal => DifficultyDef { name: "Knight", desc: "An even fight. Plays by the same rules as you.", apm: 21.0, react: 4.0, keen: .None, eco: 1.0, vills: 42.0, army: 16.0, think: 2.4, start: 0.0, calm: .None, grow: .None, bands: .None, most: .None, troops: .None }
+        .Hard => DifficultyDef { name: "Warlord", desc: "A strong player with the same rules as you. Hard to beat.", apm: 40.0, react: 2.5, keen: .Some(true), eco: 1.0, vills: 62.0, army: 22.0, think: 1.2, start: 0.0, calm: .None, grow: .None, bands: .None, most: .None, troops: .None }
+        .Brutal => DifficultyDef { name: "Tyrant", desc: "Unfair: gathers, trains and researches 40% faster and starts richer.", apm: 120.0, react: 1.2, keen: .Some(true), eco: 1.4, vills: 78.0, army: 28.0, think: 0.6, start: 300.0, calm: .None, grow: .None, bands: .None, most: .None, troops: .None }
+    }
+}
+
+priv const ALIKE_SQ: f64 = 21025.0
+
+priv fn parse_hex_pair(c: str, start: u64) -> f64 {
+    let sub: view str = c[start..start + 2u64]
+    (std.num.parse_i64_radix(sub.to_owned(), 16u8) ?? 0i64).to_f64()
+}
+
+priv fn color_apart(a: str, b: str) -> f64 {
+    let r = parse_hex_pair(a, 1u64)
+    let g = parse_hex_pair(a, 3u64)
+    let u = parse_hex_pair(a, 5u64)
+    let s = parse_hex_pair(b, 1u64)
+    let h = parse_hex_pair(b, 3u64)
+    let v = parse_hex_pair(b, 5u64)
+    let red = (r + s) / 512.0
+    (2.0 + red) * (r - s) * (r - s) + 4.0 * (g - h) * (g - h) + (3.0 - red) * (u - v) * (u - v)
+}
+
+priv fn color_nearest(c: str, others: [str]) -> f64 {
+    if others.len() == 0u64 { return 1.0e308 }
+    let best = color_apart(c, others[0])
+    for i in 1..others.len() { best = fmin(best, color_apart(c, others[i])) }
+    best
+}
+
+pub fn battle_colors(factions: Vec<Option<FactionId>>) -> Vec<Option<str>> {
+    let used: Vec<str> = []
+    let own: Vec<Option<str>> = []
+    for i in 0..factions.len() {
+        if factions[i] is .Some(fid) {
+            let c = faction_def(fid).color
+            if color_nearest(c, used.view_of()) < ALIKE_SQ { own.push(.None) }
+            else { used.push(c.clone()); own.push(.Some(c)) }
+        } else { own.push(.None) }
+    }
+    let spare: Vec<str> = []
+    for i in 0..8u64 { spare.push(PLAYER_COLORS[i].clone()) }
+    spare.push("#ece6d6")
+    spare.push("#e86fb0")
+    let out: Vec<Option<str>> = []
+    for i in 0..own.len() {
+        if own[i] is .Some(c) { out.push(.Some(c.clone())) }
+        else if factions[i] is .None { out.push(.None) }
+        else {
+            let best = spare[0].clone()
+            let best_d = color_nearest(best, used.view_of())
+            for j in 1..spare.len() {
+                let d = color_nearest(spare[j], used.view_of())
+                if d > best_d { best_d = d; best = spare[j].clone() }
+            }
+            used.push(best.clone())
+            out.push(.Some(move best))
+        }
+    }
+    out
+}
+
+pub fn battle_colors_all(factions: Vec<FactionId>) -> Vec<str> {
+    let opts: Vec<Option<FactionId>> = []
+    for i in 0..factions.len() { opts.push(.Some(factions[i])) }
+    let res = battle_colors(opts)
+    let out: Vec<str> = []
+    for i in 0..res.len() {
+        out.push(match res[i] { .Some(s) => s.clone(), .None => PLAYER_COLORS[0].clone() })
+    }
+    out
+}
+
+pub fn ages_to_json() -> JsonVal {
+    let items: Vec<JsonVal> = []
+    for i in 0..4u64 { items.push(.Str(AGES[i].clone())) }
+    .Arr(move items)
+}
+
+pub fn res_to_json() -> JsonVal {
+    .Obj([("f", .Str(res_name(.F))), ("w", .Str(res_name(.W))), ("g", .Str(res_name(.G))), ("s", .Str(res_name(.S)))])
+}
+
+pub fn formations_to_json() -> JsonVal {
+    .Obj([("line", formation_def(.Line).to_json()), ("box", formation_def(.Box).to_json()), ("stagger", formation_def(.Stagger).to_json()), ("flank", formation_def(.Flank).to_json())])
+}
+
+pub fn stances_to_json() -> JsonVal {
+    .Obj([("aggressive", stance_def(.Aggressive).to_json()), ("defensive", stance_def(.Defensive).to_json()), ("stand", stance_def(.Stand).to_json()), ("passive", stance_def(.Passive).to_json())])
+}
+
+pub fn map_size_to_json() -> JsonVal {
+    .Obj([("1", .Int(MAP_SIZE_TILES[0].to_i64())), ("2", .Int(MAP_SIZE_TILES[1].to_i64())), ("3", .Int(MAP_SIZE_TILES[2].to_i64())), ("4", .Int(MAP_SIZE_TILES[3].to_i64())), ("5", .Int(MAP_SIZE_TILES[4].to_i64()))])
+}
+
+pub fn map_sizes_to_json() -> JsonVal {
+    .Obj([("small", map_size_def(.Small).to_json()), ("standard", map_size_def(.Standard).to_json()), ("large", map_size_def(.Large).to_json())])
+}
+
+pub fn maps_to_json() -> JsonVal {
+    .Obj([("plains", map_def(.Plains).to_json()), ("river", map_def(.River).to_json()), ("isles", map_def(.Isles).to_json()), ("dunes", map_def(.Dunes).to_json()), ("fjord", map_def(.Fjord).to_json())])
+}
+
+pub fn difficulty_to_json() -> JsonVal {
+    .Obj([("easy", difficulty_def(.Easy).to_json()), ("normal", difficulty_def(.Normal).to_json()), ("hard", difficulty_def(.Hard).to_json()), ("brutal", difficulty_def(.Brutal).to_json())])
+}

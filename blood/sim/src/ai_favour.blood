@@ -1,0 +1,76 @@
+/// Faction favourite unit selection matching `packages/sim/src/ai/favour.ts`.
+namespace tyrants.sim
+
+/// Soldiers it wants first, whatever they are, and as many again for each age.
+priv const AI_FAVOUR_BASE: i32 = 5i32
+/// How likely a building that can train the favourite does.
+pub const AI_SURE: f64 = 0.8
+
+pub struct Favourite {
+    pub unit_type: UnitId
+    /// Building IDs where it can train one now.
+    pub at: Vec<i32>
+}
+
+/// The best its faction has that it could train now, or `.None` while it needs anyone it can get.
+pub fn ai_favourite(w: World, t: AiTurn, military: [i32]) -> Option<Favourite> {
+    let p_u = t.pid.to_u64()
+    let age = w.players[p_u].age.to_i32()
+    let mil_len = military.len().to_i32()
+    if t.threat is .Some(_) || mil_len < AI_FAVOUR_BASE * (1i32 + age) {
+        return .None
+    }
+    let fac = w.players[p_u].faction
+    let best = faction_def(fac).ai.best
+    let mil_f = military.len().to_f64()
+    for i in 0..best.len() {
+        let utype = best[i].0
+        let most = best[i].1
+        let cnt: f64 = 0.0
+        for mi in 0..military.len() {
+            if w.unit_idx(military[mi]) is .Some(ui) {
+                if w.units[ui].type_id == utype {
+                    cnt = cnt + 1.0
+                }
+            }
+        }
+        if unit_ok(w.players[p_u], utype) is .Some(_) || cnt >= most * mil_f {
+            continue
+        }
+        if t.no_land && unit_def(utype).domain == .Land {
+            continue
+        }
+        let at: Vec<i32> = []
+        for bi in 0..t.done.len() {
+            let bid = t.done[bi]
+            if w.bld_idx(bid) is .Some(bidx) {
+                let unlocked = unlocked_units(fac, w.blds[bidx].type_id)
+                if unlocked.contains(utype) {
+                    at.push(bid)
+                }
+            }
+        }
+        if at.len() > 0u64 {
+            return .Some(Favourite { unit_type: utype, at })
+        }
+    }
+    .None
+}
+
+/// Whether the price of the favourite is still there after buying this.
+pub fn ai_leaves(w: World, t: AiTurn, cost: Cost, star: Option<Favourite>) -> bool {
+    let .Some(fav) = star else {
+        return true
+    }
+    let p_u = t.pid.to_u64()
+    let price = w.players[p_u].us[fav.unit_type.index()].cost
+    let ks = cost.keys()
+    for i in 0..ks.len() {
+        let k = ks[i]
+        let pa = price.amount(k)
+        if pa != 0.0 && w.players[p_u].res.get(k) - t.reserved.amount(k) - cost.amount(k) < pa {
+            return false
+        }
+    }
+    true
+}

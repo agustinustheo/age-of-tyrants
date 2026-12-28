@@ -1,0 +1,61 @@
+/// The computer player matching `packages/sim/src/ai/think.ts`.
+namespace tyrants.sim
+
+priv fn ai_jobs() -> Vec<(JobId, fn(mut World, mut AiTurn) -> ())> {
+    [
+        (.Aid, ai_watch_allies),
+        (.Aid, ai_help_allies),
+        (.Villagers, ai_train_villagers),
+        (.Houses, ai_build_house),
+        (.Age, ai_plan_next_age),
+        (.Wonder, ai_end_draw),
+        (.Town, ai_build_town),
+        (.Sites, ai_send_builders_to_sites),
+        (.Work, ai_employ_villagers),
+        (.Settlers, ai_employ_settlers),
+        (.Boats, ai_employ_fishers),
+        (.Market, ai_balance_market),
+        (.Research, ai_research_something),
+        (.Train, ai_raise_army),
+        (.Army, ai_command_army),
+        (.Fleet, ai_manage_fleet),
+        (.Relics, ai_fetch_relics),
+        (.Ferries, ai_manage_ferries),
+    ]
+}
+
+/// One decision. How often it comes depends on the difficulty.
+pub fn ai_think(mut w: World, pid: i32) {
+    let p_u = pid.to_u64()
+    let has_ai = w.players[p_u].ai is .Some(_)
+    if !has_ai {
+        return
+    }
+    let n_val: i32 = 0i32
+    let tc_home: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].done && w.blds[bi].type_id == .Tc {
+            tc_home = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z })
+            break
+        }
+    }
+    let taken = std.mem.replace(mut w.players[p_u].ai, .None)
+    if taken is .Some(ai) {
+        ai.n += 1i32
+        n_val = ai.n
+        if tc_home is .Some(hp) {
+            ai.home = hp
+        }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    if n_val % 25i32 == 1i32 {
+        ai_pick_foe(mut w, pid)
+    }
+    let d = difficulty_def(w.players[p_u].ai_level ?? .Normal)
+    let hands = ai_rest(mut w, pid, d)
+    let t = make_ai_turn(w, pid, move hands)
+    ai_save_for_age(w, mut t)
+    ai_save_for_wonder(w, mut t)
+    let jobs = ai_jobs()
+    ai_do_jobs(mut w, mut t, jobs.view_of())
+}

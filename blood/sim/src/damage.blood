@@ -1,0 +1,135 @@
+/// How much a blow takes off, and what the one who is hit does about it, matching `packages/sim/src/damage.ts`.
+namespace tyrants.sim
+
+priv const DANGER_FOR: i32 = 1200i32
+priv const DANGER_PLACES: u64 = 12u64
+
+priv fn note_danger_inline(mut w: World, pid: i32, x: f64, z: f64) {
+    let p_u = pid.to_u64()
+    let has_focus = match w.players[p_u].plan { .Some(pl) => pl.focus is .Some(_), .None => false }
+    if !has_focus { return }
+    if std.mem.replace(mut w.players[p_u].plan, .None) is .Some(plan) {
+        let spots: Vec<Blow> = []
+        if plan.danger is .Some(prev) {
+            for i in 0..prev.len() { if w.tick - prev[i].t < DANGER_FOR { spots.push(prev[i]) } }
+        }
+        let found = false
+        for i in 0..spots.len() {
+            if hypot(spots[i].x - x, spots[i].z - z) < 4.0 { spots[i].t = w.tick; found = true; break }
+        }
+        if !found { spots.push(Blow { x, z, t: w.tick }) }
+        if spots.len() > DANGER_PLACES {
+            let trimmed: Vec<Blow> = []
+            for i in (spots.len() - DANGER_PLACES)..spots.len() { trimmed.push(spots[i]) }
+            spots = move trimmed
+        }
+        plan.danger = .Some(move spots); w.players[p_u].plan = .Some(move plan)
+    }
+}
+
+pub fn height_at(w: World, x: f64, z: f64) -> f64 {
+    let v_stride = w.n + 1i32; let max_c = w.n.to_f64() - 0.001
+    let xc = fmax(0.0, fmin(max_c, x)); let zc = fmax(0.0, fmin(max_c, z))
+    let i = js_to_i32(xc); let j = js_to_i32(zc); let u = xc - i.to_f64(); let v = zc - j.to_f64()
+    let r0 = (j * v_stride + i).to_u64(); let r1 = ((j + 1i32) * v_stride + i).to_u64()
+    (w.map.hgt[r0].to_f64() * (1.0 - u) + w.map.hgt[r0 + 1u64].to_f64() * u) * (1.0 - v)
+        + (w.map.hgt[r1].to_f64() * (1.0 - u) + w.map.hgt[r1 + 1u64].to_f64() * u) * v
+}
+
+pub fn damage_to(w: World, t_ref: EntityRef, m: Damage) -> f64 {
+    let is_b = t_ref is .Building(_)
+    let armour: f64 = match t_ref {
+        .Building(bi) => {
+            let bp = w.blds[bi].owner.to_u64(); let bi_t = w.blds[bi].type_id.index()
+            if m.pierce { w.players[bp].b_p_ar[bi_t] } else { w.players[bp].b_m_ar[bi_t] }
+        }
+        .Unit(ui) => {
+            let up = w.units[ui].owner.to_u64(); let ui_t = w.units[ui].type_id.index()
+            if m.pierce { w.players[up].u_p_ar[ui_t] } else { w.players[up].u_m_ar[ui_t] }
+        }
+        .Resource(_) => 0.0
+    }
+    let a = fmax(0.0, m.atk - armour); let b: f64 = 0.0; let tx: f64 = 0.0; let tz: f64 = 0.0
+    match t_ref {
+        .Building(bi) => {
+            tx = w.blds[bi].x; tz = w.blds[bi].z; b = b + m.bonus.get(.Building)
+            if bld_wall(w.blds[bi].type_id) { b = b + m.bonus.get(.Wall); if m.siege { a = a * 0.7 } }
+        }
+        .Unit(ui) => {
+            tx = w.units[ui].x; tz = w.units[ui].z; let ut = w.units[ui].type_id
+            b = b + m.bonus.for_unit(unit_cat(ut), unit_tags(ut))
+        }
+        .Resource(_) => ()
+    }
+    let x = fmax(1.0, a + b); let dh = m.h - height_at(w, tx, tz)
+    if !is_b && dh > 0.45 { x * 1.25 } else if !is_b && dh < -0.45 { x * 0.8 } else { x }
+}
+
+priv fn notify_hit(mut w: World, t_owner: i32, tx: f64, tz: f64, m_owner: i32, by_opt: Option<EntityRef>, is_bld: bool) {
+    let p_u = t_owner.to_u64()
+    if t_owner != 0i32 && t_owner != m_owner && w.tick.to_f64() > w.players[p_u].alarm {
+        w.players[p_u].alarm = (w.tick + 160i32).to_f64(); w.ev.push(.Alarm { p: t_owner, x: tx, z: tz, b: is_bld })
+    }
+    if t_owner != 0i32 && m_owner != 0i32 && w.players[p_u].ai is .None && w.foe(t_owner, m_owner) {
+        remember_blow(mut w, t_owner, PointF { x: tx, z: tz })
+    }
+    if t_owner != 0i32 && by_opt is .Some(by_ref) && w.players[p_u].ai is .Some(_) && w.foe(t_owner, m_owner) {
+        let by_id = match by_ref { .Unit(bi) => w.units[bi].id, .Building(bi) => w.blds[bi].id, .Resource(ri) => w.ress[ri].id }
+        ai_alarm(mut w, t_owner, tx, tz, by_id, .Some(m_owner))
+    }
+    if w.players[p_u].plan is .Some(_) && t_owner != m_owner { note_danger_inline(mut w, t_owner, tx, tz) }
+}
+
+pub fn hurt_unit(mut w: World, ui: u64, m: Damage) {
+    if ui >= w.units.len() || w.units[ui].dead { return }
+    let by_opt = w.get_ref(m.by)
+    w.units[ui].hp = w.units[ui].hp - damage_to(w, .Unit(ui), m)
+    w.units[ui].last_hit = .Some(w.tick.to_f64())
+    let t_owner = w.units[ui].owner; let tx = w.units[ui].x; let tz = w.units[ui].z
+    notify_hit(mut w, t_owner, tx, tz, m.owner, by_opt, false)
+    if w.units[ui].hp <= 0.0 { kill(mut w, ui, .Some(m.clone())); return }
+    let u_type = w.units[ui].type_id
+    if unit_is_stealth(u_type) { w.units[ui].last_atk = .Some(w.tick.to_f64()) }
+    if unit_cat(u_type) == .Animal {
+        if by_opt is .Some(by_ref) {
+            let has_atk = unit_has_atk(u_type)
+            if unit_is_flee(u_type) || (has_atk && !can_hit_ref(w, ui, by_ref)) {
+                let (bx, bz) = match by_ref { .Unit(bi) => (w.units[bi].x, w.units[bi].z), .Building(bi) => (w.blds[bi].x, w.blds[bi].z), .Resource(ri) => (w.ress[ri].x, w.ress[ri].z) }
+                let a = atan2(tx - bx, tz - bz) + (w.r.next() - 0.5)
+                w.units[ui].run = .Value(TimedPoint { x: tx + sin(a) * 6.0, z: tz + cos(a) * 6.0, t: (w.tick + 70i32).to_f64() })
+            } else if by_ref is .Unit(by_i) && has_atk {
+                let by_id = w.units[by_i].id; w.units[ui].foe = .Some(by_id)
+                let pack: Vec<u64> = []
+                for_near(w, tx, tz, 4.0, { vi => if w.units[vi].type_id == u_type && (w.units[vi].foe ?? 0i32) == 0i32 { pack.push(vi) } })
+                for pi in 0..pack.len() { w.units[pack[pi]].foe = .Some(by_id) }
+            }
+        }
+        return
+    }
+    let .Some(.Unit(by_i)) = by_opt else { return }
+    if w.units[by_i].dead || w.units[ui].ord is .Some(_) { return }
+    let cat = unit_cat(u_type); let worker = cat == .Villager || cat == .Monk
+    let fights = w.units[ui].stance != .Passive && w.units[ui].stance != .Stand
+    let able = can_hit_unit(w, ui, by_i) && comes_to(w, ui, .Unit(by_i)); let by_id = w.units[by_i].id
+    if able && fights {
+        if w.units[ui].home is .None { w.units[ui].home = .Some(PointF { x: tx, z: tz }) }
+        w.units[ui].ord = .Some(.Attack(AttackOrder { id: by_id, auto: .Some(true) })); w.units[ui].path = .None
+    } else if able && cat == .Villager {
+        w.units[ui].ord = .Some(.Attack(AttackOrder { id: by_id, auto: .Some(true) }))
+    } else if (fights || worker) && unit_domain(u_type) == .Land && is_afloat(w, .Unit(by_i)) {
+        step_back(mut w, ui, by_i)
+    }
+}
+
+pub fn hurt_bld(mut w: World, bi: u64, m: Damage) {
+    if bi >= w.blds.len() || w.blds[bi].dead { return }
+    let by_opt = w.get_ref(m.by)
+    w.blds[bi].hp = w.blds[bi].hp - damage_to(w, .Building(bi), m)
+    w.blds[bi].last_hit = .Some(w.tick.to_f64())
+    notify_hit(mut w, w.blds[bi].owner, w.blds[bi].x, w.blds[bi].z, m.owner, by_opt, true)
+    if w.blds[bi].hp <= 0.0 { remove_building(mut w, bi, false, m.owner) }
+}
+
+pub fn hurt_ref(mut w: World, er: EntityRef, m: Damage) {
+    match er { .Unit(ui) => hurt_unit(mut w, ui, m), .Building(bi) => hurt_bld(mut w, bi, m), .Resource(_) => () }
+}

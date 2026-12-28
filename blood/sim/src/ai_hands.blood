@@ -1,0 +1,139 @@
+/// Computer player hand/APM budget matching `packages/sim/src/ai/hands.ts`.
+namespace tyrants.sim
+
+pub const AI_SEND: f64 = 2.0
+pub const AI_CLICK: f64 = 1.0
+priv const AI_AT_ONCE: f64 = 2.0
+priv const AI_KEPT: f64 = 2.0
+priv const AI_SAVED: f64 = 0.2
+priv const AI_SCREEN: f64 = 25.0
+
+@derive(Copy, Eq, Hash, Show)
+pub enum JobId {
+    Villagers, Houses, Age, Wonder, Town, Sites, Work, Settlers,
+    Boats, Market, Research, Train, Aid, Army, Fleet, Relics, Ferries,
+}
+
+priv const ALL_JOBS: [JobId; 17] = [
+    .Villagers, .Houses, .Age, .Wonder, .Town, .Sites, .Work, .Settlers,
+    .Boats, .Market, .Research, .Train, .Aid, .Army, .Fleet, .Relics, .Ferries,
+]
+priv const JOB_NAMES: [str; 17] = [
+    "villagers", "houses", "age", "wonder", "town", "sites", "work", "settlers",
+    "boats", "market", "research", "train", "aid", "army", "fleet", "relics", "ferries",
+]
+
+pub fn JobId.as_str(id: JobId) -> str {
+    for i in 0..17u64 { if ALL_JOBS[i] == id { return JOB_NAMES[i] } }
+    "army"
+}
+
+pub fn JobId.from_str(s: str) -> Option<JobId> {
+    for i in 0..17u64 { if JOB_NAMES[i] == s { return .Some(ALL_JOBS[i]) } }
+    .None
+}
+
+pub struct Hands {
+    pub used: f64
+    pub at: Option<PointF>
+    pub job: JobId
+    pub waited: Option<JobId>
+    pub missed: Vec<JobId>
+    pub urgent: bool
+}
+
+pub fn ai_hands_new(waited: Option<JobId> = .None) -> Hands {
+    Hands { used: 0.0, at: .None, job: .Army, waited, missed: [], urgent: false }
+}
+
+priv fn hands_add_missed(mut h: Hands, id: JobId) {
+    if !h.missed.contains(id) { h.missed.push(id) }
+}
+
+pub fn ai_rest(mut w: World, pid: i32, d: DifficultyDef) -> Hands {
+    let p_u = pid.to_u64()
+    let most = fmax(AI_KEPT + AI_AT_ONCE, d.apm * AI_SAVED)
+    let .Some(ai) = std.mem.replace(mut w.players[p_u].ai, .None) else { return ai_hands_new(.None) }
+    let was_left: f64 = most; let was_t: i32 = w.tick; let waited: Option<JobId> = .None
+    if ai.hands is .Some(ref_h) {
+        was_left = ref_h.left; was_t = ref_h.t
+        if ref_h.next is .Some(ns) { waited = JobId.from_str(ns.clone()) }
+    }
+    let more = (((w.tick - was_t).to_f64() * DT) / 60.0) * (d.apm - most)
+    ai.hands = .Some(HandsState { left: fmin(most, was_left + more), t: w.tick, next: .None })
+    w.players[p_u].ai = .Some(move ai)
+    ai_hands_new(waited)
+}
+
+pub fn ai_free(w: World, mut t: AiTurn, n: f64) -> bool {
+    let left: f64 = match w.players[t.pid.to_u64()].ai {
+        .Some(ai) => match ai.hands { .Some(hs) => hs.left, .None => 0.0 }, .None => 0.0
+    }
+    let ok = t.hands.used + n <= AI_AT_ONCE && left - (if t.hands.urgent { 0.0 } else { AI_KEPT }) >= n
+    let is_waited_used = t.hands.waited is .Some(wd) && t.hands.job == wd && t.hands.used != 0.0
+    if !ok && !is_waited_used { hands_add_missed(mut t.hands, t.hands.job) }
+    ok
+}
+
+pub fn ai_act(mut w: World, mut t: AiTurn, n: f64) -> bool {
+    let p_u = t.pid.to_u64()
+    let has_hands = match w.players[p_u].ai { .Some(ai) => ai.hands is .Some(_), .None => false }
+    if !has_hands || !ai_free(w, mut t, n) { return false }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        if std.mem.replace(mut ai.hands, .None) is .Some(hs) { hs.left = hs.left - n; ai.hands = .Some(move hs) }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    t.hands.used = t.hands.used + n
+    true
+}
+
+pub fn ai_click(mut w: World, mut t: AiTurn, b: PointF) -> bool {
+    if t.hands.at is .Some(at) && hypot(b.x - at.x, b.z - at.z) > AI_SCREEN {
+        hands_add_missed(mut t.hands, t.hands.job); return false
+    }
+    if !ai_act(mut w, mut t, AI_CLICK) { return false }
+    t.hands.at = .Some(b)
+    true
+}
+
+pub fn ai_due(w: World, t: AiTurn, k: i32) -> bool {
+    let n = match w.players[t.pid.to_u64()].ai { .Some(ai) => ai.n, .None => 0i32 }
+    n % k == 0i32 || (t.hands.waited is .Some(wd) && t.hands.job == wd)
+}
+
+priv fn job_is_urgent(t: AiTurn, id: JobId) -> bool { id == .Aid || (t.threat is .Some(_) && id == .Army) }
+
+priv fn job_priority(t: AiTurn, id: JobId) -> i32 {
+    if job_is_urgent(t, id) { 0i32 } else if t.hands.waited is .Some(wd) && id == wd { 1i32 } else { 2i32 }
+}
+
+pub fn ai_do_jobs(mut w: World, mut t: AiTurn, jobs: [(JobId, fn(mut World, mut AiTurn) -> ())]) {
+    let len = jobs.len(); let order: Vec<u64> = []
+    for i in 0..len { order.push(i) }
+    for i in 1..len {
+        let key = order[i]; let kp = job_priority(t, jobs[key].0); let j = i
+        while j > 0u64 && kp < job_priority(t, jobs[order[j - 1u64]].0) { order[j] = order[j - 1u64]; j -= 1u64 }
+        order[j] = key
+    }
+    for oi in 0..len {
+        let idx = order[oi]; let id = jobs[idx].0
+        t.hands.job = id; t.hands.urgent = job_is_urgent(t, id)
+        let f = jobs[idx].1; f(mut w, mut t)
+    }
+    if t.hands.missed.len() > 0u64 && len > 0u64 {
+        let p_u = t.pid.to_u64(); let from: u64 = 0u64
+        if t.hands.waited is .Some(wd) {
+            from = len - 1u64
+            for idx in 0..len { if jobs[idx].0 == wd { from = idx; break } }
+        }
+        let next_job: Option<str> = .None
+        for offset in 0..len {
+            let idx = (from + offset) % len
+            if t.hands.missed.contains(jobs[idx].0) { next_job = .Some(jobs[idx].0.as_str()); break }
+        }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if std.mem.replace(mut ai.hands, .None) is .Some(hs) { hs.next = next_job; ai.hands = .Some(move hs) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    }
+}

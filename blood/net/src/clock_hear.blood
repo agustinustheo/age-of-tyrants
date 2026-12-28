@@ -1,0 +1,332 @@
+/// Tick driver, message dispatcher, and `WsSocketLink` pump (`clock.ts` & `hear.ts`).
+namespace tyrants.net
+
+priv const KEEP_TURNS: i64 = 4000i64
+priv const MAX_SUMS: u64 = 80u64
+
+pub fn match_tick<W: MatchWorld + std.Storable>(
+    mut m: Match, mut w: Option<W>, now: f64, budget_ms: f64 = 14.0,
+) {
+    if m.dead { return }
+    let dt = std.f64.min(1.0, std.f64.max(0.0, now - (m.last ?? now)))
+    m.last = .Some(now); m.now = now
+    follow_connection(mut m)
+    if m.lob is .None {
+        if m.watches { look_on(mut m) } else if m.every(.Hi, 1.2) { hail(mut m) }
+        return
+    }
+    if m.watches {
+        look_on(mut m)
+    } else if !m.host {
+        let need_hi = !m.playing || match m.my_seat() {
+            .Some(s) => !opt_str_eq(s.p, opt_str_or_empty(m.link_id)) || m.link_id is .None
+            .None => true
+        }
+        if need_hi && m.every(.Hi, 1.2) { hail(mut m) }
+    }
+    if !m.host && !m.watches { watch_host(mut m) }
+    if m.host {
+        watch_seats(mut m)
+        serve(mut m)
+        if m.every(.Lob, if m.playing { 2.0 } else { 1.5 }) {
+            if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+                let qs: Vec<f64> = []
+                for i in 0u64..l.seats.len() { qs.push(confirmed(m, (i + 1u64).to_i64()).to_f64()) }
+                l.q = qs; l.s = m.latest_sum_wire()
+                let snap = l.clone()
+                m.lob = .Some(l)
+                m.send(.Lob(snap))
+            }
+        }
+    }
+    if !m.playing || w is .None { return }
+    let up = m.link_up
+    let wait: Option<str> = if up { .None } else { .Some("Connection lost. Trying to reach the others…") }
+    if m.host {
+        if lead_turns(mut m, mut w, dt, up) is .Some(msg) { wait = .Some(msg) }
+    } else if m.watches {
+        if wait is .None && !world_is_over(mut w) { wait = why_still(mut m) }
+    } else {
+        ask_for_turns(mut m)
+    }
+    play_turns(mut m, mut w, dt, budget_ms)
+    if m.host && m.left == 0i64 { give_copy(mut m, mut w) }
+    if !m.host && (m.halt || m.max - m.pos > 40i64) {
+        if m.behind == 0.0 { m.behind = m.now }
+        if wait is .None {
+            wait = .Some(if m.watches || m.now - m.behind < 25.0 {
+                "Catching up with the battle…"
+            } else {
+                "Still catching up. If this goes on, leave the battle and come back from the title screen."
+            })
+        }
+    } else {
+        m.behind = 0.0
+    }
+    if wait != m.waits { m.waits = wait.clone(); m.emit_wait(wait) }
+}
+
+priv fn follow_connection(mut m: Match) {
+    if m.link_id == m.was { return }
+    if m.was is .Some(_) && m.lob is .Some(_) {
+        if m.host {
+            if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+                sit_down(mut m, mut l)
+                l.h = opt_str_or_empty(m.link_id)
+                l.e += 1i64
+                if m.playing { m.st = Map.new(); m.elect = m.now }
+                m.lob = .Some(l)
+            }
+            m.changed()
+        }
+        m.timers.hi = -1.0e9; m.since = m.now
+    } else if m.host && m.lob is .Some(_) && m.link_id is .Some(new_id) {
+        if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+            if l.h.len() == 0u64 { sit_down(mut m, mut l); l.h = new_id.clone() }
+            m.lob = .Some(l)
+        }
+    }
+    m.was = m.link_id.clone()
+}
+
+priv fn lead_turns<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, dt: f64, up: bool) -> Option<str> {
+    let now = m.now
+    if m.born is .None { m.born = .Some(now) }
+    let born = m.born ?? now
+    let heard_all = true
+    let slow: Option<str> = .None
+    if m.lob is .Some(l) {
+        for i in 0u64..l.seats.len() {
+            let s = l.seats[i]
+            let slot = (i + 1u64).to_i64()
+            if s.k != .Human || opt_str_eq(s.g, m.tag) || !m.here(s.p) { continue }
+            match m.st.get_cloned(slot) {
+                .Some(a) => {
+                    if a.top > m.top { heard_all = false }
+                    if !m.gone.contains(slot) && now - a.t < 4.0 && m.pos - a.at > 60i64 { slow = .Some(opt_str_or_empty(s.n)) }
+                }
+                .None => {
+                    heard_all = false
+                    if !m.gone.contains(slot) && now - born < 25.0 { slow = .Some(opt_str_or_empty(s.n)) }
+                }
+            }
+        }
+    }
+    if m.elect != 0.0 && now - m.elect > 1.5 && (now - m.elect > 10.0 || heard_all) {
+        m.elect = 0.0; drop_ahead(mut m); drop_played(mut m)
+    }
+    if !up || m.elect != 0.0 || world_is_over(mut w) { return .None }
+    if m.hush {
+        if m.inbox.len() > 0u64 { emit_turn(mut m, 0i64) }
+        return .None
+    }
+    if slow is .Some(slow_name) {
+        m.hacc = 0.0
+        if m.inbox.len() > 0u64 && m.inbox[0].op == "sync" { emit_turn(mut m, 0i64) }
+        return .Some("Waiting for $slow_name…")
+    }
+    let pace = if m.pace != 0.0 { m.pace } else { m.speed }
+    let turn_dt = (TURN.to_f64()) * tyrants.sim.DT
+    m.hacc += dt * pace
+    while m.hacc >= turn_dt { m.hacc -= turn_dt; emit_turn(mut m, TURN) }
+    .None
+}
+
+priv fn ask_for_turns(mut m: Match) {
+    if m.pend.len() > 0u64 && m.every(.Pend, 0.4) {
+        let c: Vec<SentOrder> = []
+        let n: u64 = 0u64
+        for i in 0u64..m.pend.len() {
+            n += m.pend[i].raw_json.len()
+            if n > CHUNK && c.len() > 0u64 { break }
+            c.push(m.pend[i].clone())
+        }
+        m.send(.C { c: c })
+    }
+    if m.max >= m.top && m.every(.Need, 0.3) {
+        let b = if m.max + 1i64 < m.top + 200i64 { m.max + 1i64 } else { m.top + 200i64 }
+        m.send(.N { a: m.top, b: b })
+    }
+    if (m.halt || m.snap is .Some(_)) && m.now - m.timers.snap > 1.5 {
+        m.timers.snap = m.now
+        let req_n = if m.spoilt > 1i64 { -1.0 } else { match m.snap { .Some(s) => s.n.to_f64(), .None => m.pos.to_f64() } }
+        let miss: Option<Vec<i64>> = match m.snap {
+            .Some(s) => {
+                let xs: Vec<i64> = []
+                for i in 0u64..s.d.len() { if s.d[i] is .None { xs.push(i.to_i64()); if xs.len() >= 60u64 { break } } }
+                .Some(xs)
+            }
+            .None => .None
+        }
+        m.send(.Sn { n: req_n, miss: miss })
+    }
+    if m.every(.Ack, 1.0) { m.send(.A { at: m.pos, top: m.top, h: m.latest_sum_wire() }) }
+}
+
+priv fn play_turns<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, dt: f64, budget_ms: f64) {
+    if m.halt { m.acc = 0.0; return }
+    let ready = m.left + (m.top - m.pos) * TURN
+    let over = if m.host { 0i64 } else { ready - 7i64 }
+    let rate = if m.host { 1.0 }
+        else if over > 0i64 { 1.0 + std.f64.min(40.0, over.to_f64() * 0.08) }
+        else if ready < 3i64 { 0.9 } else { 1.0 }
+    m.acc += dt * m.speed * rate
+    let base_steps = (budget_ms * 50.0).to_i64()
+    let clamped = if base_steps < 200i64 { 200i64 } else { base_steps }
+    let max_steps = if over > 60i64 { (clamped.to_f64() * 2.5).to_i64() } else { clamped }
+    let steps = 0i64
+    let sim_dt = tyrants.sim.DT
+    loop {
+        if m.left == 0i64 {
+            if m.pos >= m.top { m.acc = std.f64.min(m.acc, sim_dt); break }
+            let (tn, tk, ts, tc) = match m.log.get_view(m.pos) {
+                .Some(t) => (t.n, t.k, t.s, t.c.clone())
+                .None => { m.acc = std.f64.min(m.acc, sim_dt); break }
+            }
+            if m.acc < sim_dt && tk != 0i64 { break }
+            m.speed = ts
+            for i in 0u64..tc.len() { apply_order(mut m, mut w, tc[i], tn) }
+            if m.halt || !m.playing { return }
+            m.left = tk
+            if tk == 0i64 { finish_turn(mut m, mut w); continue }
+        }
+        if m.acc < sim_dt { break }
+        world_step(mut w)
+        m.acc -= sim_dt; m.left -= 1i64
+        if m.left == 0i64 { finish_turn(mut m, mut w) }
+        steps += 1i64
+        if steps >= max_steps { m.acc = std.f64.min(m.acc, sim_dt * 2.0); break }
+    }
+}
+
+priv fn finish_turn<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>) {
+    m.pos += 1i64
+    if m.host { give_copy(mut m, mut w) }
+    if m.pos % 16i64 == 0i64 {
+        if world_sum(mut w) is .Some(sum) {
+            m.sums.insert(m.pos, sum)
+            if m.sums.len() > MAX_SUMS {
+                if m.sums.key_view_at(0u64) is .Some(k) { let _ = m.sums.remove(k.to_owned()) }
+            }
+        }
+    }
+    if m.pos - m.base > KEEP_TURNS + 500i64 {
+        let until = m.pos - KEEP_TURNS
+        let i = m.base
+        while i < until { let _ = m.log.remove(i); i += 1i64 }
+        m.base = until
+    }
+}
+
+pub fn match_hear<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, from: str, raw: str) {
+    if m.dead { return }
+    let h = match read_message(raw) { .Some(msg) => msg, .None => return }
+    if h is .Lob(hl) {
+        let (prev_e, prev_h) = match m.lob { .Some(l) => (l.e, l.h.clone()), .None => (-1i64, "") }
+        let w_list = hl.w.clone()
+        let s_pair = hl.s
+        if heed(mut m, from, hl) && m.watches && !m.outdated && (prev_e != hl.e || prev_h != hl.h || m.lob is .Some(_)) {
+            see_room(mut m, w_list, s_pair)
+            m.events.push(.RoomChanged)
+        }
+        return
+    }
+    let (lob_h, slot) = match m.lob {
+        .Some(l) => {
+            let found = for i in 0u64..l.seats.len() {
+                if l.seats[i].k == .Human && opt_str_eq(l.seats[i].p, from) { break (i + 1u64).to_i64() }
+            } else { 0i64 }
+            (l.h.clone(), found)
+        }
+        .None => return
+    }
+    match h {
+        .N { a, b } => if if m.host { slot > 0i64 } else { from == lob_h && !m.watches } {
+            if m.host && (a < m.base || m.top - a > FAR) { resync(mut m, slot) }
+            else { send_turns(mut m, a, b, .None) }
+        }
+        .L { c_json } => if from == lob_h || (m.elect != 0.0 && slot > 0i64) {
+            for i in 0u64..c_json.len() { if read_turn(c_json[i]) is .Some(t) { take_turn(mut m, t) } }
+        }
+        _ => if m.host {
+            hear_as_host(mut m, from, slot, h)
+        } else if from == lob_h {
+            match h {
+                .T(t) => take_turn(mut m, t)
+                .S { n, to, i, z, d } => take_piece(mut m, mut w, n, to, i, z, d)
+                .V { n, i, z, d } => if m.watches { take_copy(mut m, mut w, n, i, z, d) }
+                _ => {}
+            }
+        }
+    }
+}
+
+priv fn hear_as_host(mut m: Match, from: str, slot: i64, h: Heard) {
+    match h {
+        .W { n, at } => { hear_viewer(mut m, from, n, at); return }
+        .Hi(hi) => {
+            let is_w = match m.lob {
+                .Some(l) => for i in 0u64..l.w.len() { if l.w[i].p == from { break true } } else { false }
+                .None => false
+            }
+            if !is_w { greet(mut m, from, hi) }
+            return
+        }
+        _ => {}
+    }
+    if slot <= 0i64 { return }
+    match h {
+        .Bye => absent(mut m, slot, -1.0e9)
+        .C { c } => if m.lob is .Some(l) && l.cfg_json is .Some(_) {
+            for i in 0u64..c.len() {
+                if c[i].q > (m.inq.get_cloned(slot) ?? 0i64) && m.inbox.len() < 400u64 {
+                    let _ = m.inq.put(slot, c[i].q)
+                    accept(mut m, slot, c[i])
+                }
+            }
+        }
+        .A { at, top, h: sum_opt } => {
+            let _ = m.st.put(slot, Progress { at: at, top: top, t: m.now })
+            if m.elect != 0.0 && top > m.top { m.send(.N { a: m.top, b: top }) }
+            if sum_opt is .Some(pair) && std.f64.is_finite(pair.0) && pair.0 >= 0.0 && pair.0 <= 1_000_000_000.0 {
+                let turn = pair.0.to_i64()
+                if turn > m.synced {
+                    if m.sums.get_cloned(turn) is .Some(mine) {
+                        if !std.f64.is_finite(pair.1) || pair.1 < 0.0 || pair.1 != mine.to_f64() {
+                            m.drift += 1i64
+                            m.emit_drift(.Found, turn.to_i32(), 0i32)
+                            resync(mut m, slot)
+                        }
+                    }
+                }
+            }
+        }
+        .Sn { n, miss } => {
+            let blob_opt: Option<Parcel> = match m.blob { .Some(b) => .Some(b.clone()), .None => .None }
+            match blob_opt {
+                .Some(blob) => if std.f64.is_finite(n) && n == blob.n.to_f64() {
+                    match miss { .Some(ms) => ship(mut m, blob, .Some(ms.view_of())), .None => ship(mut m, blob, .None) }
+                } else { resync(mut m, slot) }
+                .None => resync(mut m, slot)
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn pump_ws_link<W: MatchWorld + std.Storable>(
+    mut m: Match, mut w: Option<W>, mut link: WsSocketLink, now: f64, poll_timeout_ms: u64 = 16u64, budget_ms: f64 = 14.0,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let incoming = link.poll_step(poll_timeout_ms)
+    m.sync_link(link.id, link.is_up(), link.peers(), WS_PIECE)
+    for i in 0u64..incoming.len() { match_hear(mut m, mut w, incoming[i].0, incoming[i].1) }
+    match_tick(mut m, mut w, now, budget_ms)
+    let out = m.drain_outbound()
+    for i in 0u64..out.len() {
+        match out[i] {
+            .Send { msg, to } => link.send_msg(encode_message(msg), to, 2000u64) catch { e => m.fault("network", "$e") }
+            .ReportAd(ad) => link.report(ad, 2000u64) catch { e => m.fault("network", "$e") }
+        }
+    }
+    link.tick_heartbeat(std.sys.Clock.now() / 1_000_000u64)
+}

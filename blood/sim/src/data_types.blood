@@ -1,0 +1,376 @@
+/// Data table types and canonical JSON serializers matching `packages/sim/src/data/types.ts` and `cost.ts`.
+namespace tyrants.sim
+
+@derive(Copy, Show)
+pub struct Cost {
+    pub f: f64, pub w: f64, pub g: f64, pub s: f64,
+    pub has_f: bool, pub has_w: bool, pub has_g: bool, pub has_s: bool,
+}
+
+pub fn Cost.empty() -> Cost { Cost { f: 0.0, w: 0.0, g: 0.0, s: 0.0, has_f: false, has_w: false, has_g: false, has_s: false } }
+pub fn Cost.f(f: f64) -> Cost { Cost { f, w: 0.0, g: 0.0, s: 0.0, has_f: true, has_w: false, has_g: false, has_s: false } }
+pub fn Cost.w(w: f64) -> Cost { Cost { f: 0.0, w, g: 0.0, s: 0.0, has_f: false, has_w: true, has_g: false, has_s: false } }
+pub fn Cost.g(g: f64) -> Cost { Cost { f: 0.0, w: 0.0, g, s: 0.0, has_f: false, has_w: false, has_g: true, has_s: false } }
+pub fn Cost.s(s: f64) -> Cost { Cost { f: 0.0, w: 0.0, g: 0.0, s, has_f: false, has_w: false, has_g: false, has_s: true } }
+pub fn Cost.fw(f: f64, w: f64) -> Cost { Cost { f, w, g: 0.0, s: 0.0, has_f: true, has_w: true, has_g: false, has_s: false } }
+pub fn Cost.fg(f: f64, g: f64) -> Cost { Cost { f, w: 0.0, g, s: 0.0, has_f: true, has_w: false, has_g: true, has_s: false } }
+pub fn Cost.wg(w: f64, g: f64) -> Cost { Cost { f: 0.0, w, g, s: 0.0, has_f: false, has_w: true, has_g: true, has_s: false } }
+pub fn Cost.ws(w: f64, s: f64) -> Cost { Cost { f: 0.0, w, g: 0.0, s, has_f: false, has_w: true, has_g: false, has_s: true } }
+pub fn Cost.fwg(f: f64, w: f64, g: f64) -> Cost { Cost { f, w, g, s: 0.0, has_f: true, has_w: true, has_g: true, has_s: false } }
+pub fn Cost.wgs(w: f64, g: f64, s: f64) -> Cost { Cost { f: 0.0, w, g, s, has_f: false, has_w: true, has_g: true, has_s: true } }
+
+pub fn Cost.has(c: Cost, k: ResourceKey) -> bool { match k { .F => c.has_f, .W => c.has_w, .G => c.has_g, .S => c.has_s } }
+pub fn Cost.amount(c: Cost, k: ResourceKey) -> f64 {
+    match k { .F => if c.has_f { c.f } else { 0.0 }, .W => if c.has_w { c.w } else { 0.0 }, .G => if c.has_g { c.g } else { 0.0 }, .S => if c.has_s { c.s } else { 0.0 } }
+}
+pub fn Cost.set(mut c: Cost, k: ResourceKey, v: f64) {
+    match k { .F => { c.f = v; c.has_f = true }, .W => { c.w = v; c.has_w = true }, .G => { c.g = v; c.has_g = true }, .S => { c.s = v; c.has_s = true } }
+}
+pub fn Cost.keys(c: Cost) -> Vec<ResourceKey> {
+    let out: Vec<ResourceKey> = []
+    if c.has_f { out.push(.F) }; if c.has_w { out.push(.W) }; if c.has_g { out.push(.G) }; if c.has_s { out.push(.S) }
+    out
+}
+pub fn Cost.to_json(c: Cost) -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    if c.has_f { entries.push(("f", .Num(c.f))) }; if c.has_w { entries.push(("w", .Num(c.w))) }
+    if c.has_g { entries.push(("g", .Num(c.g))) }; if c.has_s { entries.push(("s", .Num(c.s))) }
+    .Obj(move entries)
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum BonusKey {
+    Villager, Infantry, Archer, Cavalry, Siege, Air, Monk, Ship, Animal,
+    Mounted, Heavy, Amph, Swimmer, Unique, Building, Wall,
+}
+
+priv const BONUS_KEY_NAMES: [str; 16] = ["villager", "infantry", "archer", "cavalry", "siege", "air", "monk", "ship", "animal", "mounted", "heavy", "amph", "swimmer", "unique", "building", "wall"]
+priv const BONUS_KEYS: [BonusKey; 16] = [.Villager, .Infantry, .Archer, .Cavalry, .Siege, .Air, .Monk, .Ship, .Animal, .Mounted, .Heavy, .Amph, .Swimmer, .Unique, .Building, .Wall]
+
+pub fn BonusKey.index(k: BonusKey) -> u64 {
+    match k {
+        .Villager => 0u64, .Infantry => 1u64, .Archer => 2u64, .Cavalry => 3u64, .Siege => 4u64, .Air => 5u64,
+        .Monk => 6u64, .Ship => 7u64, .Animal => 8u64, .Mounted => 9u64, .Heavy => 10u64, .Amph => 11u64,
+        .Swimmer => 12u64, .Unique => 13u64, .Building => 14u64, .Wall => 15u64,
+    }
+}
+pub fn BonusKey.as_str(k: BonusKey) -> str { BONUS_KEY_NAMES[k.index()] }
+pub fn BonusKey.from_str(s: str) -> Option<BonusKey> {
+    for i in 0..16u64 { if BONUS_KEY_NAMES[i] == s { return .Some(BONUS_KEYS[i]) } }
+    .None
+}
+pub fn BonusKey.from_category(c: Category) -> BonusKey {
+    match c { .Villager => .Villager, .Infantry => .Infantry, .Archer => .Archer, .Cavalry => .Cavalry, .Siege => .Siege, .Air => .Air, .Monk => .Monk, .Ship => .Ship, .Animal => .Animal }
+}
+pub fn BonusKey.from_tag(t: Tag) -> BonusKey {
+    match t { .Mounted => .Mounted, .Heavy => .Heavy, .Amph => .Amph, .Swimmer => .Swimmer, .Unique => .Unique }
+}
+
+@derive(Show)
+pub struct Bonus { pub vals: [f64; 16], pub mask: u16 }
+
+pub fn Bonus.empty() -> Bonus { Bonus { vals: [0.0; 16], mask: 0u16 } }
+pub fn Bonus.from_list(entries: Vec<(BonusKey, f64)>) -> Bonus {
+    let b = Bonus.empty(); for i in 0..entries.len() { b.set(entries[i].0, entries[i].1) }; b
+}
+pub fn Bonus.has(b: Bonus, k: BonusKey) -> bool { (b.mask & (1u16 << k.index().to_u16())) != 0u16 }
+pub fn Bonus.get(b: Bonus, k: BonusKey) -> f64 { let i = k.index(); if (b.mask & (1u16 << i.to_u16())) != 0u16 { b.vals[i] } else { 0.0 } }
+pub fn Bonus.set(mut b: Bonus, k: BonusKey, v: f64) { let i = k.index(); b.vals[i] = v; b.mask = b.mask | (1u16 << i.to_u16()) }
+pub fn Bonus.add(mut b: Bonus, k: BonusKey, delta: f64) {
+    let i = k.index(); let bit = 1u16 << i.to_u16()
+    b.vals[i] = if (b.mask & bit) != 0u16 { b.vals[i] + delta } else { delta }; b.mask = b.mask | bit
+}
+pub fn Bonus.mul(mut b: Bonus, k: BonusKey, factor: f64) {
+    let i = k.index(); let bit = 1u16 << i.to_u16()
+    b.vals[i] = if (b.mask & bit) != 0u16 { b.vals[i] * factor } else { 0.0 }; b.mask = b.mask | bit
+}
+pub fn Bonus.for_unit(b: Bonus, cat: Category, tag_mask: u8) -> f64 {
+    if b.mask == 0u16 { return 0.0 }
+    let ci = BonusKey.from_category(cat).index()
+    let sum = if (b.mask & (1u16 << ci.to_u16())) != 0u16 { b.vals[ci] } else { 0.0 }
+    if tag_mask != 0u8 {
+        if (tag_mask & TAG_MOUNTED) != 0u8 && (b.mask & 512u16) != 0u16 { sum = sum + b.vals[9u64] }
+        if (tag_mask & TAG_HEAVY) != 0u8 && (b.mask & 1024u16) != 0u16 { sum = sum + b.vals[10u64] }
+        if (tag_mask & TAG_AMPH) != 0u8 && (b.mask & 2048u16) != 0u16 { sum = sum + b.vals[11u64] }
+        if (tag_mask & TAG_SWIMMER) != 0u8 && (b.mask & 4096u16) != 0u16 { sum = sum + b.vals[12u64] }
+        if (tag_mask & TAG_UNIQUE) != 0u8 && (b.mask & 8192u16) != 0u16 { sum = sum + b.vals[13u64] }
+    }
+    sum
+}
+pub fn Bonus.has_for_unit(b: Bonus, cat: Category, tag_mask: u8) -> bool {
+    if b.mask == 0u16 { return false }
+    let ci = BonusKey.from_category(cat).index()
+    if (b.mask & (1u16 << ci.to_u16())) != 0u16 && b.vals[ci] != 0.0 { return true }
+    tag_mask != 0u8 && (
+        ((tag_mask & TAG_MOUNTED) != 0u8 && (b.mask & 512u16) != 0u16 && b.vals[9u64] != 0.0)
+        || ((tag_mask & TAG_HEAVY) != 0u8 && (b.mask & 1024u16) != 0u16 && b.vals[10u64] != 0.0)
+        || ((tag_mask & TAG_AMPH) != 0u8 && (b.mask & 2048u16) != 0u16 && b.vals[11u64] != 0.0)
+        || ((tag_mask & TAG_SWIMMER) != 0u8 && (b.mask & 4096u16) != 0u16 && b.vals[12u64] != 0.0)
+        || ((tag_mask & TAG_UNIQUE) != 0u8 && (b.mask & 8192u16) != 0u16 && b.vals[13u64] != 0.0)
+    )
+}
+pub fn Bonus.to_json(b: Bonus) -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..16u64 { if (b.mask & (1u16 << i.to_u16())) != 0u16 { entries.push((BONUS_KEY_NAMES[i], .Num(b.vals[i]))) } }
+    .Obj(move entries)
+}
+
+@derive(Copy, Show)
+pub struct Armour { pub melee: f64, pub pierce: f64 }
+pub fn Armour.new(melee: f64, pierce: f64) -> Armour { Armour { melee, pierce } }
+pub fn Armour.to_json(a: Armour) -> JsonVal { .Arr([.Num(a.melee), .Num(a.pierce)]) }
+
+@derive(Eq, Show)
+pub struct Named { pub name: str, pub desc: str }
+pub fn Named.new(move name: str, move desc: str) -> Named { Named { name, desc } }
+pub fn Named.to_json(n: Named) -> JsonVal { .Obj([("name", .Str(n.name.clone())), ("desc", .Str(n.desc.clone()))]) }
+
+@derive(Show)
+pub struct UnitDef {
+    pub id: UnitId, pub name: str, pub desc: str, pub cat: Category, pub domain: Domain,
+    pub hp: f64, pub atk: f64, pub range: f64, pub min_range: f64, pub rate: f64,
+    pub ar: Armour, pub speed: f64, pub los: f64, pub cost: Cost, pub time: Option<f64>,
+    pub age: u8, pub pop: f64, pub r: f64, pub h: f64, pub tags: u8, pub bonus: Bonus,
+    pub proj: Option<Missile>, pub pierce: bool, pub aa: bool, pub splash: Option<f64>,
+    pub siege_dmg: bool, pub bomber: bool, pub volley: Option<f64>, pub stealth: bool,
+    pub regen: Option<f64>, pub cap: Option<f64>, pub food: Option<f64>,
+    pub herd: bool, pub flee: bool, pub hostile: bool, pub hidden: bool,
+}
+
+priv const TAG_LIST: [(u8, str); 5] = [(TAG_MOUNTED, "mounted"), (TAG_HEAVY, "heavy"), (TAG_AMPH, "amph"), (TAG_SWIMMER, "swimmer"), (TAG_UNIQUE, "unique")]
+
+pub fn UnitDef.to_json(u: UnitDef) -> JsonVal {
+    let e: Vec<(str, JsonVal)> = [
+        ("id", .Str(u.id.as_str())), ("name", .Str(u.name.clone())), ("desc", .Str(u.desc.clone())),
+        ("cat", .Str(u.cat.as_str())), ("domain", .Str(u.domain.as_str())),
+        ("hp", .Num(u.hp)), ("atk", .Num(u.atk)), ("range", .Num(u.range)), ("minRange", .Num(u.min_range)),
+        ("rate", .Num(u.rate)), ("ar", u.ar.to_json()), ("speed", .Num(u.speed)), ("los", .Num(u.los)), ("cost", u.cost.to_json()),
+    ]
+    if u.time is .Some(t) { e.push(("time", .Num(t))) }
+    e.push(("age", .Int(u.age.to_i64()))); e.push(("pop", .Num(u.pop))); e.push(("r", .Num(u.r))); e.push(("h", .Num(u.h)))
+    let tags: Vec<JsonVal> = []
+    for i in 0..5u64 { if (u.tags & TAG_LIST[i].0) != 0u8 { tags.push(.Str(TAG_LIST[i].1)) } }
+    e.push(("tags", .Arr(move tags))); e.push(("bonus", u.bonus.to_json()))
+    if u.proj is .Some(m) { e.push(("proj", .Str(m.as_str()))) }
+    if u.pierce { e.push(("pierce", .Int(1i64))) }; if u.aa { e.push(("aa", .Int(1i64))) }
+    if u.splash is .Some(s) { e.push(("splash", .Num(s))) }; if u.siege_dmg { e.push(("siegeDmg", .Int(1i64))) }
+    if u.bomber { e.push(("bomber", .Int(1i64))) }; if u.volley is .Some(v) { e.push(("volley", .Num(v))) }
+    if u.stealth { e.push(("stealth", .Int(1i64))) }; if u.regen is .Some(rg) { e.push(("regen", .Num(rg))) }
+    if u.cap is .Some(cp) { e.push(("cap", .Num(cp))) }; if u.food is .Some(fd) { e.push(("food", .Num(fd))) }
+    if u.herd { e.push(("herd", .Int(1i64))) }; if u.flee { e.push(("flee", .Int(1i64))) }
+    if u.hostile { e.push(("hostile", .Int(1i64))) }; if u.hidden { e.push(("hidden", .Int(1i64))) }
+    .Obj(move e)
+}
+
+@derive(Show)
+pub struct UnitStats {
+    pub id: UnitId, pub name: str, pub desc: str, pub cat: Category, pub domain: Domain,
+    pub hp: f64, pub atk: f64, pub range: f64, pub min_range: f64, pub rate: f64,
+    pub ar: Armour, pub m_ar: f64, pub p_ar: f64, pub speed: f64, pub los: f64, pub cost: Cost,
+    pub time: Option<f64>, pub age: u8, pub pop: f64, pub r: f64, pub h: f64, pub tags: u8, pub bonus: Bonus,
+    pub proj: Option<Missile>, pub pierce: bool, pub aa: bool, pub splash: Option<f64>,
+    pub siege_dmg: bool, pub bomber: bool, pub volley: Option<f64>, pub stealth: bool,
+    pub regen: Option<f64>, pub cap: Option<f64>, pub food: Option<f64>,
+    pub herd: bool, pub flee: bool, pub hostile: bool, pub hidden: bool,
+}
+
+pub fn UnitStats.from_def(d: UnitDef) -> UnitStats {
+    UnitStats {
+        id: d.id, name: d.name.clone(), desc: d.desc.clone(), cat: d.cat, domain: d.domain,
+        hp: d.hp, atk: d.atk, range: d.range, min_range: d.min_range, rate: d.rate,
+        ar: d.ar, m_ar: d.ar.melee, p_ar: d.ar.pierce, speed: d.speed, los: d.los,
+        cost: d.cost, time: d.time, age: d.age, pop: d.pop, r: d.r, h: d.h,
+        tags: d.tags, bonus: d.bonus.clone(), proj: d.proj, pierce: d.pierce, aa: d.aa,
+        splash: d.splash, siege_dmg: d.siege_dmg, bomber: d.bomber, volley: d.volley,
+        stealth: d.stealth, regen: d.regen, cap: d.cap, food: d.food,
+        herd: d.herd, flee: d.flee, hostile: d.hostile, hidden: d.hidden,
+    }
+}
+
+@derive(Show)
+pub struct BuildingDef {
+    pub id: BuildingId, pub name: str, pub desc: str, pub size: f64, pub w: f64, pub d: f64,
+    pub hp: f64, pub cost: Cost, pub time: f64, pub age: u8, pub los: f64, pub ar: Armour, pub h: f64,
+    pub pop: Option<f64>, pub drop: Option<str>, pub garrison: Option<f64>, pub arrows: Option<f64>,
+    pub atk: Option<f64>, pub range: Option<f64>, pub food: Option<f64>,
+    pub walk: bool, pub water: bool, pub wall: bool, pub gate: bool, pub req: Option<BuildingId>,
+}
+
+pub fn BuildingDef.to_json(b: BuildingDef) -> JsonVal {
+    let e: Vec<(str, JsonVal)> = [
+        ("id", .Str(b.id.as_str())), ("name", .Str(b.name.clone())), ("desc", .Str(b.desc.clone())),
+        ("size", .Num(b.size)), ("w", .Num(b.w)), ("d", .Num(b.d)), ("hp", .Num(b.hp)),
+        ("cost", b.cost.to_json()), ("time", .Num(b.time)), ("age", .Int(b.age.to_i64())),
+        ("los", .Num(b.los)), ("ar", b.ar.to_json()), ("h", .Num(b.h)),
+    ]
+    if b.pop is .Some(p) { e.push(("pop", .Num(p))) }; if b.drop is .Some(dr) { e.push(("drop", .Str(dr.clone()))) }
+    if b.garrison is .Some(g) { e.push(("garrison", .Num(g))) }; if b.arrows is .Some(a) { e.push(("arrows", .Num(a))) }
+    if b.atk is .Some(ak) { e.push(("atk", .Num(ak))) }; if b.range is .Some(rg) { e.push(("range", .Num(rg))) }
+    if b.food is .Some(fd) { e.push(("food", .Num(fd))) }; if b.walk { e.push(("walk", .Int(1i64))) }
+    if b.water { e.push(("water", .Int(1i64))) }; if b.wall { e.push(("wall", .Int(1i64))) }
+    if b.gate { e.push(("gate", .Int(1i64))) }; if b.req is .Some(rq) { e.push(("req", .Str(rq.as_str()))) }
+    .Obj(move e)
+}
+
+@derive(Show)
+pub struct BuildingStats {
+    pub id: BuildingId, pub name: str, pub desc: str, pub size: f64, pub w: f64, pub d: f64,
+    pub hp: f64, pub cost: Cost, pub time: f64, pub age: u8, pub los: f64, pub ar: Armour,
+    pub m_ar: f64, pub p_ar: f64, pub air: f64, pub h: f64,
+    pub pop: Option<f64>, pub drop: Option<str>, pub garrison: Option<f64>, pub arrows: Option<f64>,
+    pub atk: Option<f64>, pub range: Option<f64>, pub food: Option<f64>,
+    pub walk: bool, pub water: bool, pub wall: bool, pub gate: bool, pub req: Option<BuildingId>,
+}
+
+pub fn BuildingStats.from_def(b: BuildingDef) -> BuildingStats {
+    BuildingStats {
+        id: b.id, name: b.name.clone(), desc: b.desc.clone(), size: b.size, w: b.w, d: b.d,
+        hp: b.hp, cost: b.cost, time: b.time, age: b.age, los: b.los, ar: b.ar,
+        m_ar: b.ar.melee, p_ar: b.ar.pierce, air: 0.0, h: b.h, pop: b.pop, drop: b.drop.clone(),
+        garrison: b.garrison, arrows: b.arrows, atk: b.atk, range: b.range, food: b.food,
+        walk: b.walk, water: b.water, wall: b.wall, gate: b.gate, req: b.req,
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TrainSlot { Unit(UnitId), Unique }
+pub fn TrainSlot.as_str(s: TrainSlot) -> str { match s { .Unit(u) => u.as_str(), .Unique => "@unique" } }
+
+@derive(Show)
+pub struct Economy {
+    pub gw: f64, pub gg: f64, pub gs: f64, pub gfarm: f64, pub gfish: f64, pub ghunt: f64, pub gberry: f64,
+    pub carry: f64, pub farm_food: f64, pub fee: f64, pub convert: f64, pub tech_cost: f64, pub bld_wood: f64,
+    pub train_mil: f64, pub train_barracks: f64, pub train_stable: f64, pub train_aerie: f64, pub ballistics: f64, pub raise: f64,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum EconomyKey {
+    Gw, Gg, Gs, Gfarm, Gfish, Ghunt, Gberry, Carry, FarmFood, Fee, Convert,
+    TechCost, BldWood, TrainMil, TrainBarracks, TrainStable, TrainAerie, Ballistics, Raise,
+}
+pub fn EconomyKey.as_str(k: EconomyKey) -> str {
+    match k {
+        .Gw => "gw", .Gg => "gg", .Gs => "gs", .Gfarm => "gfarm", .Gfish => "gfish", .Ghunt => "ghunt", .Gberry => "gberry",
+        .Carry => "carry", .FarmFood => "farmFood", .Fee => "fee", .Convert => "convert", .TechCost => "techCost", .BldWood => "bldWood",
+        .TrainMil => "trainMil", .TrainBarracks => "trainBarracks", .TrainStable => "trainStable", .TrainAerie => "trainAerie",
+        .Ballistics => "ballistics", .Raise => "raise",
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum UnitSelector { All, Unit(UnitId), Cat(Category), Tag(Tag), ArcherUnit, Shooter, Ranged, Bomber }
+pub fn UnitSelector.as_str(s: UnitSelector) -> str {
+    match s { .All => "*", .Unit(u) => u.as_str(), .Cat(c) => c.as_str(), .Tag(t) => t.as_str(), .ArcherUnit => "archerUnit", .Shooter => "shooter", .Ranged => "ranged", .Bomber => "bomber" }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum BuildingSelector { All, Building(BuildingId), Arrows }
+pub fn BuildingSelector.as_str(s: BuildingSelector) -> str { match s { .All => "*", .Building(b) => b.as_str(), .Arrows => "arrows" } }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum UnitStat { Hp, Atk, Range, Rate, Speed, Los, MAr, PAr, Splash, Volley, Regen, Range1, Cost, Bonus(BonusKey) }
+pub fn UnitStat.as_str(s: UnitStat) -> str {
+    match s {
+        .Hp => "hp", .Atk => "atk", .Range => "range", .Rate => "rate", .Speed => "speed", .Los => "los",
+        .MAr => "mAr", .PAr => "pAr", .Splash => "splash", .Volley => "volley", .Regen => "regen",
+        .Range1 => "range1", .Cost => "cost", .Bonus(k) => "bonus.${k.as_str()}",
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum BuildingStat { Hp, Atk, Range, Los, MAr, PAr, Air }
+pub fn BuildingStat.as_str(s: BuildingStat) -> str { match s { .Hp => "hp", .Atk => "atk", .Range => "range", .Los => "los", .MAr => "mAr", .PAr => "pAr", .Air => "air" } }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum EffectOp { Add, Mul }
+pub fn EffectOp.as_str(op: EffectOp) -> str { match op { .Add => "+", .Mul => "*" } }
+
+@derive(Copy, Show)
+pub enum Effect { Unit(UnitSelector, UnitStat, EffectOp, f64), Building(BuildingSelector, BuildingStat, EffectOp, f64), Player(EconomyKey, EffectOp, f64) }
+pub fn Effect.to_json(e: Effect) -> JsonVal {
+    match e {
+        .Unit(sel, stat, op, v) => .Arr([.Str("u"), .Str(sel.as_str()), .Str(stat.as_str()), .Str(op.as_str()), .Num(v)])
+        .Building(sel, stat, op, v) => .Arr([.Str("b"), .Str(sel.as_str()), .Str(stat.as_str()), .Str(op.as_str()), .Num(v)])
+        .Player(k, op, v) => .Arr([.Str("p"), .Str(k.as_str()), .Str(op.as_str()), .Num(v)])
+    }
+}
+pub fn effects_to_json(fx: Vec<Effect>) -> JsonVal {
+    let items: Vec<JsonVal> = []; for i in 0..fx.len() { items.push(fx[i].to_json()) }; .Arr(move items)
+}
+
+@derive(Show)
+pub struct TechDef {
+    pub id: TechId, pub name: str, pub at: BuildingId, pub age: u8, pub cost: Cost, pub time: f64, pub desc: str,
+    pub fx: Vec<Effect>, pub icon: Option<str>, pub age_up: Option<u8>, pub req: Option<TechId>,
+    pub line: Option<(UnitId, str)>, pub faction: Option<FactionId>,
+}
+pub fn TechDef.to_json(t: TechDef) -> JsonVal {
+    let e: Vec<(str, JsonVal)> = [
+        ("id", .Str(t.id.as_str())), ("name", .Str(t.name.clone())), ("at", .Str(t.at.as_str())),
+        ("age", .Int(t.age.to_i64())), ("cost", t.cost.to_json()), ("time", .Num(t.time)),
+        ("desc", .Str(t.desc.clone())), ("fx", effects_to_json(t.fx)),
+    ]
+    if t.icon is .Some(ic) { e.push(("icon", .Str(ic.clone()))) }
+    if t.age_up is .Some(au) { e.push(("ageUp", .Int(au.to_i64()))) }
+    if t.req is .Some(rq) { e.push(("req", .Str(rq.as_str()))) }
+    if t.line is .Some(ln) { e.push(("line", .Arr([.Str(ln.0.as_str()), .Str(ln.1.clone())]))) }
+    if t.faction is .Some(fc) { e.push(("faction", .Str(fc.as_str()))) }
+    .Obj(move e)
+}
+
+@derive(Show)
+pub struct Taste { pub cavalry: f64, pub infantry: f64, pub archer: f64, pub siege: f64, pub air: f64, pub ship: Option<f64>, pub best: Vec<(UnitId, f64)> }
+pub fn Taste.to_json(t: Taste) -> JsonVal {
+    let e: Vec<(str, JsonVal)> = [("cavalry", .Num(t.cavalry)), ("infantry", .Num(t.infantry)), ("archer", .Num(t.archer)), ("siege", .Num(t.siege)), ("air", .Num(t.air))]
+    if t.ship is .Some(sh) { e.push(("ship", .Num(sh))) }
+    let best: Vec<JsonVal> = []; for i in 0..t.best.len() { best.push(.Arr([.Str(t.best[i].0.as_str()), .Num(t.best[i].1)])) }
+    e.push(("best", .Arr(move best))); .Obj(move e)
+}
+
+@derive(Show)
+pub struct FactionTech { pub name: str, pub desc: str, pub fx: Vec<Effect> }
+pub fn FactionTech.to_json(ft: FactionTech) -> JsonVal { .Arr([.Str(ft.name.clone()), .Str(ft.desc.clone()), effects_to_json(ft.fx)]) }
+
+@derive(Show)
+pub struct FactionDef {
+    pub id: FactionId, pub name: str, pub color: str, pub unique: UnitId, pub style: FactionId,
+    pub motto: str, pub perks: Vec<str>, pub fx: Vec<Effect>, pub tech: FactionTech, pub ai: Taste,
+}
+pub fn FactionDef.to_json(f: FactionDef) -> JsonVal {
+    let perks: Vec<JsonVal> = []; for i in 0..f.perks.len() { perks.push(.Str(f.perks[i].clone())) }
+    .Obj([
+        ("id", .Str(f.id.as_str())), ("name", .Str(f.name.clone())), ("color", .Str(f.color.clone())),
+        ("unique", .Str(f.unique.as_str())), ("style", .Str(f.style.as_str())), ("motto", .Str(f.motto.clone())),
+        ("perks", .Arr(move perks)), ("fx", effects_to_json(f.fx)), ("tech", f.tech.to_json()), ("ai", f.ai.to_json()),
+    ])
+}
+
+@derive(Eq, Show)
+pub struct MapDef { pub name: str, pub desc: str, pub biome: Biome }
+pub fn MapDef.to_json(m: MapDef) -> JsonVal { .Obj([("name", .Str(m.name.clone())), ("desc", .Str(m.desc.clone())), ("biome", .Str(m.biome.as_str()))]) }
+
+@derive(Show)
+pub struct DifficultyDef {
+    pub name: str, pub desc: str, pub apm: f64, pub react: f64, pub keen: Option<bool>,
+    pub eco: f64, pub vills: f64, pub army: f64, pub think: f64, pub start: f64,
+    pub calm: Option<f64>, pub grow: Option<f64>, pub bands: Option<bool>, pub most: Option<f64>, pub troops: Option<f64>,
+}
+pub fn DifficultyDef.to_json(d: DifficultyDef) -> JsonVal {
+    let e: Vec<(str, JsonVal)> = [("name", .Str(d.name.clone())), ("desc", .Str(d.desc.clone())), ("apm", .Num(d.apm)), ("react", .Num(d.react))]
+    if d.keen is .Some(k) { e.push(("keen", .Bool(k))) }
+    e.push(("eco", .Num(d.eco))); e.push(("vills", .Num(d.vills))); e.push(("army", .Num(d.army)))
+    e.push(("think", .Num(d.think))); e.push(("start", .Num(d.start)))
+    if d.calm is .Some(c) { e.push(("calm", .Num(c))) }; if d.grow is .Some(g) { e.push(("grow", .Num(g))) }
+    if d.bands is .Some(b) { e.push(("bands", .Bool(b))) }; if d.most is .Some(m) { e.push(("most", .Num(m))) }
+    if d.troops is .Some(t) { e.push(("troops", .Num(t))) }
+    .Obj(move e)
+}
+
+@derive(Eq, Show)
+pub struct MapSizeDef { pub name: str, pub desc: str, pub tiles: [i32; 5] }
+pub fn MapSizeDef.to_json(m: MapSizeDef) -> JsonVal {
+    .Obj([
+        ("name", .Str(m.name.clone())), ("desc", .Str(m.desc.clone())),
+        ("tiles", .Obj([("1", .Int(m.tiles[0].to_i64())), ("2", .Int(m.tiles[1].to_i64())), ("3", .Int(m.tiles[2].to_i64())), ("4", .Int(m.tiles[3].to_i64())), ("5", .Int(m.tiles[4].to_i64()))])),
+    ])
+}

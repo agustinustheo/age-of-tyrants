@@ -1,0 +1,582 @@
+/// Ultra-fast cached RGBA framebuffer battlefield renderer: precomputed static map shading,
+/// cached terrain framebuffer blit, vertex-grid projection, zero-alloc draw sorting, and picking.
+namespace tyrants.client
+
+@derive(Copy, Show)
+pub struct GhostPlacement {
+    pub type_id: tyrants.sim.BuildingId
+    pub tx: i32
+    pub tz: i32
+    pub rot: u8
+    pub ok: bool
+}
+
+@derive(Copy, Show)
+pub struct OrderMark {
+    pub x: f64
+    pub z: f64
+    pub color: Rgba
+    pub age: f64
+}
+
+pub const ORDER_MARK_LIFE: f64 = 0.55
+
+@derive(Copy, Show)
+priv struct DrawItem {
+    pub key: i64
+    pub kind: u8
+    pub idx: u64
+    pub y: f64
+}
+
+@derive(Copy, Show)
+priv struct WaterVis {
+    pub tx: i32
+    pub tz: i32
+    pub tidx: u64
+    pub g00: u64
+    pub vis: u8
+}
+
+priv fn is_selected(sel: Vec<i32>, id: i32) -> bool {
+    for i in 0..sel.len() {
+        if sel[i] == id { return true }
+    }
+    false
+}
+
+/// Returns 2 if visible, 1 if explored, 0 if unseen by player `me`.
+priv fn world_fog_at(w: tyrants.sim.World, me: i32, x: f64, z: f64) -> u8 {
+    if me < 0i32 || me.to_u64() >= w.players.len() { return 0u8 }
+    let tx = tyrants.sim.js_to_i32(std.f64.floor(x))
+    let tz = tyrants.sim.js_to_i32(std.f64.floor(z))
+    if tx < 0i32 || tz < 0i32 || tx >= w.n || tz >= w.n { return 0u8 }
+    let idx = (tz * w.n + tx).to_u64()
+    let p = w.players[me.to_u64()]
+    if idx < p.vis.len() && p.vis[idx] != 0u8 { 2u8 }
+    else if idx < p.exp.len() && p.exp[idx] != 0u8 { 1u8 }
+    else { 0u8 }
+}
+
+priv fn known_by(b: tyrants.sim.Building, me: i32) -> bool {
+    if me < 0i32 || me >= 31i32 { return false }
+    if b.known is .Some(mask) { (mask & (1i32 << me)) != 0i32 } else { false }
+}
+
+priv fn unit_domain_fast(w: tyrants.sim.World, owner: i32, id: tyrants.sim.UnitId) -> tyrants.sim.Domain {
+    let oi = if owner >= 0i32 && owner.to_u64() < w.players.len() { owner.to_u64() } else { 0u64 }
+    let ui = id.index()
+    if oi < w.players.len() && ui < w.players[oi].us.len() { return w.players[oi].us[ui].domain }
+    match id {
+        .Skyback | .Skylancer | .Skybomber | .StormQuetzal => .Air
+        .FishingShip | .Transport | .Galley | .FireShip | .CannonGalleon | .TideRider => .Water
+        .RiverReaper | .MarshRanger => .Amph
+        _ => .Land
+    }
+}
+
+priv fn unit_cat_fast(w: tyrants.sim.World, owner: i32, id: tyrants.sim.UnitId) -> tyrants.sim.Category {
+    let oi = if owner >= 0i32 && owner.to_u64() < w.players.len() { owner.to_u64() } else { 0u64 }
+    let ui = id.index()
+    if oi < w.players.len() && ui < w.players[oi].us.len() { return w.players[oi].us[ui].cat }
+    match id {
+        .Villager => .Villager
+        .Proto | .Dryo | .Pachy | .WildRaptor => .Animal
+        .Skyback | .Skylancer | .Skybomber | .StormQuetzal => .Air
+        .FishingShip | .Transport | .Galley | .FireShip | .CannonGalleon | .TideRider => .Ship
+        .Breacher | .Spinethrower | .Powderback | .SiegeWarden => .Siege
+        .Shaman => .Monk
+        _ => .Infantry
+    }
+}
+
+priv fn unit_ground_and_y(w: tyrants.sim.World, u: tyrants.sim.Unit, domain: tyrants.sim.Domain) -> (f64, f64) {
+    let h = height_at(w.map, u.x, u.z)
+    let gy = std.f64.max(tyrants.sim.WATER_Y, h)
+    let y = match domain {
+        .Air => std.f64.max(h, 0.0) + 3.2
+        .Water => tyrants.sim.WATER_Y
+        .Amph => if h < -0.45 { tyrants.sim.WATER_Y - 0.16 } else { h }
+        .Land => h
+    }
+    (gy, y)
+}
+
+pub struct BattleRenderer {
+    pub width: u64
+    pub height: u64
+    pub fb: CanvasBuf
+    priv map_cached: bool
+    priv map_seed: i32
+    priv map_n: i32
+    priv map_kind: tyrants.sim.MapId
+    priv map_biome: tyrants.sim.Biome
+    priv tile_col: Vec<u32>
+    priv tile_dim: Vec<u32>
+    priv tile_water: Vec<u8>
+    priv vtx_y: Vec<f64>
+    priv vtx_sx: Vec<f64>
+    priv vtx_sy: Vec<f64>
+    priv vtx_gw: u64
+    priv terrain_px: Vec<u8>
+    priv tcam_valid: bool
+    priv tcam_ca: f64
+    priv tcam_cb: f64
+    priv tcam_zoom: f64
+    priv tcam_me: i32
+    priv tcam_reveal: bool
+    priv tcam_tick: i32
+    priv vis_water: Vec<WaterVis>
+    priv items: Vec<DrawItem>
+    priv air_items: Vec<DrawItem>
+    priv player_cols: Vec<Rgba>
+}
+
+pub fn BattleRenderer.new(w: u64, h: u64) -> BattleRenderer {
+    BattleRenderer {
+        width: w, height: h, fb: CanvasBuf.new(w, h),
+        map_cached: false, map_seed: 0i32, map_n: 0i32, map_kind: .Plains, map_biome: .Steppe,
+        tile_col: [], tile_dim: [], tile_water: [], vtx_y: [],
+        vtx_sx: [], vtx_sy: [], vtx_gw: 0u64,
+        terrain_px: Vec.filled<u8>(w * h * 4u64, 0u8),
+        tcam_valid: false, tcam_ca: 0.0, tcam_cb: 0.0, tcam_zoom: 0.0, tcam_me: -1i32, tcam_reveal: false, tcam_tick: -1i32,
+        vis_water: [], items: [], air_items: [], player_cols: [],
+    }
+}
+
+pub fn BattleRenderer.resize(mut r: BattleRenderer, w: u64, h: u64) {
+    if w != r.width || h != r.height {
+        r.width = w
+        r.height = h
+        r.fb = CanvasBuf.new(w, h)
+        r.terrain_px = Vec.filled<u8>(w * h * 4u64, 0u8)
+        r.tcam_valid = false
+    }
+}
+
+priv fn BattleRenderer.ensure_map_cache(mut r: BattleRenderer, w: tyrants.sim.World) {
+    if r.map_cached && r.map_seed == w.map.seed && r.map_n == w.n && r.map_kind == w.map.kind { return }
+    r.map_cached = true
+    r.tcam_valid = false
+    r.map_seed = w.map.seed
+    r.map_n = w.n
+    r.map_kind = w.map.kind
+    r.map_biome = tyrants.sim.map_def(w.map.kind).biome
+    let pal = biome_palette(r.map_biome)
+    let n_u = w.n.to_u64()
+    let v = (w.n + 1i32).to_u64()
+    let water_y = tyrants.sim.WATER_Y
+
+    r.vtx_y = Vec.filled<f64>(v * v, water_y)
+    for i in 0..(v * v) {
+        let h = w.map.hgt[i].to_f64()
+        r.vtx_y[i] = if h > water_y { h } else { water_y }
+    }
+    let t_len = n_u * n_u
+    r.tile_col = Vec.filled<u32>(t_len, 0xff000000u32)
+    r.tile_dim = Vec.filled<u32>(t_len, 0xff000000u32)
+    r.tile_water = Vec.filled<u8>(t_len, 0u8)
+    for tz in 0..n_u {
+        let row0 = tz * v
+        let row1 = row0 + v
+        let trow = tz * n_u
+        for tx in 0..n_u {
+            let tidx = trow + tx
+            let h00 = w.map.hgt[row0 + tx].to_f64()
+            let h10 = w.map.hgt[row0 + tx + 1u64].to_f64()
+            let h01 = w.map.hgt[row1 + tx].to_f64()
+            let h11 = w.map.hgt[row1 + tx + 1u64].to_f64()
+            let ter = w.map.ter[tidx]
+            let avg_h = (h00 + h10 + h01 + h11) * 0.25
+            let col = terrain_base_color(pal, ter)
+            if ter == tyrants.sim.TER_WATER || ter == tyrants.sim.TER_SHALLOW {
+                col = Rgba.mix(pal.shal, pal.deep, std.f64.clamp((-0.2 - avg_h) / 0.8, 0.0, 1.0))
+                r.tile_water[tidx] = if ter == tyrants.sim.TER_SHALLOW { 2u8 } else { 1u8 }
+            } else {
+                if ter == tyrants.sim.TER_GRASS {
+                    let hash = ((tx.to_i32() * 73i32 + tz.to_i32() * 151i32) & 15i32).to_f64() / 15.0
+                    if hash > 0.58 { col = Rgba.mix(pal.g, pal.g2, (hash - 0.58) * 1.9) }
+                }
+                let sl = std.f64.max(std.f64.abs(h10 - h00), std.f64.abs(h01 - h00))
+                if avg_h > 0.2 && sl > 0.22 { col = Rgba.mix(col, pal.rock, std.f64.clamp((sl - 0.22) * 3.0, 0.0, 0.72)) }
+                col = warm_tone(col, slope_light(h00, h10, h01, h11))
+            }
+            let p32 = pack_rgba(col)
+            r.tile_col[tidx] = p32
+            r.tile_dim[tidx] = scale_packed(p32, 113u32)
+        }
+    }
+}
+
+priv fn BattleRenderer.render_water_overlay(mut r: BattleRenderer, zoom: f64, time: f64) {
+    if r.vis_water.len() == 0u64 { return }
+    let wave_lut: [u32; 64] = [230u32; 64]
+    let foam_lut: [u8; 64] = [0u8; 64]
+    let t_phase = time * 2.2
+    for wi in 0..64u64 {
+        let s = tyrants.sim.sin(t_phase + wi.to_f64() * (tyrants.sim.TAU / 64.0))
+        wave_lut[wi] = std.f64.clamp((0.90 + 0.14 * s) * 256.0 + 0.5, 180.0, 290.0).to_u32()
+        foam_lut[wi] = if s > 0.45 { 1u8 } else { 0u8 }
+    }
+    let gw = r.vtx_gw
+    let foam_col = Rgba.rgba(225u8, 240u8, 240u8, 120u8)
+    for i in 0..r.vis_water.len() {
+        let wv = r.vis_water[i]
+        let g00 = wv.g00
+        let g10 = g00 + 1u64
+        let g01 = g00 + gw
+        let g11 = g01 + 1u64
+        let wi = ((wv.tx * 9i32 + wv.tz * 14i32) & 63i32).to_u64()
+        let base = scale_packed(r.tile_col[wv.tidx], wave_lut[wi])
+        let p32 = if wv.vis == 2u8 { base } else { scale_packed(base, 113u32) }
+        fill_quad_packed(mut r.fb, r.vtx_sx[g00], r.vtx_sy[g00], r.vtx_sx[g10], r.vtx_sy[g10], r.vtx_sx[g11], r.vtx_sy[g11], r.vtx_sx[g01], r.vtx_sy[g01], p32)
+        if r.tile_water[wv.tidx] == 2u8 && wv.vis == 2u8 {
+            if foam_lut[((wv.tx * 17i32 - wv.tz * 11i32) & 63i32).to_u64()] != 0u8 {
+                let cx = (r.vtx_sx[g00] + r.vtx_sx[g11]) * 0.5
+                let cy = (r.vtx_sy[g00] + r.vtx_sy[g11]) * 0.5
+                draw_line(mut r.fb, cx - 5.0 * zoom, cy, cx + 5.0 * zoom, cy, 1.0, foam_col)
+            }
+        }
+    }
+}
+
+priv fn BattleRenderer.render_terrain(mut r: BattleRenderer, w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool, time: f64) {
+    // Fast path: blit cached terrain framebuffer when camera & fog are unchanged (~0.08ms memcpy!)
+    let fog_same = reveal || w.tick == r.tcam_tick
+    if r.tcam_valid && fog_same && r.tcam_reveal == reveal && r.tcam_me == me
+        && r.tcam_ca == cam.ca && r.tcam_cb == cam.cb && r.tcam_zoom == cam.zoom
+    {
+        r.fb.px.copy_from_slice(0u64, r.terrain_px.view_of(), 0u64, r.terrain_px.len())
+        r.render_water_overlay(cam.zoom, time)
+        return
+    }
+
+    let n = w.n
+    let n_f = n.to_f64()
+    let has_player = me >= 0i32 && me.to_u64() < w.players.len()
+    let me_u = if has_player { me.to_u64() } else { 0u64 }
+    let inside = cam.c0x >= 3.0 && cam.c0x <= n_f - 3.0 && cam.c0z >= 3.0 && cam.c0z <= n_f - 3.0
+        && cam.c1x >= 3.0 && cam.c1x <= n_f - 3.0 && cam.c1z >= 3.0 && cam.c1z <= n_f - 3.0
+        && cam.c2x >= 3.0 && cam.c2x <= n_f - 3.0 && cam.c2z >= 3.0 && cam.c2z <= n_f - 3.0
+        && cam.c3x >= 3.0 && cam.c3x <= n_f - 3.0 && cam.c3z >= 3.0 && cam.c3z <= n_f - 3.0
+    if !inside { r.fb.clear(Rgba.rgb(12u8, 15u8, 18u8)) }
+
+    let tx0 = std.f64.max(0.0, std.f64.floor((cam.u0 + cam.v0) * 0.5 - 2.0)).to_i32()
+    let tx1 = std.f64.min((n - 1i32).to_f64(), std.f64.ceil((cam.u1 + cam.v1) * 0.5 + 2.0)).to_i32()
+    let tz0 = std.f64.max(0.0, std.f64.floor((cam.v0 - cam.u1) * 0.5 - 2.0)).to_i32()
+    let tz1 = std.f64.min((n - 1i32).to_f64(), std.f64.ceil((cam.v1 - cam.u0) * 0.5 + 2.0)).to_i32()
+    r.vis_water.truncate(0u64)
+    if tx1 < tx0 || tz1 < tz0 { return }
+
+    let gw = (tx1 - tx0 + 2i32).to_u64()
+    let gh = (tz1 - tz0 + 2i32).to_u64()
+    r.vtx_gw = gw
+    if r.vtx_sx.len() < gw * gh {
+        r.vtx_sx = Vec.filled<f64>(gw * gh, 0.0)
+        r.vtx_sy = Vec.filled<f64>(gw * gh, 0.0)
+    }
+    let k = PPU * cam.zoom
+    let half_w = cam.w * 0.5 - cam.ca * k
+    let half_h = cam.h * 0.5 + cam.cb * k
+    let rx_k = RIGHT_X * k
+    let rz_k = RIGHT_Z * k
+    let ux_k = -UP_X * k
+    let uz_k = -UP_Z * k
+    let uy_k = UP_Y * k
+    let v_stride = (n + 1i32).to_u64()
+
+    for j in 0..gh {
+        let vz = (tz0 + j.to_i32()).to_f64()
+        let row_v = (tz0.to_u64() + j) * v_stride + tx0.to_u64()
+        let row_g = j * gw
+        let sx = half_w + tx0.to_f64() * rx_k + vz * rz_k
+        let sy_b = half_h + tx0.to_f64() * ux_k + vz * uz_k
+        for i in 0..gw {
+            r.vtx_sx[row_g + i] = sx
+            r.vtx_sy[row_g + i] = sy_b - r.vtx_y[row_v + i] * uy_k
+            sx += rx_k
+            sy_b += ux_k
+        }
+    }
+
+    let vis_len = if has_player { w.players[me_u].vis.len() } else { 0u64 }
+    let exp_len = if has_player { w.players[me_u].exp.len() } else { 0u64 }
+    let use_fog = !reveal && has_player
+    for s in (tx0 + tz0)..=(tx1 + tz1) {
+        let z_lo = if s - tx1 > tz0 { s - tx1 } else { tz0 }
+        let z_hi = if s - tx0 < tz1 { s - tx0 } else { tz1 }
+        for tz in z_lo..=z_hi {
+            let tx = s - tz
+            let g00 = (tz - tz0).to_u64() * gw + (tx - tx0).to_u64()
+            let g10 = g00 + 1u64
+            let g01 = g00 + gw
+            let g11 = g01 + 1u64
+            let x00 = r.vtx_sx[g00]
+            let y00 = r.vtx_sy[g00]
+            let x10 = r.vtx_sx[g10]
+            let y10 = r.vtx_sy[g10]
+            let x11 = r.vtx_sx[g11]
+            let y11 = r.vtx_sy[g11]
+            let x01 = r.vtx_sx[g01]
+            let y01 = r.vtx_sy[g01]
+            if x10 < 0.0 || x01 >= cam.w || y11 < 0.0 || y00 >= cam.h { continue }
+
+            let tidx = (tz * n + tx).to_u64()
+            let vis_flag = if !use_fog { 2u8 }
+                else if tidx < vis_len && w.players[me_u].vis[tidx] != 0u8 { 2u8 }
+                else if tidx < exp_len && w.players[me_u].exp[tidx] != 0u8 { 1u8 }
+                else { 0u8 }
+
+            if vis_flag == 0u8 {
+                fill_quad_packed(mut r.fb, x00, y00, x10, y10, x11, y11, x01, y01, 0xff000000u32)
+                continue
+            }
+            if r.tile_water[tidx] != 0u8 {
+                r.vis_water.push(WaterVis { tx, tz, tidx, g00, vis: vis_flag })
+            }
+            let p32 = if vis_flag == 2u8 { r.tile_col[tidx] } else { r.tile_dim[tidx] }
+            fill_quad_packed(mut r.fb, x00, y00, x10, y10, x11, y11, x01, y01, p32)
+        }
+    }
+
+    // Snapshot static terrain framebuffer for instant memcpy on subsequent frames
+    r.terrain_px.copy_from_slice(0u64, r.fb.px.view_of(), 0u64, r.fb.px.len())
+    r.tcam_valid = true
+    r.tcam_ca = cam.ca
+    r.tcam_cb = cam.cb
+    r.tcam_zoom = cam.zoom
+    r.tcam_me = me
+    r.tcam_reveal = reveal
+    r.tcam_tick = w.tick
+    r.render_water_overlay(cam.zoom, time)
+}
+
+priv fn render_projectiles(mut fb: CanvasBuf, w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool) {
+    for i in 0..w.projs.len() {
+        let p = w.projs[i]
+        if p.total_t <= 0.0 { continue }
+        let k = std.f64.clamp(p.t / p.total_t, 0.0, 1.0)
+        let dx = p.x - p.sx
+        let dz = p.z - p.sz
+        let wx = p.sx + dx * k
+        let wz = p.sz + dz * k
+        if !in_view(cam, wx, wz, 3.0) || (!reveal && world_fog_at(w, me, wx, wz) != 2u8) { continue }
+        let arc_k = match p.kind { .Bomb | .Fire => 0.0, .Cannon => 0.06, .Rock => 0.32, .Arrow | .Javelin => 0.14 }
+        let arc = std.f64.sqrt(dx * dx + dz * dz) * arc_k
+        let ya = std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, p.sx, p.sz)) + (if p.fa { 3.0 } else if p.fb { 2.2 } else { 0.85 })
+        let yb = std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, p.x, p.z)) + (if p.air { 3.2 } else { 0.35 })
+        let wy = if p.kind == .Bomb { ya + (yb - ya) * k * k } else { ya + (yb - ya) * k + arc * 4.0 * k * (1.0 - k) }
+        let cur = screen_at(cam, wx, wy, wz)
+        match p.kind {
+            .Arrow | .Javelin => {
+                let bk = std.f64.max(0.0, k - 0.16)
+                let tail = screen_at(cam, p.sx + dx * bk, ya + (yb - ya) * bk + arc * 4.0 * bk * (1.0 - bk), p.sz + dz * bk)
+                draw_line(mut fb, tail.0, tail.1, cur.0, cur.1, if p.kind == .Arrow { 1.4 } else { 2.2 }, hex_rgb(if p.kind == .Arrow { 0xefe2bdu32 } else { 0xc9a572u32 }))
+            }
+            .Fire => {
+                fill_ellipse(mut fb, cur.0, cur.1, 5.0 * cam.zoom, 5.0 * cam.zoom, hex_rgb(0xff6a1fu32))
+                fill_ellipse(mut fb, cur.0, cur.1, 2.8 * cam.zoom, 2.8 * cam.zoom, hex_rgb(0xffe45eu32))
+            }
+            .Rock => fill_ellipse(mut fb, cur.0, cur.1, 4.5 * cam.zoom, 4.5 * cam.zoom, hex_rgb(0x8b867cu32))
+            .Cannon | .Bomb => {
+                fill_ellipse(mut fb, cur.0, cur.1, 4.0 * cam.zoom, 4.0 * cam.zoom, hex_rgb(0x1e1d21u32))
+                if p.kind == .Bomb { fill_ellipse(mut fb, cur.0 + 2.0, cur.1 - 3.0, 2.2 * cam.zoom, 2.2 * cam.zoom, hex_rgb(0xff9a2eu32)) }
+            }
+        }
+    }
+}
+
+/// Renders one complete battlefield frame into `r.fb` with zero per-frame heap allocations.
+pub fn BattleRenderer.render(
+    mut r: BattleRenderer, w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool,
+    sel: Vec<i32>, hover: i32, ghosts: Vec<GhostPlacement>, marks: Vec<OrderMark>,
+    drag_box: Option<(f64, f64, f64, f64)>, time: f64,
+) {
+    r.ensure_map_cache(w)
+    r.render_terrain(w, cam, me, reveal, time)
+
+    r.player_cols.truncate(0u64)
+    for i in 0..w.players.len() { r.player_cols.push(parse_hex_rgba(w.players[i].color)) }
+
+    for i in 0..marks.len() {
+        let m = marks[i]
+        let rad = (8.0 + 24.0 * std.f64.clamp(1.0 - m.age / ORDER_MARK_LIFE, 0.0, 1.0)) * cam.zoom
+        let sp = screen_at(cam, m.x, std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, m.x, m.z)), m.z)
+        stroke_ellipse(mut r.fb, sp.0, sp.1, rad, rad * 0.55, 2.0, m.color)
+    }
+
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || b.type_id != .Farm || !in_view(cam, b.x, b.z, 5.0) { continue }
+        if !reveal && world_fog_at(w, me, b.x, b.z) != 2u8 && !known_by(b, me) { continue }
+        let ou = b.owner.to_u64()
+        let hit = if b.last_hit is .Some(t) { w.tick.to_f64() - t < 3.0 } else { false }
+        draw_building_sprite(mut r.fb, cam, b, height_at(w.map, b.x, b.z), r.player_cols[ou], w.players[ou].faction, time, hit, hover == b.id, is_selected(sel, b.id), false, true)
+    }
+
+    r.items.truncate(0u64)
+    r.air_items.truncate(0u64)
+    for i in 0..w.ress.len() {
+        let res = w.ress[i]
+        if res.dead || !in_view(cam, res.x, res.z, 3.0) { continue }
+        if !reveal && world_fog_at(w, me, res.x, res.z) == 0u8 { continue }
+        let y = if res.type_id == .Fish { tyrants.sim.WATER_Y } else { height_at(w.map, res.x, res.z) }
+        r.items.push(DrawItem { key: ((res.x + res.z) * 1024.0).to_i64(), kind: 0u8, idx: i, y })
+    }
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || b.type_id == .Farm || !in_view(cam, b.x, b.z, 6.0 + b.w.to_f64()) { continue }
+        if !reveal && world_fog_at(w, me, b.x, b.z) != 2u8 && !known_by(b, me) { continue }
+        r.items.push(DrawItem { key: ((b.x + b.z) * 1024.0).to_i64(), kind: 1u8, idx: i, y: if b.type_id == .Dock { 0.0 } else { height_at(w.map, b.x, b.z) } })
+    }
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.dead || u.inside != 0i32 || !in_view(cam, u.x, u.z, 4.0) { continue }
+        if !reveal && u.owner != me && world_fog_at(w, me, u.x, u.z) != 2u8 { continue }
+        let dom = unit_domain_fast(w, u.owner, u.type_id)
+        let ys = unit_ground_and_y(w, u, dom)
+        let it = DrawItem { key: ((u.x + u.z) * 1024.0).to_i64(), kind: if dom == .Air { 3u8 } else { 2u8 }, idx: i, y: ys.1 }
+        if dom == .Air { r.air_items.push(it) } else { r.items.push(it) }
+    }
+
+    r.items.sort_by_key { it => it.key }
+    r.air_items.sort_by_key { it => it.key }
+
+    for i in 0..r.items.len() {
+        let it = r.items[i]
+        if it.kind == 0u8 {
+            let res = w.ress[it.idx]
+            draw_resource_sprite(mut r.fb, cam, res, it.y, r.map_biome, time, hover == res.id, is_selected(sel, res.id))
+        } else if it.kind == 1u8 {
+            let b = w.blds[it.idx]
+            let ou = b.owner.to_u64()
+            let hit = if b.last_hit is .Some(t) { w.tick.to_f64() - t < 3.0 } else { false }
+            let bs = is_selected(sel, b.id)
+            draw_building_sprite(mut r.fb, cam, b, it.y, r.player_cols[ou], w.players[ou].faction, time, hit, hover == b.id, bs, false, true)
+            if bs && b.owner == me {
+                if b.rally is .Some(rl) {
+                    let sp = screen_at(cam, rl.x, std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, rl.x, rl.z)), rl.z)
+                    let wave = tyrants.sim.sin(time * 5.0) * 2.5 * cam.zoom
+                    draw_line(mut r.fb, sp.0, sp.1, sp.0, sp.1 - 24.0 * cam.zoom, 2.0, hex_rgb(0x5a3a22u32))
+                    fill_tri(mut r.fb, sp.0, sp.1 - 24.0 * cam.zoom, sp.0 + 13.0 * cam.zoom, sp.1 - 19.0 * cam.zoom + wave, sp.0, sp.1 - 14.0 * cam.zoom, r.player_cols[ou])
+                }
+            }
+        } else {
+            let u = w.units[it.idx]
+            let ou = u.owner.to_u64()
+            let gy = std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, u.x, u.z))
+            draw_unit_sprite(mut r.fb, cam, u, it.y, gy, r.player_cols[ou], unit_cat_fast(w, u.owner, u.type_id), unit_domain_fast(w, u.owner, u.type_id), time, is_selected(sel, u.id), hover == u.id)
+        }
+    }
+    for i in 0..r.air_items.len() {
+        let it = r.air_items[i]
+        let u = w.units[it.idx]
+        let ou = u.owner.to_u64()
+        let gy = std.f64.max(tyrants.sim.WATER_Y, height_at(w.map, u.x, u.z))
+        draw_unit_sprite(mut r.fb, cam, u, it.y, gy, r.player_cols[ou], unit_cat_fast(w, u.owner, u.type_id), .Air, time, is_selected(sel, u.id), hover == u.id)
+    }
+
+    render_projectiles(mut r.fb, w, cam, me, reveal)
+
+    if ghosts.len() > 0u64 && me >= 0i32 && me.to_u64() < w.players.len() {
+        let ou = me.to_u64()
+        for i in 0..ghosts.len() {
+            let g = ghosts[i]
+            let bd = tyrants.sim.building_def(g.type_id)
+            let bw = if g.rot != 0u8 { bd.d.to_i32() } else { bd.w.to_i32() }
+            let depth = if g.rot != 0u8 { bd.w.to_i32() } else { bd.d.to_i32() }
+            let bx = g.tx.to_f64() + bw.to_f64() * 0.5
+            let bz = g.tz.to_f64() + depth.to_f64() * 0.5
+            let by = if bd.water { 0.0 } else { height_at(w.map, bx, bz) }
+            let tmp_b = tyrants.sim.Building {
+                id: -1i32, type_id: g.type_id, owner: me, tx: g.tx, tz: g.tz, w: bw, d: depth, rot: g.rot,
+                x: bx, z: bz, r: bw.to_f64() * 0.5, max: bd.hp, hp: bd.hp, done: true, prog: 1.0,
+            }
+            draw_building_sprite(mut r.fb, cam, tmp_b, by, r.player_cols[ou], w.players[ou].faction, time, false, false, false, true, g.ok)
+            if bd.range is .Some(rng) {
+                let sp = screen_at(cam, bx, std.f64.max(by, tyrants.sim.WATER_Y), bz)
+                let rr = (rng + bw.to_f64() * 0.5) * PPU * cam.zoom * SQRT1_2
+                stroke_ellipse(mut r.fb, sp.0, sp.1, rr * 1.414, rr * 0.72, 1.5, Rgba.rgba(255u8, 240u8, 160u8, 165u8))
+            }
+        }
+    }
+
+    if drag_box is .Some(bx) {
+        let rx0 = std.f64.min(bx.0, bx.2).to_i64()
+        let ry0 = std.f64.min(bx.1, bx.3).to_i64()
+        let rw = std.f64.abs(bx.2 - bx.0).to_i64()
+        let rh = std.f64.abs(bx.3 - bx.1).to_i64()
+        fill_rect(mut r.fb, rx0, ry0, rw, rh, Rgba.rgba(140u8, 255u8, 160u8, 38u8))
+        stroke_rect(mut r.fb, rx0, ry0, rw, rh, 2i64, Rgba.rgba(190u8, 255u8, 200u8, 220u8))
+    }
+}
+
+pub fn pick_entity(w: tyrants.sim.World, cam: Camera, mx: f64, my: f64, me: i32, reveal: bool) -> Option<i32> {
+    let best_id: Option<i32> = .None
+    let best_d: f64 = 1.0e9
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.dead || u.inside != 0i32 || !in_view(cam, u.x, u.z, 4.0) { continue }
+        if !reveal && u.owner != me && world_fog_at(w, me, u.x, u.z) != 2u8 { continue }
+        let ys = unit_ground_and_y(w, u, unit_domain_fast(w, u.owner, u.type_id))
+        let uh = if u.owner.to_u64() < w.players.len() && u.type_id.index() < w.players[u.owner.to_u64()].us.len() { w.players[u.owner.to_u64()].us[u.type_id.index()].h } else { 0.85 }
+        let sp = screen_at(cam, u.x, ys.1 + uh * 0.45, u.z)
+        let d = std.f64.hypot(mx - sp.0, my - sp.1)
+        if d <= std.f64.max(14.0, u.r * 34.0 * cam.zoom) && d < best_d {
+            best_d = d
+            best_id = .Some(u.id)
+        }
+    }
+    if best_id is .Some(_) { return best_id }
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || !in_view(cam, b.x, b.z, 6.0) { continue }
+        if !reveal && world_fog_at(w, me, b.x, b.z) != 2u8 && !known_by(b, me) { continue }
+        let bh = if b.owner.to_u64() < w.players.len() && b.type_id.index() < w.players[b.owner.to_u64()].bs.len() { w.players[b.owner.to_u64()].bs[b.type_id.index()].h } else { 2.4 }
+        let sp = screen_at(cam, b.x, (if b.type_id == .Dock { 0.0 } else { height_at(w.map, b.x, b.z) }) + bh * 0.35, b.z)
+        let hw = std.f64.max(18.0, (b.w.to_f64() + b.d.to_f64()) * 14.0 * cam.zoom)
+        let hh = std.f64.max(16.0, (b.w.to_f64() + b.d.to_f64()) * 9.0 * cam.zoom + bh * 12.0 * cam.zoom)
+        let dx = std.f64.abs(mx - sp.0)
+        let dy = std.f64.abs(my - sp.1)
+        if dx <= hw && dy <= hh && dx + dy < best_d {
+            best_d = dx + dy
+            best_id = .Some(b.id)
+        }
+    }
+    if best_id is .Some(_) { return best_id }
+    for i in 0..w.ress.len() {
+        let res = w.ress[i]
+        if res.dead || !in_view(cam, res.x, res.z, 3.0) || (!reveal && world_fog_at(w, me, res.x, res.z) == 0u8) { continue }
+        let sp = screen_at(cam, res.x, (if res.type_id == .Fish { tyrants.sim.WATER_Y } else { height_at(w.map, res.x, res.z) }) + 0.3, res.z)
+        let d = std.f64.hypot(mx - sp.0, my - sp.1)
+        if d <= std.f64.max(14.0, 20.0 * cam.zoom) && d < best_d {
+            best_d = d
+            best_id = .Some(res.id)
+        }
+    }
+    best_id
+}
+
+pub fn pick_box(w: tyrants.sim.World, cam: Camera, x0: f64, y0: f64, x1: f64, y1: f64, me: i32, reveal: bool) -> Vec<i32> {
+    let lo_x = std.f64.min(x0, x1)
+    let hi_x = std.f64.max(x0, x1)
+    let lo_y = std.f64.min(y0, y1)
+    let hi_y = std.f64.max(y0, y1)
+    let out: Vec<i32> = []
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.dead || u.inside != 0i32 || u.owner != me { continue }
+        let ys = unit_ground_and_y(w, u, unit_domain_fast(w, u.owner, u.type_id))
+        let uh = if u.owner.to_u64() < w.players.len() && u.type_id.index() < w.players[u.owner.to_u64()].us.len() { w.players[u.owner.to_u64()].us[u.type_id.index()].h } else { 0.85 }
+        let sp = screen_at(cam, u.x, ys.1 + uh * 0.35, u.z)
+        if sp.0 >= lo_x && sp.0 <= hi_x && sp.1 >= lo_y && sp.1 <= hi_y { out.push(u.id) }
+    }
+    if out.len() > 0u64 { return out }
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || b.owner != me || (!reveal && world_fog_at(w, me, b.x, b.z) != 2u8 && !known_by(b, me)) { continue }
+        let sp = screen_at(cam, b.x, if b.type_id == .Dock { 0.0 } else { height_at(w.map, b.x, b.z) }, b.z)
+        if sp.0 >= lo_x && sp.0 <= hi_x && sp.1 >= lo_y && sp.1 <= hi_y { out.push(b.id) }
+    }
+    out
+}

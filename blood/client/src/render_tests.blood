@@ -1,0 +1,222 @@
+/// Tests for asset decoding, audio mapping, input bridge, projection, palettes,
+/// procedural battlefield rendering, fog of war, picking, minimap, and 60-frame render benchmark.
+namespace tyrants.client
+
+priv fn make_test_world(seed: i32) -> tyrants.sim.World {
+    let cfg = tyrants.sim.BattleConfig {
+        map: .Plains, size: 80i32, land: .Some(3u8), seed,
+        players: [
+            tyrants.sim.SeatConfig { name: "Iron", faction: .Iron, color: "#c62f1f", team: .Some(1i32) },
+            tyrants.sim.SeatConfig { name: "Sapphire", faction: .Sapphire, color: "#2c5fd0", team: .Some(2i32) },
+        ],
+    }
+    let w = tyrants.sim.World.new(move cfg)
+    let sx = w.map.starts[0].x.to_f64()
+    let sz = w.map.starts[0].z.to_f64()
+    // Add diverse unit archetypes & projectiles near player 1's TC to exercise all sprite paths
+    let _ = tyrants.sim.add_unit(mut w, .Archer, 1i32, sx + 3.5, sz + 1.5)
+    let _ = tyrants.sim.add_unit(mut w, .Flanker, 1i32, sx - 2.0, sz + 3.5)
+    let _ = tyrants.sim.add_unit(mut w, .TyrantRider, 1i32, sx + 1.5, sz - 3.0)
+    let _ = tyrants.sim.add_unit(mut w, .Skyback, 1i32, sx - 1.0, sz - 2.0)
+    let _ = tyrants.sim.add_unit(mut w, .Shaman, 1i32, sx - 3.5, sz + 1.0)
+    let _ = tyrants.sim.add_unit(mut w, .SiegeWarden, 1i32, sx + 6.0, sz + 4.0)
+    w.projs.push(tyrants.sim.Projectile {
+        kind: .Arrow, sx: sx + 3.5, sz: sz + 1.5, x: sx + 7.0, z: sz + 3.5, t: 0.2, total_t: 0.5, id: 0i32,
+        dmg: tyrants.sim.Damage { atk: 4.0, bonus: tyrants.sim.Bonus.empty(), owner: 1i32, by: 1i32, h: 0.0 },
+        splash: 0.0, from: 1i32, fb: false, air: false, fa: false, n: 1i32,
+    })
+    w.projs.push(tyrants.sim.Projectile {
+        kind: .Cannon, sx: sx + 1.0, sz: sz + 6.0, x: sx + 8.0, z: sz + 1.0, t: 0.35, total_t: 0.8, id: 0i32,
+        dmg: tyrants.sim.Damage { atk: 40.0, bonus: tyrants.sim.Bonus.empty(), owner: 1i32, by: 1i32, h: 0.0 },
+        splash: 0.6, from: 1i32, fb: true, air: false, fa: false, n: 1i32,
+    })
+    w
+}
+
+priv fn canvas_get_px(c: CanvasBuf, x: u64, y: u64) -> Rgba {
+    if x >= c.w || y >= c.h { return Rgba.rgba(0u8, 0u8, 0u8, 0u8) }
+    let idx = (y * c.w + x) * 4u64
+    Rgba { r: c.px[idx], g: c.px[idx + 1u64], b: c.px[idx + 2u64], a: c.px[idx + 3u64] }
+}
+
+priv fn count_distinct_samples(fb: CanvasBuf) -> u64 {
+    let seen: Vec<u32> = []
+    let sy = if fb.h > 40u64 { fb.h / 40u64 } else { 1u64 }
+    let sx = if fb.w > 40u64 { fb.w / 40u64 } else { 1u64 }
+    let y: u64 = 0
+    while y < fb.h {
+        let x: u64 = 0
+        while x < fb.w {
+            let p = canvas_get_px(fb, x, y)
+            let packed = (p.r.to_u32() << 16u32) | (p.g.to_u32() << 8u32) | p.b.to_u32()
+            let found = for i in 0..seen.len() {
+                if seen[i] == packed { break true }
+            } else { false }
+            if !found { seen.push(packed) }
+            x += sx
+        }
+        y += sy
+    }
+    seen.len()
+}
+
+priv fn avg_brightness(fb: CanvasBuf) -> f64 {
+    let sum: u64 = 0
+    let count: u64 = 0
+    let sy = if fb.h > 32u64 { fb.h / 32u64 } else { 1u64 }
+    let sx = if fb.w > 32u64 { fb.w / 32u64 } else { 1u64 }
+    let y: u64 = 0
+    while y < fb.h {
+        let x: u64 = 0
+        while x < fb.w {
+            let p = canvas_get_px(fb, x, y)
+            sum += p.r.to_u64() + p.g.to_u64() + p.b.to_u64()
+            count += 3u64
+            x += sx
+        }
+        y += sy
+    }
+    if count == 0u64 { 0.0 } else { sum.to_f64() / count.to_f64() }
+}
+
+test "assets discover and decode title plus all 8 faction portraits" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let root = match find_assets_dir() { .Some(r) => r, .None => "" }
+        assert root.len() > 0u64
+        let bank = AssetBank.load(root)
+        let title = match bank.title { .Some(img) => img, .None => RgbaImage.empty() }
+        assert title.is_valid() && title.w == 1582u32 && title.h == 890u32
+        let thumb = resize_cover(title, 96u32, 96u32)
+        assert thumb.is_valid() && thumb.w == 96u32 && thumb.h == 96u32
+        assert bank.portraits.len() == tyrants.sim.FACTION_COUNT
+        for i in 0..tyrants.sim.FACTION_COUNT {
+            let img = match bank.portraits[i] { .Some(p) => p, .None => RgbaImage.empty() }
+            assert img.is_valid() && img.w == 1120u32 && img.h == 600u32
+            assert img.pixels[0] != img.pixels[img.pixels.len() / 2u64] || img.pixels[1] != img.pixels[img.pixels.len() / 2u64 + 1u64]
+        }
+        let clips: [str; 4] = ["clash1", "title", "win", "lose"]
+        for i in 0..4u64 {
+            let ok = try { std.sys.Fs.exists(audio_path(bank.root, clips[i]))? } catch { std.sys.IoError { .. } => false }
+            assert ok
+        }
+    }
+}
+
+test "audio event mapping cooldown and take rotation" {
+    assert event_clip_name(.Clash { x: 10.0, z: 10.0, big: false, b: false }, 1i32, 1i32) == .Some("clash")
+    assert event_clip_name(.Shot { kind: .Arrow, x: 5.0, z: 5.0, d: 3.0 }, 1i32, 1i32) == .Some("arrow")
+    assert event_clip_name(.Over { team: 1i32, why: .Conquest }, 1i32, 1i32) == .Some("win")
+    assert event_clip_name(.Over { team: 1i32, why: .Conquest }, 1i32, 2i32) == .Some("lose")
+    let ap = AudioPlayer.new("../packages/assets")
+    assert ap.resolve_sfx_clip("clash", 1.0) is .Some(_)
+    assert ap.resolve_sfx_clip("clash", 1.01) is .None
+    assert ap.resolve_sfx_clip("clash", 1.2) is .Some(_)
+}
+
+test "input bridge decodes mouse flags and wheel delta" {
+    let m = decode_mouse_extras(true, 120.5, 240.0, BTN_RIGHT_DOWN | BTN_RIGHT_CLICK | BTN_SHIFT, -18.0)
+    assert m.active && m.right_down && m.right_clicked && !m.middle_down && m.shift && !m.cmd && m.wheel_dy == -18.0
+}
+
+test "projection screen_at and flat round trip accurately" {
+    let zooms: [f64; 3] = [0.4, 1.0, 1.8]
+    for zi in 0..3u64 {
+        let cam = Camera.new(40.0, 42.0, zooms[zi], 800.0, 600.0)
+        let sp = screen_at(cam, 43.25, 0.0, 39.75)
+        let back = flat(cam, sp.0, sp.1, 0.0)
+        assert std.f64.abs(back.0 - 43.25) < 0.01 && std.f64.abs(back.1 - 39.75) < 0.01
+        assert in_view(cam, 43.25, 39.75, 1.0)
+    }
+    let map = tyrants.sim.generate_map(.Plains, 80i32, 2i32, 42i32, .Some(3u8))
+    let cam = Camera.new(40.0, 40.0, 1.0, 640.0, 360.0)
+    let g = ground_at(cam, map, 320.0, 180.0)
+    let sp2 = screen_at(cam, g.0, std.f64.max(tyrants.sim.WATER_Y, height_at(map, g.0, g.1)), g.1)
+    assert std.f64.abs(sp2.0 - 320.0) < 0.5 && std.f64.abs(sp2.1 - 180.0) < 0.5
+}
+
+test "biome palette hex parsing matches biomes.ts" {
+    let st = biome_palette(.Steppe)
+    assert st.g == Rgba.rgb(0x65u8, 0x7au8, 0x37u8) && st.deep == Rgba.rgb(0x1cu8, 0x4au8, 0x60u8)
+    assert biome_palette(.Snow).g == Rgba.rgb(0xd6u8, 0xe0u8, 0xe8u8)
+    assert parse_hex_rgba("#fff") == Rgba.rgb(255u8, 255u8, 255u8)
+}
+
+test "renderer smoke test fog masking and entity picking" {
+    let w = make_test_world(42i32)
+    let sx = w.map.starts[0].x.to_f64()
+    let sz = w.map.starts[0].z.to_f64()
+    let cam = Camera.new(sx, sz, 0.85, 640.0, 360.0)
+    let renderer = BattleRenderer.new(640u64, 360u64)
+    let tc_id = for i in 0..w.blds.len() {
+        if !w.blds[i].dead && w.blds[i].owner == 1i32 && w.blds[i].type_id == .Tc { break w.blds[i].id }
+    } else { 0i32 }
+    let vil_idx = for i in 0..w.units.len() {
+        if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager { break i }
+    } else { 0u64 }
+    let vil = w.units[vil_idx]
+    let sel: Vec<i32> = [vil.id, tc_id]
+    let ghosts: Vec<GhostPlacement> = [GhostPlacement { type_id: .Tower, tx: w.map.starts[0].x + 6i32, tz: w.map.starts[0].z + 1i32, rot: 0u8, ok: true }]
+    let marks: Vec<OrderMark> = [OrderMark { x: sx + 3.0, z: sz + 3.0, color: Rgba.rgb(120u8, 255u8, 120u8), age: 0.1 }]
+
+    let fog_cam = Camera.new(sx, sz, 0.45, 640.0, 360.0)
+    renderer.render(w, fog_cam, 1i32, false, sel, -1i32, ghosts, marks, .None, 1.25)
+    assert renderer.fb.px.len() == 640u64 * 360u64 * 4u64
+    let fog_lum = avg_brightness(renderer.fb)
+    assert count_distinct_samples(renderer.fb) > 12u64
+
+    renderer.render(w, fog_cam, 1i32, true, sel, -1i32, ghosts, marks, .None, 1.25)
+    assert count_distinct_samples(renderer.fb) > 12u64 && avg_brightness(renderer.fb) > fog_lum
+
+    renderer.render(w, cam, 1i32, true, sel, -1i32, ghosts, marks, .Some((120.0, 90.0, 260.0, 180.0)), 1.25)
+    assert count_distinct_samples(renderer.fb) > 12u64
+
+    let vsp = screen_at(cam, vil.x, height_at(w.map, vil.x, vil.z) + 0.36, vil.z)
+    assert pick_entity(w, cam, vsp.0, vsp.1, 1i32, false) == .Some(vil.id)
+    let tsp = screen_at(cam, sx, height_at(w.map, sx, sz) + 1.3, sz)
+    assert pick_entity(w, cam, tsp.0, tsp.1, 1i32, false) == .Some(tc_id)
+    assert pick_box(w, cam, 0.0, 0.0, 640.0, 360.0, 1i32, false).len() >= 5u64
+}
+
+test "minimap renders diamond and inverts coordinates" {
+    let w = make_test_world(42i32)
+    let sx = w.map.starts[0].x.to_f64()
+    let sz = w.map.starts[0].z.to_f64()
+    let cam = Camera.new(sx, sz, 0.9, 640.0, 360.0)
+    let mini = render_minimap(w, cam, 1i32, false, [AlertPing { x: sx, z: sz, age: 0.25 }], [], 180u64)
+    assert mini.px.len() == 180u64 * 180u64 * 4u64
+    assert canvas_get_px(mini, 0u64, 0u64) == Rgba.rgb(14u8, 18u8, 22u8)
+    assert count_distinct_samples(mini) > 6u64
+    if minimap_to_world(90.0, 90.0, 180.0, w.n) is .Some(pt) {
+        assert std.f64.abs(pt.0 - 40.0) < 0.5 && std.f64.abs(pt.1 - 40.0) < 0.5
+    } else { assert false }
+    assert minimap_to_world(2.0, 2.0, 180.0, w.n) is .None
+}
+
+test "benchmark 60 frames 1280x800 battle and minimap rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let w = tyrants.sim.World.new(SetupDraft.default().to_battle_config())
+        for _t in 0..40u64 { w.step() }
+        let sx = w.map.starts[0].x.to_f64()
+        let sz = w.map.starts[0].z.to_f64()
+        let cam = Camera.new(sx, sz, 0.85, 1280.0, 800.0)
+        let renderer = BattleRenderer.new(1280u64, 800u64)
+        let mm_cache = MinimapCache.new()
+        let mm_fb = CanvasBuf.new(132u64, 132u64)
+        let sel: Vec<i32> = []
+        let ghosts: Vec<GhostPlacement> = []
+        let marks: Vec<OrderMark> = []
+        let pings: Vec<AlertPing> = []
+        // Warm up 1 frame (populates static map & minimap caches)
+        renderer.render(w, cam, 1i32, true, sel, -1i32, ghosts, marks, .None, 0.0)
+        render_minimap_cached(mut mm_cache, mut mm_fb, w, cam, 1i32, true, pings, sel)
+        let t0 = std.sys.Clock.now()
+        for f in 0..60u64 {
+            renderer.render(w, cam, 1i32, true, sel, -1i32, ghosts, marks, .None, f.to_f64() * 0.05)
+            render_minimap_cached(mut mm_cache, mut mm_fb, w, cam, 1i32, true, pings, sel)
+        }
+        let t1 = std.sys.Clock.now()
+        let total_ms = (t1 - t0).to_f64() / 1_000_000.0
+        std.sys.Stdio.eprintln("BENCH 60x 1280x800 (reveal=true, z=0.85): total=${total_ms}ms, per_frame=${total_ms / 60.0}ms")
+        assert renderer.fb.px.len() == 1280u64 * 800u64 * 4u64
+    }
+}

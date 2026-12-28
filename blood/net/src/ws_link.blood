@@ -1,0 +1,343 @@
+/// Live WebSocket client transport using `http.WsConn` (`packages/net/src/link/socket.ts`).
+namespace tyrants.net
+
+pub const WS_SILENCE_MS: u64 = 10_400u64
+pub const WS_PATIENCE_MS: u64 = 8_000u64
+pub const WS_HOPE_MS: u64 = 100_000u64
+pub const WS_PIECE: u64 = 16_000u64
+pub const WS_TRIES: [u64; 5] = [250u64, 600u64, 1200u64, 2000u64, 3000u64]
+
+@derive(Copy, Eq, Show)
+pub enum Failure { Refused(Refusal), Lost }
+
+pub fn is_passing_refusal(r: Refusal) -> bool { r is .Stopping | .Many | .Busy | .Full }
+
+pub fn socket_url(server: str, hello: Arrival) -> str {
+    let lower = std.text.ascii_lower_str(server)
+    let (scheme, start): (str, u64) = if lower.starts_with("https://") { ("wss://", 8u64) }
+        else if lower.starts_with("http://") { ("ws://", 7u64) }
+        else if lower.starts_with("wss://") { ("wss://", 6u64) }
+        else if lower.starts_with("ws://") { ("ws://", 5u64) }
+        else { ("ws://", 0u64) }
+    let end = start
+    while end < server.len() {
+        let b = server.byte(end)
+        if b == 47u8 || b == 63u8 || b == 35u8 { break }
+        end += 1u64
+    }
+    "$scheme${server[start..end]}${address_for(hello)}"
+}
+
+pub fn ws_dial_config(timeout_ms: u64 = WS_PATIENCE_MS) -> http.WsDialConfig {
+    http.WsDialConfig {
+        allow_insecure: true
+        allow_private_ips: true
+        connect_timeout_ms: timeout_ms
+        client: http.WsClientConfig {}
+    }
+}
+
+priv fn ws_now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000u64 }
+priv fn ws_deadline_ms(ms: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + ms * 1_000_000u64 }
+
+priv fn abort_opt_conn(move conn_opt: Option<http.WsConn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if move conn_opt is .Some(c) { c.abort() }
+}
+
+priv fn close_opt_conn(move conn_opt: Option<http.WsConn>, code: u16, timeout_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move conn_opt is .Some(c) {
+        match try http.WsClose.try_new(code, "") {
+            .Ok(cl) => c.close(cl, timeout_ms)
+            .Err(_) => c.abort()
+        }
+    }
+}
+
+priv fn put_conn(mut slot: Option<http.WsConn>, move c: http.WsConn) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let prev = std.mem.replace(mut slot, .Some(c))
+    abort_opt_conn(move prev)
+}
+
+pub struct WsSocketLink {
+    priv conn: Option<http.WsConn>
+    pub code: str
+    pub id: Option<str>
+    pub urls: Vec<str>
+    pub gone: Option<Failure>
+    pub watch: bool
+    priv secret: str
+    priv pass: str
+    priv in_room: Vec<str>
+    priv watchers: Vec<str>
+    priv said: Option<Ad>
+    priv heard_ms: u64
+    priv spoke_ms: u64
+    priv signed_ms: u64
+    priv broke_ms: u64
+    priv tries: u64
+    priv retry_at_ms: u64
+    priv last_refusal: Option<Refusal>
+}
+
+pub fn WsSocketLink.connect(
+    server: str,
+    hello: Arrival,
+    timeout_ms: u64 = WS_PATIENCE_MS,
+) -> WsSocketLink needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { http.WsConnError } {
+    let is_watch = match hello { .Join { watch, .. } => watch, _ => false }
+    let conn = http.WsConn.connect(socket_url(server, hello), [], .None, ws_dial_config(timeout_ms))?
+    let now = ws_now_ms()
+    match try conn.send_text(encode_arrival(hello), ws_deadline_ms(timeout_ms)) {
+        .Ok(_) => {}
+        .Err(e) => { conn.abort(); fail e }
+    }
+    WsSocketLink {
+        conn: .Some(conn), code: "", id: .None, urls: [], gone: .None, watch: is_watch
+        secret: "", pass: "", in_room: [], watchers: [], said: .None
+        heard_ms: now, spoke_ms: now, signed_ms: 0u64, broke_ms: 0u64, tries: 0u64, retry_at_ms: 0u64, last_refusal: .None
+    }
+}
+
+pub fn WsSocketLink.reconnect(
+    mut link: WsSocketLink,
+    server: str,
+    timeout_ms: u64 = WS_PATIENCE_MS,
+) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if link.gone is .Some(_) || link.id is .None || link.code.len() == 0u64 { return false }
+    let hello = Arrival.Join {
+        code: link.code.clone(), back: !link.watch, watch: link.watch
+        was: if link.secret.len() > 0u64 { .Some(link.secret.clone()) } else { .None }
+        pass: if link.pass.len() > 0u64 { .Some(link.pass.clone()) } else { .None }
+    }
+    let conn = match try http.WsConn.connect(socket_url(server, hello), [], .None, ws_dial_config(timeout_ms)) {
+        .Ok(c) => c
+        .Err(_) => { ws_mark_broken(mut link, ws_now_ms()); return false }
+    }
+    match try conn.send_text(encode_arrival(hello), ws_deadline_ms(timeout_ms)) {
+        .Ok(_) => {
+            let now = ws_now_ms()
+            put_conn(mut link.conn, move conn)
+            link.heard_ms = now
+            link.spoke_ms = now
+            true
+        }
+        .Err(_) => { conn.abort(); ws_mark_broken(mut link, ws_now_ms()); false }
+    }
+}
+
+priv fn ws_mark_broken(mut link: WsSocketLink, now_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let prev = std.mem.replace(mut link.conn, .None)
+    abort_opt_conn(move prev)
+    link.in_room = []
+    if link.id is .None {
+        if link.gone is .None { link.gone = .Some(.Lost) }
+    } else if link.gone is .None {
+        if link.tries == 0u64 { link.broke_ms = now_ms }
+        let idx = if link.tries < 4u64 { link.tries } else { 4u64 }
+        link.tries += 1u64
+        link.retry_at_ms = now_ms + WS_TRIES[idx]
+    }
+}
+
+priv fn ws_apply_from_relay(
+    mut link: WsSocketLink,
+    move m: FromRelay,
+    now_ms: u64,
+    mut msgs: Vec<(str, str)>,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    link.heard_ms = now_ms
+    if m.no is .Some(r) {
+        link.last_refusal = .Some(r)
+        let waits_for = link.watch && (r == .Away || r == .Crowded) && (now_ms - link.broke_ms) < WS_HOPE_MS
+        if link.id is .None || (!is_passing_refusal(r) && !waits_for) {
+            link.gone = .Some(.Refused(r))
+            link.close(1000u64)
+        }
+        return
+    }
+    if move m.i is .Some(my_id) {
+        link.id = .Some(my_id)
+        link.secret = (move m.k) ?? ""
+        if move m.c is .Some(c) { link.code = c }
+        if move m.s is .Some(s) { link.pass = s }
+        if move m.u is .Some(u) { link.urls = u }
+        link.tries = 0u64
+        if link.said is .Some(ad) {
+            if (try link.send_to_relay(.SetAd { ad: .Some(ad.clone()) }, 2000u64)) is .Err(_) {
+                ws_mark_broken(mut link, now_ms)
+            }
+        }
+    }
+    if move m.p is .Some(peers_list) {
+        link.in_room = peers_list
+        link.watchers = (move m.w) ?? []
+    }
+    if move m.f is .Some(from_id) {
+        if move m.d_json is .Some(d_json) { msgs.push((from_id, d_json)) }
+    }
+}
+
+pub fn WsSocketLink.poll_step(
+    mut link: WsSocketLink,
+    timeout_ms: u64,
+) -> Vec<(str, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let msgs: Vec<(str, str)> = []
+    let deadline = ws_deadline_ms(timeout_ms)
+    loop {
+        let ev_opt: Option<http.WsEvent> = match move std.mem.replace(mut link.conn, .None) {
+            .Some(c) => match try c.next_event(deadline) {
+                .Ok(ev) => { put_conn(mut link.conn, move c); ev }
+                .Err(.Transport(.Timeout {})) => { put_conn(mut link.conn, move c); return msgs }
+                .Err(_) => { c.abort(); ws_mark_broken(mut link, ws_now_ms()); return msgs }
+            }
+            .None => return msgs
+        }
+        match ev_opt {
+            .Some(.Message(.Text(text))) => if read_from_relay(text) is .Some(fr) {
+                ws_apply_from_relay(mut link, move fr, ws_now_ms(), mut msgs)
+            }
+            .Some(.Pong(_)) => link.heard_ms = ws_now_ms()
+            .Some(.Closed(_)) => { ws_mark_broken(mut link, ws_now_ms()); return msgs }
+            .Some(_) => {}
+            .None => return msgs
+        }
+    }
+}
+
+pub fn WsSocketLink.tick_heartbeat(
+    mut link: WsSocketLink,
+    now_ms: u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if link.conn is .None || link.id is .None { return }
+    if now_ms > link.heard_ms && (now_ms - link.heard_ms) > WS_SILENCE_MS {
+        ws_mark_broken(mut link, now_ms)
+        return
+    }
+    let last_act = if link.watch || link.heard_ms < link.spoke_ms { link.heard_ms } else { link.spoke_ms }
+    let last_out = if link.spoke_ms > link.signed_ms { link.spoke_ms } else { link.signed_ms }
+    let quiet = link.watch && now_ms > last_out && (now_ms - last_out) > (BEAT * 2u64)
+    if (quiet || (now_ms > last_act && (now_ms - last_act) > BEAT)) && now_ms > link.signed_ms && (now_ms - link.signed_ms) > BEAT {
+        link.signed_ms = now_ms
+        if move std.mem.replace(mut link.conn, .None) is .Some(c) {
+            match try c.send_text(SIGN, ws_deadline_ms(2000u64)) {
+                .Ok(_) => put_conn(mut link.conn, move c)
+                .Err(_) => { c.abort(); ws_mark_broken(mut link, now_ms) }
+            }
+        }
+    }
+}
+
+pub fn WsSocketLink.is_up(link: WsSocketLink) -> bool {
+    if link.conn is .None { return false }
+    match link.id { .Some(my_id) => str_slice_contains(link.in_room.view_of(), my_id), .None => false }
+}
+
+pub fn WsSocketLink.peers(link: WsSocketLink) -> Vec<str> { link.in_room.clone() }
+
+pub fn WsSocketLink.players(link: WsSocketLink) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0u64..link.in_room.len() {
+        if !str_slice_contains(link.watchers.view_of(), link.in_room[i]) { out.push(link.in_room[i].clone()) }
+    }
+    out
+}
+
+pub fn WsSocketLink.send_to_relay(
+    mut link: WsSocketLink,
+    m: ToRelay,
+    timeout_ms: u64 = 2000u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    let payload = encode_to_relay(m)
+    match move std.mem.replace(mut link.conn, .None) {
+        .Some(c) => {
+            link.spoke_ms = ws_now_ms()
+            let sent = try c.send_text(payload, ws_deadline_ms(timeout_ms))
+            put_conn(mut link.conn, move c)
+            match sent { .Ok(_) => {}, .Err(e) => fail e }
+        }
+        .None => fail http.WsConnError.Protocol(http.WsError.InvalidState)
+    }
+}
+
+pub fn WsSocketLink.send_msg(
+    mut link: WsSocketLink,
+    d_json: str,
+    to: Option<Vec<str>> = .None,
+    timeout_ms: u64 = 2000u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    if link.in_room.len() > 1u64 {
+        link.send_to_relay(.Data { d_json: d_json.clone(), to: to.clone() }, timeout_ms)?
+    }
+}
+
+pub fn WsSocketLink.report(
+    mut link: WsSocketLink,
+    ad: Option<Ad>,
+    timeout_ms: u64 = 2000u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { http.WsConnError } {
+    link.said = ad.clone()
+    if ad is .Some(a) { link.send_to_relay(.SetAd { ad: .Some(a.clone()) }, timeout_ms)? }
+}
+
+pub fn WsSocketLink.close(
+    mut link: WsSocketLink,
+    timeout_ms: u64 = 2000u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if link.gone is .None { link.gone = .Some(.Lost) }
+    link.in_room = []
+    let prev = std.mem.replace(mut link.conn, .None)
+    close_opt_conn(move prev, LEFT, timeout_ms)
+}
+
+pub fn close_ws_link(
+    move link: WsSocketLink,
+    timeout_ms: u64 = 2000u64,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    close_opt_conn(move link.conn, LEFT, timeout_ms)
+}
+
+priv fn query_relay(
+    server: str,
+    hello: Arrival,
+    timeout_ms: u64,
+) -> Option<FromRelay> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let link = match try WsSocketLink.connect(server, hello, timeout_ms) { .Ok(l) => l, .Err(_) => return .None }
+    let deadline = ws_deadline_ms(timeout_ms)
+    loop {
+        let ev_opt: Option<http.WsEvent> = match move std.mem.replace(mut link.conn, .None) {
+            .Some(c) => match try c.next_event(deadline) {
+                .Ok(ev) => { put_conn(mut link.conn, move c); ev }
+                .Err(_) => { c.abort(); close_ws_link(move link, 1000u64); return .None }
+            }
+            .None => { close_ws_link(move link, 1000u64); return .None }
+        }
+        match ev_opt {
+            .Some(.Message(.Text(text))) => if read_from_relay(text) is .Some(fr) {
+                if !(fr.rooms is .Absent) || fr.is_status is .Some(_) {
+                    close_ws_link(move link, 1000u64)
+                    return .Some(fr)
+                }
+            }
+            .Some(.Closed(_)) | .None => { close_ws_link(move link, 1000u64); return .None }
+            .Some(_) => {}
+        }
+    }
+}
+
+pub fn find_rooms(
+    server: str,
+    timeout_ms: u64 = WS_PATIENCE_MS,
+) -> Option<Vec<OpenRoom>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    match query_relay(server, .List, timeout_ms)? .rooms {
+        .List(list) => .Some(list.clone())
+        _ => .None
+    }
+}
+
+pub fn ask_room(
+    server: str,
+    code: str,
+    timeout_ms: u64 = WS_PATIENCE_MS,
+) -> Option<RoomStatus> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    query_relay(server, .Ask { code: code.clone() }, timeout_ms)?.is_status
+}

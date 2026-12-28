@@ -1,0 +1,205 @@
+/// Attack plan selection, counter-attacks, raid camps, and flanking routes matching `packages/sim/src/ai/plans.ts`.
+namespace tyrants.sim
+
+@derive(Copy, Eq, Show)
+struct PlanStyle {
+    likes: [f64; 7], flank: f64, counter: f64,
+    first_a: f64, first_b: f64, size_a: f64, size_b: f64, pause_a: f64, pause_b: f64,
+}
+
+priv fn plan_style_of(lvl: DifficultyId) -> PlanStyle {
+    match lvl {
+        .Easy => PlanStyle { likes: [4.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], flank: 0.2, counter: 0.0, first_a: 1.0, first_b: 1.3, size_a: 0.75, size_b: 1.2, pause_a: 180.0, pause_b: 330.0 }
+        .Normal => PlanStyle { likes: [4.0, 1.0, 0.8, 2.0, 0.5, 1.0, 1.0], flank: 0.4, counter: 0.3, first_a: 1.0, first_b: 1.35, size_a: 0.7, size_b: 1.3, pause_a: 15.0, pause_b: 80.0 }
+        .Hard => PlanStyle { likes: [3.0, 1.2, 0.5, 2.0, 1.5, 1.5, 1.0], flank: 0.55, counter: 0.6, first_a: 0.85, first_b: 1.35, size_a: 0.7, size_b: 1.35, pause_a: 10.0, pause_b: 65.0 }
+        .Brutal => PlanStyle { likes: [3.0, 1.5, 0.3, 2.0, 1.5, 1.5, 1.0], flank: 0.6, counter: 0.8, first_a: 0.85, first_b: 1.35, size_a: 0.7, size_b: 1.4, pause_a: 5.0, pause_b: 55.0 }
+    }
+}
+
+priv const AI_PLAN_AROUND: f64 = 27.0
+priv const AI_PLAN_WING: u64 = 5u64
+priv const AI_PLAN_PARTY_A: f64 = 4.0
+priv const AI_PLAN_PARTY_B: f64 = 9.0
+
+priv fn plan_between(mut w: World, a: f64, b: f64) -> f64 { a + w.r.next() * (b - a) }
+
+priv fn plan_is_camp(bt: BuildingId) -> bool {
+    bt == .Lumber || bt == .Mining || bt == .Mill || bt == .Farm || bt == .Market
+}
+
+priv fn plan_flyers(w: World, ids: [i32]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..ids.len() {
+        if w.unit_idx(ids[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) == .Air { out.push(ids[i]) }
+    }
+    out
+}
+
+priv fn plan_camps_of(w: World, t: AiTurn) -> Vec<i32> {
+    let p_u = t.pid.to_u64()
+    let foe = match w.players[p_u].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let n = w.n; let out: Vec<i32> = []
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && plan_is_camp(w.blds[bi].type_id) {
+            let ei = (js_to_i32(w.blds[bi].z) * n + js_to_i32(w.blds[bi].x)).to_u64()
+            if w.players[p_u].exp[ei] == 1u8 { out.push(w.blds[bi].id) }
+        }
+    }
+    out
+}
+
+pub fn ai_plan_next(mut w: World, t: AiTurn, force: [i32], fleet: [i32]) -> AttackPlan {
+    let p_u = t.pid.to_u64()
+    let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    let wave: i32 = 0i32; let old_rest: f64 = 0.0; let last: Option<AttackKind> = .None
+    if w.players[p_u].ai is .Some(ai) { wave = ai.wave; old_rest = ai.rest ?? 0.0; last = ai.last }
+    if wave == 0i32 {
+        let r_t = fmax(old_rest, (t.d.calm ?? 0.0) + w.r.next() * 100.0)
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            ai.rest = .Some(r_t); w.players[p_u].ai = .Some(move ai)
+        }
+        return AttackPlan { kind: .Push, size: plan_between(mut w, style.first_a, style.first_b) }
+    }
+    let taste = faction_def(w.players[p_u].faction).ai
+    let leans: [f64; 7] = [
+        1.0, ((taste.infantry + taste.siege) / 3.0) * (1.0 + w.time / 1200.0), 1.0,
+        (taste.cavalry + taste.air) / 2.5, 1.0, taste.air / 0.8, taste.ship ?? 1.0,
+    ]
+    let ables: [bool; 7] = [
+        true, true, true,
+        !t.no_land && force.len() >= 5u64 && plan_camps_of(w, t).len() > 0u64,
+        !t.no_land, !ai_invades(w, t) && plan_flyers(w, force).len() >= AI_PLAN_WING, fleet.len() >= AI_PLAN_WING,
+    ]
+    let kinds: [Option<AttackKind>; 7] = [.None, .Some(.Big), .None, .Some(.Raid), .Some(.Feint), .Some(.Air), .Some(.Sea)]
+    let weights: [(i32, f64); 7] = [(0i32, 0.0); 7]; let wn: u64 = 0u64; let sum: f64 = 0.0
+    for i in 0..7u64 {
+        if style.likes[i] > 0.0 && ables[i] {
+            let rep = if kinds[i] is .Some(k) && last == .Some(k) { 0.3 } else { 1.0 }
+            let wt = style.likes[i] * leans[i] * rep
+            weights[wn] = (i.to_i32(), wt); wn += 1u64; sum = sum + wt
+        }
+    }
+    let r = w.r.next() * sum; let chosen: i32 = 0i32
+    for i in 0..wn {
+        r = r - weights[i].1
+        if r <= 0.0 { chosen = weights[i].0; break }
+    }
+    let longer: f64 = if chosen == 2i32 { plan_between(mut w, 80.0, 200.0) }
+        else if chosen == 1i32 { plan_between(mut w, 40.0, 110.0) } else { 0.0 }
+    let r_t = fmax(old_rest, w.time + plan_between(mut w, style.pause_a, style.pause_b) + longer)
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.rest = .Some(r_t); w.players[p_u].ai = .Some(move ai)
+    }
+    let size_draw = if chosen == 1i32 { plan_between(mut w, 1.4, 1.75) } else { plan_between(mut w, style.size_a, style.size_b) }
+    let kind: AttackKind = match chosen {
+        1i32 => .Big, 3i32 => .Raid, 4i32 => .Feint, 5i32 => .Air, 6i32 => .Sea, _ => .Push
+    }
+    AttackPlan { kind, size: fmax(if t.no_land { 1.0 } else { 0.0 }, size_draw) }
+}
+
+pub fn ai_strike_back(mut w: World, t: AiTurn, force: [i32], foe: i32) {
+    let p_u = t.pid.to_u64()
+    let .Some(ai_r) = w.players[p_u].ai else { return }
+    let wave = ai_r.wave; let target = ai_r.target
+    let foe_ok = foe >= 0i32 && foe.to_u64() < w.players.len() && !w.players[foe.to_u64()].dead
+    let enough = force.len().to_f64() >= fmax(8.0, fmin(target, t.d.most ?? 70.0) * 0.5)
+    if wave == 0i32 || w.players[p_u].age == 0u8 || !enough || !foe_ok || !w.foe(t.pid, foe) { return }
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == foe && unit_has_atk(w.units[ui].type_id)
+            && hypot(w.units[ui].x - t.home.x, w.units[ui].z - t.home.z) < 26.0
+        { return }
+    }
+    let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    if w.r.next() < style.counter {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            ai.plan = .Some(AttackPlan { kind: .Counter, size: if t.no_land { 1.0 } else { 0.5 } })
+            ai.foe = foe; ai.rest = .Some(w.time); w.players[p_u].ai = .Some(move ai)
+        }
+    }
+}
+
+pub fn ai_party_of(mut w: World, t: AiTurn, kind: AttackKind, force: [i32], fleet: [i32]) -> Option<Vec<i32>> {
+    match kind {
+        .Air => {
+            let wing = plan_flyers(w, force)
+            if wing.len() >= AI_PLAN_WING { .Some(move wing) } else { .None }
+        }
+        .Sea => {
+            if fleet.len() < AI_PLAN_WING { return .None }
+            let out: Vec<i32> = []
+            for i in 0..fleet.len() { out.push(fleet[i]) }
+            .Some(move out)
+        }
+        .Raid | .Feint => {
+            let n = imin(js_to_i32(std.f64.floor(force.len().to_f64() * 0.75)),
+                js_to_i32(std.f64.floor(plan_between(mut w, AI_PLAN_PARTY_A, AI_PLAN_PARTY_B))))
+            let riders: Vec<(i32, f64)> = []; let p_u = t.pid.to_u64()
+            for i in 0..force.len() {
+                if w.unit_idx(force[i]) is .Some(ui) {
+                    let ut = w.units[ui].type_id
+                    if unit_cat(ut) != .Siege { riders.push((force[i], w.players[p_u].u_speed[ut.index()])) }
+                }
+            }
+            for i in 1..riders.len() {
+                let key = riders[i]; let j = i
+                while j > 0u64 && key.1 > riders[j - 1u64].1 { riders[j] = riders[j - 1u64]; j -= 1u64 }
+                riders[j] = key
+            }
+            let take = if n <= 0i32 { 0u64 } else if riders.len() < n.to_u64() { riders.len() } else { n.to_u64() }
+            if take < AI_PLAN_PARTY_A.to_u64() { return .None }
+            let out: Vec<i32> = []
+            for k in 0..take { out.push(riders[k].0) }
+            .Some(move out)
+        }
+        _ => .None
+    }
+}
+
+pub fn ai_camp_of(mut w: World, t: AiTurn) -> Option<i32> {
+    let foe = match w.players[t.pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let tc_opt: Option<PointF> = .None; let first_opt: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe {
+            let pt = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            if first_opt is .None { first_opt = .Some(pt) }
+            if w.blds[bi].type_id == .Tc && tc_opt is .None { tc_opt = .Some(pt) }
+        }
+    }
+    let tc: Option<PointF> = match tc_opt { .Some(p) => .Some(p), .None => first_opt }
+    let .Some(tc_pt) = tc else { return .None }
+    let raw = plan_camps_of(w, t)
+    if raw.len() == 0u64 { return .None }
+    let ranked: Vec<(i32, f64)> = []
+    for i in 0..raw.len() {
+        if w.bld_idx(raw[i]) is .Some(bi) { ranked.push((raw[i], hypot(w.blds[bi].x - tc_pt.x, w.blds[bi].z - tc_pt.z))) }
+    }
+    let len = ranked.len()
+    for i in 1..len {
+        let key = ranked[i]; let j = i
+        while j > 0u64 && key.1 > ranked[j - 1u64].1 { ranked[j] = ranked[j - 1u64]; j -= 1u64 }
+        ranked[j] = key
+    }
+    let top = if len < 3u64 { len } else { 3u64 }
+    .Some(ranked[js_to_i32(std.f64.floor(w.r.next() * top.to_f64())).to_u64()].0)
+}
+
+pub fn ai_way_round(mut w: World, t: AiTurn, band: [i32]) -> Option<PointF> {
+    let p_u = t.pid.to_u64()
+    let foe = match w.players[p_u].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let tc_opt: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(w.blds[bi].type_id) {
+            tc_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break
+        }
+    }
+    let .Some(tc) = tc_opt else { return .None }
+    let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    if t.no_land || band.len() < 6u64 || w.r.next() >= style.flank { return .None }
+    let mag = 0.9 + w.r.next() * 0.9
+    let sign = if w.r.next() < 0.5 { -1.0 } else { 1.0 }
+    let a = atan2(t.home.x - tc.x, t.home.z - tc.z) + mag * sign
+    let x = tc.x + sin(a) * AI_PLAN_AROUND; let z = tc.z + cos(a) * AI_PLAN_AROUND; let nf = w.n.to_f64()
+    if x < 3.0 || z < 3.0 || x > nf - 3.0 || z > nf - 3.0 { return .None }
+    let .Some(b0) = w.unit_idx(band[0u64]) else { return .None }
+    w.nav.nearest(x, z, DOM_LAND, w.nav.comp_at(w.units[b0].x, w.units[b0].z, DOM_LAND), -1i32, 6i32)
+}

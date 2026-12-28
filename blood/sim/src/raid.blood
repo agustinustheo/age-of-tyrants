@@ -1,0 +1,79 @@
+/// Where a player is attacked right now matching `packages/sim/src/raid.ts`.
+namespace tyrants.sim
+
+priv const FRESH: f64 = 10.0
+priv const STRIKE: f64 = 14.0
+priv const YARD: f64 = 12.0
+
+pub struct Raid { pub x: f64, pub z: f64, pub foes: Vec<EntityRef> }
+
+pub fn remember_blow(mut w: World, pid: i32, at: PointF) {
+    let team = w.players[pid.to_u64()].team
+    for qi in 0..w.players.len() {
+        if w.players[qi].id != 0i32 && w.players[qi].id != pid && w.players[qi].team == team {
+            w.players[pid.to_u64()].struck = .Some(Blow { x: at.x, z: at.z, t: w.tick }); return
+        }
+    }
+}
+
+priv fn dangerous(w: World, er: EntityRef) -> bool {
+    match er {
+        .Building(bi) => w.blds[bi].done && bld_has_arrows(w.blds[bi].type_id)
+        .Unit(ui) => {
+            let ut = w.units[ui].type_id; let c = unit_cat(ut)
+            !w.units[ui].dead && w.units[ui].inside == 0i32 && unit_has_atk(ut) && c != .Villager && c != .Animal
+        }
+        .Resource(_) => false
+    }
+}
+
+priv fn at_home(w: World, pid: i32, at: PointF) -> bool {
+    let own: f64 = 1.0e9; let theirs: f64 = 1.0e9
+    for bi in 0..w.blds.len() {
+        let d = hypot(w.blds[bi].x - at.x, w.blds[bi].z - at.z)
+        if !w.foe(w.blds[bi].owner, pid) { own = fmin(own, d) }
+        else if !bld_wall(w.blds[bi].type_id) { theirs = fmin(theirs, d) }
+    }
+    own < YARD || own <= theirs
+}
+
+pub fn raid_on(w: World, pid: i32) -> Option<Raid> {
+    let fresh_ticks = FRESH / DT; let tick_f = w.tick.to_f64(); let struck: Vec<PointF> = []
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].owner == pid && !w.blds[bi].dead && w.blds[bi].last_hit is .Some(lh) && tick_f - lh < fresh_ticks {
+            struck.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z })
+        }
+    }
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == pid && !w.units[ui].dead && w.units[ui].inside == 0i32
+            && w.units[ui].last_hit is .Some(lh) && tick_f - lh < fresh_ticks
+        { struck.push(PointF { x: w.units[ui].x, z: w.units[ui].z }) }
+    }
+    let p_u = pid.to_u64()
+    if w.players[p_u].ai is .Some(mind) {
+        if mind.threat is .Some(th) && tick_f - th.t < fresh_ticks { struck.push(PointF { x: th.x, z: th.z }) }
+    } else if w.players[p_u].struck is .Some(bl) && (w.tick - bl.t).to_f64() < fresh_ticks {
+        struck.push(PointF { x: bl.x, z: bl.z })
+    }
+    if struck.len() == 0u64 { return .None }
+    let foes: Vec<(EntityRef, f64, f64)> = []
+    for ui in 0..w.units.len() {
+        let er = EntityRef.Unit(ui)
+        if w.units[ui].owner != 0i32 && w.foe(w.units[ui].owner, pid) && dangerous(w, er) {
+            foes.push((er, w.units[ui].x, w.units[ui].z))
+        }
+    }
+    for bi in 0..w.blds.len() {
+        let er = EntityRef.Building(bi)
+        if w.blds[bi].owner != 0i32 && w.foe(w.blds[bi].owner, pid) && dangerous(w, er) {
+            foes.push((er, w.blds[bi].x, w.blds[bi].z))
+        }
+    }
+    let raid: Option<Raid> = .None; let most: u64 = 0u64
+    for si in 0..struck.len() {
+        let e = struck[si]; let near: Vec<EntityRef> = []
+        for fi in 0..foes.len() { if hypot(foes[fi].1 - e.x, foes[fi].2 - e.z) < STRIKE { near.push(foes[fi].0) } }
+        if near.len() > most && at_home(w, pid, e) { most = near.len(); raid = .Some(Raid { x: e.x, z: e.z, foes: move near }) }
+    }
+    raid
+}

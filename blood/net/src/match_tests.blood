@@ -1,0 +1,647 @@
+/// Loopback tests for `Match` (mock world + real `tyrants.sim.World`). Zero `pub` items.
+namespace tyrants.net
+
+// ---------------------------------------------------------------------------
+// MockWorld + shared loopback helpers
+// ---------------------------------------------------------------------------
+
+priv struct MockWorld {
+    tick: i32, over: bool, food: Vec<i64>, ai: Vec<bool>, dead: Vec<bool>, pad: str, exact_tag: i64
+}
+
+@overflow(wrap)
+priv fn mock_xorshift(x_in: u32) -> u32 {
+    let x = x_in; x = x ^ (x << 13u32); x = x ^ (x >> 17u32); x = x ^ (x << 5u32); x
+}
+
+priv fn MockWorld.new(players: u64, pad_len: u64 = 0u64) -> MockWorld {
+    let food: Vec<i64> = []; let ai: Vec<bool> = []; let dead: Vec<bool> = []
+    for _i in 0u64..players { food.push(200i64); ai.push(false); dead.push(false) }
+    let pad: str = ""; let s = 0x12345678u32
+    for _i in 0u64..pad_len {
+        s = mock_xorshift(s)
+        let ch: u8 = 33u8 + (s % 90u32).to_u8()
+        std.text.push_byte(mut pad, if ch == 34u8 || ch == 92u8 { 65u8 } else { ch })
+    }
+    MockWorld { tick: 0i32, over: false, food: food, ai: ai, dead: dead, pad: pad, exact_tag: 0i64 }
+}
+
+priv fn mock_encode(w: MockWorld, exact: bool) -> str {
+    let out: str = "{\"tick\":${w.tick},\"over\":${if w.over { "true" } else { "false" }},\"food\":"
+    jw_i64_list(mut out, w.food.view_of())
+    out.push(",\"ai\":[")
+    for i in 0u64..w.ai.len() { if i > 0u64 { out.push(",") }; out.push(if w.ai[i] { "true" } else { "false" }) }
+    out.push("],\"dead\":[")
+    for i in 0u64..w.dead.len() { if i > 0u64 { out.push(",") }; out.push(if w.dead[i] { "true" } else { "false" }) }
+    out.push("]")
+    let _ = jw_str(mut out, "pad", w.pad)
+    if exact { let _ = jw_i64(mut out, "exact", w.exact_tag) }
+    out.push("}")
+    out
+}
+
+priv fn mock_decode(mut w: MockWorld, json: str, exact: bool) -> bool {
+    let v = match parse_json_val(json) { .Some(val) => val, .None => return false }
+    if !v.is_object() { return false }
+    w.tick = match v.get_view("tick") { .Some(tv) => match j_int(tv) { .Some(n) => n.to_i32(), .None => return false }, .None => return false }
+    w.over = j_field_truthy(v, "over")
+    match v.get_view("food") {
+        .Some(.List { items }) => {
+            let xs: Vec<i64> = []; for i in 0u64..items.len() { xs.push(j_int(items.get(i)) ?? 0i64) }; w.food = xs
+        }
+        _ => return false
+    }
+    if v.get_view("ai") is .Some(.List { items }) {
+        let xs: Vec<bool> = []; for i in 0u64..items.len() { xs.push(j_truthy(items.get(i))) }; w.ai = xs
+    }
+    if v.get_view("dead") is .Some(.List { items }) {
+        let xs: Vec<bool> = []; for i in 0u64..items.len() { xs.push(j_truthy(items.get(i))) }; w.dead = xs
+    }
+    w.pad = j_raw_str(v, "pad")
+    if exact { if v.get_view("exact") is .Some(ev) { if j_int(ev) is .Some(n) { w.exact_tag = n } } }
+    true
+}
+
+impl MatchWorld for MockWorld {
+    fn tick_count(w: Self) -> i32 { w.tick }
+    fn is_over(w: Self) -> bool { w.over }
+    fn step_tick(mut w: Self) {
+        w.tick += 1i32; w.exact_tag += 7i64
+        for i in 0u64..w.food.len() { if !w.dead[i] && w.ai[i] { w.food[i] += 1i64 } }
+    }
+    fn exec_order_json(mut w: Self, pid: i32, op: str, args: str) {
+        let idx = if pid >= 1i32 { (pid - 1i32).to_u64() } else { 0u64 }
+        if op == "gather" && idx < w.food.len() {
+            w.food[idx] += order_elem_i64(args, 0u64) ?? 1i64
+        } else if op == "resign" && idx < w.dead.len() {
+            w.dead[idx] = true
+            let alive: u64 = 0u64
+            for i in 0u64..w.dead.len() { if !w.dead[i] { alive += 1u64 } }
+            if alive <= 1u64 { w.over = true }
+        }
+    }
+    fn checksum_u32(w: Self) -> u32 { tyrants.sim.hash_text(mock_encode(w, false), 0x811c9dc5u32) }
+    fn save_json(w: Self) -> str { mock_encode(w, false) }
+    fn reload_json(mut w: Self, json: str) -> bool { mock_decode(mut w, json, false) }
+    fn copy_json(w: Self) -> str { mock_encode(w, true) }
+    fn paste_json(mut w: Self, json: str) -> bool { mock_decode(mut w, json, true) }
+    fn set_seat_ai(mut w: Self, pid: i32, on: bool) {
+        if pid >= 1i32 && (pid - 1i32).to_u64() < w.ai.len() && !w.dead[(pid - 1i32).to_u64()] {
+            w.ai[(pid - 1i32).to_u64()] = on
+        }
+    }
+}
+
+priv struct Packet { from: str, raw: str, to: Option<Vec<str>>, deliver_at: f64 }
+
+priv struct Peer<W> {
+    id: str, m: Match, w: Option<W>, online: bool, closed: bool
+    notes: Vec<str>, says: Vec<str>, drifts: Vec<DriftKind>, faults: Vec<str>
+    begin_count: i32, pad_len: u64, corrupt_s_once: i32, drop_s_idx: i64
+    seen_s_chunks: i64, seen_v_chunks: i64, skip_tick: bool
+}
+
+priv fn make_peer<W>(
+    id: str, name: str, key: str, faction: tyrants.sim.FactionId, host_opts: Option<RoomOptions>,
+    watches: bool = false, start_q: i64 = 1000i64, piece: u64 = WS_PIECE, pad_len: u64 = 0u64,
+) -> Peer<W> {
+    let who = Who { name: name.clone(), key: key.clone(), faction: faction, team: 0i64, ready: false, watches: watches }
+    Peer {
+        id: id.clone(), m: Match.new(who, host_opts, start_q, .Some(id.clone()), piece), w: .None
+        online: true, closed: false, notes: [], says: [], drifts: [], faults: []
+        begin_count: 0i32, pad_len: pad_len, corrupt_s_once: 0i32, drop_s_idx: -1i64
+        seen_s_chunks: 0i64, seen_v_chunks: 0i64, skip_tick: false
+    }
+}
+
+priv struct Hub<W> {
+    peers: Vec<Peer<W>>, packets: Vec<Packet>, now: f64, latency: f64, loss_rate: f64, dup_rate: f64
+    rng: u32, wire_log: Vec<str>, strip_w_from_lob: bool, forced_land: Option<i64>
+}
+
+priv fn Hub.new<W>(seed: u32 = 42u32, latency: f64 = 0.04, loss: f64 = 0.0, dup: f64 = 0.0) -> Hub<W> {
+    Hub { peers: [], packets: [], now: 0.1, latency: latency, loss_rate: loss, dup_rate: dup,
+        rng: if seed == 0u32 { 1u32 } else { seed }, wire_log: [], strip_w_from_lob: false, forced_land: .None }
+}
+
+priv fn drain_peer_events<W>(mut p: Peer<W>, make_w: (tyrants.sim.BattleConfig, Option<str>, u64) -> Option<W>) {
+    let evs = p.m.drain_events()
+    for i in 0u64..evs.len() {
+        match evs[i] {
+            .BeginBattle { cfg, copy_json, .. } => {
+                p.begin_count += 1i32
+                let built = make_w(cfg, copy_json, p.pad_len)
+                if built is .None { p.faults.push("begin returned None") }
+                p.w = move built
+            }
+            .Note { text, .. } => p.notes.push(text.clone())
+            .Say { player, text } => p.says.push("$player:$text")
+            .Drift { what, .. } => p.drifts.push(what)
+            .Fault { msg, .. } => p.faults.push(msg.clone())
+            _ => {}
+        }
+    }
+}
+
+priv fn patch_lob_wire(raw: str, strip_w: bool, forced_land: Option<i64>) -> str {
+    if strip_w && raw.starts_with("{\"t\":\"lob\"") {
+        if (try raw.find(",\"w\":[")) is .Ok(pos) { return "${raw[0u64..pos]}}" }
+    }
+    if forced_land is .Some(bad_land) && raw.starts_with("{\"t\":\"lob\"") {
+        if (try raw.find("\"land\":")) is .Ok(pos) {
+            let s = pos + 7u64; let e = s
+            while e < raw.len() && raw.byte(e) >= 48u8 && raw.byte(e) <= 57u8 { e += 1u64 }
+            return "${raw[0u64..s]}$bad_land${raw[e..raw.len()]}"
+        }
+    }
+    raw.clone()
+}
+
+priv fn hub_step<W: MatchWorld + std.Storable>(
+    mut h: Hub<W>, dt: f64, budget: f64, make_w: (tyrants.sim.BattleConfig, Option<str>, u64) -> Option<W>,
+) {
+    h.now += dt
+    let online: Vec<str> = []
+    for i in 0u64..h.peers.len() { if h.peers[i].online && !h.peers[i].closed { online.push(h.peers[i].id.clone()) } }
+    for i in 0u64..h.peers.len() {
+        if h.peers[i].closed { continue }
+        let pid = h.peers[i].id.clone()
+        let is_up = h.peers[i].online
+        h.peers[i].m.sync_link(.Some(pid.clone()), is_up, if is_up { online.clone() } else { [] }, h.peers[i].m.link_piece)
+        if !h.peers[i].skip_tick {
+            let cur_w = std.mem.replace(mut h.peers[i].w, .None)
+            match_tick(mut h.peers[i].m, mut cur_w, h.now, budget)
+            h.peers[i].w = move cur_w
+        }
+        drain_peer_events(mut h.peers[i], make_w)
+        let out = h.peers[i].m.drain_outbound()
+        if is_up {
+            for j in 0u64..out.len() {
+                if out[j] is .Send { msg, to } {
+                    let raw = patch_lob_wire(encode_message(msg), h.strip_w_from_lob, h.forced_land)
+                    h.wire_log.push(raw.clone())
+                    if h.loss_rate > 0.0 {
+                        h.rng = mock_xorshift(h.rng)
+                        if h.rng.to_f64() / 4_294_967_296.0 < h.loss_rate { continue }
+                    }
+                    h.rng = mock_xorshift(h.rng)
+                    let delay = h.latency * (0.5 + h.rng.to_f64() / 4_294_967_296.0)
+                    h.packets.push(Packet { from: pid.clone(), raw: raw.clone(), to: to.clone(), deliver_at: h.now + delay })
+                    if h.dup_rate > 0.0 {
+                        h.rng = mock_xorshift(h.rng)
+                        if h.rng.to_f64() / 4_294_967_296.0 < h.dup_rate {
+                            h.packets.push(Packet { from: pid.clone(), raw: raw.clone(), to: to.clone(), deliver_at: h.now + delay + 0.05 })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let rem: Vec<Packet> = []; let ready: Vec<Packet> = []
+    for i in 0u64..h.packets.len() {
+        if h.packets[i].deliver_at <= h.now { ready.push(h.packets[i].clone()) } else { rem.push(h.packets[i].clone()) }
+    }
+    h.packets = rem
+    for i in 0u64..ready.len() {
+        let pkt = ready[i]
+        let sender_w = false; let keeper: str = ""
+        for j in 0u64..h.peers.len() {
+            if h.peers[j].id == pkt.from && h.peers[j].m.watches { sender_w = true }
+            if h.peers[j].m.host && h.peers[j].online && !h.peers[j].closed { keeper = h.peers[j].id.clone() }
+        }
+        for j in 0u64..h.peers.len() {
+            if !h.peers[j].online || h.peers[j].closed || h.peers[j].id == pkt.from { continue }
+            if sender_w { if h.peers[j].id != keeper { continue } }
+            else if pkt.to is .Some(list) && !str_slice_contains(list.view_of(), h.peers[j].id) { continue }
+            let raw = pkt.raw.clone()
+            if raw.starts_with("{\"t\":\"S\"") {
+                h.peers[j].seen_s_chunks += 1i64
+                if h.peers[j].drop_s_idx >= 0i64 {
+                    if parse_json_val(raw) is .Some(v) && v.get_view("i") is .Some(iv) && j_int(iv) == .Some(h.peers[j].drop_s_idx) {
+                        h.peers[j].drop_s_idx = -1i64; continue
+                    }
+                }
+                if h.peers[j].corrupt_s_once > 0i32 && h.peers[j].m.spoilt < 2i64 {
+                    h.peers[j].corrupt_s_once -= 1i32
+                    if (try raw.find("\"d\":\"")) is .Ok(pos) { raw = "${raw[0u64..pos + 5u64]}AAAA\"}" }
+                }
+            } else if raw.starts_with("{\"t\":\"V\"") { h.peers[j].seen_v_chunks += 1i64 }
+            let cur_w = std.mem.replace(mut h.peers[j].w, .None)
+            match_hear(mut h.peers[j].m, mut cur_w, pkt.from, raw)
+            h.peers[j].w = move cur_w
+            drain_peer_events(mut h.peers[j], make_w)
+        }
+    }
+}
+
+priv fn make_mock_w(cfg: tyrants.sim.BattleConfig, copy_json: Option<str>, pad_len: u64) -> Option<MockWorld> {
+    let w = MockWorld.new(cfg.players.len(), pad_len)
+    if copy_json is .Some(cj) { let _ = w.paste_json(cj) }
+    .Some(w)
+}
+priv fn make_real_w(cfg: tyrants.sim.BattleConfig, copy_json: Option<str>, _pad: u64) -> Option<tyrants.sim.World> {
+    world_from_begin_event(cfg, copy_json)
+}
+priv fn mock_go(mut h: Hub<MockWorld>, secs: f64) {
+    let steps = (secs / 0.05 + 0.5).to_i64()
+    for _i in 0i64..steps { hub_step(mut h, 0.05, 14.0, make_mock_w) }
+}
+priv fn agree_count<W>(a: Peer<W>, b: Peer<W>) -> i64 {
+    let n = 0i64; let keys = a.m.sums.keys()
+    for i in 0u64..keys.len() {
+        match (a.m.sums.get_cloned(keys[i]), b.m.sums.get_cloned(keys[i])) {
+            (.Some(sa), .Some(sb)) => {
+                if sa != sb { return -1i64 }
+                n += 1i64
+            }
+            _ => {}
+        }
+    }
+    n
+}
+priv fn m_tick(p: Peer<MockWorld>) -> i32 { match p.w { .Some(w) => w.tick, .None => -1i32 } }
+priv fn m_food(p: Peer<MockWorld>, i: u64) -> i64 { match p.w { .Some(w) => w.food[i], .None => -1i64 } }
+priv fn m_ai(p: Peer<MockWorld>, i: u64) -> bool { match p.w { .Some(w) => w.ai[i], .None => false } }
+priv fn m_dead(p: Peer<MockWorld>, i: u64) -> bool { match p.w { .Some(w) => w.dead[i], .None => false } }
+priv fn m_add_food(mut p: Peer<MockWorld>, i: u64, d: i64) {
+    if move std.mem.replace(mut p.w, .None) is .Some(w) { w.food[i] += d; p.w = .Some(w) }
+}
+priv fn vec_has_sub(xs: [str], sub: str) -> bool {
+    for i in 0u64..xs.len() { if xs[i].contains(sub) { break true } } else { false }
+}
+
+// ---------------------------------------------------------------------------
+// Match protocol & MockWorld tests
+// ---------------------------------------------------------------------------
+
+test "setup_of, version gate, and order rounding" {
+    let s1 = Seat { k: .Human, p: .Some("p1"), g: .Some("ga"), x: .Some("xa"), n: .Some("Ana"),
+        f: .Iron, m: 1i64, d: .None, r: true, v: .Some(5i64), ai: false, told: true }
+    let s2 = Seat { k: .Cpu, p: .None, g: .None, x: .None, n: .None,
+        f: .Iron, m: 2i64, d: .Some(.Hard), r: true, v: .None, ai: false, told: false }
+    let cfg = setup_of(RoomSettings { map: .River, size: .Standard, seed: 42i64, start: .High, speed: 1.5 }, [s1.clone(), s2])
+    assert cfg.size == 139i32 && cfg.land == .Some(5u8) && cfg.pop_cap == .Some(150i32)
+    assert cfg.players[0].name == "Ana" && cfg.players[0].ai is .None
+    assert cfg.players[1].name == "Lord Varric" && cfg.players[1].ai == .Some(.Hard)
+    assert cfg.players[0].color != cfg.players[1].color
+    let json = encode_battle_config(cfg)
+    for tok in ["\"map\":\"river\"", "\"size\":139", "\"land\":5", "\"seed\":42", "\"start\":\"high\"",
+        "\"speed\":1.5", "\"popCap\":150", "\"ai\":null", "\"ai\":\"hard\""] { assert json.contains(tok) }
+
+    let old = Seat { k: .Human, p: .Some("p2"), g: .Some("gb"), x: .Some("xb"), n: .Some("Old"),
+        f: .Jade, m: 2i64, d: .None, r: true, v: .Some(4i64), ai: false, told: true }
+    assert behind(.Standard, [s1.clone(), old.clone()]) == .Some(1u64) && why_not_start(.Standard, [s1.clone(), old.clone()]) is .Some(_)
+    assert behind(.Small, [s1.clone(), old.clone()]) is .None && why_not_start(.Small, [s1.clone(), old]) is .None
+    assert why_not_start(.Small, [s1.clone()]) is .Some(_)
+    let same = Seat { k: .Human, p: .Some("p2"), g: .Some("gb"), x: .Some("xb"), n: .Some("Bo"),
+        f: .Jade, m: 1i64, d: .None, r: true, v: .Some(5i64), ai: false, told: true }
+    assert why_not_start(.Small, [s1, same]) is .Some(_)
+
+    assert round_order_args_json("[1.2345, -0.004, null, \"hi\", 7]") == "[1.23,0,null,\"hi\",7]"
+    let so = make_sent_order(42i64, "smart", "[1,2.5,null]")
+    let to = sent_to_turn_order(3i64, so)
+    assert so.raw_json == "[42,\"smart\",1,2.5,null]" && to.raw_json == "[3,42,\"smart\",1,2.5,null]"
+    assert extract_order_args_json(to.raw_json) == "[1,2.5,null]"
+}
+
+test "multi-player room setup, latecomer refusal, lockstep with packet loss, pause, chat, speed" {
+    let hub: Hub<MockWorld> = Hub.new(101u32, 0.06, 0.08, 0.05)
+    let opts = RoomOptions { map: .River, size: .Standard, seed: 42i64, start: .Standard, speed: 1.5 }
+    hub.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(opts)))
+    hub.peers.push(make_peer("p2", "Bo <b>", "kb", .Jade, .None))
+    mock_go(mut hub, 3.0)
+    hub.peers.push(make_peer("p3", "Cy", "kc", .Sapphire, .None))
+    mock_go(mut hub, 4.0)
+    match hub.peers[0].m.lob {
+        .Some(l) => assert l.seats.len() == 3u64 && l.seats[0].f == .Iron && l.seats[1].f == .Jade && l.seats[2].f == .Sapphire
+        .None => assert false
+    }
+    assert hub.peers[0].m.why() is .Some(_)
+    add_computer(mut hub.peers[0].m)
+    update_me(mut hub.peers[1].m, .None, .None, .Some(2i64), .Some(true))
+    update_me(mut hub.peers[2].m, .None, .None, .Some(2i64), .Some(true))
+    mock_go(mut hub, 3.0)
+    assert hub.peers[0].m.why() is .None
+    start_battle(mut hub.peers[0].m)
+    mock_go(mut hub, 4.0)
+    assert hub.peers[0].m.playing && hub.peers[1].m.playing && hub.peers[2].m.playing
+    assert hub.peers[0].m.slot == 1i64 && hub.peers[1].m.slot == 2i64 && hub.peers[2].m.slot == 3i64
+
+    hub.peers.push(make_peer("p4", "Dee", "kd", .Frost, .None))
+    mock_go(mut hub, 3.0)
+    assert match hub.peers[3].m.refused { .Some(msg) => msg.contains("already begun"), .None => false }
+    hub.peers[3].closed = true
+
+    give_order(mut hub.peers[0].m, "gather", "[15]")
+    give_order(mut hub.peers[1].m, "gather", "[25]")
+    give_order(mut hub.peers[1].m, "speed", "[3]")
+    mock_go(mut hub, 3.0)
+    assert hub.peers[0].m.speed == 1.5 && m_food(hub.peers[0], 0u64) == 215i64 && m_food(hub.peers[0], 1u64) == 225i64
+    assert agree_count(hub.peers[0], hub.peers[1]) > 0i64 && agree_count(hub.peers[0], hub.peers[2]) > 0i64
+
+    give_order(mut hub.peers[1].m, "pause", "[]")
+    mock_go(mut hub, 4.0)
+    let tp = m_tick(hub.peers[0])
+    assert tp == m_tick(hub.peers[1]) && tp == m_tick(hub.peers[2])
+    give_order(mut hub.peers[1].m, "say", "[\"one moment\\u202e <i>\"]")
+    mock_go(mut hub, 4.0)
+    assert m_tick(hub.peers[0]) == tp
+    for idx in 0u64..3u64 { assert str_slice_contains(hub.peers[idx].says.view_of(), "2:one moment <i>") }
+
+    give_order(mut hub.peers[0].m, "resume", "[]")
+    give_order(mut hub.peers[0].m, "speed", "[3]")
+    mock_go(mut hub, 3.0)
+    assert m_tick(hub.peers[0]) > tp && hub.peers[0].m.speed == 3.0 && hub.peers[1].m.speed == 3.0
+    let tb = m_tick(hub.peers[2])
+    mock_go(mut hub, 3.0)
+    assert m_tick(hub.peers[2]) - tb > 100i32
+    assert agree_count(hub.peers[0], hub.peers[1]) > 0i64 && agree_count(hub.peers[0], hub.peers[2]) > 0i64
+}
+
+test "proof lock replay protection, AI takeover, reclaim, host migration, twin tab, and pre-battle leave" {
+    let hub: Hub<MockWorld> = Hub.new(77u32, 0.04)
+    let opts = RoomOptions { map: .Plains, size: .Small, seed: 3i64, start: .Standard, speed: 1.5 }
+    hub.peers.push(make_peer("p1", "Ana", "secret of Ana", .Iron, .Some(opts)))
+    hub.peers.push(make_peer("p2", "Bo", "secret of Bo", .Jade, .None))
+    hub.peers.push(make_peer("p3", "Cy", "secret of Cy", .Sky, .None))
+    mock_go(mut hub, 3.0)
+    update_me(mut hub.peers[1].m, .None, .None, .None, .Some(true))
+    update_me(mut hub.peers[2].m, .None, .None, .None, .Some(true))
+    mock_go(mut hub, 2.0)
+    start_battle(mut hub.peers[0].m)
+    mock_go(mut hub, 3.0)
+    for i in 0u64..hub.wire_log.len() { assert !hub.wire_log[i].contains("secret") }
+
+    hub.peers[1].online = false
+    mock_go(mut hub, 25.0)
+    assert m_ai(hub.peers[0], 1u64) && m_ai(hub.peers[2], 1u64) && vec_has_sub(hub.peers[0].notes.view_of(), "computer is minding")
+
+    let b_tag = hub.peers[1].m.tag.clone()
+    let old_hi: str = ""
+    for i in 0u64..hub.wire_log.len() {
+        if hub.wire_log[i].starts_with("{\"t\":\"hi\"") && hub.wire_log[i].contains(b_tag) { old_hi = hub.wire_log[i].clone() }
+    }
+    let w0 = std.mem.replace(mut hub.peers[0].w, .None)
+    match_hear(mut hub.peers[0].m, mut w0, "p66", old_hi)
+    hub.peers[0].w = move w0
+    match hub.peers[0].m.lob { .Some(l) => assert l.seats[1].p == .Some("p2"), .None => assert false }
+
+    hub.peers[1].closed = true
+    hub.peers.push(make_peer("p20", "Bo", "secret of Bo", .Jade, .None))
+    mock_go(mut hub, 10.0)
+    assert hub.peers[3].m.slot == 2i64 && hub.peers[3].m.playing && !m_ai(hub.peers[0], 1u64)
+    assert agree_count(hub.peers[0], hub.peers[3]) > 0i64
+
+    let latest_hi: str = ""
+    for i in 0u64..hub.wire_log.len() {
+        if hub.wire_log[i].starts_with("{\"t\":\"hi\"") && hub.wire_log[i].contains(b_tag) { latest_hi = hub.wire_log[i].clone() }
+    }
+    let w0b = std.mem.replace(mut hub.peers[0].w, .None)
+    match_hear(mut hub.peers[0].m, mut w0b, "p77", latest_hi)
+    hub.peers[0].w = move w0b
+    match hub.peers[0].m.lob { .Some(l) => assert l.seats[1].p == .Some("p20"), .None => assert false }
+
+    // Twin tab refusal
+    hub.peers.push(make_peer("p99", "Bo", "secret of Bo", .Jade, .None))
+    mock_go(mut hub, 20.0)
+    assert match hub.peers[4].m.refused { .Some(msg) => msg.contains("another tab"), .None => false }
+    assert !hub.peers[4].m.playing && hub.peers[3].m.refused is .None
+    hub.peers[4].closed = true
+
+    // Host migration
+    let tb = m_tick(hub.peers[3])
+    give_order(mut hub.peers[3].m, "say", "[\"hello?\"]")
+    hub.peers[0].closed = true
+    mock_go(mut hub, 12.0)
+    assert hub.peers[3].m.host && !hub.peers[2].m.host && m_tick(hub.peers[3]) > tb + 40i32
+    assert agree_count(hub.peers[3], hub.peers[2]) > 0i64 && str_slice_contains(hub.peers[2].says.view_of(), "2:hello?")
+    mock_go(mut hub, 18.0)
+    assert m_ai(hub.peers[3], 0u64) && m_ai(hub.peers[2], 0u64)
+
+    // Pre-battle host leave hands control to next player + start_battle failure rollback
+    let pre: Hub<MockWorld> = Hub.new(15u32, 0.04)
+    pre.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(opts)))
+    pre.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None))
+    mock_go(mut pre, 3.0)
+    pre.peers[0].m.leave(); pre.peers[0].closed = true
+    mock_go(mut pre, 9.0)
+    assert pre.peers[1].m.host
+    add_computer(mut pre.peers[1].m)
+    assert pre.peers[1].m.why() is .None
+    start_battle(mut pre.peers[1].m)
+    mock_go(mut pre, 2.0)
+    assert pre.peers[1].m.playing
+
+    let rb = Match.new(Who { name: "Ana", key: "ka", faction: .Iron, team: 1i64, ready: true, watches: false }, .Some(opts), 100i64, .Some("p1"))
+    add_computer(mut rb); start_battle(mut rb); assert rb.playing
+    match_begin_failed(mut rb, "no webgl")
+    assert !rb.playing && match rb.lob { .Some(l) => l.cfg_json is .None, .None => false }
+}
+
+priv fn start_mock_pair(seed: u32, speed: f64 = 1.5, piece: u64 = WS_PIECE, pad: u64 = 0u64) -> Hub<MockWorld> {
+    let h: Hub<MockWorld> = Hub.new(seed, 0.04)
+    let opts = RoomOptions { map: .Plains, size: .Small, seed: 3i64, start: .Standard, speed: speed }
+    h.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(opts), false, 1000i64, piece, pad))
+    h.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None, false, 1000i64, piece, pad))
+    mock_go(mut h, 3.0)
+    update_me(mut h.peers[1].m, .None, .None, .None, .Some(true))
+    mock_go(mut h, 2.0)
+    start_battle(mut h.peers[0].m)
+    mock_go(mut h, 4.0)
+    h
+}
+
+test "multi-chunk S repair recovers from corruption and missing chunk SN.miss" {
+    let h1 = start_mock_pair(88u32, 1.5, WS_PIECE, 5500u64)
+    match h1.peers[0].w { .Some(w) => assert squeeze(w.save_json()).len() > CHUNK * 2u64, .None => assert false }
+    m_add_food(mut h1.peers[1], 1u64, 77i64)
+    h1.peers[1].corrupt_s_once = 20i32; mock_go(mut h1, 12.0)
+    h1.peers[1].corrupt_s_once = 0i32; mock_go(mut h1, 12.0)
+    assert h1.peers[0].m.drift >= 1i64 && h1.peers[1].m.resynced >= 1i64 && !h1.peers[1].m.halt
+    assert h1.peers[1].seen_s_chunks > 3i64 && m_food(h1.peers[1], 1u64) == m_food(h1.peers[0], 1u64)
+    assert h1.peers[0].drifts[0] == .Found && h1.peers[1].drifts[0] == .Repaired
+
+    let h2 = start_mock_pair(99u32, 1.5, WS_PIECE, 5500u64)
+    h2.peers[1].drop_s_idx = 1i64; m_add_food(mut h2.peers[1], 1u64, 33i64); mock_go(mut h2, 12.0)
+    assert h2.peers[1].m.resynced == 1i64 && !h2.peers[1].m.halt && m_food(h2.peers[1], 1u64) == m_food(h2.peers[0], 1u64)
+}
+
+test "spectator multi-chunk exact copy, non-blocking freeze, drift, pause, spoof, host leave, rematch, and version refusals" {
+    let opts = RoomOptions { map: .Plains, size: .Small, seed: 3i64, start: .Standard, speed: 2.0 }
+    let h = start_mock_pair(55u32, 2.0, 1200u64, 3000u64)
+    give_order(mut h.peers[0].m, "gather", "[40]"); mock_go(mut h, 2.0)
+    h.peers.push(make_peer("v1", "Vi", "kv", .Iron, .None, true, 1000i64, 1200u64, 3000u64))
+    mock_go(mut h, 8.0)
+    assert h.peers[2].m.playing && h.peers[2].m.slot == 0i64 && h.peers[2].seen_v_chunks >= 2i64
+    assert agree_count(h.peers[0], h.peers[2]) > 0i64 && m_food(h.peers[2], 0u64) == m_food(h.peers[0], 0u64)
+    match (h.peers[0].w, h.peers[2].w) { (.Some(wa), .Some(wv)) => if wa.tick == wv.tick { assert wv.exact_tag == wa.exact_tag }, _ => assert false }
+
+    // Frozen spectator never blocks players
+    h.peers[2].skip_tick = true; let p0 = h.peers[0].m.pos; mock_go(mut h, 6.0)
+    assert h.peers[0].m.pos - p0 > 40i64 && h.peers[0].m.waits is .None && h.peers[1].m.waits is .None
+    h.peers[2].skip_tick = false; mock_go(mut h, 10.0)
+    assert agree_count(h.peers[0], h.peers[2]) > 0i64
+    m_add_food(mut h.peers[2], 0u64, 500i64); mock_go(mut h, 70.0)
+    assert h.peers[2].drifts[0] == .Watched && m_food(h.peers[2], 0u64) == m_food(h.peers[0], 0u64)
+
+    // Pause join, spoof rejection, host leave, all leave
+    let h2: Hub<MockWorld> = Hub.new(66u32, 0.04)
+    h2.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(opts)))
+    h2.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None))
+    h2.peers.push(make_peer("p3", "Cy", "kc", .Sky, .None))
+    mock_go(mut h2, 3.0)
+    update_me(mut h2.peers[1].m, .None, .None, .None, .Some(true))
+    update_me(mut h2.peers[2].m, .None, .None, .None, .Some(true))
+    mock_go(mut h2, 2.0); start_battle(mut h2.peers[0].m); mock_go(mut h2, 4.0)
+    give_order(mut h2.peers[1].m, "pause", "[]"); mock_go(mut h2, 3.0)
+    h2.peers.push(make_peer("v1", "Vi", "kv", .Iron, .None, true)); mock_go(mut h2, 6.0)
+    assert h2.peers[3].m.playing && h2.peers[3].m.paused == .Some("Bo") && h2.peers[3].m.pos == h2.peers[0].m.pos
+    let w0 = std.mem.replace(mut h2.peers[0].w, .None)
+    for spoof in ["{\"t\":\"C\",\"c\":[[999999,\"resign\"]]}", "{\"t\":\"C\",\"c\":[[999999,\"speed\",3]]}",
+        "{\"t\":\"hi\",\"n\":\"M\",\"g\":\"evil\",\"x\":\"x\",\"f\":\"jade\",\"m\":1,\"r\":true,\"v\":5}",
+        "{\"t\":\"bye\"}", "{\"t\":\"A\",\"at\":0,\"top\":0,\"h\":[16,1]}"] {
+        match_hear(mut h2.peers[0].m, mut w0, "v1", spoof)
+    }
+    h2.peers[0].w = move w0
+    assert h2.peers[0].m.host && h2.peers[0].m.drift == 0i64 && !m_dead(h2.peers[0], 0u64)
+    give_order(mut h2.peers[1].m, "resume", "[]"); mock_go(mut h2, 4.0)
+    h2.peers[0].m.leave(); h2.peers[0].closed = true; mock_go(mut h2, 12.0)
+    assert h2.peers[1].m.host && !h2.peers[3].m.host && agree_count(h2.peers[1], h2.peers[3]) > 0i64
+    h2.peers[1].m.leave(); h2.peers[1].closed = true; h2.peers[2].m.leave(); h2.peers[2].closed = true
+    mock_go(mut h2, 4.0); assert h2.peers[3].m.waits == .Some("Waiting for the players…")
+    mock_go(mut h2, 22.0); assert !h2.peers[3].m.host && h2.peers[3].m.waits == .Some("Everyone has left this battle.")
+
+    // Lobby -> battle -> rematch + old host & unknown land refusals
+    let h3: Hub<MockWorld> = Hub.new(33u32, 0.04)
+    let fast = RoomOptions { map: .Plains, size: .Small, seed: 3i64, start: .Standard, speed: 3.0 }
+    h3.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(fast)))
+    h3.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None))
+    h3.peers.push(make_peer("v1", "Vi", "kv", .Iron, .None, true))
+    mock_go(mut h3, 3.0); assert str_slice_contains(h3.peers[0].notes.view_of(), "Vi is watching.")
+    update_me(mut h3.peers[1].m, .None, .None, .None, .Some(true)); mock_go(mut h3, 2.0)
+    start_battle(mut h3.peers[0].m); mock_go(mut h3, 4.0)
+    assert h3.peers[2].m.playing && h3.peers[0].m.service.copy is .None
+    give_order(mut h3.peers[1].m, "resign", "[]"); mock_go(mut h3, 4.0)
+    assert m_dead(h3.peers[0], 1u64) && m_dead(h3.peers[2], 1u64)
+    back_to_room(mut h3.peers[0].m); back_to_room(mut h3.peers[1].m); mock_go(mut h3, 3.0)
+    update_me(mut h3.peers[1].m, .None, .None, .None, .Some(true)); mock_go(mut h3, 2.0)
+    start_battle(mut h3.peers[0].m); mock_go(mut h3, 4.0)
+    assert h3.peers[2].m.seed == h3.peers[0].m.seed && agree_count(h3.peers[0], h3.peers[2]) > 0i64
+
+    let old_h: Hub<MockWorld> = Hub.new(34u32, 0.04); old_h.strip_w_from_lob = true
+    old_h.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(fast)))
+    old_h.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None))
+    old_h.peers.push(make_peer("v1", "Vi", "kv", .Iron, .None, true))
+    mock_go(mut old_h, 4.0)
+    assert match old_h.peers[2].m.refused { .Some(msg) => msg.contains("older version"), .None => false }
+
+    let new_h: Hub<MockWorld> = Hub.new(35u32, 0.04); new_h.forced_land = .Some(99i64)
+    new_h.peers.push(make_peer("p1", "Ana", "ka", .Iron, .Some(fast)))
+    new_h.peers.push(make_peer("p2", "Bo", "kb", .Jade, .None))
+    mock_go(mut new_h, 3.0); update_me(mut new_h.peers[1].m, .None, .None, .None, .Some(true)); mock_go(mut new_h, 2.0)
+    start_battle(mut new_h.peers[0].m); mock_go(mut new_h, 3.0)
+    new_h.peers.push(make_peer("v1", "Vi", "kv", .Iron, .None, true)); mock_go(mut new_h, 4.0)
+    assert new_h.peers[2].m.refused == .Some("The host has a newer version of the game. Load this page again to watch.")
+}
+
+// ---------------------------------------------------------------------------
+// Real `tyrants.sim.World` lockstep, spectator copy, and desync repair tests
+// ---------------------------------------------------------------------------
+
+priv fn real_world_stats(p: Peer<tyrants.sim.World>) -> (i32, u32, str) {
+    match p.w { .Some(w) => (w.tick, w.sum(), tyrants.sim.hash_world(w)), .None => (-1i32, 0u32, "") }
+}
+
+priv fn real_issue_orders(mut p: Peer<tyrants.sim.World>, pid: i32, dx: f64, dz: f64, opening: bool) {
+    if p.w is .Some(w) {
+        let tc = 0i32; let tx = 0.0; let tz = 0.0; let vid = 0i32
+        for bi in 0u64..w.blds.len() {
+            if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc {
+                tc = w.blds[bi].id; tx = w.blds[bi].x; tz = w.blds[bi].z; break
+            }
+        }
+        for ui in 0u64..w.units.len() {
+            if !w.units[ui].dead && w.units[ui].owner == pid && w.units[ui].type_id == .Villager {
+                vid = w.units[ui].id; break
+            }
+        }
+        if opening && tc != 0i32 {
+            give_order(mut p.m, "train", "[[$tc],\"villager\",2]")
+            give_order(mut p.m, "research", "[$tc,\"loom\"]")
+        }
+        if vid != 0i32 {
+            let mx: str = ""; tyrants.sim.push_js_f64(mut mx, tx + dx)
+            let mz: str = ""; tyrants.sim.push_js_f64(mut mz, tz + dz)
+            give_order(mut p.m, "move", "[[$vid],$mx,$mz,\"move\",\"line\",false]")
+        }
+    }
+}
+
+priv fn start_real_hub(host_piece: u64 = WS_PIECE) -> Hub<tyrants.sim.World> {
+    let h: Hub<tyrants.sim.World> = Hub.new(7u32, 0.04)
+    let opts = RoomOptions { map: .Plains, size: .Small, seed: 123i64, start: .High, speed: 3.0 }
+    h.peers.push(make_peer("h1", "Host", "host-secret-key-1", .Iron, .Some(opts), false, 1000i64, host_piece))
+    let g: Peer<tyrants.sim.World> = make_peer("g1", "Guest", "guest-secret-key-2", .Emerald, .None, false, 2000i64, WS_PIECE)
+    g.m.who.ready = true
+    h.peers.push(g)
+    hail(mut h.peers[1].m)
+    for _i in 0i32..20i32 { hub_step(mut h, 0.05, 50.0, make_real_w) }
+    start_battle(mut h.peers[0].m)
+    for _i in 0i32..20i32 { hub_step(mut h, 0.05, 50.0, make_real_w) }
+    assert h.peers[0].w is .Some(_) && h.peers[1].w is .Some(_)
+    h
+}
+
+priv fn real_drain_aligned(mut h: Hub<tyrants.sim.World>, target_pos: i64, max_steps: i32) {
+    let s = 0i32
+    while s < max_steps && h.peers[0].m.pos < target_pos { hub_step(mut h, 0.05, 50.0, make_real_w); s += 1i32 }
+    give_order(mut h.peers[0].m, "pause", "[]")
+    for _k in 0i32..120i32 {
+        hub_step(mut h, 0.05, 50.0, make_real_w)
+        let hp = h.peers[0].m.pos
+        let ok = h.peers[0].m.paused is .Some(_) && for pi in 1u64..h.peers.len() {
+            if h.peers[pi].m.pos != hp || !(h.peers[pi].m.paused is .Some(_)) { break false }
+        } else { true }
+        if ok { break }
+    }
+}
+
+test "real World lockstep, late-joining chunked spectator copy, and forced desync repair" {
+    // 1) 2-player lockstep + late-joining multi-chunk spectator copy
+    let h = start_real_hub(900u64)
+    real_issue_orders(mut h.peers[0], 1i32, 4.0, 2.0, true)
+    real_issue_orders(mut h.peers[1], 2i32, -3.0, 3.0, true)
+    let s = 0i32
+    while s < 250i32 && (h.peers[0].m.pos < 25i64 || h.now < 6.0) { hub_step(mut h, 0.05, 50.0, make_real_w); s += 1i32 }
+    h.peers.push(make_peer("w1", "Watcher", "watch-secret-key-3", .Ivory, .None, true, 3000i64, 900u64))
+    let wwait = 0i32
+    while wwait < 400i32 && !h.peers[2].m.playing { hub_step(mut h, 0.05, 50.0, make_real_w); wwait += 1i32 }
+    assert h.peers[2].m.playing && h.peers[2].seen_v_chunks >= 2i64
+    let target = h.peers[0].m.pos + 30i64
+    real_issue_orders(mut h.peers[0], 1i32, -3.0, 3.0, false)
+    real_issue_orders(mut h.peers[1], 2i32, 3.0, -3.0, false)
+    real_drain_aligned(mut h, target, 400i32)
+    let (ht, hsum, hhash) = real_world_stats(h.peers[0])
+    let (gt, gsum, ghash) = real_world_stats(h.peers[1])
+    let (wt, wsum, whash) = real_world_stats(h.peers[2])
+    assert ht >= 160i32 && gt == ht && wt == ht && gsum == hsum && wsum == hsum && ghash == hhash && whash == hhash
+    assert h.peers[0].faults.len() == 0u64 && h.peers[1].faults.len() == 0u64 && h.peers[2].faults.len() == 0u64
+
+    // 2) Forced desync detected and repaired back to bit-exact parity
+    let h2 = start_real_hub()
+    real_issue_orders(mut h2.peers[0], 1i32, 3.0, -3.0, true)
+    real_issue_orders(mut h2.peers[1], 2i32, -3.0, 3.0, true)
+    let s2 = 0i32
+    while s2 < 200i32 && h2.peers[0].m.pos < 20i64 { hub_step(mut h2, 0.05, 50.0, make_real_w); s2 += 1i32 }
+    if move std.mem.replace(mut h2.peers[1].w, .None) is .Some(gw) {
+        gw.players[2u64].res.f += 123.0
+        h2.peers[1].w = .Some(gw)
+    }
+    let rw = 0i32
+    while rw < 500i32 && h2.peers[1].m.resynced == 0i64 { hub_step(mut h2, 0.05, 50.0, make_real_w); rw += 1i32 }
+    assert h2.peers[0].drifts[0] == .Found && h2.peers[1].drifts[0] == .Repaired && h2.peers[1].seen_s_chunks >= 1i64
+    real_drain_aligned(mut h2, h2.peers[0].m.pos + 20i64, 400i32)
+    let (ht2, hsum2, hhash2) = real_world_stats(h2.peers[0])
+    let (gt2, gsum2, ghash2) = real_world_stats(h2.peers[1])
+    assert gt2 == ht2 && gsum2 == hsum2 && ghash2 == hhash2 && h2.peers[1].faults.len() == 0u64
+}

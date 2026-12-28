@@ -1,0 +1,210 @@
+/// Choosing targets, striking, and shooting matching `packages/sim/src/combat.ts`.
+namespace tyrants.sim
+
+priv fn pspeed(kind: Missile) -> f64 {
+    match kind { .Arrow => 10.0, .Javelin => 8.0, .Cannon => 13.0, .Rock => 6.5, .Bomb => 4.0, .Fire => 6.0 }
+}
+
+priv fn ref_id(w: World, er: EntityRef) -> i32 {
+    match er { .Unit(ui) => w.units[ui].id, .Building(bi) => w.blds[bi].id, .Resource(ri) => w.ress[ri].id }
+}
+
+priv fn c_ref_pos(w: World, er: EntityRef) -> (f64, f64) {
+    match er { .Unit(ui) => (w.units[ui].x, w.units[ui].z), .Building(bi) => (w.blds[bi].x, w.blds[bi].z), .Resource(ri) => (w.ress[ri].x, w.ress[ri].z) }
+}
+
+pub fn harmless(w: World, owner: i32, vi: u64) -> bool {
+    let vt = w.units[vi].type_id
+    if unit_cat(vt) != .Animal { return false }
+    let foe_id = w.units[vi].foe ?? 0i32
+    let prey_bad = if foe_id != 0i32 {
+        match w.unit_idx(foe_id) { .Some(pi) => w.units[pi].dead || w.foe(owner, w.units[pi].owner), .None => true }
+    } else { true }
+    !unit_is_hostile(vt) || prey_bad
+}
+
+pub fn acquire(w: World, ui: u64, r_search: f64) -> Option<EntityRef> {
+    let u_owner = w.units[ui].owner; let u_type = w.units[ui].type_id
+    let p_u = u_owner.to_u64(); let tidx = u_type.index()
+    let d_dom = unit_domain(u_type); let d_los = w.players[p_u].u_los[tidx]
+    let d_range = w.players[p_u].u_range[tidx]; let d_min = w.players[p_u].u_min_range[tidx]
+    let d_bonus = w.players[p_u].us[tidx].bonus
+    let siege = w.players[p_u].us[tidx].siege_dmg || u_type == .Breacher
+    let best: Option<EntityRef> = .None; let bs: f64 = 1.0e9
+    let ux = w.units[ui].x; let uz = w.units[ui].z; let u_skip = w.units[ui].skip ?? 0i32
+    let lookout: f64 = if w.units[ui].ord is .Some(_) && d_dom == .Water && !siege && r_search >= d_los { LOOKOUT } else { 0.0 }
+    let skip_active = w.tick % 100i32 < 80i32
+    for_near(w, ux, uz, r_search + 1.0 + lookout, { vi =>
+        if w.units[vi].id == u_skip && skip_active { return }
+        let v_owner = w.units[vi].owner
+        if v_owner == u_owner || !w.foe(u_owner, v_owner) || !can_hit_unit(w, ui, vi) { return }
+        let vt = w.units[vi].type_id; let v_cat = unit_cat(vt)
+        if harmless(w, u_owner, vi) || !sees_ref(w, u_owner, .Unit(vi)) { return }
+        let dist_v = hypot(w.units[vi].x - ux, w.units[vi].z - uz)
+        let later = rank_type(w, u_type, .Unit(vi))
+        if dist_v < d_min || (dist_v > r_search + 1.0 && later != 0i32) { return }
+        let s = dist_v + later.to_f64() * LATER
+            + (if v_cat == .Villager { 1.5 } else { 0.0 })
+            - (if d_bonus.has_for_unit(v_cat, unit_tags(vt)) { 1.6 } else { 0.0 })
+            + (if u_type == .Breacher { 30.0 } else { 0.0 })
+        if s < bs && will_fight_raw(w, ui, d_range, d_dom, .Unit(vi)) { bs = s; best = .Some(.Unit(vi)) }
+    })
+    if best is .Some(_) && !siege { return best }
+    for bi in 0..w.blds.len() {
+        if !w.foe(u_owner, w.blds[bi].owner) || w.blds[bi].dead { continue }
+        let dist_b = rect_dist(ux, uz, rect_of_ref(w, .Building(bi)))
+        if dist_b > r_search { continue }
+        let bt = w.blds[bi].type_id
+        let s = dist_b + (if siege { -4.0 } else { 12.0 }) + (if bld_wall(bt) { 12.0 } else { 0.0 })
+            - (if d_dom == .Water && bt == .Dock { 6.0 } else { 0.0 })
+            - (if bld_has_arrows(bt) { 2.0 } else { 0.0 }) + (if bt == .Farm { 20.0 } else { 0.0 })
+        if s < bs && w.blds[bi].id != u_skip && sees_ref(w, u_owner, .Building(bi)) && reachable(w, ui, .Building(bi)) {
+            bs = s; best = .Some(.Building(bi))
+        }
+    }
+    best
+}
+
+pub fn fight(mut w: World, ui: u64, t_ref: EntityRef) -> Progress {
+    let reach = reach_for(w, ui, t_ref)
+    let (tx, tz) = c_ref_pos(w, t_ref)
+    let u_owner_u = w.units[ui].owner.to_u64(); let u_type = w.units[ui].type_id; let u_tidx = u_type.index()
+    let d_speed = w.players[u_owner_u].u_speed[u_tidx]; let d_min_range = w.players[u_owner_u].u_min_range[u_tidx]
+    let d_domain = unit_domain(u_type); let d_rate = w.players[u_owner_u].u_rate[u_tidx]
+    let d_dist = hypot(w.units[ui].x - tx, w.units[ui].z - tz)
+    if w.units[ui].pass is .Value(pass_pt) {
+        toward(mut w, ui, pass_pt.x, pass_pt.z, d_speed)
+        if hypot(w.units[ui].x - pass_pt.x, w.units[ui].z - pass_pt.z) < 0.4 || w.tick.to_f64() > pass_pt.t { w.units[ui].pass = .Null }
+        return .Go
+    }
+    if d_min_range != 0.0 && t_ref is .Unit(_) && d_dist < d_min_range { return .Stuck }
+    let is_auto = match w.units[ui].ord { .Some(.Attack(ao)) => ao.auto ?? false, _ => false }
+    let a: Progress = if w.units[ui].stance == .Stand && is_auto {
+        let tr = match t_ref { .Unit(ti) => w.units[ti].r, _ => 0.0 }
+        if dist_ref(w, ui, t_ref) + tr <= reach { .At } else { .Go }
+    } else if t_ref is .Building(bi) && d_domain != .Air { take_stand(mut w, ui, bi, reach) }
+    else { go_to(mut w, ui, t_ref, reach) }
+    if !(a is .At) { return a }
+    w.units[ui].busy = .Some(true)
+    let turn = if w.units[ui].r > 0.7 { 0.2 } else { 0.35 }
+    w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(tx - w.units[ui].x, tz - w.units[ui].z), turn)
+    if w.units[ui].cd <= 0.0 && w.units[ui].sw < 0.0 {
+        w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(false); w.units[ui].cd = d_rate
+        w.units[ui].aim = .Some(ref_id(w, t_ref))
+        if unit_is_stealth(u_type) { w.units[ui].last_atk = .Some(w.tick.to_f64()) }
+        if d_rate < 0.7 { w.units[ui].hit_done = .Some(true); w.units[ui].sw = 0.3; strike(mut w, ui) }
+    }
+    .At
+}
+
+pub fn strike(mut w: World, ui: u64) {
+    let .Some(t_ref) = w.get_ref(w.units[ui].aim ?? 0i32) else { return }
+    match t_ref {
+        .Resource(_) => return
+        .Building(bi) => if w.blds[bi].dead { return }
+        .Unit(ti) => if w.units[ti].dead || w.units[ti].inside != 0i32 { return }
+    }
+    let ux = w.units[ui].x; let uz = w.units[ui].z; let u_owner = w.units[ui].owner; let u_id = w.units[ui].id
+    let p_u = u_owner.to_u64(); let tidx = w.units[ui].type_id.index()
+    let d_atk = w.players[p_u].u_atk[tidx]; let d_proj = w.players[p_u].us[tidx].proj
+    let d_volley = w.players[p_u].us[tidx].volley; let d_splash = w.players[p_u].us[tidx].splash
+    let d_bomber = w.players[p_u].us[tidx].bomber; let d_r = w.players[p_u].us[tidx].r
+    let dmg = Damage {
+        atk: d_atk, bonus: w.players[p_u].us[tidx].bonus, pierce: w.players[p_u].us[tidx].pierce,
+        siege: w.players[p_u].us[tidx].siege_dmg, owner: u_owner, by: u_id, h: height_at(w, ux, uz),
+    }
+    if unit_cat(w.units[ui].type_id) == .Villager && t_ref is .Unit(ti) && unit_cat(w.units[ti].type_id) == .Animal {
+        let jdmg = dmg.clone(); jdmg.atk = 6.0; shoot(mut w, .Unit(ui), t_ref, .Javelin, move jdmg, 0.0, 0.0); return
+    }
+    if d_proj is .Some(proj_kind) {
+        let vf = d_volley ?? 0.0; let n_f = if vf != 0.0 { vf } else { 1.0 }
+        let i: i32 = 0i32
+        while i.to_f64() < n_f { shoot(mut w, .Unit(ui), t_ref, proj_kind, dmg.clone(), d_splash ?? 0.0, i.to_f64() * 0.07); i += 1i32 }
+        if d_bomber {
+            let dir = w.units[ui].dir; let sx = sin(dir); let cz = cos(dir); let l = hypot(sx, cz); let max_c = w.n.to_f64() - 1.0
+            w.units[ui].pass = .Value(TimedPoint {
+                x: fmax(1.0, fmin(max_c, ux + (sx / l) * 4.5)), z: fmax(1.0, fmin(max_c, uz + (cz / l) * 4.5)),
+                t: (w.tick + 70i32).to_f64(),
+            })
+        }
+        return
+    }
+    let tr: f64 = match t_ref { .Unit(ti) => w.units[ti].r, _ => 0.0 }
+    if dist_ref(w, ui, t_ref) + tr > reach_for(w, ui, t_ref) * 1.5 + 0.5 { return }
+    let (tx, tz) = c_ref_pos(w, t_ref); let t_id = ref_id(w, t_ref)
+    w.ev.push(.Clash { x: (ux + tx) / 2.0, z: (uz + tz) / 2.0, big: d_r > 0.75, b: t_ref is .Building(_) })
+    hurt_ref(mut w, t_ref, dmg)
+    if d_splash is .Some(sp) && sp != 0.0 {
+        let hits: Vec<u64> = []
+        for_near(w, tx, tz, sp + 0.4, { vi =>
+            if w.units[vi].id != t_id && w.units[vi].owner != u_owner && w.foe(u_owner, w.units[vi].owner) && can_hit_unit(w, ui, vi) {
+                hits.push(vi)
+            }
+        })
+        let sd = dmg.clone(); sd.atk = d_atk * 0.5
+        for hi in 0..hits.len() { hurt_unit(mut w, hits[hi], sd) }
+    }
+}
+
+pub fn shoot(mut w: World, u_ref: EntityRef, t_ref: EntityRef, kind: Missile, move dmg: Damage, splash: f64, delay: f64 = 0.0) {
+    let (ux, uz) = c_ref_pos(w, u_ref); let (tx, tz) = c_ref_pos(w, t_ref)
+    let u_id = ref_id(w, u_ref); let t_id = ref_id(w, t_ref)
+    let u_owner: i32 = match u_ref { .Unit(ui) => w.units[ui].owner, .Building(bi) => w.blds[bi].owner, .Resource(ri) => w.ress[ri].owner }
+    let fb = u_ref is .Building(_)
+    let fa = match u_ref { .Unit(ui) => unit_domain(w.units[ui].type_id) == .Air, _ => false }
+    let air = match t_ref { .Unit(ti) => unit_domain(w.units[ti].type_id) == .Air, _ => false }
+    let total_t = if kind == .Bomb { 0.7 } else { fmax(0.12, hypot(tx - ux, tz - uz) / pspeed(kind)) }
+    let x = tx; let z = tz
+    if t_ref is .Unit(ti) {
+        if (w.units[ti].mv ?? 0u8) != 0u8 && w.players[u_owner.to_u64()].m.ballistics != 0.0 {
+            x = x + ((w.units[ti].x - w.units[ti].px) / DT) * total_t
+            z = z + ((w.units[ti].z - w.units[ti].pz) / DT) * total_t
+        }
+    } else if t_ref is .Building(bi) {
+        x = x + (w.r.next() - 0.5) * w.blds[bi].w.to_f64() * 0.6
+        z = z + (w.r.next() - 0.5) * w.blds[bi].d.to_f64() * 0.6
+    }
+    let n = w.nid; w.nid += 1i32
+    w.projs.push(Projectile { kind, sx: ux, sz: uz, x, z, t: -delay, total_t, id: t_id, dmg, splash, from: u_id, fb, air, fa, n })
+    w.ev.push(.Shot { kind, x: ux, z: uz, d: delay })
+}
+
+pub fn update_projectiles(mut w: World) {
+    let old = std.mem.replace(mut w.projs, []); let kept: Vec<Projectile> = []
+    for p in move old {
+        p.t = p.t + DT
+        if p.t < p.total_t { kept.push(move p); continue }
+        let t_opt = w.get_ref(p.id)
+        if p.splash != 0.0 {
+            w.ev.push(.Boom { kind: p.kind, x: p.x, z: p.z, r: p.splash })
+            if t_opt is .Some(.Building(bi)) && !w.blds[bi].dead {
+                hurt_bld(mut w, bi, p.dmg)
+            } else {
+                for bi in 0..w.blds.len() {
+                    if w.foe(p.dmg.owner, w.blds[bi].owner) && rect_dist(p.x, p.z, rect_of_ref(w, .Building(bi))) < 0.2 {
+                        hurt_bld(mut w, bi, p.dmg); break
+                    }
+                }
+            }
+            let hits: Vec<u64> = []
+            for_near(w, p.x, p.z, p.splash + 0.8, { vi =>
+                if w.foe(p.dmg.owner, w.units[vi].owner) && unit_domain(w.units[vi].type_id) != .Air
+                    && hypot(w.units[vi].x - p.x, w.units[vi].z - p.z) < p.splash + w.units[vi].r { hits.push(vi) }
+            })
+            for hi in 0..hits.len() {
+                let vi = hits[hi]; let d_hit = hypot(w.units[vi].x - p.x, w.units[vi].z - p.z)
+                if d_hit > p.splash * 0.6 + w.units[vi].r {
+                    let sd = p.dmg.clone(); sd.atk = p.dmg.atk * 0.55; hurt_unit(mut w, vi, sd)
+                } else { hurt_unit(mut w, vi, p.dmg) }
+            }
+        } else if t_opt is .Some(t_ref) {
+            match t_ref {
+                .Building(bi) => if !w.blds[bi].dead { hurt_bld(mut w, bi, p.dmg) }
+                .Unit(ti) => if !w.units[ti].dead && w.units[ti].inside == 0i32
+                    && hypot(w.units[ti].x - p.x, w.units[ti].z - p.z) < w.units[ti].r + 0.75 { hurt_unit(mut w, ti, p.dmg) }
+                .Resource(_) => ()
+            }
+        }
+    }
+    w.projs = move kept
+}

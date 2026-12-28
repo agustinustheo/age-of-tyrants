@@ -1,0 +1,7 @@
+namespace tyrants.sim
+
+pub fn version() -> str { "0.1.0" }
+
+test "sim boots" {
+    assert version() == "0.1.0"
+}

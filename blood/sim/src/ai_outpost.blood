@@ -1,0 +1,77 @@
+/// Second town center gold site selection on vast maps matching `packages/sim/src/ai/outpost.ts`.
+namespace tyrants.sim
+
+/// Tiles from home that it looks at.
+priv const AI_OUT_NEAR: f64 = 26.0
+priv const AI_OUT_FAR: f64 = 58.0
+/// Tiles around enemies, and around animals that bite, where it does not settle.
+priv const AI_OUT_DANGER: f64 = 34.0
+priv const AI_OUT_BITES: f64 = 9.0
+
+/// Gold to settle beside, or `.None` when it knows of none.
+pub fn ai_outpost(w: World, t: AiTurn) -> Option<PointF> {
+    if !w.limits.vast || t.no_land {
+        return .None
+    }
+    let pid = t.pid
+    let p_u = pid.to_u64()
+    let home = t.home
+    let foes: Vec<PointF> = []
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.foe(w.blds[bi].owner, pid) {
+            foes.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z })
+        }
+    }
+    let biters: Vec<PointF> = []
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == 0i32 && unit_def(w.units[ui].type_id).hostile {
+            biters.push(PointF { x: w.units[ui].x, z: w.units[ui].z })
+        }
+    }
+    let c: i32 = match w.nav.nearest(home.x, home.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32) {
+        .Some(land) => w.nav.comp_at(land.x, land.z, DOM_LAND)
+        .None => 0i32
+    }
+    let best: Option<PointF> = .None
+    let m: f64 = AI_OUT_FAR
+    let n = w.n
+    for ri in 0..w.ress.len() {
+        let r = w.ress[ri]
+        if r.dead || r.type_id != .Gold {
+            continue
+        }
+        let ei = (js_to_i32(r.z) * n + js_to_i32(r.x)).to_u64()
+        if w.players[p_u].exp[ei] == 0u8 {
+            continue
+        }
+        let d = hypot(r.x - home.x, r.z - home.z)
+        if d <= AI_OUT_NEAR || d >= m {
+            continue
+        }
+        if !w.nav.touches(Rect { x0: r.x, z0: r.z, x1: r.x, z1: r.z }, DOM_LAND, c) {
+            continue
+        }
+        let safe = true
+        for fi in 0..foes.len() {
+            if hypot(foes[fi].x - r.x, foes[fi].z - r.z) <= AI_OUT_DANGER {
+                safe = false
+                break
+            }
+        }
+        if !safe {
+            continue
+        }
+        for ui in 0..biters.len() {
+            if hypot(biters[ui].x - r.x, biters[ui].z - r.z) <= AI_OUT_BITES {
+                safe = false
+                break
+            }
+        }
+        if !safe {
+            continue
+        }
+        m = d
+        best = .Some(PointF { x: r.x, z: r.z })
+    }
+    best
+}

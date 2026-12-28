@@ -1,0 +1,177 @@
+/// Map types and shared draft helpers matching `packages/sim/src/map/types.ts`.
+namespace tyrants.sim
+
+pub const TER_GRASS: u8 = 0u8
+pub const TER_DIRT: u8 = 1u8
+pub const TER_SAND: u8 = 2u8
+pub const TER_SHALLOW: u8 = 3u8
+pub const TER_WATER: u8 = 4u8
+pub const TER_FOREST: u8 = 5u8
+
+pub const WATER_Y: f64 = -0.2
+
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: i32
+    pub z: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct PointF {
+    pub x: f64
+    pub z: f64
+}
+
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    pub x: i32
+    pub z: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct Disc {
+    pub x: f64
+    pub z: f64
+    pub r: f64
+}
+
+@derive(Copy, Eq, Show)
+pub struct TakenSpot {
+    pub x: i32
+    pub z: i32
+    pub p: i32
+}
+
+@derive(Copy, Eq, Show)
+pub struct NearestStart {
+    pub p: i32
+    pub d: f64
+    pub margin: f64
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ThingKind {
+    Tree
+    Berry
+    Gold
+    Stone
+    Fish
+    Relic
+    Proto
+    Pachy
+    Dryo
+    WildRaptor
+}
+
+pub fn ThingKind.as_str(k: ThingKind) -> str {
+    match k {
+        .Tree => "tree"
+        .Berry => "berry"
+        .Gold => "gold"
+        .Stone => "stone"
+        .Fish => "fish"
+        .Relic => "relic"
+        .Proto => "proto"
+        .Pachy => "pachy"
+        .Dryo => "dryo"
+        .WildRaptor => "wildRaptor"
+    }
+}
+
+pub fn ThingKind.is_solid(k: ThingKind) -> bool {
+    k is .Tree | .Gold | .Stone | .Berry
+}
+
+pub fn ThingKind.is_animal(k: ThingKind) -> bool {
+    k is .Proto | .Pachy | .Dryo | .WildRaptor
+}
+
+@derive(Copy, Eq, Show)
+pub struct Thing {
+    pub t: ThingKind
+    pub x: i32
+    pub z: i32
+    pub owner: Option<i32> = .None
+}
+
+pub struct GameMap {
+    pub kind: MapId
+    pub seed: i32
+    pub n: i32
+    pub ter: Vec<u8>
+    pub hgt: Vec<f32>
+    pub starts: Vec<Point>
+    pub things: Vec<Thing>
+}
+
+pub struct Draft {
+    pub kind: MapId
+    pub seed: i32
+    pub n: i32
+    pub players: i32
+    pub spin: f64
+    pub r: Rng
+    pub f: Noise
+    pub g: Noise
+    pub ter: Vec<u8>
+    pub used: Vec<u8>
+    pub starts: Vec<Point>
+    pub things: Vec<Thing>
+    pub extra: Vec<Disc>
+    pub oases: Vec<Disc>
+    pub homes: Vec<Disc>
+    pub wide: bool
+    pub fish: bool
+    pub vast: bool
+}
+
+pub fn fmin(a: f64, b: f64) -> f64 {
+    if a < b { a } else { b }
+}
+
+pub fn fmax(a: f64, b: f64) -> f64 {
+    if a > b { a } else { b }
+}
+
+pub fn imin(a: i32, b: i32) -> i32 {
+    if a < b { a } else { b }
+}
+
+pub fn imax(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
+pub fn inside(m: Draft, x: i32, z: i32) -> bool {
+    x >= 0 && z >= 0 && x < m.n && z < m.n
+}
+
+pub fn is_land(m: Draft, idx: u64) -> bool {
+    m.ter[idx] != TER_WATER && m.ter[idx] != TER_SHALLOW
+}
+
+pub fn start_distance(m: Draft, x: f64, z: f64) -> f64 {
+    let d: f64 = 1e9
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]
+        d = fmin(d, hypot(x - s.x.to_f64(), z - s.z.to_f64()))
+    }
+    d
+}
+
+pub fn nearest_start(m: Draft, x: f64, z: f64) -> NearestStart {
+    let p: i32 = 0
+    let d: f64 = 1e9
+    let next: f64 = 1e9
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]
+        let e = hypot(x - s.x.to_f64(), z - s.z.to_f64())
+        if e < d {
+            next = d
+            d = e
+            p = i.to_i32()
+        } else {
+            next = fmin(next, e)
+        }
+    }
+    NearestStart { p, d, margin: next - d }
+}

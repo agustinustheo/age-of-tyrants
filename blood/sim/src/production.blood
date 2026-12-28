@@ -1,0 +1,168 @@
+/// Training, research, and trade matching `packages/sim/src/production.ts`.
+namespace tyrants.sim
+
+priv fn trade_to_res(k: TradeKey) -> ResourceKey { match k { .F => .F, .W => .W, .S => .S } }
+
+priv fn ref_dead(w: World, er: EntityRef) -> bool {
+    match er { .Unit(ui) => w.units[ui].dead, .Building(bi) => w.blds[bi].dead, .Resource(ri) => w.ress[ri].dead }
+}
+
+priv fn ref_id_prod(w: World, er: EntityRef) -> i32 {
+    match er { .Unit(ui) => w.units[ui].id, .Building(bi) => w.blds[bi].id, .Resource(ri) => w.ress[ri].id }
+}
+
+pub fn train(mut w: World, pid: i32, bid: i32, u_type: UnitId, dry: bool = false) -> Option<str> {
+    let .Some(bi) = w.bld_idx(bid) else { return .Some("Unavailable") }
+    let p_u = pid.to_u64()
+    if w.blds[bi].owner != pid || !w.blds[bi].done || !unlocked_units(w.players[p_u].faction, w.blds[bi].type_id).contains(u_type) {
+        return .Some("Unavailable")
+    }
+    if unit_ok(w.players[p_u], u_type) is .Some(why) { return .Some(move why) }
+    let c = w.players[p_u].us[u_type.index()].cost
+    if !can_pay(w.players[p_u], c) { return .Some("Not enough resources") }
+    if w.blds[bi].q.len() >= 15u64 { return .Some("Queue is full") }
+    if !dry { pay(mut w.players[p_u], c); w.blds[bi].q.push(.Unit { id: u_type, t: 0.0, c }) }
+    .None
+}
+
+pub fn research(mut w: World, pid: i32, bid: i32, id: TechId, dry: bool = false) -> Option<str> {
+    let .Some(bi) = w.bld_idx(bid) else { return .Some("Unavailable") }
+    if w.blds[bi].owner != pid || !w.blds[bi].done || tech_def(id).at != w.blds[bi].type_id { return .Some("Unavailable") }
+    if tech_ok(w, pid, id) is .Some(why) { return .Some(move why) }
+    if researching(w, pid, id) { return .Some("Already in progress") }
+    let p_u = pid.to_u64(); let c = t_cost(w.players[p_u], id)
+    if !can_pay(w.players[p_u], c) { return .Some("Not enough resources") }
+    if !dry { pay(mut w.players[p_u], c); w.blds[bi].q.push(.Tech { id, t: 0.0, c }) }
+    .None
+}
+
+pub fn cancel(mut w: World, pid: i32, bid: i32, i: i32) {
+    let .Some(bi) = w.bld_idx(bid) else { return }
+    if w.blds[bi].owner != pid || i < 0i32 || i.to_u64() >= w.blds[bi].q.len() { return }
+    if w.blds[bi].q.try_remove(i.to_u64()) is .Some(q) {
+        let jc = match q { .Unit { c, .. } => c, .Tech { c, .. } => c }
+        pay(mut w.players[pid.to_u64()], jc, -1.0)
+    }
+}
+
+pub fn trade(mut w: World, pid: i32, k: TradeKey, buy: bool, dry: bool = false) -> Option<str> {
+    if !has_building(w, pid, .Market) { return .Some("Needs a Market") }
+    let p_u = pid.to_u64(); let rk = trade_to_res(k); let pr = w.players[p_u].market.get(k)
+    let fee = fmax(0.05, w.players[p_u].m.fee)
+    if buy {
+        let c = js_round(pr * (1.0 + fee))
+        if w.players[p_u].res.g < c { return .Some("Not enough gold") }
+        if !dry { w.players[p_u].res.g = w.players[p_u].res.g - c; w.players[p_u].res.add(rk, 100.0); w.players[p_u].market.set(k, fmin(900.0, pr + 3.0)) }
+    } else {
+        if w.players[p_u].res.get(rk) < 100.0 { return .Some("Not enough to sell") }
+        if !dry { w.players[p_u].res.add(rk, -100.0); w.players[p_u].res.g = w.players[p_u].res.g + js_round(pr * (1.0 - fee)); w.players[p_u].market.set(k, fmax(20.0, pr - 3.0)) }
+    }
+    .None
+}
+
+pub fn update_building(mut w: World, bi: u64) {
+    if bi >= w.blds.len() || w.blds[bi].dead || !w.blds[bi].done { return }
+    let b_owner = w.blds[bi].owner; let b_id = w.blds[bi].id; let b_type = w.blds[bi].type_id
+    let bx = w.blds[bi].x; let bz = w.blds[bi].z; let bw = w.blds[bi].w; let p_u = b_owner.to_u64()
+    let b_arrows = w.players[p_u].bs[b_type.index()].arrows ?? 0.0
+    if b_arrows != 0.0 {
+        if w.blds[bi].cd > 0.0 {
+            w.blds[bi].cd = w.blds[bi].cd - DT
+        } else if (w.tick + b_id) % 4i32 == 0i32 {
+            let b_range = w.players[p_u].bs[b_type.index()].range ?? 0.0
+            let b_atk = w.players[p_u].bs[b_type.index()].atk ?? 0.0
+            let b_air = w.players[p_u].bs[b_type.index()].air
+            let best_t: Option<u64> = .None; let m: f64 = 1.0e9
+            for_near(w, bx, bz, b_range + bw.to_f64() / 2.0, { vi =>
+                if !w.foe(b_owner, w.units[vi].owner) || harmless(w, b_owner, vi) || !sees_ref(w, b_owner, .Unit(vi)) { return }
+                let d = hypot(w.units[vi].x - bx, w.units[vi].z - bz)
+                if d < m { m = d; best_t = .Some(vi) }
+            })
+            if best_t is .Some(ti) {
+                let g = imin(12i32, w.blds[bi].gar.len().to_i32())
+                let n: i32 = if b_type == .Tc {
+                    if g != 0i32 { js_to_i32(std.f64.ceil(g.to_f64() * 0.7)) } else { 1i32 }
+                } else { js_to_i32(b_arrows + std.f64.ceil(g.to_f64() * 0.7)) }
+                w.blds[bi].cd = 2.0
+                let bonus = Bonus.empty(); bonus.set(.Ship, 3.0); bonus.set(.Air, b_air)
+                let dmg = Damage { atk: b_atk, bonus, pierce: true, siege: false, owner: b_owner, by: b_id, h: height_at(w, bx, bz) + 1.0 }
+                for i in 0i32..n { shoot(mut w, .Building(bi), .Unit(ti), .Arrow, dmg.clone(), 0.0, i.to_f64() * 0.09) }
+            }
+        }
+    }
+    if w.blds[bi].q.len() == 0u64 { return }
+    let cheat: f64 = match w.players[p_u].ai_level { .Some(lvl) => fmax(1.0, diff_eco(lvl)), .None => 1.0 }
+    match w.blds[bi].q[0u64] {
+        .Unit { id: u_id, t: qt, c } => {
+            let u_pop = unit_pop(u_id)
+            if qt >= w.players[p_u].u_time[u_id.index()] {
+                if w.players[p_u].pop.to_f64() + u_pop > w.players[p_u].cap.to_f64() {
+                    if (w.blds[bi].held ?? 0u8) == 0u8 { w.blds[bi].held = .Some(1u8); w.ev.push(.Housed { p: b_owner }) }
+                    return
+                }
+                w.blds[bi].held = .Some(0u8); let _ = w.blds[bi].q.try_remove(0u64); let _ = spawn(mut w, bi, u_id)
+                return
+            }
+            let mil = unit_cat(u_id) != .Villager && u_id != .FishingShip
+            let b_mul = match b_type {
+                .Barracks => w.players[p_u].m.train_barracks, .Stable => w.players[p_u].m.train_stable,
+                .Aerie => w.players[p_u].m.train_aerie, _ => 1.0,
+            }
+            w.blds[bi].q[0u64] = .Unit { id: u_id, t: qt + DT * cheat * (if mil { w.players[p_u].m.train_mil } else { 1.0 }) * b_mul, c }
+        }
+        .Tech { id: t_id, t: qt, c } => {
+            let next_t = qt + DT * cheat
+            if next_t >= tech_def(t_id).time { let _ = w.blds[bi].q.try_remove(0u64); apply_tech(mut w, b_owner, t_id) }
+            else { w.blds[bi].q[0u64] = .Tech { id: t_id, t: next_t, c } }
+        }
+    }
+}
+
+pub fn spawn(mut w: World, bi: u64, u_type: UnitId) -> u64 {
+    let b_owner = w.blds[bi].owner; let bx = w.blds[bi].x; let bz = w.blds[bi].z; let p_u = b_owner.to_u64()
+    let rally_opt = w.blds[bi].rally
+    let rally_pt: Option<PointF> = match rally_opt { .Some(rl) => .Some(PointF { x: rl.x, z: rl.z }), .None => .None }
+    let s = exit_spot(mut w, .Building(bi), domain_index(u_type), rally_pt) ?? PointF { x: bx, z: bz }
+    let ui = add_unit(mut w, u_type, b_owner, s.x, s.z); let u_id = w.units[ui].id
+    w.players[p_u].pop += unit_pop(u_type).to_i32(); w.players[p_u].stat.trained += 1i32
+    w.units[ui].dir = atan2(s.x - bx, s.z - bz)
+    w.ev.push(.Trained { p: b_owner, type_id: u_type, x: s.x, z: s.z, id: u_id })
+    if rally_opt is .Some(r) {
+        let t_opt: Option<EntityRef> = if r.id != 0i32 { w.get_ref(r.id) } else { .None }
+        let deep = unit_cat(u_type) == .Villager && match t_opt {
+            .Some(.Resource(ri)) => w.ress[ri].type_id == .Fish && !reachable(w, ui, .Resource(ri)), _ => false
+        }
+        if t_opt is .Some(t_ref) && !ref_dead(w, t_ref) && !deep {
+            let _ = smart(mut w, b_owner, [u_id], r.x, r.z, .Some(r.id))
+        } else if r.res is .Some(gt) && !r.is_relic && unit_cat(u_type) == .Villager {
+            if find_res(w, ui, gt, r.x, r.z, 14.0) is .Some(n_ref) {
+                w.units[ui].ord = .Some(.Gather(GatherOrder { id: ref_id_prod(w, n_ref), res: gt }))
+            } else if deep { w.ev.push(.Refused { p: b_owner, why: TOO_DEEP }) }
+            else { move_group(mut w, [ui], r.x, r.z, .Move) }
+        } else {
+            let rx = r.x + w.r.next() - 0.5; let rz = r.z + w.r.next() - 0.5
+            move_group(mut w, [ui], rx, rz, .Move)
+        }
+    }
+    ui
+}
+
+pub fn set_rally(mut w: World, pid: i32, bid: i32, x: f64, z: f64, tid: Option<i32>) {
+    let .Some(bi) = w.bld_idx(bid) else { return }
+    if w.blds[bi].owner != pid { return }
+    let t_opt: Option<EntityRef> = match tid { .Some(id) => if id != 0i32 { w.get_ref(id) } else { .None }, .None => .None }
+    if t_opt is .Some(.Building(tbi)) && tbi == bi { w.blds[bi].rally = .None; return }
+    let res: Option<GatherType> = .None; let is_relic = false; let r_id: i32 = 0i32
+    if t_opt is .Some(tr) {
+        r_id = ref_id_prod(w, tr)
+        match tr {
+            .Resource(ri) => {
+                let rt = w.ress[ri].type_id
+                if rt == .Relic { is_relic = true } else { res = GatherType.from_resource(rt) }
+            }
+            .Building(tbi) => if w.blds[tbi].type_id == .Farm { res = .Some(.Farm) }
+            .Unit(_) => ()
+        }
+    }
+    w.blds[bi].rally = .Some(Rally { x, z, id: r_id, res, is_relic })
+}

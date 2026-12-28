@@ -1,0 +1,63 @@
+/// Map size rules and distance limits matching `packages/sim/src/data/land.ts` and `limits.ts`.
+namespace tyrants.sim
+
+@derive(Copy, Eq, Show)
+pub struct LandDef {
+    pub wide: bool
+    pub fish: bool
+    pub vast: bool
+}
+
+pub const FIRST_LAND: LandDef = LandDef { wide: false, fish: false, vast: false }
+
+pub fn land_rules(land: Option<u8>) -> LandDef {
+    match land {
+        .Some(2u8) => LandDef { wide: true, fish: false, vast: false }
+        .Some(3u8) => LandDef { wide: false, fish: true, vast: false }
+        .Some(4u8) => LandDef { wide: true, fish: true, vast: false }
+        .Some(5u8) => LandDef { wide: true, fish: true, vast: true }
+        _ => FIRST_LAND
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Limits {
+    pub way: i32
+    pub scouting: i32
+    pub fetch: i32
+    pub crossing: f64
+    pub vast: bool
+    pub wide: bool
+    pub fish: bool
+}
+
+pub fn limits_of(size: i32, land: Option<u8>) -> Limits {
+    let rules = land_rules(land)
+    let raw_cross = size.to_f64() * 1.3
+    let crossing = if rules.vast {
+        if raw_cross > 170.0 { raw_cross } else { 170.0 }
+    } else {
+        170.0
+    }
+    if rules.wide {
+        Limits {
+            way: size * size,
+            scouting: size * 13,
+            fetch: size,
+            crossing,
+            vast: rules.vast,
+            wide: rules.wide,
+            fish: rules.fish,
+        }
+    } else {
+        Limits {
+            way: 9000,
+            scouting: 900,
+            fetch: 60,
+            crossing,
+            vast: rules.vast,
+            wide: rules.wide,
+            fish: rules.fish,
+        }
+    }
+}

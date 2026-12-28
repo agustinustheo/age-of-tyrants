@@ -1,0 +1,18 @@
+/// Gzip + standard Base64 state compression matching `packages/net/src/match/squeeze.ts`.
+namespace tyrants.net
+
+pub const SQUEEZE_MAX_OUT: u64 = 67_108_864u64
+
+pub fn squeeze(text: str) -> str {
+    let input = std.bytes.Bytes.new()
+    input.push_str(text)
+    let gz = std.compress.gzip.compress(input.view_of())
+    std.enc.base64_str(gz.view_of(), std.enc.Base64.Standard)
+}
+
+pub fn unsqueeze(b64: str) -> str fails { std.Malformed, std.compress.gzip.Error } {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str(b64)
+    let gz = std.enc.base64_decode_vec(raw.view_of(), std.enc.Base64.Standard)?
+    std.text.from_utf8(std.compress.gzip.decompress(gz.view_of(), SQUEEZE_MAX_OUT)?)?
+}

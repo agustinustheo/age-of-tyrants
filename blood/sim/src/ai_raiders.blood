@@ -1,0 +1,183 @@
+/// Land and sea raiders against a computer player matching `packages/sim/src/ai/raiders.ts`.
+namespace tyrants.sim
+
+priv const AI_RAID_NEAR: f64 = 14.0
+priv const AI_RAID_WALK: f64 = 24.0
+priv const AI_RAID_THERE: f64 = 3.0
+priv const AI_RAID_EACH: i32 = 2i32
+priv const AI_RAID_SHOT: f64 = 4.0
+
+pub struct Raiders { pub land: Option<PointF>, pub sea: Vec<i32> }
+
+priv fn r_off(a: PointF, b: PointF) -> f64 { hypot(a.x - b.x, a.z - b.z) }
+
+priv fn home_land(w: World, t: AiTurn) -> i32 {
+    match w.nav.nearest(t.home.x, t.home.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32) {
+        .Some(q) => w.nav.comp_at(q.x, q.z, DOM_LAND), .None => 0i32
+    }
+}
+
+priv fn sort_units_by_dist(mut ids: Vec<i32>, w: World, to: PointF) {
+    for i in 1..ids.len() {
+        let key = ids[i]
+        let kd = match w.unit_idx(key) { .Some(ui) => hypot(w.units[ui].x - to.x, w.units[ui].z - to.z), .None => 1.0e9 }
+        let j = i
+        while j > 0u64 {
+            let pd = match w.unit_idx(ids[j - 1u64]) { .Some(ui) => hypot(w.units[ui].x - to.x, w.units[ui].z - to.z), .None => 1.0e9 }
+            if kd < pd { ids[j] = ids[j - 1u64]; j -= 1u64 } else { break }
+        }
+        ids[j] = key
+    }
+}
+
+priv fn sort_points_by_dist(mut pts: Vec<PointF>, to: PointF) {
+    for i in 1..pts.len() {
+        let key = pts[i]; let kd = r_off(key, to); let j = i
+        while j > 0u64 && kd < r_off(pts[j - 1u64], to) { pts[j] = pts[j - 1u64]; j -= 1u64 }
+        pts[j] = key
+    }
+}
+
+pub fn ai_raiders_of(w: World, t: AiTurn) -> Raiders {
+    let .Some(th) = t.threat else { return Raiders { land: .None, sea: [] } }
+    let th_pt = PointF { x: th.x, z: th.z }; let pid = t.pid
+    let near: Vec<i32> = []; let sea: Vec<i32> = []
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner != 0i32 && !w.units[ui].dead && w.foe(pid, w.units[ui].owner)
+            && is_military(w.units[ui].type_id) && w.units[ui].inside == 0i32
+            && hypot(w.units[ui].x - th_pt.x, w.units[ui].z - th_pt.z) < AI_RAID_NEAR
+            && sees_ref(w, pid, .Unit(ui))
+        {
+            let id = w.units[ui].id
+            near.push(id)
+            if is_afloat(w, .Unit(ui)) { sea.push(id) }
+        }
+    }
+    let land = home_land(w, t); let ashore: Vec<i32> = []
+    for i in 0..near.len() {
+        let id = near[i]
+        if !sea.contains(id) && w.unit_idx(id) is .Some(ui)
+            && (unit_domain(w.units[ui].type_id) == .Air || w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_LAND) == land)
+        { ashore.push(id) }
+    }
+    let on_land = land == 0i32 || w.nav.touches(Rect { x0: th_pt.x, z0: th_pt.z, x1: th_pt.x, z1: th_pt.z }, DOM_LAND, land, 2i32)
+    if ashore.len() > 0u64 {
+        sort_units_by_dist(mut ashore, w, th_pt)
+        let target_pt = if on_land { th_pt } else {
+            match w.unit_idx(ashore[0u64]) { .Some(ui) => PointF { x: w.units[ui].x, z: w.units[ui].z }, .None => th_pt }
+        }
+        return Raiders { land: .Some(target_pt), sea }
+    }
+    let by_afloat = match w.get_ref(th.id) { .Some(er) => er is .Unit(_) && is_afloat(w, er), .None => false }
+    Raiders { land: if on_land && !(sea.len() > 0u64 || by_afloat) { .Some(th_pt) } else { .None }, sea }
+}
+
+pub fn ai_guard_shore(mut w: World, mut t: AiTurn, force: [i32], ships: [i32]) {
+    if ships.len() == 0u64 || !ai_due(w, t, 4i32) { return }
+    let sorted_ships: Vec<i32> = []
+    for i in 0..ships.len() { sorted_ships.push(ships[i]) }
+    sort_units_by_dist(mut sorted_ships, w, t.home)
+    let .Some(first_ui) = w.unit_idx(sorted_ships[0u64]) else { return }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let crossing: Vec<u64> = []
+    for i in 0..force.len() {
+        if w.unit_idx(force[i]) is .Some(ui) {
+            let d = hypot(w.units[ui].x - first_pt.x, w.units[ui].z - first_pt.z)
+            if w.units[ui].ord is .None && d < AI_RAID_WALK * 1.5
+                && unit_domain(w.units[ui].type_id) != .Land && d > AI_RAID_THERE * 2.0
+            { crossing.push(ui) }
+        }
+    }
+    if crossing.len() >= ships.len() && ai_act(mut w, mut t, AI_SEND) {
+        move_group(mut w, crossing.view_of(), first_pt.x, first_pt.z, .Amove)
+    }
+    let .Some(at) = w.nav.nearest(first_pt.x, first_pt.z, DOM_LAND, home_land(w, t), w.players[t.pid.to_u64()].team, (AI_RAID_SHOT + 1.0).to_i32()) else { return }
+    let archer_count: u64 = 0u64; let late: Vec<u64> = []
+    for i in 0..force.len() {
+        if w.unit_idx(force[i]) is .Some(ui) {
+            let ut = w.units[ui].type_id
+            if unit_domain(ut) == .Land && unit_cat(ut) == .Archer {
+                let dist = hypot(w.units[ui].x - at.x, w.units[ui].z - at.z)
+                if dist < AI_RAID_WALK {
+                    archer_count += 1u64
+                    if w.units[ui].ord is .None && dist > AI_RAID_THERE { late.push(ui) }
+                }
+            }
+        }
+    }
+    if archer_count >= ships.len() * AI_RAID_EACH.to_u64() && late.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) {
+        move_group(mut w, late.view_of(), at.x, at.z, .Amove)
+    }
+}
+
+pub fn ai_raid_from_water(w: World, t: AiTurn, sea: i32, port: PointF, most: f64) -> Option<PointF> {
+    if t.threat is .None { return .None }
+    let raiders = ai_raiders_of(w, t); let sea_pts: Vec<PointF> = []
+    for i in 0..raiders.sea.len() {
+        if w.unit_idx(raiders.sea[i]) is .Some(ui) {
+            let pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            if w.nav.comp_at(pt.x, pt.z, DOM_WATER) == sea && r_off(pt, port) < most { sea_pts.push(pt) }
+        }
+    }
+    if sea_pts.len() > 0u64 { sort_points_by_dist(mut sea_pts, port); return .Some(sea_pts[0u64]) }
+    match raiders.land {
+        .Some(land) => if r_off(land, port) < most { w.nav.nearest(land.x, land.z, DOM_WATER, sea, -1i32, (AI_RAID_SHOT + 1.0).to_i32()) } else { .None }
+        .None => .None
+    }
+}
+
+pub fn ai_last_of(w: World, foe: i32, band: [i32]) -> Option<PointF> {
+    if band.len() == 0u64 { return .None }
+    let .Some(first_ui) = w.unit_idx(band[0u64]) else { return .None }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let crosses = false
+    for i in 0..band.len() {
+        if w.unit_idx(band[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) != .Land { crosses = true; break }
+    }
+    let land = w.nav.comp_at(first_pt.x, first_pt.z, DOM_LAND)
+    let best: Option<PointF> = .None; let m: f64 = 1.0e9
+    for ui in 0..w.units.len() {
+        if w.units[ui].dead || w.units[ui].owner != foe || w.units[ui].inside != 0i32 || unit_cat(w.units[ui].type_id) == .Animal { continue }
+        let ux = w.units[ui].x; let uz = w.units[ui].z
+        let there = !is_afloat(w, .Unit(ui)) && (unit_domain(w.units[ui].type_id) == .Air || w.nav.comp_at(ux, uz, DOM_LAND) == land)
+        if !there && !crosses { continue }
+        let d = hypot(ux - first_pt.x, uz - first_pt.z) + if there { 0.0 } else { 1000.0 }
+        if d < m { m = d; best = .Some(PointF { x: ux, z: uz }) }
+    }
+    best
+}
+
+pub fn ai_goal_at_sea(w: World, t: AiTurn, fleet: [i32]) -> Option<PointF> {
+    if fleet.len() == 0u64 { return .None }
+    let .Some(first_ui) = w.unit_idx(fleet[0u64]) else { return .None }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let sea = w.nav.comp_at(first_pt.x, first_pt.z, DOM_WATER); let pid = t.pid
+    let foe = match w.players[pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let fighters: Vec<PointF> = []; let ships: Vec<PointF> = []
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner != 0i32 && w.foe(pid, w.units[ui].owner)
+            && unit_domain(w.units[ui].type_id) == .Water && sees_ref(w, pid, .Unit(ui))
+            && w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_WATER) == sea
+        {
+            let pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            if is_military(w.units[ui].type_id) { fighters.push(pt) }
+            ships.push(pt)
+        }
+    }
+    let docks: Vec<PointF> = []; let shore: Vec<PointF> = []; let shot_m = AI_RAID_SHOT.to_i32()
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(w.blds[bi].type_id)
+            && w.nav.touches(rect_of_ref(w, .Building(bi)), DOM_WATER, sea, shot_m)
+        {
+            let pt = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            if w.blds[bi].type_id == .Dock { docks.push(pt) }
+            shore.push(pt)
+        }
+    }
+    let goals: Vec<PointF> = if fighters.len() > 0u64 { move fighters }
+        else if ships.len() > 0u64 { move ships }
+        else if docks.len() > 0u64 { move docks } else { move shore }
+    if goals.len() == 0u64 { return .None }
+    sort_points_by_dist(mut goals, first_pt)
+    .Some(goals[0u64])
+}

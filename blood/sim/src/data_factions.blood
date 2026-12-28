@@ -1,0 +1,103 @@
+/// All 8 factions, leaders, and player colors matching `packages/sim/src/data/factions.ts`.
+namespace tyrants.sim
+
+pub const PLAYER_COLORS: [str; 8] = ["#c62f1f", "#2c5fd0", "#2f8f4e", "#e0b526", "#17a79a", "#8d4fc4", "#e08a26", "#5fb4e6"]
+
+priv const FACTION_UNIQUES: [UnitId; 8] = [.TyrantRider, .ShadeAgent, .SiegeWarden, .BoneTyrant, .Frostclaw, .RiverReaper, .JadeCrest, .StormQuetzal]
+priv const LEADER_NAMES: [str; 8] = ["Lord Varric", "Sylwen", "Sultan Azhar", "Mother Ossuary", "Jarl Hroth", "Admiral Corvane", "Lord Takeda", "Captain Bramwell"]
+
+pub fn faction_unique(id: FactionId) -> UnitId { FACTION_UNIQUES[id.index()] }
+pub fn leader_name(id: FactionId) -> str { LEADER_NAMES[id.index()].clone() }
+
+pub fn faction_def(id: FactionId) -> FactionDef {
+    match id {
+        .Iron => FactionDef {
+            id: .Iron, name: "Iron Dominion", color: "#c62f1f", unique: .TyrantRider, style: .Iron,
+            motto: "Black stone, red banners, and the largest jaws in the field.",
+            perks: ["Infantry and mounts have +1 melee armour", "Barracks and Raptor Pens train 20% faster", "Heavy beasts, walls and gates have 20% more hit points"],
+            fx: [.Unit(.Cat(.Infantry), .MAr, .Add, 1.0), .Unit(.Cat(.Cavalry), .MAr, .Add, 1.0), .Player(.TrainBarracks, .Mul, 1.2), .Player(.TrainStable, .Mul, 1.2), .Unit(.Tag(.Heavy), .Hp, .Mul, 1.2), .Building(.Building(.Wall), .Hp, .Mul, 1.2), .Building(.Building(.Gate), .Hp, .Mul, 1.2)],
+            tech: FactionTech { name: "Iron Hides", desc: "Heavy beasts +3/+3 armour.", fx: [.Unit(.Tag(.Heavy), .MAr, .Add, 3.0), .Unit(.Tag(.Heavy), .PAr, .Add, 3.0)] },
+            ai: Taste { cavalry: 3.0, infantry: 2.0, archer: 1.0, siege: 1.0, air: 0.6, ship: .None, best: [(.TyrantRider, 0.5), (.RoyalGuard, 0.5)] },
+        }
+        .Emerald => FactionDef {
+            id: .Emerald, name: "Emerald Collective", color: "#2f8f4e", unique: .ShadeAgent, style: .Emerald,
+            motto: "You do not find the forest. The forest finds you.",
+            perks: ["Woodcutters work 25% faster", "Foot archers cost 15% less, and they and Skirmishers have +1 range", "Buildings cost 10% less wood"],
+            fx: [.Player(.Gw, .Mul, 1.25), .Unit(.ArcherUnit, .Cost, .Mul, 0.85), .Unit(.ArcherUnit, .Range, .Add, 1.0), .Unit(.Unit(.Skirmisher), .Range, .Add, 1.0), .Player(.BldWood, .Mul, 0.9)],
+            tech: FactionTech { name: "Canopy Volleys", desc: "The whole archery range and Shade Agents fire 28% faster.", fx: [.Unit(.Cat(.Archer), .Rate, .Mul, 0.78)] },
+            ai: Taste { cavalry: 1.0, infantry: 1.0, archer: 4.0, siege: 0.7, air: 0.7, ship: .None, best: [(.ShadeAgent, 0.5), (.Archer, 0.6)] },
+        }
+        .Ivory => FactionDef {
+            id: .Ivory, name: "Ivory Sultanate", color: "#17a79a", unique: .SiegeWarden, style: .Ivory,
+            motto: "The city walks when the Sultan walks.",
+            perks: ["Gold miners work 10% faster", "Market fee is one third", "Dune Runners have 20% more hit points"],
+            fx: [.Player(.Gg, .Mul, 1.1), .Player(.Fee, .Add, -0.2), .Unit(.Unit(.DuneRunner), .Hp, .Mul, 1.2)],
+            tech: FactionTech { name: "Howdah Bastions", desc: "Siege Wardens fire two more arrows.", fx: [.Unit(.Unit(.SiegeWarden), .Volley, .Add, 2.0)] },
+            ai: Taste { cavalry: 1.0, infantry: 1.0, archer: 3.0, siege: 2.0, air: 0.6, ship: .None, best: [(.SiegeWarden, 0.3), (.DuneRunner, 0.5)] },
+        }
+        .Pale => FactionDef {
+            id: .Pale, name: "Pale Covenant", color: "#8d4fc4", unique: .BoneTyrant, style: .Pale,
+            motto: "Every battlefield is a recruiting ground.",
+            perks: ["Slain enemies have a 20% chance to rise as Risen Bones", "Infantry cost 15% less", "Shamans convert 25% faster"],
+            fx: [.Player(.Raise, .Add, 0.2), .Unit(.Cat(.Infantry), .Cost, .Mul, 0.85), .Player(.Convert, .Mul, 1.25)],
+            tech: FactionTech { name: "Grave Pact", desc: "The slain rise more often. Risen Bones +25 hit points, +4 attack.", fx: [.Unit(.Unit(.Skeleton), .Hp, .Add, 25.0), .Unit(.Unit(.Skeleton), .Atk, .Add, 4.0), .Player(.Raise, .Add, 0.15)] },
+            ai: Taste { cavalry: 1.5, infantry: 4.0, archer: 1.0, siege: 1.0, air: 0.5, ship: .None, best: [(.BoneTyrant, 0.4), (.Militia, 0.5)] },
+        }
+        .Frost => FactionDef {
+            id: .Frost, name: "Frostfang Clans", color: "#5fb4e6", unique: .Frostclaw, style: .Frost,
+            motto: "Winter has teeth, and we ride them.",
+            perks: ["Infantry have 20% more hit points", "Hunters and herders work 40% faster", "Militia line +1 attack"],
+            fx: [.Unit(.Cat(.Infantry), .Hp, .Mul, 1.2), .Player(.Ghunt, .Mul, 1.4), .Unit(.Unit(.Militia), .Atk, .Add, 1.0)],
+            tech: FactionTech { name: "Berserkergang", desc: "All infantry heal by themselves, Frostclaws the fastest.", fx: [.Unit(.Cat(.Infantry), .Regen, .Add, 0.8), .Unit(.Unit(.Frostclaw), .Regen, .Add, 1.2)] },
+            ai: Taste { cavalry: 2.0, infantry: 3.0, archer: 1.0, siege: 1.0, air: 0.5, ship: .None, best: [(.Frostclaw, 0.5), (.Militia, 0.5)] },
+        }
+        .Sapphire => FactionDef {
+            id: .Sapphire, name: "Sapphire Armada", color: "#2c5fd0", unique: .RiverReaper, style: .Sapphire,
+            motto: "Where the river goes, the Armada has already been.",
+            perks: ["Ships cost 20% less and have 20% more hit points", "Fishing boats work 40% faster", "Marsh Rangers and River Reapers cost 20% less and have 25% more hit points"],
+            fx: [.Unit(.Cat(.Ship), .Cost, .Mul, 0.8), .Unit(.Cat(.Ship), .Hp, .Mul, 1.2), .Player(.Gfish, .Mul, 1.4), .Unit(.Tag(.Amph), .Cost, .Mul, 0.8), .Unit(.Tag(.Amph), .Hp, .Mul, 1.25)],
+            tech: FactionTech { name: "Tidal Harness", desc: "Amphibious riders +4 attack and 15% faster.", fx: [.Unit(.Tag(.Amph), .Atk, .Add, 4.0), .Unit(.Tag(.Amph), .Speed, .Mul, 1.15)] },
+            ai: Taste { cavalry: 2.0, infantry: 1.5, archer: 2.0, siege: 1.0, air: 0.6, ship: .Some(2.0), best: [(.RiverReaper, 0.5), (.MarshRanger, 0.5)] },
+        }
+        .Jade => FactionDef {
+            id: .Jade, name: "Jade Dynasty", color: "#4fb286", unique: .JadeCrest, style: .Jade,
+            motto: "One cut, ten thousand mornings of practice.",
+            perks: ["Infantry attack 20% faster", "Technologies cost 15% less", "Farmers work 10% faster"],
+            fx: [.Unit(.Cat(.Infantry), .Rate, .Mul, 0.82), .Player(.TechCost, .Mul, 0.85), .Player(.Gfarm, .Mul, 1.1)],
+            tech: FactionTech { name: "Way of the Crest", desc: "Crest Samurai +3 attack, infantry +2.", fx: [.Unit(.Unit(.JadeCrest), .Atk, .Add, 3.0), .Unit(.Cat(.Infantry), .Atk, .Add, 2.0)] },
+            ai: Taste { cavalry: 2.0, infantry: 3.0, archer: 1.5, siege: 1.0, air: 0.6, ship: .None, best: [(.JadeCrest, 0.5), (.Militia, 0.5)] },
+        }
+        .Sky => FactionDef {
+            id: .Sky, name: "Skybound Order", color: "#e08a26", unique: .StormQuetzal, style: .Sky,
+            motto: "Bring powder. Bring goggles. Let go of the reins.",
+            perks: ["Flyers cost 10% less", "The Aerie trains 15% faster", "Buildings see 2 tiles farther"],
+            fx: [.Unit(.Cat(.Air), .Cost, .Mul, 0.9), .Player(.TrainAerie, .Mul, 1.15), .Building(.All, .Los, .Add, 2.0)],
+            tech: FactionTech { name: "Black Powder Rain", desc: "Bombs +8 attack with a wider blast.", fx: [.Unit(.Bomber, .Atk, .Add, 8.0), .Unit(.Bomber, .Splash, .Add, 0.5)] },
+            ai: Taste { cavalry: 1.0, infantry: 1.0, archer: 2.0, siege: 0.5, air: 3.5, ship: .None, best: [(.StormQuetzal, 0.35), (.Skylancer, 0.4)] },
+        }
+    }
+}
+
+pub fn all_faction_defs() -> Vec<FactionDef> {
+    let out: Vec<FactionDef> = []
+    for i in 0..FACTION_COUNT { if FactionId.from_index(i) is .Some(fid) { out.push(faction_def(fid)) } }
+    out
+}
+
+pub fn factions_to_json() -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..FACTION_COUNT { if FactionId.from_index(i) is .Some(fid) { entries.push((fid.as_str(), faction_def(fid).to_json())) } }
+    .Obj(move entries)
+}
+
+pub fn leaders_to_json() -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..FACTION_COUNT { if FactionId.from_index(i) is .Some(fid) { entries.push((fid.as_str(), .Str(leader_name(fid)))) } }
+    .Obj(move entries)
+}
+
+pub fn player_colors_to_json() -> JsonVal {
+    let items: Vec<JsonVal> = []
+    for i in 0..8u64 { items.push(.Str(PLAYER_COLORS[i].clone())) }
+    .Arr(move items)
+}

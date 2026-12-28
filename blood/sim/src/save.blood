@@ -1,0 +1,891 @@
+/// Exact JSON save/load (formats v1..v5), streaming canonical serializer, checksum, and hashing
+/// matching `packages/sim/src/save.ts` and `packages/sim/test/support/trace.ts`.
+namespace tyrants.sim
+
+pub const SAVE_FORMAT: i32 = 5i32
+pub struct SaveParseError { pub msg: str }
+
+pub fn format_of(land: Option<u8>) -> i32 {
+    match land { .None => 2i32, .Some(l) => if l == 0u8 { 2i32 } else if l == 2u8 { 3i32 } else if l < 5u8 { 4i32 } else { 5i32 } }
+}
+
+pub fn pack_runs(a: [u8]) -> Vec<i32> {
+    if a.len() == 0u64 { return [] }
+    let c = a[0u64]; let n: i32 = 0i32; let o: Vec<i32> = [c.to_i32()]
+    for i in 0..a.len() {
+        if a[i] == c { n += 1i32 } else { o.push(n); c = a[i]; n = 1i32 }
+    }
+    o.push(n); o
+}
+
+pub fn unpack_runs(o: [i32], size: u64) -> Vec<u8> {
+    let a = Vec.filled<u8>(size, 0u8)
+    if o.len() == 0u64 { return a }
+    let c = (o[0u64] & 1i32).to_u8(); let i: u64 = 0u64
+    for k in 1..o.len() {
+        if o[k] > 0i32 {
+            let run = o[k].to_u64(); let end = if i + run > size { size } else { i + run }
+            for j in i..end { a[j] = c }
+            i += run
+        }
+        c = c ^ 1u8
+    }
+    a
+}
+
+// ---- Streaming canonical JSON writer (zero JsonVal DOM allocation, keys pre-sorted)
+
+priv const BONUS_ALPHA_IDX: [u64; 16] = [5u64, 11u64, 8u64, 2u64, 14u64, 3u64, 10u64, 1u64, 6u64, 9u64, 7u64, 4u64, 12u64, 13u64, 0u64, 15u64]
+priv const BONUS_ALPHA_NAMES: [str; 16] = ["air", "amph", "animal", "archer", "building", "cavalry", "heavy", "infantry", "monk", "mounted", "ship", "siege", "swimmer", "unique", "villager", "wall"]
+
+priv fn j_key(mut out: str, mut first: bool, k: str) {
+    if !first { out.push(",") }
+    first = false; out.push("\""); out.push(k); out.push("\":")
+}
+priv fn j_i32(mut out: str, mut first: bool, k: str, v: i32) { j_key(mut out, mut first, k); std.text.push_i64(mut out, v.to_i64()) }
+priv fn j_f64(mut out: str, mut first: bool, k: str, v: f64) { j_key(mut out, mut first, k); push_js_f64(mut out, v) }
+priv fn j_bool(mut out: str, mut first: bool, k: str, v: bool) { j_key(mut out, mut first, k); out.push(if v { "true" } else { "false" }) }
+priv fn j_str(mut out: str, mut first: bool, k: str, v: str) { j_key(mut out, mut first, k); push_json_str(mut out, v) }
+priv fn j_oi32(mut out: str, mut f: bool, k: str, v: Option<i32>) { if v is .Some(x) { j_i32(mut out, mut f, k, x) } }
+priv fn j_of64(mut out: str, mut f: bool, k: str, v: Option<f64>) { if v is .Some(x) { j_f64(mut out, mut f, k, x) } }
+priv fn j_obool(mut out: str, mut f: bool, k: str, v: Option<bool>) { if v is .Some(x) { j_bool(mut out, mut f, k, x) } }
+priv fn j_ou8(mut out: str, mut f: bool, k: str, v: Option<u8>) { if v is .Some(x) { j_i32(mut out, mut f, k, x.to_i32()) } }
+
+pub fn j_i32_arr(mut out: str, xs: [i32]) {
+    out.push("[")
+    for i in 0..xs.len() { if i > 0u64 { out.push(",") }; std.text.push_i64(mut out, xs[i].to_i64()) }
+    out.push("]")
+}
+priv fn j_pt(mut out: str, p: PointF) { out.push("{\"x\":"); push_js_f64(mut out, p.x); out.push(",\"z\":"); push_js_f64(mut out, p.z); out.push("}") }
+priv fn j_tpt(mut out: str, p: TimedPoint) { out.push("{\"t\":"); push_js_f64(mut out, p.t); out.push(",\"x\":"); push_js_f64(mut out, p.x); out.push(",\"z\":"); push_js_f64(mut out, p.z); out.push("}") }
+priv fn j_blow(mut out: str, b: Blow) { out.push("{\"t\":"); std.text.push_i64(mut out, b.t.to_i64()); out.push(",\"x\":"); push_js_f64(mut out, b.x); out.push(",\"z\":"); push_js_f64(mut out, b.z); out.push("}") }
+priv fn j_cost(mut out: str, c: Cost) {
+    out.push("{"); let f = true
+    if c.has_f { j_f64(mut out, mut f, "f", c.f) }; if c.has_g { j_f64(mut out, mut f, "g", c.g) }
+    if c.has_s { j_f64(mut out, mut f, "s", c.s) }; if c.has_w { j_f64(mut out, mut f, "w", c.w) }
+    out.push("}")
+}
+priv fn j_bonus(mut out: str, b: Bonus) {
+    out.push("{"); let f = true
+    if b.mask != 0u16 {
+        for i in 0..16u64 {
+            let idx = BONUS_ALPHA_IDX[i]
+            if (b.mask & (1u16 << idx.to_u16())) != 0u16 { j_f64(mut out, mut f, BONUS_ALPHA_NAMES[i], b.vals[idx]) }
+        }
+    }
+    out.push("}")
+}
+priv fn j_str_f64_map(mut out: str, xs: [(str, f64)]) {
+    let ord: Vec<u64> = []; for i in 0..xs.len() { ord.push(i) }
+    if ord.len() > 1u64 { ord.sort_by { a, b => cmp_utf16_str(xs[a].0, xs[b].0) } }
+    out.push("{")
+    for i in 0..ord.len() { if i > 0u64 { out.push(",") }; push_json_str(mut out, xs[ord[i]].0); out.push(":"); push_js_f64(mut out, xs[ord[i]].1) }
+    out.push("}")
+}
+priv fn j_str_i32_map(mut out: str, xs: [(str, i32)]) {
+    let ord: Vec<u64> = []; for i in 0..xs.len() { ord.push(i) }
+    if ord.len() > 1u64 { ord.sort_by { a, b => cmp_utf16_str(xs[a].0, xs[b].0) } }
+    out.push("{")
+    for i in 0..ord.len() { if i > 0u64 { out.push(",") }; push_json_str(mut out, xs[ord[i]].0); out.push(":"); std.text.push_i64(mut out, xs[ord[i]].1.to_i64()) }
+    out.push("}")
+}
+
+priv fn j_order(mut out: str, ord: Order) {
+    out.push("{"); let f = true
+    match ord {
+        .Move(m) => {
+            j_of64(mut out, mut f, "ax", m.ax); j_of64(mut out, mut f, "az", m.az); j_of64(mut out, mut f, "dir", m.dir)
+            j_oi32(mut out, mut f, "go", m.go); j_str(mut out, mut f, "t", m.kind.as_str())
+            j_of64(mut out, mut f, "v", m.v); j_of64(mut out, mut f, "v0", m.v0); j_oi32(mut out, mut f, "wait", m.wait)
+            if m.way is .Some(way) {
+                j_key(mut out, mut f, "way"); out.push("[")
+                for i in 0..way.len() {
+                    if i > 0u64 { out.push(",") }
+                    out.push("["); push_js_f64(mut out, way[i].x); out.push(","); push_js_f64(mut out, way[i].z); out.push("]")
+                }
+                out.push("]")
+            }
+            j_f64(mut out, mut f, "x", m.x); j_f64(mut out, mut f, "z", m.z)
+        }
+        .Attack(a) => { j_obool(mut out, mut f, "auto", a.auto); j_obool(mut out, mut f, "force", a.force); j_i32(mut out, mut f, "id", a.id); j_str(mut out, mut f, "t", "attack") }
+        .Gather(g) => {
+            j_oi32(mut out, mut f, "fl", g.fl); j_of64(mut out, mut f, "fx", g.fx); j_of64(mut out, mut f, "fz", g.fz)
+            j_i32(mut out, mut f, "id", g.id); j_of64(mut out, mut f, "lx", g.lx); j_of64(mut out, mut f, "lz", g.lz)
+            if g.ph is .Some(ph) { match ph { .Drop => j_str(mut out, mut f, "ph", "drop"), .Zero => j_i32(mut out, mut f, "ph", 0i32) } }
+            j_str(mut out, mut f, "res", g.res.as_str()); j_oi32(mut out, mut f, "site", g.site); j_str(mut out, mut f, "t", "gather")
+        }
+        .Convert(c) => { j_i32(mut out, mut f, "id", c.id); j_f64(mut out, mut f, "p", c.p); j_str(mut out, mut f, "t", "convert") }
+        .Unload(u) => { j_str(mut out, mut f, "t", "unload"); j_f64(mut out, mut f, "x", u.x); j_f64(mut out, mut f, "z", u.z) }
+        .Target(t) => { j_i32(mut out, mut f, "id", t.id); j_str(mut out, mut f, "t", t.kind.as_str()) }
+    }
+    out.push("}")
+}
+
+priv fn j_unit(mut out: str, u: Unit) {
+    out.push("{"); let f = true
+    j_oi32(mut out, mut f, "aim", u.aim); j_oi32(mut out, mut f, "auto", u.auto)
+    j_i32(mut out, mut f, "born", u.born); j_obool(mut out, mut f, "busy", u.busy)
+    match u.carry {
+        .Absent => (), .Null => { j_key(mut out, mut f, "carry"); out.push("null") }
+        .Value(l) => {
+            j_key(mut out, mut f, "carry"); out.push("{\"k\":\""); out.push(l.k.as_str()); out.push("\",\"n\":"); push_js_f64(mut out, l.n)
+            if l.r is .Some(r) { out.push(",\"r\":\""); out.push(r.as_str()); out.push("\"") }
+            out.push("}")
+        }
+    }
+    j_f64(mut out, mut f, "cd", u.cd); if u.dead { j_bool(mut out, mut f, "dead", true) }
+    j_f64(mut out, mut f, "dir", u.dir); j_of64(mut out, mut f, "face", u.face); j_oi32(mut out, mut f, "foe", u.foe)
+    if u.gar is .Some(g) { j_key(mut out, mut f, "gar"); j_i32_arr(mut out, g.view_of()) }
+    j_of64(mut out, mut f, "gx", u.gx); j_of64(mut out, mut f, "gz", u.gz)
+    j_obool(mut out, mut f, "hid", u.hid); j_obool(mut out, mut f, "hitDone", u.hit_done)
+    if u.home is .Some(pt) { j_key(mut out, mut f, "home"); j_pt(mut out, pt) }
+    j_f64(mut out, mut f, "hp", u.hp); j_i32(mut out, mut f, "id", u.id); j_i32(mut out, mut f, "inside", u.inside); j_str(mut out, mut f, "k", "u")
+    j_of64(mut out, mut f, "lastAtk", u.last_atk); j_of64(mut out, mut f, "lastHit", u.last_hit); j_of64(mut out, mut f, "life", u.life)
+    j_f64(mut out, mut f, "max", u.max); j_ou8(mut out, mut f, "mv", u.mv)
+    j_key(mut out, mut f, "ord"); match u.ord { .Some(o) => j_order(mut out, o), .None => out.push("null") }
+    j_i32(mut out, mut f, "owner", u.owner); j_obool(mut out, mut f, "part", u.part)
+    match u.pass { .Absent => (), .Null => { j_key(mut out, mut f, "pass"); out.push("null") }, .Value(tp) => { j_key(mut out, mut f, "pass"); j_tpt(mut out, tp) } }
+    j_oi32(mut out, mut f, "pi", u.pi)
+    match u.prev { .Absent => (), .Null => { j_key(mut out, mut f, "prev"); out.push("null") }, .Value(o) => { j_key(mut out, mut f, "prev"); j_order(mut out, o) } }
+    j_f64(mut out, mut f, "px", u.px); j_f64(mut out, mut f, "pz", u.pz)
+    j_key(mut out, mut f, "q"); out.push("[")
+    for i in 0..u.q.len() { if i > 0u64 { out.push(",") }; j_order(mut out, u.q[i]) }
+    out.push("]"); j_f64(mut out, mut f, "r", u.r); j_ou8(mut out, mut f, "relic", u.relic); j_oi32(mut out, mut f, "rp", u.rp)
+    match u.run { .Absent => (), .Null => { j_key(mut out, mut f, "run"); out.push("null") }, .Value(tp) => { j_key(mut out, mut f, "run"); j_tpt(mut out, tp) } }
+    j_oi32(mut out, mut f, "skip", u.skip); j_f64(mut out, mut f, "sn", u.sn)
+    match u.spot {
+        .Absent => (), .Null => { j_key(mut out, mut f, "spot"); out.push("null") }
+        .Value(s) => {
+            j_key(mut out, mut f, "spot"); out.push("{"); let sf = true
+            if s.at { j_i32(mut out, mut sf, "at", 1i32) }; if s.far { j_i32(mut out, mut sf, "far", 1i32) }
+            j_i32(mut out, mut sf, "id", s.id); j_f64(mut out, mut sf, "x", s.x); j_f64(mut out, mut sf, "z", s.z); out.push("}")
+        }
+    }
+    j_str(mut out, mut f, "stance", u.stance.as_str()); j_oi32(mut out, mut f, "stay", u.stay); j_oi32(mut out, mut f, "still", u.still)
+    j_f64(mut out, mut f, "stuck", u.stuck); j_f64(mut out, mut f, "sw", u.sw); j_oi32(mut out, mut f, "tgt", u.tgt)
+    j_str(mut out, mut f, "type", u.type_id.as_str()); j_of64(mut out, mut f, "vcap", u.vcap)
+    j_f64(mut out, mut f, "vx", u.vx); j_f64(mut out, mut f, "vz", u.vz)
+    match u.wander { .Absent => (), .Null => { j_key(mut out, mut f, "wander"); out.push("null") }, .Value(pt) => { j_key(mut out, mut f, "wander"); j_pt(mut out, pt) } }
+    j_of64(mut out, mut f, "want", u.want); j_f64(mut out, mut f, "x", u.x); j_f64(mut out, mut f, "z", u.z); out.push("}")
+}
+
+priv fn j_bld(mut out: str, b: Building) {
+    out.push("{"); let f = true
+    j_i32(mut out, mut f, "born", b.born); j_f64(mut out, mut f, "cd", b.cd); j_i32(mut out, mut f, "d", b.d)
+    if b.dead { j_bool(mut out, mut f, "dead", true) }
+    j_bool(mut out, mut f, "done", b.done); j_oi32(mut out, mut f, "due", b.due)
+    j_f64(mut out, mut f, "fire", b.fire); j_f64(mut out, mut f, "food", b.food)
+    j_key(mut out, mut f, "gar"); j_i32_arr(mut out, b.gar.view_of())
+    j_ou8(mut out, mut f, "held", b.held); j_f64(mut out, mut f, "hp", b.hp); j_i32(mut out, mut f, "id", b.id); j_str(mut out, mut f, "k", "b")
+    j_oi32(mut out, mut f, "known", b.known); j_of64(mut out, mut f, "lastHit", b.last_hit); j_f64(mut out, mut f, "max", b.max)
+    j_oi32(mut out, mut f, "nb", b.nb); j_oi32(mut out, mut f, "nb2", b.nb2); j_i32(mut out, mut f, "owner", b.owner); j_f64(mut out, mut f, "prog", b.prog)
+    j_key(mut out, mut f, "q"); out.push("[")
+    for i in 0..b.q.len() {
+        if i > 0u64 { out.push(",") }
+        match b.q[i] {
+            .Unit { id, t, c } => { out.push("{\"c\":"); j_cost(mut out, c); out.push(",\"id\":\""); out.push(id.as_str()); out.push("\",\"k\":\"u\",\"t\":"); push_js_f64(mut out, t); out.push("}") }
+            .Tech { id, t, c } => { out.push("{\"c\":"); j_cost(mut out, c); out.push(",\"id\":\""); out.push(id.as_str()); out.push("\",\"k\":\"t\",\"t\":"); push_js_f64(mut out, t); out.push("}") }
+        }
+    }
+    out.push("]"); j_f64(mut out, mut f, "r", b.r); j_key(mut out, mut f, "rally")
+    match b.rally {
+        .None => out.push("null")
+        .Some(r) => {
+            out.push("{\"id\":"); std.text.push_i64(mut out, r.id.to_i64()); out.push(",\"res\":")
+            match r.res { .Some(g) => { out.push("\""); out.push(g.as_str()); out.push("\"") }, .None => out.push(if r.is_relic { "\"relic\"" } else { "null" }) }
+            out.push(",\"x\":"); push_js_f64(mut out, r.x); out.push(",\"z\":"); push_js_f64(mut out, r.z); out.push("}")
+        }
+    }
+    j_i32(mut out, mut f, "relics", b.relics)
+    if b.rep is .Some(v) { j_str(mut out, mut f, "rep", v.as_str()) }
+    j_i32(mut out, mut f, "rot", b.rot.to_i32()); j_ou8(mut out, mut f, "told", b.told)
+    j_i32(mut out, mut f, "tx", b.tx); j_str(mut out, mut f, "type", b.type_id.as_str()); j_i32(mut out, mut f, "tz", b.tz)
+    j_i32(mut out, mut f, "w", b.w); j_i32(mut out, mut f, "wk", b.wk); j_oi32(mut out, mut f, "wk2", b.wk2); j_oi32(mut out, mut f, "wt", b.wt)
+    j_f64(mut out, mut f, "x", b.x); j_f64(mut out, mut f, "z", b.z); out.push("}")
+}
+
+priv fn j_res(mut out: str, r: Resource, exact: bool) {
+    out.push("["); std.text.push_i64(mut out, r.id.to_i64()); out.push(",\""); out.push(r.type_id.as_str()); out.push("\",")
+    if exact { push_js_f64(mut out, r.x) } else { push_js_f64_r2(mut out, r.x) }; out.push(",")
+    if exact { push_js_f64(mut out, r.z) } else { push_js_f64_r2(mut out, r.z) }; out.push(",")
+    push_js_f64(mut out, if exact { r.amt } else { js_round(r.amt) }); out.push(",")
+    push_js_f64(mut out, r.max); out.push(",")
+    match r.a { .Some(a) => { out.push("\""); out.push(a.as_str()); out.push("\"") }, .None => out.push("null") }
+    out.push(",")
+    match r.dir { .Some(d) => push_js_f64(mut out, d), .None => out.push("null") }
+    out.push(","); push_js_f64_r2(mut out, r.v); out.push("]")
+}
+
+priv fn j_proj(mut out: str, p: Projectile) {
+    out.push("{\"T\":"); push_js_f64(mut out, p.total_t)
+    out.push(",\"air\":"); out.push(if p.air { "true" } else { "false" })
+    out.push(",\"dmg\":{\"atk\":"); push_js_f64(mut out, p.dmg.atk); out.push(",\"bonus\":"); j_bonus(mut out, p.dmg.bonus)
+    out.push(",\"by\":"); std.text.push_i64(mut out, p.dmg.by.to_i64()); out.push(",\"h\":"); push_js_f64(mut out, p.dmg.h)
+    out.push(",\"owner\":"); std.text.push_i64(mut out, p.dmg.owner.to_i64())
+    if p.dmg.pierce { out.push(",\"pierce\":1") }; if p.dmg.siege { out.push(",\"siege\":1") }
+    out.push("},\"fa\":"); out.push(if p.fa { "true" } else { "false" })
+    out.push(",\"fb\":"); out.push(if p.fb { "true" } else { "false" })
+    out.push(",\"from\":"); std.text.push_i64(mut out, p.from.to_i64()); out.push(",\"id\":"); std.text.push_i64(mut out, p.id.to_i64())
+    out.push(",\"kind\":\""); out.push(p.kind.as_str()); out.push("\",\"n\":"); std.text.push_i64(mut out, p.n.to_i64())
+    out.push(",\"splash\":"); push_js_f64(mut out, p.splash); out.push(",\"sx\":"); push_js_f64(mut out, p.sx)
+    out.push(",\"sz\":"); push_js_f64(mut out, p.sz); out.push(",\"t\":"); push_js_f64(mut out, p.t)
+    out.push(",\"x\":"); push_js_f64(mut out, p.x); out.push(",\"z\":"); push_js_f64(mut out, p.z); out.push("}")
+}
+
+priv fn j_cfg(mut out: str, cfg: BattleConfig) {
+    out.push("{"); let f = true
+    j_ou8(mut out, mut f, "land", cfg.land); j_str(mut out, mut f, "map", cfg.map.as_str())
+    j_key(mut out, mut f, "players"); out.push("[")
+    for i in 0..cfg.players.len() {
+        if i > 0u64 { out.push(",") }
+        let s = cfg.players[i]
+        out.push("{\"ai\":")
+        match s.ai { .Some(lv) => { out.push("\""); out.push(lv.as_str()); out.push("\"") }, .None => out.push("null") }
+        out.push(",\"color\":"); push_json_str(mut out, s.color); out.push(",\"faction\":\""); out.push(s.faction.as_str())
+        out.push("\",\"name\":"); push_json_str(mut out, s.name)
+        if s.team is .Some(t) { out.push(",\"team\":"); std.text.push_i64(mut out, t.to_i64()) }
+        out.push("}")
+    }
+    out.push("]"); j_oi32(mut out, mut f, "popCap", cfg.pop_cap); j_i32(mut out, mut f, "seed", cfg.seed)
+    j_i32(mut out, mut f, "size", cfg.size); j_of64(mut out, mut f, "speed", cfg.speed)
+    if cfg.start is .Some(st) { j_str(mut out, mut f, "start", st.as_str()) }
+    out.push("}")
+}
+
+priv fn j_mind(mut out: str, m: Mind) {
+    out.push("{"); let f = true
+    if m.aid is .Some(aids) {
+        j_key(mut out, mut f, "aid"); out.push("[")
+        for i in 0..aids.len() {
+            if i > 0u64 { out.push(",") }
+            let a = aids[i]
+            out.push("{\"ids\":"); j_i32_arr(mut out, a.ids.view_of()); out.push(",\"seen\":"); push_js_f64(mut out, a.seen)
+            out.push(",\"step\":\""); out.push(a.step.as_str()); out.push("\",\"to\":"); std.text.push_i64(mut out, a.to.to_i64())
+            out.push(",\"until\":"); push_js_f64(mut out, a.until); out.push(",\"x\":"); push_js_f64(mut out, a.x); out.push(",\"z\":"); push_js_f64(mut out, a.z); out.push("}")
+        }
+        out.push("]")
+    }
+    j_i32(mut out, mut f, "attack", m.attack.to_i32())
+    if m.band is .Some(b) { j_key(mut out, mut f, "band"); j_i32_arr(mut out, b.view_of()) }
+    j_of64(mut out, mut f, "began", m.began); j_key(mut out, mut f, "cd"); j_str_f64_map(mut out, m.cd.view_of())
+    if m.ferries is .Some(fs) {
+        j_key(mut out, mut f, "ferries"); out.push("[")
+        for i in 0..fs.len() {
+            if i > 0u64 { out.push(",") }
+            let fr = fs[i]
+            out.push("{\"crew\":"); j_i32_arr(mut out, fr.crew.view_of()); out.push(",\"ship\":"); std.text.push_i64(mut out, fr.ship.to_i64())
+            out.push(",\"step\":\""); out.push(fr.step.as_str()); out.push("\",\"t\":"); push_js_f64(mut out, fr.t)
+            out.push(",\"x\":"); push_js_f64(mut out, fr.x); out.push(",\"z\":"); push_js_f64(mut out, fr.z); out.push("}")
+        }
+        out.push("]")
+    }
+    if m.fleet is .Some(fl) {
+        j_key(mut out, mut f, "fleet"); out.push("{"); let ff = true
+        if fl.foes is .Some(fs) {
+            j_key(mut out, mut ff, "foes"); let pairs: Vec<(str, i32)> = []
+            for i in 0..fs.len() { pairs.push((fs[i].0.as_str(), fs[i].1)) }
+            j_str_i32_map(mut out, pairs.view_of())
+        }
+        if fl.mend is .Some(ms) {
+            j_key(mut out, mut ff, "mend"); out.push("[")
+            for i in 0..ms.len() {
+                if i > 0u64 { out.push(",") }
+                out.push("{\"id\":"); std.text.push_i64(mut out, ms[i].id.to_i64()); out.push(",\"t\":"); push_js_f64(mut out, ms[i].t); out.push("}")
+            }
+            out.push("]")
+        }
+        j_of64(mut out, mut ff, "met", fl.met); j_oi32(mut out, mut ff, "scout", fl.scout)
+        if fl.seen is .Some(sn) {
+            j_key(mut out, mut ff, "seen"); out.push("{\"n\":"); std.text.push_i64(mut out, sn.n.to_i64()); out.push(",\"t\":"); push_js_f64(mut out, sn.t)
+            out.push(",\"x\":"); push_js_f64(mut out, sn.x); out.push(",\"z\":"); push_js_f64(mut out, sn.z); out.push("}")
+        }
+        j_str(mut out, mut ff, "step", fl.step.as_str()); j_f64(mut out, mut ff, "t", fl.t); j_f64(mut out, mut ff, "x", fl.x); j_f64(mut out, mut ff, "z", fl.z); out.push("}")
+    }
+    j_i32(mut out, mut f, "foe", m.foe)
+    if m.hands is .Some(h) {
+        j_key(mut out, mut f, "hands"); out.push("{\"left\":"); push_js_f64(mut out, h.left)
+        if h.next is .Some(nx) { out.push(",\"next\":"); push_json_str(mut out, nx) }
+        out.push(",\"t\":"); std.text.push_i64(mut out, h.t.to_i64()); out.push("}")
+    }
+    j_key(mut out, mut f, "home"); j_pt(mut out, m.home); j_of64(mut out, mut f, "joined", m.joined)
+    if m.last is .Some(v) { j_str(mut out, mut f, "last", v.as_str()) }
+    j_of64(mut out, mut f, "muster", m.muster); j_i32(mut out, mut f, "n", m.n)
+    if m.pact is .Some(pc) {
+        j_key(mut out, mut f, "pact"); out.push("{"); let pf = true
+        j_i32(mut out, mut pf, "by", pc.by); j_i32(mut out, mut pf, "foe", pc.foe); j_f64(mut out, mut pf, "go", pc.go)
+        j_i32(mut out, mut pf, "since", pc.since); j_f64(mut out, mut pf, "strike", pc.strike)
+        if pc.there { j_i32(mut out, mut pf, "there", 1i32) }
+        j_of64(mut out, mut pf, "x", pc.x); j_of64(mut out, mut pf, "z", pc.z); out.push("}")
+    }
+    if m.plan is .Some(pl) {
+        j_key(mut out, mut f, "plan"); out.push("{"); let pf = true
+        j_ou8(mut out, mut pf, "ask", pl.ask); j_of64(mut out, mut pf, "asked", pl.asked)
+        j_str(mut out, mut pf, "kind", pl.kind.as_str()); j_f64(mut out, mut pf, "size", pl.size)
+        if pl.step is .Some(st) { j_str(mut out, mut pf, "step", st.as_str()) }
+        j_of64(mut out, mut pf, "until", pl.until); j_of64(mut out, mut pf, "x", pl.x); j_of64(mut out, mut pf, "z", pl.z); out.push("}")
+    }
+    j_oi32(mut out, mut f, "raider", m.raider); j_bool(mut out, mut f, "reach", m.reach)
+    j_of64(mut out, mut f, "rest", m.rest); j_oi32(mut out, mut f, "scout", m.scout); j_f64(mut out, mut f, "scoutT", m.scout_t)
+    j_of64(mut out, mut f, "start", m.start); j_f64(mut out, mut f, "target", m.target); j_key(mut out, mut f, "threat")
+    match m.threat {
+        .None => out.push("null")
+        .Some(th) => {
+            out.push("{\"id\":"); std.text.push_i64(mut out, th.id.to_i64())
+            if th.p is .Some(p) { out.push(",\"p\":"); std.text.push_i64(mut out, p.to_i64()) }
+            if th.since is .Some(s) { out.push(",\"since\":"); std.text.push_i64(mut out, s.to_i64()) }
+            out.push(",\"t\":"); push_js_f64(mut out, th.t); out.push(",\"x\":"); push_js_f64(mut out, th.x); out.push(",\"z\":"); push_js_f64(mut out, th.z); out.push("}")
+        }
+    }
+    if m.watch is .Some(ws) {
+        j_key(mut out, mut f, "watch"); out.push("[")
+        for i in 0..ws.len() {
+            if i > 0u64 { out.push(",") }
+            let wt = ws[i]; out.push("{"); let wf = true
+            j_of64(mut out, mut wf, "done", wt.done); j_f64(mut out, mut wf, "last", wt.last)
+            j_f64(mut out, mut wf, "t", wt.t); j_i32(mut out, mut wf, "to", wt.to); out.push("}")
+        }
+        out.push("]")
+    }
+    j_i32(mut out, mut f, "wave", m.wave); out.push("}")
+}
+
+priv fn j_player(mut out: str, p: Player, is_nature: bool) {
+    out.push("{"); let f = true
+    j_i32(mut out, mut f, "age", p.age.to_i32())
+    if !is_nature {
+        j_key(mut out, mut f, "ai"); match p.ai { .Some(m) => j_mind(mut out, m), .None => out.push("null") }
+        j_f64(mut out, mut f, "alarm", p.alarm); j_oi32(mut out, mut f, "called", p.called); j_i32(mut out, mut f, "cap", p.cap)
+    }
+    j_bool(mut out, mut f, "dead", p.dead); j_key(mut out, mut f, "exp")
+    if p.exp.len() > 0u64 { j_i32_arr(mut out, pack_runs(p.exp.view_of()).view_of()) } else { out.push("null") }
+    j_key(mut out, mut f, "lv")
+    match p.ai_level { .Some(lv) => { out.push("\""); out.push(lv.as_str()); out.push("\"") }, .None => out.push("null") }
+    if !is_nature {
+        j_key(mut out, mut f, "market")
+        out.push("{\"f\":"); push_js_f64(mut out, p.market.f); out.push(",\"s\":"); push_js_f64(mut out, p.market.s); out.push(",\"w\":"); push_js_f64(mut out, p.market.w); out.push("}")
+        if p.plan is .Some(pl) {
+            j_key(mut out, mut f, "plan"); out.push("{"); let pf = true
+            if pl.danger is .Some(ds) {
+                j_key(mut out, mut pf, "danger"); out.push("[")
+                for i in 0..ds.len() { if i > 0u64 { out.push(",") }; j_blow(mut out, ds[i]) }
+                out.push("]")
+            }
+            j_oi32(mut out, mut pf, "farm", pl.farm)
+            if pl.focus is .Some(fc) { j_str(mut out, mut pf, "focus", fc.as_str()) }
+            if pl.save { j_i32(mut out, mut pf, "save", 1i32) }
+            if pl.told is .Some(ts) { j_key(mut out, mut pf, "told"); j_str_i32_map(mut out, ts.view_of()) }
+            out.push("}")
+        }
+        j_i32(mut out, mut f, "pop", p.pop); j_key(mut out, mut f, "res")
+        out.push("{\"f\":"); push_js_f64(mut out, p.res.f); out.push(",\"g\":"); push_js_f64(mut out, p.res.g); out.push(",\"s\":"); push_js_f64(mut out, p.res.s); out.push(",\"w\":"); push_js_f64(mut out, p.res.w); out.push("}")
+        j_key(mut out, mut f, "stat")
+        out.push("{\"converted\":"); std.text.push_i64(mut out, p.stat.converted.to_i64())
+        out.push(",\"gathered\":"); push_js_f64(mut out, p.stat.gathered); out.push(",\"kills\":"); std.text.push_i64(mut out, p.stat.kills.to_i64())
+        out.push(",\"lost\":"); std.text.push_i64(mut out, p.stat.lost.to_i64()); out.push(",\"razed\":"); std.text.push_i64(mut out, p.stat.razed.to_i64())
+        out.push(",\"trained\":"); std.text.push_i64(mut out, p.stat.trained.to_i64()); out.push("}")
+        if p.struck is .Some(st) { j_key(mut out, mut f, "struck"); j_blow(mut out, st) }
+    } else { j_key(mut out, mut f, "res"); out.push("{}") }
+    j_key(mut out, mut f, "techs"); out.push("[")
+    for i in 0..p.techs.len() { if i > 0u64 { out.push(",") }; out.push("\""); out.push(p.techs[i].as_str()); out.push("\"") }
+    out.push("]}")
+}
+
+pub fn push_save_world_json(mut out: str, w: World, include_dead: bool, exact_ress: bool, more_raw: Option<str> = .None) {
+    out.push("{\"blds\":[")
+    for i in 0..w.blds.len() { if i > 0u64 { out.push(",") }; j_bld(mut out, w.blds[i]) }
+    out.push("],\"cfg\":"); j_cfg(mut out, w.cfg); out.push(",\"hold\":"); j_str_i32_map(mut out, w.hold.view_of())
+    if more_raw is .Some(mr) { out.push(",\"more\":"); out.push(mr) }
+    out.push(",\"nid\":"); std.text.push_i64(mut out, w.nid.to_i64()); out.push(",\"over\":")
+    match w.over {
+        .None => out.push("null")
+        .Some(v) => { out.push("{\"team\":"); std.text.push_i64(mut out, v.team.to_i64()); out.push(",\"time\":"); push_js_f64(mut out, v.time); out.push(",\"why\":\""); out.push(v.why.as_str()); out.push("\"}") }
+    }
+    out.push(",\"players\":[")
+    for i in 0..w.players.len() { if i > 0u64 { out.push(",") }; j_player(mut out, w.players[i], i == 0u64) }
+    out.push("],\"projs\":[")
+    for i in 0..w.projs.len() { if i > 0u64 { out.push(",") }; j_proj(mut out, w.projs[i]) }
+    out.push("],\"remap\":[")
+    for i in 0..w.remap.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("["); std.text.push_i64(mut out, w.remap[i].0.to_i64()); out.push(","); std.text.push_i64(mut out, w.remap[i].1.to_i64()); out.push("]")
+    }
+    out.push("],\"ress\":[")
+    for i in 0..w.ress.len() { if i > 0u64 { out.push(",") }; j_res(mut out, w.ress[i], exact_ress) }
+    out.push("],\"rng\":"); std.text.push_i64(mut out, w.r.at()); out.push(",\"tick\":"); std.text.push_i64(mut out, w.tick.to_i64())
+    out.push(",\"time\":"); push_js_f64(mut out, w.time); out.push(",\"units\":[")
+    let u_first = true
+    for i in 0..w.units.len() {
+        if include_dead || !w.units[i].dead { if !u_first { out.push(",") }; u_first = false; j_unit(mut out, w.units[i]) }
+    }
+    out.push("],\"v\":"); std.text.push_i64(mut out, format_of(w.cfg.land).to_i64()); out.push("}")
+}
+
+pub fn save_world_json(w: World) -> str { let out: str = ""; push_save_world_json(mut out, w, false, false); out }
+
+// ---- Deserialization helpers (`std.json.DocNode` -> simulation types)
+
+priv fn save_err(msg: str) -> SaveParseError { SaveParseError { msg: msg.clone() } }
+priv fn node_f64(n: std.json.DocNode, k: str) -> f64 fails { SaveParseError } { match n.as_f64() { .Some(v) => v, .None => fail save_err("expected number for $k") } }
+priv fn node_i32(n: std.json.DocNode, k: str) -> i32 fails { SaveParseError } {
+    match n.as_i64() { .Some(v) => v.to_i32(), .None => match n.as_f64() { .Some(f) => js_to_i32(f), .None => fail save_err("expected int for $k") } }
+}
+priv fn node_i64(n: std.json.DocNode, k: str) -> i64 fails { SaveParseError } {
+    match n.as_i64() { .Some(v) => v, .None => match n.as_f64() { .Some(f) => f.to_i64(), .None => fail save_err("expected i64 for $k") } }
+}
+priv fn node_bool(n: std.json.DocNode, k: str) -> bool fails { SaveParseError } { if n.is_bool() { n.as_bool() ?? false } else { node_f64(n, k)? != 0.0 } }
+priv fn node_u8f(n: std.json.DocNode, k: str) -> u8 fails { SaveParseError } { if n.is_bool() { if n.as_bool() ?? false { 1u8 } else { 0u8 } } else if node_i32(n, k)? != 0i32 { 1u8 } else { 0u8 } }
+priv fn node_str(n: std.json.DocNode, k: str) -> str fails { SaveParseError } { match n.as_str() { .Some(s) => s, .None => fail save_err("expected str for $k") } }
+priv fn req(o: std.json.DocNode, k: str) -> std.json.DocNode from { o } fails { SaveParseError } { match o.get(k) { .Some(v) => v, .None => fail save_err("missing $k") } }
+priv fn rf(o: std.json.DocNode, k: str) -> f64 fails { SaveParseError } { node_f64(req(o, k)?, k)? }
+priv fn ri(o: std.json.DocNode, k: str) -> i32 fails { SaveParseError } { node_i32(req(o, k)?, k)? }
+priv fn rs(o: std.json.DocNode, k: str) -> str fails { SaveParseError } { node_str(req(o, k)?, k)? }
+priv fn rb(o: std.json.DocNode, k: str) -> bool fails { SaveParseError } { node_bool(req(o, k)?, k)? }
+priv fn opt_f64(o: std.json.DocNode, k: str) -> Option<f64> fails { SaveParseError } { match o.get(k) { .Some(n) => if n.is_null() { .None } else { .Some(node_f64(n, k)?) }, .None => .None } }
+priv fn opt_i32(o: std.json.DocNode, k: str) -> Option<i32> fails { SaveParseError } { match o.get(k) { .Some(n) => if n.is_null() { .None } else { .Some(node_i32(n, k)?) }, .None => .None } }
+priv fn opt_bool(o: std.json.DocNode, k: str) -> Option<bool> fails { SaveParseError } { match o.get(k) { .Some(n) => if n.is_null() { .None } else { .Some(node_bool(n, k)?) }, .None => .None } }
+priv fn opt_u8f(o: std.json.DocNode, k: str) -> Option<u8> fails { SaveParseError } { match o.get(k) { .Some(n) => if n.is_null() { .None } else { .Some(node_u8f(n, k)?) }, .None => .None } }
+priv fn opt_flag(o: std.json.DocNode, k: str) -> bool fails { SaveParseError } { match o.get(k) { .Some(n) => if n.is_null() { false } else { node_bool(n, k)? }, .None => false } }
+
+priv fn parse_i32_vec(arr: std.json.DocNode, k: str) -> Vec<i32> fails { SaveParseError } {
+    if !arr.is_array() { fail save_err("expected array for $k") }
+    let out: Vec<i32> = []; let it = arr.elems()
+    while it.next(arr) is .Some(el) { out.push(node_i32(el, k)?) }
+    out
+}
+priv fn parse_pt(n: std.json.DocNode) -> PointF fails { SaveParseError } { if !n.is_object() { fail save_err("expected pt") }; PointF { x: rf(n, "x")?, z: rf(n, "z")? } }
+priv fn parse_tpt(n: std.json.DocNode) -> TimedPoint fails { SaveParseError } { if !n.is_object() { fail save_err("expected tpt") }; TimedPoint { x: rf(n, "x")?, z: rf(n, "z")?, t: rf(n, "t")? } }
+priv fn parse_blow(n: std.json.DocNode) -> Blow fails { SaveParseError } { if !n.is_object() { fail save_err("expected blow") }; Blow { x: rf(n, "x")?, z: rf(n, "z")?, t: ri(n, "t")? } }
+priv fn parse_cost(n: std.json.DocNode) -> Cost fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected cost") }
+    let c = Cost.empty(); let it = n.fields()
+    while it.next(n) is .Some(f) { let ks = f.key_str(); if ResourceKey.from_str(ks) is .Some(rk) { c.set(rk, node_f64(f.value, ks)?) } }
+    c
+}
+priv fn parse_bonus(n: std.json.DocNode) -> Bonus fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected bonus") }
+    let b = Bonus.empty(); let it = n.fields()
+    while it.next(n) is .Some(f) { let ks = f.key_str(); if BonusKey.from_str(ks) is .Some(bk) { b.set(bk, node_f64(f.value, ks)?) } }
+    b
+}
+
+priv fn parse_order(n: std.json.DocNode) -> Order fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected order") }
+    let t = rs(n, "t")?
+    if MoveKind.from_str(t) is .Some(kind) {
+        let way: Option<Vec<PointF>> = match n.get("way") {
+            .Some(wn) => if wn.is_null() { .None } else {
+                if !wn.is_array() { fail save_err("expected way") }
+                let pts: Vec<PointF> = []; let it = wn.elems()
+                while it.next(wn) is .Some(p) {
+                    pts.push(PointF { x: node_f64(p.at(0u64) ?? p, "way[0]")?, z: node_f64(p.at(1u64) ?? p, "way[1]")? })
+                }
+                .Some(move pts)
+            }
+            .None => .None
+        }
+        return .Move(MoveOrder { kind, x: rf(n, "x")?, z: rf(n, "z")?, dir: opt_f64(n, "dir")?, ax: opt_f64(n, "ax")?, az: opt_f64(n, "az")?, v: opt_f64(n, "v")?, v0: opt_f64(n, "v0")?, wait: opt_i32(n, "wait")?, go: opt_i32(n, "go")?, way })
+    }
+    if t == "attack" { return .Attack(AttackOrder { id: ri(n, "id")?, force: opt_bool(n, "force")?, auto: opt_bool(n, "auto")? }) }
+    if t == "gather" {
+        let res_s = rs(n, "res")?; let .Some(res) = GatherType.from_str(res_s) else { fail save_err("gather $res_s") }
+        let ph: Option<GatherPhase> = match n.get("ph") {
+            .Some(pn) => if pn.is_null() { .None } else if pn.is_str() { if (pn.as_str() ?? "") == "drop" { .Some(.Drop) } else { .None } } else if pn.is_number() { .Some(.Zero) } else { .None }
+            .None => .None
+        }
+        return .Gather(GatherOrder { id: ri(n, "id")?, res, ph, site: opt_i32(n, "site")?, lx: opt_f64(n, "lx")?, lz: opt_f64(n, "lz")?, fl: opt_i32(n, "fl")?, fx: opt_f64(n, "fx")?, fz: opt_f64(n, "fz")? })
+    }
+    if t == "convert" { return .Convert(ConvertOrder { id: ri(n, "id")?, p: rf(n, "p")? }) }
+    if t == "unload" { return .Unload(UnloadOrder { x: rf(n, "x")?, z: rf(n, "z")? }) }
+    if TargetOrderKind.from_str(t) is .Some(kind) { return .Target(TargetOrder { kind, id: ri(n, "id")? }) }
+    fail save_err("unknown order $t")
+}
+
+priv fn parse_proj(n: std.json.DocNode) -> Projectile fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected proj") }
+    let ks = rs(n, "kind")?; let .Some(kind) = Missile.from_str(ks) else { fail save_err("missile $ks") }
+    let dn = req(n, "dmg")?; if !dn.is_object() { fail save_err("expected dmg") }
+    let dmg = Damage { atk: rf(dn, "atk")?, bonus: parse_bonus(req(dn, "bonus")?)?, pierce: opt_flag(dn, "pierce")?, siege: opt_flag(dn, "siege")?, owner: ri(dn, "owner")?, by: ri(dn, "by")?, h: rf(dn, "h")? }
+    Projectile { kind, sx: rf(n, "sx")?, sz: rf(n, "sz")?, x: rf(n, "x")?, z: rf(n, "z")?, t: rf(n, "t")?, total_t: rf(n, "T")?, id: ri(n, "id")?, dmg, splash: rf(n, "splash")?, from: ri(n, "from")?, fb: rb(n, "fb")?, air: rb(n, "air")?, fa: rb(n, "fa")?, n: ri(n, "n")? }
+}
+
+priv fn parse_mind(n: std.json.DocNode) -> Mind fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected mind") }
+    let threat: Option<Threat> = match n.get("threat") {
+        .Some(tn) => if tn.is_null() { .None } else { .Some(Threat { x: rf(tn, "x")?, z: rf(tn, "z")?, t: rf(tn, "t")?, id: ri(tn, "id")?, since: opt_i32(tn, "since")?, p: opt_i32(tn, "p")? }) }
+        .None => .None
+    }
+    let cd: Vec<(str, f64)> = []; let cdn = req(n, "cd")?
+    if cdn.is_object() { let it = cdn.fields(); while it.next(cdn) is .Some(f) { cd.push((f.key_str(), node_f64(f.value, "cd")?)) } }
+    let band: Option<Vec<i32>> = match n.get("band") { .Some(bn) => if bn.is_null() { .None } else { .Some(parse_i32_vec(bn, "band")?) }, .None => .None }
+    let ferries: Option<Vec<Ferry>> = match n.get("ferries") {
+        .Some(fn_n) => if fn_n.is_null() { .None } else {
+            let out: Vec<Ferry> = []; let it = fn_n.elems()
+            while it.next(fn_n) is .Some(el) {
+                let ss = rs(el, "step")?; let .Some(step) = FerryStep.from_str(ss) else { fail save_err("ferry $ss") }
+                out.push(Ferry { ship: ri(el, "ship")?, crew: parse_i32_vec(req(el, "crew")?, "crew")?, x: rf(el, "x")?, z: rf(el, "z")?, step, t: rf(el, "t")? })
+            }
+            .Some(move out)
+        }
+        .None => .None
+    }
+    let hands: Option<HandsState> = match n.get("hands") {
+        .Some(hn) => if hn.is_null() { .None } else {
+            let next: Option<str> = match hn.get("next") { .Some(nn) => if nn.is_null() { .None } else { .Some(node_str(nn, "next")?) }, .None => .None }
+            .Some(HandsState { left: rf(hn, "left")?, t: ri(hn, "t")?, next })
+        }
+        .None => .None
+    }
+    let plan: Option<AttackPlan> = match n.get("plan") {
+        .Some(pn) => if pn.is_null() { .None } else {
+            let ks = rs(pn, "kind")?; let .Some(kind) = AttackKind.from_str(ks) else { fail save_err("attack $ks") }
+            let step: Option<AttackStep> = match pn.get("step") { .Some(sn) => if sn.is_null() { .None } else { AttackStep.from_str(node_str(sn, "step")?) }, .None => .None }
+            .Some(AttackPlan { kind, size: rf(pn, "size")?, step, x: opt_f64(pn, "x")?, z: opt_f64(pn, "z")?, until: opt_f64(pn, "until")?, ask: opt_u8f(pn, "ask")?, asked: opt_f64(pn, "asked")? })
+        }
+        .None => .None
+    }
+    let last: Option<AttackKind> = match n.get("last") { .Some(ln) => if ln.is_null() { .None } else { AttackKind.from_str(node_str(ln, "last")?) }, .None => .None }
+    let aid: Option<Vec<Aid>> = match n.get("aid") {
+        .Some(an) => if an.is_null() { .None } else {
+            let out: Vec<Aid> = []; let it = an.elems()
+            while it.next(an) is .Some(el) {
+                let ss = rs(el, "step")?; let .Some(step) = AidStep.from_str(ss) else { fail save_err("aid $ss") }
+                out.push(Aid { x: rf(el, "x")?, z: rf(el, "z")?, to: ri(el, "to")?, ids: parse_i32_vec(req(el, "ids")?, "ids")?, step, seen: rf(el, "seen")?, until: rf(el, "until")? })
+            }
+            .Some(move out)
+        }
+        .None => .None
+    }
+    let pact: Option<Pact> = match n.get("pact") {
+        .Some(pn) => if pn.is_null() { .None } else { .Some(Pact { by: ri(pn, "by")?, since: ri(pn, "since")?, foe: ri(pn, "foe")?, go: rf(pn, "go")?, strike: rf(pn, "strike")?, x: opt_f64(pn, "x")?, z: opt_f64(pn, "z")?, there: opt_flag(pn, "there")? }) }
+        .None => .None
+    }
+    let watch: Option<Vec<Watch>> = match n.get("watch") {
+        .Some(wn) => if wn.is_null() { .None } else {
+            let out: Vec<Watch> = []; let it = wn.elems()
+            while it.next(wn) is .Some(el) { out.push(Watch { to: ri(el, "to")?, t: rf(el, "t")?, last: rf(el, "last")?, done: opt_f64(el, "done")? }) }
+            .Some(move out)
+        }
+        .None => .None
+    }
+    let fleet: Option<Fleet> = match n.get("fleet") {
+        .Some(fl) => if fl.is_null() { .None } else {
+            let ss = rs(fl, "step")?; let .Some(step) = FleetStep.from_str(ss) else { fail save_err("fleet $ss") }
+            let mend: Option<Vec<FleetMend>> = match fl.get("mend") {
+                .Some(mn) => if mn.is_null() { .None } else {
+                    let ms: Vec<FleetMend> = []; let it = mn.elems()
+                    while it.next(mn) is .Some(el) { ms.push(FleetMend { id: ri(el, "id")?, t: rf(el, "t")? }) }
+                    .Some(move ms)
+                }
+                .None => .None
+            }
+            let seen: Option<FleetSeen> = match fl.get("seen") { .Some(sn) => if sn.is_null() { .None } else { .Some(FleetSeen { x: rf(sn, "x")?, z: rf(sn, "z")?, n: ri(sn, "n")?, t: rf(sn, "t")? }) }, .None => .None }
+            let foes: Option<Vec<(UnitId, i32)>> = match fl.get("foes") {
+                .Some(fn_n) => if fn_n.is_null() { .None } else {
+                    let fs: Vec<(UnitId, i32)> = []; let it = fn_n.fields()
+                    while it.next(fn_n) is .Some(f) {
+                        let ks = f.key_str(); let .Some(uid) = UnitId.from_str(ks) else { fail save_err("foe $ks") }
+                        fs.push((uid, node_i32(f.value, ks)?))
+                    }
+                    .Some(move fs)
+                }
+                .None => .None
+            }
+            .Some(Fleet { x: rf(fl, "x")?, z: rf(fl, "z")?, step, t: rf(fl, "t")?, scout: opt_i32(fl, "scout")?, mend, seen, foes, met: opt_f64(fl, "met")? })
+        }
+        .None => .None
+    }
+    Mind {
+        home: parse_pt(req(n, "home")?)?, wave: ri(n, "wave")?, target: rf(n, "target")?, attack: node_u8f(req(n, "attack")?, "attack")?,
+        threat, scout_t: rf(n, "scoutT")?, n: ri(n, "n")?, foe: ri(n, "foe")?, reach: rb(n, "reach")?, cd,
+        scout: opt_i32(n, "scout")?, start: opt_f64(n, "start")?, band, rest: opt_f64(n, "rest")?, ferries, hands, plan, last,
+        raider: opt_i32(n, "raider")?, began: opt_f64(n, "began")?, aid, pact, joined: opt_f64(n, "joined")?, watch, muster: opt_f64(n, "muster")?, fleet,
+    }
+}
+
+priv fn parse_plan(n: std.json.DocNode) -> Plan fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected plan") }
+    let focus: Option<Focus> = match n.get("focus") {
+        .Some(fn_n) => if fn_n.is_null() { .None } else { let fs = node_str(fn_n, "focus")?; match Focus.from_str(fs) { .Some(f) => .Some(f), .None => fail save_err("focus $fs") } }
+        .None => .None
+    }
+    let danger: Option<Vec<Blow>> = match n.get("danger") {
+        .Some(dn) => if dn.is_null() { .None } else { let out: Vec<Blow> = []; let it = dn.elems(); while it.next(dn) is .Some(el) { out.push(parse_blow(el)?) }; .Some(move out) }
+        .None => .None
+    }
+    let told: Option<Vec<(str, i32)>> = match n.get("told") {
+        .Some(tn) => if tn.is_null() { .None } else { let out: Vec<(str, i32)> = []; let it = tn.fields(); while it.next(tn) is .Some(f) { if !f.value.is_null() { out.push((f.key_str(), node_i32(f.value, "told")?)) } }; .Some(move out) }
+        .None => .None
+    }
+    Plan { focus, save: opt_flag(n, "save")?, danger, told, farm: opt_i32(n, "farm")? }
+}
+
+priv fn parse_unit(n: std.json.DocNode) -> Unit fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected unit") }
+    let ts = rs(n, "type")?; let .Some(type_id) = UnitId.from_str(ts) else { fail save_err("unit $ts") }
+    let ss = rs(n, "stance")?; let .Some(stance) = StanceId.from_str(ss) else { fail save_err("stance $ss") }
+    let ord: Option<Order> = match n.get("ord") { .Some(on) => if on.is_null() { .None } else { .Some(parse_order(on)?) }, .None => .None }
+    let q: Vec<Order> = []
+    if n.get("q") is .Some(qn) && !qn.is_null() {
+        if !qn.is_array() { fail save_err("unit.q") }
+        let it = qn.elems(); while it.next(qn) is .Some(el) { q.push(parse_order(el)?) }
+    }
+    let spot: Nullable<Stand> = match n.get("spot") {
+        .Some(sn) => if sn.is_null() { .Null } else { .Value(Stand { x: rf(sn, "x")?, z: rf(sn, "z")?, id: ri(sn, "id")?, far: opt_flag(sn, "far")?, at: opt_flag(sn, "at")? }) }
+        .None => .Absent
+    }
+    let carry: Nullable<Load> = match n.get("carry") {
+        .Some(cn) => if cn.is_null() { .Null } else {
+            let ks = rs(cn, "k")?; let .Some(k) = ResourceKey.from_str(ks) else { fail save_err("carry $ks") }
+            let r: Option<GatherType> = match cn.get("r") {
+                .Some(rn) => if rn.is_null() { .None } else { let rstr = node_str(rn, "carry.r")?; match GatherType.from_str(rstr) { .Some(gt) => .Some(gt), .None => fail save_err("gather $rstr") } }
+                .None => .None
+            }
+            .Value(Load { k, n: rf(cn, "n")?, r })
+        }
+        .None => .Absent
+    }
+    let prev: Nullable<Order> = match n.get("prev") { .Some(pn) => if pn.is_null() { .Null } else { .Value(parse_order(pn)?) }, .None => .Absent }
+    let gar: Option<Vec<i32>> = match n.get("gar") { .Some(gn) => if gn.is_null() { .None } else { .Some(parse_i32_vec(gn, "gar")?) }, .None => .None }
+    let pass: Nullable<TimedPoint> = match n.get("pass") { .Some(pn) => if pn.is_null() { .Null } else { .Value(parse_tpt(pn)?) }, .None => .Absent }
+    let wander: Nullable<PointF> = match n.get("wander") { .Some(wn) => if wn.is_null() { .Null } else { .Value(parse_pt(wn)?) }, .None => .Absent }
+    let run: Nullable<TimedPoint> = match n.get("run") { .Some(rn) => if rn.is_null() { .Null } else { .Value(parse_tpt(rn)?) }, .None => .Absent }
+    let home: Option<PointF> = match n.get("home") { .Some(hn) => if hn.is_null() { .None } else { .Some(parse_pt(hn)?) }, .None => .None }
+    Unit {
+        id: ri(n, "id")?, type_id, owner: ri(n, "owner")?, x: rf(n, "x")?, z: rf(n, "z")?, px: rf(n, "px")?, pz: rf(n, "pz")?,
+        dir: rf(n, "dir")?, r: rf(n, "r")?, hp: rf(n, "hp")?, max: rf(n, "max")?, ord, q,
+        cd: opt_f64(n, "cd")? ?? 0.0, sw: opt_f64(n, "sw")? ?? -1.0, stance, path: .None,
+        inside: opt_i32(n, "inside")? ?? 0i32, stuck: opt_f64(n, "stuck")? ?? 0.0, sn: opt_f64(n, "sn")? ?? 0.0,
+        born: opt_i32(n, "born")? ?? 0i32, vx: opt_f64(n, "vx")? ?? 0.0, vz: opt_f64(n, "vz")? ?? 0.0,
+        life: opt_f64(n, "life")?, busy: opt_bool(n, "busy")?, mv: opt_u8f(n, "mv")?, want: opt_f64(n, "want")?,
+        vcap: opt_f64(n, "vcap")?, tgt: opt_i32(n, "tgt")?, spot, still: opt_i32(n, "still")?, skip: opt_i32(n, "skip")?,
+        carry, relic: opt_u8f(n, "relic")?, prev, gar, pass, wander, run, foe: opt_i32(n, "foe")?, hid: opt_bool(n, "hid")?,
+        last_atk: opt_f64(n, "lastAtk")?, last_hit: opt_f64(n, "lastHit")?, home, face: opt_f64(n, "face")?,
+        hit_done: opt_bool(n, "hitDone")?, aim: opt_i32(n, "aim")?, gx: opt_f64(n, "gx")?, gz: opt_f64(n, "gz")?,
+        pi: opt_i32(n, "pi")?, part: opt_bool(n, "part")?, rp: opt_i32(n, "rp")?, auto: opt_i32(n, "auto")?,
+        stay: opt_i32(n, "stay")?, dead: opt_flag(n, "dead")?,
+    }
+}
+
+priv fn parse_building(n: std.json.DocNode) -> Building fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected bld") }
+    let ts = rs(n, "type")?; let .Some(type_id) = BuildingId.from_str(ts) else { fail save_err("bld $ts") }
+    let q: Vec<Job> = []
+    if n.get("q") is .Some(qn) && !qn.is_null() {
+        let it = qn.elems()
+        while it.next(qn) is .Some(el) {
+            let k = rs(el, "k")?; let ids = rs(el, "id")?; let t = rf(el, "t")?; let c = parse_cost(req(el, "c")?)?
+            if k == "u" { let .Some(uid) = UnitId.from_str(ids) else { fail save_err("job $ids") }; q.push(.Unit { id: uid, t, c }) }
+            else { let .Some(tid) = TechId.from_str(ids) else { fail save_err("job $ids") }; q.push(.Tech { id: tid, t, c }) }
+        }
+    }
+    let rally: Option<Rally> = match n.get("rally") {
+        .Some(rn) => if rn.is_null() { .None } else {
+            let res: Option<GatherType> = .None; let is_relic = false
+            if rn.get("res") is .Some(rr) && !rr.is_null() {
+                let s = node_str(rr, "rally.res")?
+                if s == "relic" { is_relic = true } else { match GatherType.from_str(s) { .Some(gt) => res = .Some(gt), .None => fail save_err("rally $s") } }
+            }
+            .Some(Rally { x: rf(rn, "x")?, z: rf(rn, "z")?, id: ri(rn, "id")?, res, is_relic })
+        }
+        .None => .None
+    }
+    let gar: Vec<i32> = match n.get("gar") { .Some(gn) => if gn.is_null() { [] } else { parse_i32_vec(gn, "gar")? }, .None => [] }
+    let rep: Option<UnitId> = match n.get("rep") {
+        .Some(rn) => if rn.is_null() { .None } else { let s = node_str(rn, "rep")?; match UnitId.from_str(s) { .Some(u) => .Some(u), .None => fail save_err("rep $s") } }
+        .None => .None
+    }
+    Building {
+        id: ri(n, "id")?, type_id, owner: ri(n, "owner")?, tx: ri(n, "tx")?, tz: ri(n, "tz")?, w: ri(n, "w")?, d: ri(n, "d")?,
+        rot: opt_u8f(n, "rot")? ?? 0u8, x: rf(n, "x")?, z: rf(n, "z")?, r: rf(n, "r")?, max: rf(n, "max")?, hp: rf(n, "hp")?,
+        done: rb(n, "done")?, prog: rf(n, "prog")?, q, rally, gar, cd: opt_f64(n, "cd")? ?? 0.0, food: opt_f64(n, "food")? ?? 0.0,
+        wk: opt_i32(n, "wk")? ?? 0i32, relics: opt_i32(n, "relics")? ?? 0i32, born: opt_i32(n, "born")? ?? 0i32,
+        fire: opt_f64(n, "fire")? ?? 0.0, known: opt_i32(n, "known")?, held: opt_u8f(n, "held")?, nb: opt_i32(n, "nb")?,
+        nb2: opt_i32(n, "nb2")?, wt: opt_i32(n, "wt")?, wk2: opt_i32(n, "wk2")?, told: opt_u8f(n, "told")?, rep,
+        due: opt_i32(n, "due")?, last_hit: opt_f64(n, "lastHit")?, dead: opt_flag(n, "dead")?,
+    }
+}
+
+pub fn parse_battle_config_node(n: std.json.DocNode) -> BattleConfig fails { SaveParseError } {
+    if !n.is_object() { fail save_err("expected cfg") }
+    let ms = rs(n, "map")?; let .Some(map_id) = MapId.from_str(ms) else { fail save_err("map $ms") }
+    let land: Option<u8> = match opt_i32(n, "land")? { .Some(v) => .Some(v.to_u8()), .None => .None }
+    let ps = req(n, "players")?; if !ps.is_array() { fail save_err("cfg.players") }
+    let players: Vec<SeatConfig> = []; let it = ps.elems()
+    while it.next(ps) is .Some(pn) {
+        if !pn.is_object() { fail save_err("seat") }
+        let fs = rs(pn, "faction")?; let .Some(faction) = FactionId.from_str(fs) else { fail save_err("faction $fs") }
+        let ai: Option<DifficultyId> = match pn.get("ai") {
+            .Some(an) => if an.is_null() { .None } else { let s = node_str(an, "ai")?; match DifficultyId.from_str(s) { .Some(d) => .Some(d), .None => fail save_err("diff $s") } }
+            .None => .None
+        }
+        players.push(SeatConfig { name: rs(pn, "name")?, faction, color: rs(pn, "color")?, team: opt_i32(pn, "team")?, ai })
+    }
+    let start: Option<StartId> = match n.get("start") {
+        .Some(sn) => if sn.is_null() { .None } else { let s = node_str(sn, "start")?; match StartId.from_str(s) { .Some(v) => .Some(v), .None => fail save_err("start $s") } }
+        .None => .None
+    }
+    BattleConfig { map: map_id, size: ri(n, "size")?, land, seed: ri(n, "seed")?, players, start, pop_cap: opt_i32(n, "popCap")?, speed: opt_f64(n, "speed")? }
+}
+
+pub fn parse_battle_config(c: std.json.Cursor) -> BattleConfig fails { SaveParseError } {
+    let raw = c.raw() catch { e => fail save_err(e.format()) }
+    let doc = std.json.Doc.parse_bytes(raw) catch { e => fail save_err(e.format()) }
+    parse_battle_config_node(doc.root())?
+}
+
+pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParseError } {
+    if !root.is_object() { fail save_err("save root") }
+    let v = opt_i32(root, "v")? ?? 0i32
+    w.tick = ri(root, "tick")?; w.time = rf(root, "time")?
+    let hold: Vec<(str, i32)> = []
+    if root.get("hold") is .Some(hn) && hn.is_object() { let it = hn.fields(); while it.next(hn) is .Some(f) { hold.push((f.key_str(), node_i32(f.value, "hold")?)) } }
+    w.hold = move hold
+    w.over = match root.get("over") {
+        .Some(on) => if on.is_null() { .None } else {
+            let ws = rs(on, "why")?; let .Some(why) = WinReason.from_str(ws) else { fail save_err("why $ws") }
+            .Some(Verdict { team: ri(on, "team")?, why, time: rf(on, "time")? })
+        }
+        .None => .None
+    }
+    let remap: Vec<(i32, i32)> = []
+    if root.get("remap") is .Some(rn) && rn.is_array() {
+        let it = rn.elems()
+        while it.next(rn) is .Some(p) { remap.push((node_i32(p.at(0u64) ?? p, "r0")?, node_i32(p.at(1u64) ?? p, "r1")?)) }
+    }
+    w.remap = move remap
+    let projs: Vec<Projectile> = []
+    if root.get("projs") is .Some(pn) && pn.is_array() { let it = pn.elems(); while it.next(pn) is .Some(el) { projs.push(parse_proj(el)?) } }
+    w.projs = move projs
+    let ps = req(root, "players")?; if !ps.is_array() { fail save_err("players") }
+    let pi: u64 = 0u64; let pit = ps.elems()
+    while pit.next(ps) is .Some(q) {
+        if pi >= w.players.len() || !q.is_object() { fail save_err("player") }
+        if q.get("res") is .Some(rn) && rn.is_object() {
+            w.players[pi].res = Purse { f: opt_f64(rn, "f")? ?? 0.0, w: opt_f64(rn, "w")? ?? 0.0, g: opt_f64(rn, "g")? ?? 0.0, s: opt_f64(rn, "s")? ?? 0.0 }
+        }
+        w.players[pi].age = ri(q, "age")?.to_u8()
+        let techs: Vec<TechId> = []
+        if q.get("techs") is .Some(tn) && tn.is_array() {
+            let tit = tn.elems()
+            while tit.next(tn) is .Some(tel) {
+                let ts = node_str(tel, "tech")?; let .Some(tid) = TechId.from_str(ts) else { fail save_err("tech $ts") }
+                if !techs.contains(tid) { techs.push(tid) }
+            }
+        }
+        w.players[pi].techs = move techs
+        if q.get("stat") is .Some(sn) && sn.is_object() {
+            w.players[pi].stat = Stats { kills: opt_i32(sn, "kills")? ?? 0i32, lost: opt_i32(sn, "lost")? ?? 0i32, razed: opt_i32(sn, "razed")? ?? 0i32, gathered: opt_f64(sn, "gathered")? ?? 0.0, trained: opt_i32(sn, "trained")? ?? 0i32, converted: opt_i32(sn, "converted")? ?? 0i32 }
+        }
+        if q.get("market") is .Some(mn) && mn.is_object() {
+            w.players[pi].market = Market { f: opt_f64(mn, "f")? ?? 0.0, w: opt_f64(mn, "w")? ?? 0.0, s: opt_f64(mn, "s")? ?? 0.0 }
+        }
+        w.players[pi].dead = opt_flag(q, "dead")?
+        w.players[pi].ai = match q.get("ai") { .Some(an) => if an.is_null() { .None } else { .Some(parse_mind(an)?) }, .None => .None }
+        w.players[pi].called = opt_i32(q, "called")?
+        w.players[pi].struck = match q.get("struck") { .Some(sn) => if sn.is_null() { .None } else { .Some(parse_blow(sn)?) }, .None => .None }
+        w.players[pi].plan = match q.get("plan") { .Some(pn) => if pn.is_null() { .None } else { .Some(parse_plan(pn)?) }, .None => .None }
+        if q.get("lv") is .Some(lvn) {
+            w.players[pi].ai_level = if lvn.is_null() { .None } else { let ls = node_str(lvn, "lv")?; match DifficultyId.from_str(ls) { .Some(d) => .Some(d), .None => fail save_err("diff $ls") } }
+            if opt_i32(q, "pop")? is .Some(pop) { w.players[pi].pop = pop }
+            if opt_i32(q, "cap")? is .Some(cap) { w.players[pi].cap = cap }
+            if opt_f64(q, "alarm")? is .Some(alarm) { w.players[pi].alarm = alarm }
+        }
+        if q.get("exp") is .Some(en) && !en.is_null() && en.is_array() {
+            w.players[pi].exp = unpack_runs(parse_i32_vec(en, "exp")?.view_of(), (w.n * w.n).to_u64())
+        }
+        if pi > 0u64 { compute_stats(mut w, pi.to_i32()) }
+        pi += 1u64
+    }
+    let ress_node = req(root, "ress")?; if !ress_node.is_array() { fail save_err("ress") }
+    let rit = ress_node.elems()
+    while rit.next(ress_node) is .Some(el) {
+        if !el.is_array() || el.len() < 9u64 { fail save_err("res") }
+        let id = node_i32(el.at(0u64) ?? el, "r0")?; let ts = node_str(el.at(1u64) ?? el, "r1")?
+        let .Some(rt) = ResourceType.from_str(ts) else { fail save_err("res $ts") }
+        let x = node_f64(el.at(2u64) ?? el, "r2")?; let z = node_f64(el.at(3u64) ?? el, "r3")?
+        let amt = node_f64(el.at(4u64) ?? el, "r4")?; let max = node_f64(el.at(5u64) ?? el, "r5")?
+        let a_opt: Option<UnitId> = match el.at(6u64) { .Some(an) => if an.is_null() { .None } else { let s = node_str(an, "r6")?; match UnitId.from_str(s) { .Some(u) => .Some(u), .None => fail save_err("carcass $s") } }, .None => .None }
+        let dir_opt: Option<f64> = match el.at(7u64) { .Some(dn) => if dn.is_null() { .None } else { .Some(node_f64(dn, "r7")?) }, .None => .None }
+        let rv = node_f64(el.at(8u64) ?? el, "r8")?
+        w.nid = id
+        let ri = add_res(mut w, rt, js_to_i32(x), js_to_i32(z), amt, .Some(x), .Some(z))
+        w.ress[ri].max = max; w.ress[ri].a = a_opt; w.ress[ri].dir = dir_opt; w.ress[ri].v = rv
+        if a_opt is .Some(uid) { w.ress[ri].r = w.players[0u64].us[uid.index()].r }
+    }
+    let blds_node = req(root, "blds")?; if !blds_node.is_array() { fail save_err("blds") }
+    let bit = blds_node.elems()
+    while bit.next(blds_node) is .Some(el) {
+        let b = parse_building(el)?
+        if v < 2i32 && b.known is .Some(k) && k != 0i32 { b.known = .Some(2i32) }
+        let bi = w.blds.len(); w.ent_set(b.id, .Building(bi)); w.blds.push(move b); mark_footprint(mut w, bi, true)
+    }
+    let units_node = req(root, "units")?; if !units_node.is_array() { fail save_err("units") }
+    let uit = units_node.elems()
+    while uit.next(units_node) is .Some(el) {
+        let u = parse_unit(el)?; let ui = w.units.len(); w.ent_set(u.id, .Unit(ui)); w.units.push(move u)
+    }
+    w.nid = ri(root, "nid")?
+    if root.get("rng") is .Some(rng_n) && !rng_n.is_null() { w.r.set_at(node_i64(rng_n, "rng")?) }
+}
+
+pub fn restore_from_json(mut w: World, json: str) fails { SaveParseError } {
+    let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
+    restore_from_node(mut w, doc.root())?
+}
+
+@overflow(wrap)
+pub fn World.from_save_json(json: str) -> World fails { SaveParseError } {
+    let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
+    let root = doc.root(); if !root.is_object() { fail save_err("save root") }
+    let cfg = parse_battle_config_node(req(root, "cfg")?)?
+    let n = cfg.size; let limits = limits_of(n, cfg.land)
+    let r = Rng.new(cfg.seed ^ 0x5bd1e995i32)
+    let map = generate_map(cfg.map, n, cfg.players.len().to_i32(), cfg.seed, cfg.land)
+    let nav = Nav.new(n, map.ter.clone()); let finds = Finds.new(n)
+    let occ = Vec.filled<i32>((n * n).to_u64(), 0i32)
+    let hc = std.f64.ceil(n.to_f64() / 2.0).to_i32(); let head = Vec.filled<i32>((hc * hc).to_u64(), -1i32)
+    let players: Vec<Player> = [nature_player()]
+    for i in 0..cfg.players.len() { players.push(new_player(cfg, cfg.players[i], i.to_i32() + 1i32)) }
+    let w = World { cfg, n, limits, r, map, nav, occ, ents: Map.new(), units: [], blds: [], ress: [], finds, projs: [], ev: [], nid: 1i32, tick: 0i32, time: 0.0, remap: [], over: .None, budget: 0i32, hold: [], hc, head, nxt: [], players, circles: [] }
+    for pid in 1..w.players.len() { compute_stats(mut w, pid.to_i32()) }
+    restore_from_node(mut w, root)?
+    w.nav.regions(); rebuild_grid(mut w)
+    for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
+    w
+}
+
+pub fn reload_world_json(mut w: World, json: str) fails { SaveParseError } {
+    let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
+    w.nav = Nav.new(w.n, w.map.ter.clone())
+    for i in 0..w.occ.len() { w.occ[i] = 0i32 }
+    w.ent_reset(); w.units = []; w.blds = []; w.ress = []; w.finds = Finds.new(w.n); w.budget = 0i32
+    restore_from_node(mut w, doc.root())?
+    w.nav.regions(); rebuild_grid(mut w)
+    for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
+}
+
+@overflow(wrap)
+priv fn mix_f64(h_in: i32, v: f64) -> i32 {
+    let bits: u64 = std.f64.to_bits(v)
+    let h = js_imul(h_in ^ (bits & 0xFFFFFFFFu64).to_i32(), 0x01000193i32)
+    js_imul(h ^ (bits >> 32u64).to_i32(), 0x01000193i32) ^ (h.to_u32() >> 15u32).to_i32()
+}
+
+@overflow(wrap)
+pub fn checksum(w: World) -> u32 {
+    let h: i32 = w.tick ^ js_imul(w.nid, 31i32)
+    for i in 0..w.units.len() {
+        h = mix_f64(h, w.units[i].id.to_f64()); h = mix_f64(h, w.units[i].x); h = mix_f64(h, w.units[i].z); h = mix_f64(h, w.units[i].hp)
+    }
+    for i in 0..w.blds.len() {
+        h = mix_f64(h, w.blds[i].id.to_f64()); h = mix_f64(h, w.blds[i].hp); h = mix_f64(h, w.blds[i].prog)
+    }
+    for i in 0..w.players.len() {
+        if w.players[i].id != 0i32 {
+            h = mix_f64(h, w.players[i].res.f); h = mix_f64(h, w.players[i].res.w); h = mix_f64(h, w.players[i].res.g); h = mix_f64(h, w.players[i].res.s)
+        }
+    }
+    h = mix_f64(h, w.ress.len().to_f64()); h = mix_f64(h, w.r.at().to_f64()); h.to_u32()
+}
+
+pub fn hash_world(w: World) -> str { "${to_base36(hash_text(save_world_json(w)))}.${to_base36(checksum(w))}" }

@@ -1,0 +1,193 @@
+/// All 22 buildings, static property tables, `BUILD_MENU`, and `TRAINS` matching `packages/sim/src/data/buildings.ts`.
+namespace tyrants.sim
+
+priv const BFLAG_WALK: u8 = 1u8
+priv const BFLAG_WATER: u8 = 2u8
+priv const BFLAG_WALL: u8 = 4u8
+priv const BFLAG_GATE: u8 = 8u8
+priv const BFLAG_ARROWS: u8 = 16u8
+
+priv const BLD_FLAGS_TBL: [u8; 22] = [
+    BFLAG_ARROWS, 0u8, 0u8, 0u8, 0u8, BFLAG_WALK, BFLAG_WATER, 0u8,
+    BFLAG_WALL, 0u8, 0u8, 0u8, 0u8, 0u8, BFLAG_ARROWS, BFLAG_WALL,
+    BFLAG_WALL | BFLAG_GATE, 0u8, 0u8, 0u8, BFLAG_ARROWS, 0u8,
+]
+priv const BLD_AGE_TBL: [u8; 22] = [
+    2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    1u8, 2u8, 2u8, 2u8, 2u8, 3u8,
+]
+priv const BLD_W_TBL: [i32; 22] = [
+    4i32, 2i32, 2i32, 2i32, 2i32, 3i32, 3i32, 3i32,
+    1i32, 3i32, 3i32, 3i32, 2i32, 3i32, 1i32, 1i32,
+    3i32, 3i32, 3i32, 3i32, 4i32, 5i32,
+]
+priv const BLD_D_TBL: [i32; 22] = [
+    4i32, 2i32, 2i32, 2i32, 2i32, 3i32, 3i32, 3i32,
+    1i32, 3i32, 3i32, 3i32, 2i32, 3i32, 1i32, 1i32,
+    1i32, 3i32, 3i32, 3i32, 4i32, 5i32,
+]
+priv const BLD_GAR_TBL: [i32; 22] = [
+    15i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 0i32,
+    0i32, 0i32, 0i32, 0i32, 0i32, 0i32, 5i32, 0i32,
+    0i32, 0i32, 0i32, 0i32, 20i32, 0i32,
+]
+
+pub fn bld_walk(id: BuildingId) -> bool { (BLD_FLAGS_TBL[id.index()] & BFLAG_WALK) != 0u8 }
+pub fn bld_water(id: BuildingId) -> bool { (BLD_FLAGS_TBL[id.index()] & BFLAG_WATER) != 0u8 }
+pub fn bld_wall(id: BuildingId) -> bool { (BLD_FLAGS_TBL[id.index()] & BFLAG_WALL) != 0u8 }
+pub fn bld_gate(id: BuildingId) -> bool { (BLD_FLAGS_TBL[id.index()] & BFLAG_GATE) != 0u8 }
+pub fn bld_has_arrows(id: BuildingId) -> bool { (BLD_FLAGS_TBL[id.index()] & BFLAG_ARROWS) != 0u8 }
+pub fn bld_age(id: BuildingId) -> u8 { BLD_AGE_TBL[id.index()] }
+pub fn bld_w(id: BuildingId) -> i32 { BLD_W_TBL[id.index()] }
+pub fn bld_d(id: BuildingId) -> i32 { BLD_D_TBL[id.index()] }
+pub fn bld_garrison(id: BuildingId) -> i32 { BLD_GAR_TBL[id.index()] }
+pub fn bld_accepts_drop(id: BuildingId, k: ResourceKey) -> bool {
+    match id {
+        .Tc => true
+        .Mill | .Dock => k == .F
+        .Lumber => k == .W
+        .Mining => k == .G || k == .S
+        _ => false
+    }
+}
+
+priv fn base_building(
+    id: BuildingId, move name: str, move desc: str, size: f64, w: f64, d: f64,
+    hp: f64, cost: Cost, time: f64, age: u8, los: f64, melee_ar: f64, pierce_ar: f64, h: f64,
+) -> BuildingDef {
+    let fl = BLD_FLAGS_TBL[id.index()]
+    BuildingDef {
+        id, name, desc, size, w, d, hp, cost, time, age,
+        los: if los == 0.0 { 4.0 } else { los },
+        ar: Armour.new(melee_ar, pierce_ar), h,
+        pop: .None, drop: .None, garrison: .None, arrows: .None, atk: .None, range: .None, food: .None,
+        walk: (fl & BFLAG_WALK) != 0u8, water: (fl & BFLAG_WATER) != 0u8,
+        wall: (fl & BFLAG_WALL) != 0u8, gate: (fl & BFLAG_GATE) != 0u8, req: .None,
+    }
+}
+
+pub fn building_def(id: BuildingId) -> BuildingDef {
+    match id {
+        .Tc => {
+            let b = base_building(.Tc, "Town Center", "Trains villagers, advances the age, shelters them under fire.", 4.0, 4.0, 4.0, 2400.0, Cost.ws(275.0, 100.0), 110.0, 2u8, 9.0, 3.0, 5.0, 3.8)
+            b.pop = .Some(5.0); b.drop = .Some("fwgs"); b.garrison = .Some(15.0); b.arrows = .Some(1.0); b.atk = .Some(5.0); b.range = .Some(6.5); b
+        }
+        .House => {
+            let b = base_building(.House, "House", "Supports 5 population.", 2.0, 2.0, 2.0, 600.0, Cost.w(25.0), 18.0, 0u8, 3.0, 0.0, 6.0, 1.9)
+            b.pop = .Some(5.0); b
+        }
+        .Mill => {
+            let b = base_building(.Mill, "Mill", "Drop-off for food. Build it beside berries or fish. Improves farms.", 2.0, 2.0, 2.0, 600.0, Cost.w(100.0), 26.0, 0u8, 5.0, 0.0, 6.0, 2.4)
+            b.drop = .Some("f"); b
+        }
+        .Lumber => {
+            let b = base_building(.Lumber, "Lumber Camp", "Drop-off for wood. Improves woodcutting.", 2.0, 2.0, 2.0, 600.0, Cost.w(100.0), 26.0, 0u8, 5.0, 0.0, 6.0, 1.55)
+            b.drop = .Some("w"); b
+        }
+        .Mining => {
+            let b = base_building(.Mining, "Mining Camp", "Drop-off for gold and stone. Improves mining.", 2.0, 2.0, 2.0, 600.0, Cost.w(100.0), 26.0, 0u8, 5.0, 0.0, 6.0, 1.5)
+            b.drop = .Some("gs"); b
+        }
+        .Farm => {
+            let b = base_building(.Farm, "Farm", "A steady source of food for one villager. Reseeds itself while you have wood.", 3.0, 3.0, 3.0, 400.0, Cost.w(60.0), 12.0, 0u8, 1.0, 0.0, 0.0, 0.3)
+            b.food = .Some(175.0); b.req = .Some(.Mill); b
+        }
+        .Dock => {
+            let b = base_building(.Dock, "Dock", "Builds boats, trains water riders and takes in fish. Place on a shoreline.", 3.0, 3.0, 3.0, 1600.0, Cost.w(150.0), 34.0, 0u8, 6.0, 0.0, 6.0, 2.0)
+            b.drop = .Some("f"); b
+        }
+        .Barracks => base_building(.Barracks, "Barracks", "Trains infantry.", 3.0, 3.0, 3.0, 1200.0, Cost.w(175.0), 42.0, 0u8, 6.0, 0.0, 7.0, 2.3)
+        .Palisade => base_building(.Palisade, "Palisade", "Cheap wooden wall. Drag to draw a line.", 1.0, 1.0, 1.0, 250.0, Cost.w(3.0), 5.0, 0u8, 1.0, 2.0, 6.0, 1.15)
+        .Range => {
+            let b = base_building(.Range, "Archery Range", "Trains archers, skirmishers and Dune Runners.", 3.0, 3.0, 3.0, 1200.0, Cost.w(175.0), 42.0, 1u8, 6.0, 0.0, 7.0, 2.05)
+            b.req = .Some(.Barracks); b
+        }
+        .Stable => {
+            let b = base_building(.Stable, "Raptor Pens", "Trains Flankers and the Royal Guard.", 3.0, 3.0, 3.0, 1200.0, Cost.w(175.0), 42.0, 1u8, 6.0, 0.0, 7.0, 2.3)
+            b.req = .Some(.Barracks); b
+        }
+        .Aerie => {
+            let b = base_building(.Aerie, "Aerie", "Roost for flying units.", 3.0, 3.0, 3.0, 1000.0, Cost.w(200.0), 44.0, 1u8, 9.0, 0.0, 7.0, 4.0)
+            b.req = .Some(.Barracks); b
+        }
+        .Blacksmith => base_building(.Blacksmith, "Blacksmith", "Improves weapons and armour.", 2.0, 2.0, 2.0, 1200.0, Cost.w(150.0), 34.0, 1u8, 5.0, 0.0, 7.0, 2.05)
+        .Market => base_building(.Market, "Market", "Buy and sell resources for gold.", 3.0, 3.0, 3.0, 1200.0, Cost.w(175.0), 42.0, 1u8, 5.0, 0.0, 7.0, 1.95)
+        .Tower => {
+            let b = base_building(.Tower, "Watch Tower", "Fires on enemies, including flyers.", 1.0, 1.0, 1.0, 850.0, Cost.ws(25.0, 125.0), 50.0, 1u8, 9.0, 1.0, 7.0, 3.2)
+            b.garrison = .Some(5.0); b.arrows = .Some(1.0); b.atk = .Some(5.0); b.range = .Some(8.0); b
+        }
+        .Wall => base_building(.Wall, "Stone Wall", "Strong wall. Drag to draw a line.", 1.0, 1.0, 1.0, 1500.0, Cost.s(5.0), 8.0, 1u8, 2.0, 8.0, 10.0, 1.4)
+        .Gate => base_building(.Gate, "Gate", "Opens for you and your allies. Press R to turn it.", 1.0, 3.0, 1.0, 2200.0, Cost.s(30.0), 40.0, 1u8, 4.0, 6.0, 10.0, 2.4)
+        .Siege => {
+            let b = base_building(.Siege, "Siege Pens", "Trains siege beasts.", 3.0, 3.0, 3.0, 1400.0, Cost.w(200.0), 40.0, 2u8, 6.0, 0.0, 7.0, 2.6)
+            b.req = .Some(.Blacksmith); b
+        }
+        .Shrine => base_building(.Shrine, "Shrine", "Trains shamans. Amber relics kept here yield gold.", 3.0, 3.0, 3.0, 1800.0, Cost.w(175.0), 40.0, 2u8, 6.0, 0.0, 7.0, 2.9)
+        .University => base_building(.University, "Scriptorium", "Studies ballistics, masonry and fortification.", 3.0, 3.0, 3.0, 1800.0, Cost.w(200.0), 50.0, 2u8, 5.0, 0.0, 7.0, 2.8)
+        .Castle => {
+            let b = base_building(.Castle, "Castle", "Fortress. Trains your faction’s unique unit.", 4.0, 4.0, 4.0, 4800.0, Cost.s(650.0), 140.0, 2u8, 11.0, 8.0, 11.0, 5.6)
+            b.pop = .Some(20.0); b.garrison = .Some(20.0); b.arrows = .Some(4.0); b.atk = .Some(11.0); b.range = .Some(9.0); b
+        }
+        .Wonder => base_building(.Wonder, "Wonder", "Defend it for 200 seconds to win the game.", 5.0, 5.0, 5.0, 4800.0, Cost.wgs(1000.0, 1000.0, 1000.0), 500.0, 3u8, 8.0, 3.0, 10.0, 8.0)
+    }
+}
+
+pub fn all_building_defs() -> Vec<BuildingDef> {
+    let out: Vec<BuildingDef> = []
+    for i in 0..BUILDING_COUNT {
+        if BuildingId.from_index(i) is .Some(bid) { out.push(building_def(bid)) }
+    }
+    out
+}
+
+pub fn build_menu() -> Vec<Vec<BuildingId>> {
+    [
+        [.House, .Mill, .Mining, .Lumber, .Dock, .Farm, .Blacksmith, .Market, .Shrine, .University, .Tc, .Wonder],
+        [.Barracks, .Range, .Stable, .Siege, .Aerie, .Tower, .Palisade, .Wall, .Gate, .Castle],
+    ]
+}
+
+pub fn trains_for(b: BuildingId) -> Vec<TrainSlot> {
+    match b {
+        .Tc => [.Unit(.Villager)]
+        .Barracks => [.Unit(.Militia), .Unit(.Spearman)]
+        .Range => [.Unit(.Archer), .Unit(.Skirmisher), .Unit(.DuneRunner)]
+        .Stable => [.Unit(.Flanker), .Unit(.RoyalGuard)]
+        .Siege => [.Unit(.Breacher), .Unit(.Spinethrower), .Unit(.Powderback)]
+        .Aerie => [.Unit(.Skyback), .Unit(.Skylancer), .Unit(.Skybomber)]
+        .Shrine => [.Unit(.Shaman)]
+        .Dock => [.Unit(.FishingShip), .Unit(.Transport), .Unit(.Galley), .Unit(.FireShip), .Unit(.MarshRanger), .Unit(.TideRider), .Unit(.CannonGalleon)]
+        .Castle => [.Unique]
+        _ => []
+    }
+}
+
+pub fn buildings_to_json() -> JsonVal {
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..BUILDING_COUNT {
+        if BuildingId.from_index(i) is .Some(bid) { entries.push((bid.as_str(), building_def(bid).to_json())) }
+    }
+    .Obj(move entries)
+}
+
+pub fn build_menu_to_json() -> JsonVal {
+    let menu = build_menu()
+    let eco_items: Vec<JsonVal> = []
+    for i in 0..menu[0].len() { eco_items.push(.Str(menu[0][i].as_str())) }
+    let mil_items: Vec<JsonVal> = []
+    for i in 0..menu[1].len() { mil_items.push(.Str(menu[1][i].as_str())) }
+    .Obj([("eco", .Arr(move eco_items)), ("mil", .Arr(move mil_items))])
+}
+
+pub fn trains_to_json() -> JsonVal {
+    let keys: [BuildingId; 9] = [.Tc, .Barracks, .Range, .Stable, .Siege, .Aerie, .Shrine, .Dock, .Castle]
+    let entries: Vec<(str, JsonVal)> = []
+    for i in 0..9u64 {
+        let slots = trains_for(keys[i])
+        let items: Vec<JsonVal> = []
+        for j in 0..slots.len() { items.push(.Str(slots[j].as_str())) }
+        entries.push((keys[i].as_str(), .Arr(move items)))
+    }
+    .Obj(move entries)
+}

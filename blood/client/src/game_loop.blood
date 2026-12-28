@@ -1,0 +1,978 @@
+/// `GameController` owning simulation state, camera, cached renderer/minimap, watch director,
+/// audio queue, assets, saves, selection/placement state, and optional online lockstep match.
+namespace tyrants.client
+
+pub const DEFAULT_VIEWPORT_W: u64 = 1280u64
+pub const DEFAULT_VIEWPORT_H: u64 = 564u64
+pub const DEFAULT_MINIMAP_SIZE: u64 = 132u64
+pub const MAX_SIM_STEPS_PER_FRAME: u32 = 8u32
+pub const MAX_EVENT_LOG: u64 = 48u64
+
+priv fn win_reason_text(why: tyrants.sim.WinReason) -> str {
+    match why {
+        .Conquest => "No enemy banner is left on the field."
+        .Town => "The last enemy Town Center fell before the Fang Age."
+        .Wonder => "A Wonder stood through its full watch."
+        .Relics => "Every relic rested in one banner's shrines."
+    }
+}
+
+priv fn res_key_name(k: tyrants.sim.ResourceKey) -> str {
+    match k { .F => "Food", .W => "Wood", .G => "Gold", .S => "Stone" }
+}
+
+priv fn res_type_name(rt: tyrants.sim.ResourceType) -> str {
+    match rt {
+        .Tree => "Forest", .Gold => "Gold Mine", .Stone => "Stone Quarry",
+        .Berry => "Berry Bush", .Fish => "Fish Shoal", .Carcass => "Carcass", .Relic => "Sacred Relic",
+    }
+}
+
+priv fn i32_list_json(ids: [i32]) -> str {
+    let out: str = "["
+    for i in 0..ids.len() {
+        if i > 0u64 { out.push(",") }
+        out.push("${ids[i]}")
+    }
+    out.push("]")
+    out
+}
+
+priv fn make_online_key() -> str needs { std.sys.Random } {
+    let raw = std.sys.Random.bytes(16u64) catch { std.os.Errno { .. } => Vec.filled<u8>(16u64, 0x5au8) }
+    let hex: [u8; 16] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8]
+    let out: str = ""
+    for i in 0..raw.len() {
+        let hi = hex[(raw[i] >> 4u8).to_u64()]
+        let lo = hex[(raw[i] & 0x0fu8).to_u64()]
+        if hi < 128u8 { std.text.push_byte(mut out, hi) }
+        if lo < 128u8 { std.text.push_byte(mut out, lo) }
+    }
+    out
+}
+
+priv fn unwrap_save_json(raw: str) -> str {
+    let doc = try { std.json.Doc.parse(raw)? } catch { std.json.Bad { .. } => return raw.clone() }
+    if doc.root().get("game") is .Some(gn) && gn.as_str() == .Some(SAVE_GAME_TITLE) {
+        if doc.root().get("battle") is .Some(bn) { return bn.encode() }
+    }
+    raw.clone()
+}
+
+pub struct GameController {
+    pub ui: ClientUiState
+    pub hud: HudSnapshot
+    pub world: Option<tyrants.sim.World>
+    pub cam: Camera
+    pub renderer: BattleRenderer
+    pub minimap_cache: MinimapCache
+    pub watch: Option<WatchDirector>
+    pub audio: AudioPlayer
+    pub assets: AssetBank
+    pub selected_ids: Vec<i32>
+    pub placing: Option<tyrants.sim.BuildingId>
+    pub placing_rot: u8
+    pub hover_id: Option<i32>
+    pub drag_start: Option<(f64, f64)>
+    pub drag_end: Option<(f64, f64)>
+    pub order_marks: Vec<OrderMark>
+    pub pings: Vec<AlertPing>
+    pub event_log: Vec<str>
+    pub me: i32
+    pub reveal: bool
+    pub accum_sec: f64
+    pub sim_time: f64
+    pub minimap_buf: CanvasBuf
+    pub viewport_w: u64
+    pub viewport_h: u64
+    pub minimap_size: u64
+    pub formation: tyrants.sim.FormationId
+    pub banner_timer: f64
+    pub idle_cursor: u64
+    pub pending_sfx: Vec<str>
+    pub pending_music: Option<(str, bool)>
+    pub online_link: Option<tyrants.net.WsSocketLink>
+    pub online_match: Option<tyrants.net.Match>
+    pub online_key: str
+    pub net_now_sec: f64
+    pub last_mouse_x: f64
+    pub last_mouse_y: f64
+    pub quit_requested: bool
+}
+
+pub fn GameController.new() -> GameController needs { std.sys.Env, std.sys.Fs } { GameController.new_with_assets(true) }
+
+pub fn GameController.new_with_assets(load_art: bool) -> GameController needs { std.sys.Env, std.sys.Fs } {
+    let assets = if load_art { AssetBank.discover() }
+        else { AssetBank { root: "", title: .None, portraits: Vec.filled<Option<RgbaImage>>(tyrants.sim.FACTION_COUNT, .None) } }
+    let ui = ClientUiState.default()
+    ui.saves = list_saves()
+    let audio = AudioPlayer.new(assets.root)
+    let hud = HudSnapshot.empty()
+    hud.viewport_w = DEFAULT_VIEWPORT_W.to_f32()
+    hud.viewport_h = DEFAULT_VIEWPORT_H.to_f32()
+    hud.minimap_size = DEFAULT_MINIMAP_SIZE.to_f32()
+    GameController {
+        ui: move ui, hud: move hud, world: .None,
+        cam: Camera.new(48.0, 48.0, 0.85, DEFAULT_VIEWPORT_W.to_f64(), DEFAULT_VIEWPORT_H.to_f64()),
+        renderer: BattleRenderer.new(DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H),
+        minimap_cache: MinimapCache.new(), watch: .None, audio: move audio, assets: move assets,
+        selected_ids: [], placing: .None, placing_rot: 0u8, hover_id: .None,
+        drag_start: .None, drag_end: .None, order_marks: [], pings: [], event_log: [],
+        me: 1i32, reveal: false, accum_sec: 0.0, sim_time: 0.0,
+        minimap_buf: CanvasBuf.new(DEFAULT_MINIMAP_SIZE, DEFAULT_MINIMAP_SIZE),
+        viewport_w: DEFAULT_VIEWPORT_W, viewport_h: DEFAULT_VIEWPORT_H, minimap_size: DEFAULT_MINIMAP_SIZE,
+        formation: .Line, banner_timer: 0.0, idle_cursor: 0u64, pending_sfx: [],
+        pending_music: .Some(("title", true)), online_link: .None, online_match: .None,
+        online_key: "", net_now_sec: 0.0, last_mouse_x: 0.0, last_mouse_y: 0.0, quit_requested: false,
+    }
+}
+
+pub fn GameController.set_viewport(mut g: GameController, w: u64, h: u64, mm_size: u64) {
+    let cw = if w < 64u64 { 64u64 } else { w }
+    let ch = if h < 64u64 { 64u64 } else { h }
+    let cm = if mm_size < 48u64 { 48u64 } else { mm_size }
+    if cw != g.viewport_w || ch != g.viewport_h {
+        g.viewport_w = cw
+        g.viewport_h = ch
+        g.renderer.resize(cw, ch)
+        g.cam.w = cw.to_f64()
+        g.cam.h = ch.to_f64()
+        aim_camera(mut g.cam)
+    }
+    if cm != g.minimap_size {
+        g.minimap_size = cm
+        g.minimap_buf = CanvasBuf.new(cm, cm)
+    }
+    g.hud.viewport_w = cw.to_f32()
+    g.hud.viewport_h = ch.to_f32()
+    g.hud.minimap_size = cm.to_f32()
+}
+
+pub fn GameController.set_banner(mut g: GameController, text: str, sec: f64 = 4.0) {
+    g.ui.status_banner = text.clone()
+    g.banner_timer = sec
+}
+
+pub fn GameController.push_log(mut g: GameController, line: str) {
+    g.event_log.push(line.clone())
+    if g.event_log.len() > MAX_EVENT_LOG { let _ = g.event_log.remove(0u64) catch { std.NotFound { .. } => return } }
+}
+
+pub fn GameController.center_on_town(mut g: GameController) {
+    let .Some(w) = g.world else { return }
+    let pos = town_pos(w, g.me)
+    g.cam.tx = pos.0
+    g.cam.tz = pos.1
+    clamp_camera(mut g.cam, w.n)
+}
+
+priv fn GameController.init_battle_world(mut g: GameController, move w: tyrants.sim.World, me: i32, is_watch: bool) {
+    let mid = w.n.to_f64() * 0.5
+    g.me = me
+    g.reveal = is_watch
+    g.selected_ids = []
+    g.placing = .None
+    g.placing_rot = 0u8
+    g.hover_id = .None
+    g.drag_start = .None
+    g.drag_end = .None
+    g.order_marks = []
+    g.pings = []
+    g.event_log = []
+    g.accum_sec = 0.0
+    g.sim_time = w.time
+    g.idle_cursor = 0u64
+    g.ui.paused = false
+    g.ui.speed = w.cfg.speed ?? 1.5
+    g.ui.dialog = .None
+    g.ui.end_summary = .None
+    g.ui.status_banner = ""
+    g.banner_timer = 0.0
+    g.ui.place = if is_watch { .WatchBattle } else { .Battle }
+    g.cam = Camera.new(mid, mid, if is_watch { 0.65 } else { 0.90 }, g.viewport_w.to_f64(), g.viewport_h.to_f64())
+    let wd = WatchDirector.new(w, g.cam)
+    g.world = .Some(move w)
+    g.watch = .Some(move wd)
+    if !is_watch {
+        g.center_on_town()
+        g.push_log("Battle started. Press H for Town Center, . for idle villager.")
+    } else {
+        g.push_log("Watching battle. Press V to toggle fog, Space to pause.")
+    }
+    g.pending_sfx.push("bell")
+    g.pending_music = .None
+    g.refresh_hud()
+    g.render_now()
+}
+
+pub fn GameController.start_skirmish(mut g: GameController) {
+    g.ui.setup.watch_mode = false
+    if !g.ui.setup.has_opposing_teams() { g.set_banner("Put the players on at least two sides.", 4.0); return }
+    g.init_battle_world(tyrants.sim.World.new(g.ui.setup.to_battle_config()), 1i32, false)
+}
+
+pub fn GameController.start_watch(mut g: GameController) {
+    g.ui.setup.watch_mode = true
+    if !g.ui.setup.has_opposing_teams() { g.set_banner("Put the players on at least two sides.", 4.0); return }
+    let cfg = g.ui.setup.to_battle_config()
+    for seat in mut cfg.players { if seat.ai is .None { seat.ai = .Some(.Normal) } }
+    g.init_battle_world(tyrants.sim.World.new(move cfg), 1i32, true)
+}
+
+pub fn GameController.load_save(mut g: GameController, path: str) -> bool needs { std.sys.Fs } {
+    let raw = try { read_save_file(path)? } catch {
+        std.sys.IoError { .. } => { g.set_banner("Could not read save file.", 4.0); return false }
+        std.Malformed { .. } => { g.set_banner("Save file is not valid UTF-8.", 4.0); return false }
+    }
+    let w = try { tyrants.sim.World.from_save_json(unwrap_save_json(raw))? } catch {
+        tyrants.sim.SaveParseError { msg } => { g.set_banner("Failed to load save: ${msg}", 5.0); return false }
+    }
+    let human_id = for i in 1..w.players.len() {
+        if w.players[i].ai_level is .None { break w.players[i].id }
+    } else { 0i32 }
+    g.init_battle_world(move w, if human_id > 0i32 { human_id } else { 1i32 }, human_id == 0i32)
+    g.push_log("Loaded battle from save.")
+    true
+}
+
+pub fn GameController.save_battle(mut g: GameController, name: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let .Some(w) = g.world else { g.set_banner("No active battle to save.", 3.0); return false }
+    let nm = if name.len() > 0u64 { name.clone() } else { "My Battle" }
+    let ok = try { let _p = write_save_file(nm, w.save_json())?; true } catch {
+        std.sys.IoError { .. } => { g.set_banner("Could not write save file.", 4.0); false }
+    }
+    if ok { g.ui.saves = list_saves(); g.set_banner("Battle saved as \"${nm}\".", 3.0); g.push_log("Saved: ${nm}") }
+    ok
+}
+
+pub fn GameController.issue_cmd(mut g: GameController, cmd: tyrants.sim.Command) -> tyrants.sim.Answer {
+    if g.online_match is .Some(_) { g.send_online_cmd(cmd); return .Ok }
+    match move std.mem.replace(mut g.world, .None) {
+        .Some(w) => {
+            let ans = w.exec(g.me, cmd)
+            g.world = .Some(move w)
+            if ans is .Msg(msg) { g.set_banner(msg, 3.0) }
+            ans
+        }
+        .None => .Ok
+    }
+}
+
+priv fn GameController.send_online_cmd(mut g: GameController, cmd: tyrants.sim.Command) {
+    let .Some(m) = std.mem.replace(mut g.online_match, .None) else { return }
+    match cmd {
+        .Smart { units, x, z, target, form, queue, into } => {
+            let t = match target { .Some(v) => "${v}", .None => "null" }
+            let f = match form { .Some(v) => "\"${v.as_str()}\"", .None => "null" }
+            tyrants.net.give_order(mut m, "smart", "[${i32_list_json(units.view_of())},${x},${z},${t},${f},${queue},${into}]")
+        }
+        .Move { units, x, z, kind, form, queue } => {
+            let f = match form { .Some(v) => "\"${v.as_str()}\"", .None => "null" }
+            tyrants.net.give_order(mut m, "move", "[${i32_list_json(units.view_of())},${x},${z},\"${kind.as_str()}\",${f},${queue}]")
+        }
+        .Rally { buildings, x, z, target } => {
+            let t = match target { .Some(v) => "${v}", .None => "null" }
+            tyrants.net.give_order(mut m, "rally", "[${i32_list_json(buildings.view_of())},${x},${z},${t}]")
+        }
+        .Stop { units } => tyrants.net.give_order(mut m, "stop", "[${i32_list_json(units.view_of())}]")
+        .Stance { units, stance } => tyrants.net.give_order(mut m, "stance", "[${i32_list_json(units.view_of())},\"${stance.as_str()}\"]")
+        .Train { buildings, unit, count } => tyrants.net.give_order(mut m, "train", "[${i32_list_json(buildings.view_of())},\"${unit.as_str()}\",${count}]")
+        .Research { building, tech } => tyrants.net.give_order(mut m, "research", "[${building},\"${tech.as_str()}\"]")
+        .Cancel { building, place, unit, tech } => {
+            let u = match unit { .Some(v) => "\"${v.as_str()}\"", .None => "null" }
+            let t = match tech { .Some(v) => "\"${v.as_str()}\"", .None => "null" }
+            tyrants.net.give_order(mut m, "cancel", "[${building},${place},${u},${t}]")
+        }
+        .Trade { what, buy } => tyrants.net.give_order(mut m, "trade", "[\"${what.as_str()}\",${buy}]")
+        .Destroy { ids } => tyrants.net.give_order(mut m, "destroy", "[${i32_list_json(ids.view_of())}]")
+        .Steady { focus } => {
+            let f = match focus { .Some(v) => "\"${v.as_str()}\"", .None => "null" }
+            tyrants.net.give_order(mut m, "steady", "[${f}]")
+        }
+        .Bell => tyrants.net.give_order(mut m, "bell", "[]")
+        .Call => tyrants.net.give_order(mut m, "call", "[]")
+        .Eject { from } => tyrants.net.give_order(mut m, "eject", "[${from}]")
+        .Place { building, turned, tiles, builders, queue } => {
+            tyrants.net.give_order(mut m, "place", "[\"${building.as_str()}\",${turned},${i32_list_json(tiles.view_of())},${i32_list_json(builders.view_of())},${queue}]")
+        }
+        .Resign => tyrants.net.give_order(mut m, "resign", "[]")
+        _ => {}
+    }
+    g.online_match = .Some(move m)
+}
+
+priv fn GameController.selected_own_units(g: GameController, only_vil: bool) -> Vec<i32> {
+    let .Some(w) = g.world else { return [] }
+    let out: Vec<i32> = []
+    for i in 0..g.selected_ids.len() {
+        if w.unit_idx(g.selected_ids[i]) is .Some(ui) {
+            let u = w.units[ui]
+            if !u.dead && u.owner == g.me && (!only_vil || u.type_id == .Villager) { out.push(u.id) }
+        }
+    }
+    out
+}
+
+priv fn GameController.selected_own_buildings(g: GameController) -> Vec<i32> {
+    let .Some(w) = g.world else { return [] }
+    let out: Vec<i32> = []
+    for i in 0..g.selected_ids.len() {
+        if w.bld_idx(g.selected_ids[i]) is .Some(bi) && !w.blds[bi].dead && w.blds[bi].owner == g.me { out.push(w.blds[bi].id) }
+    }
+    out
+}
+
+priv fn GameController.handle_battle_click(mut g: GameController, mx: f64, my: f64) {
+    let .Some(w) = g.world else { return }
+    if g.ui.place == .Battle {
+        if g.placing is .Some(bid) {
+            let gpos = ground_at(g.cam, w.map, mx, my)
+            let bd = tyrants.sim.building_def(bid)
+            let bw = if g.placing_rot != 0u8 { bd.d } else { bd.w }
+            let depth = if g.placing_rot != 0u8 { bd.w } else { bd.d }
+            let tx = std.f64.floor(gpos.0 - bw * 0.5).to_i32()
+            let tz = std.f64.floor(gpos.1 - depth * 0.5).to_i32()
+            if g.issue_cmd(.Place { building: bid, turned: g.placing_rot, tiles: [tx, tz], builders: g.selected_own_units(true), queue: false }) is .Ok {
+                g.placing = .None
+                g.order_marks.push(OrderMark { x: gpos.0, z: gpos.1, color: Rgba.rgb(110u8, 240u8, 130u8), age: 0.0 })
+                g.pending_sfx.push("build")
+            }
+            g.refresh_hud()
+            return
+        }
+        g.drag_start = .Some((mx, my))
+        g.drag_end = .None
+    }
+    g.selected_ids = match pick_entity(w, g.cam, mx, my, g.me, g.reveal) { .Some(id) => [id], .None => [] }
+    g.refresh_hud()
+}
+
+priv fn GameController.sync_watch_manual(mut g: GameController, sec: f64) {
+    if move std.mem.replace(mut g.watch, .None) is .Some(wd) {
+        wd.manual_override(g.cam, sec)
+        g.watch = .Some(move wd)
+    }
+}
+
+pub fn GameController.apply_mouse_extras(mut g: GameController, m: MouseExtras) {
+    if !m.active { return }
+    g.last_mouse_x = m.x
+    g.last_mouse_y = m.y
+    if (g.ui.place != .Battle && g.ui.place != .WatchBattle) || g.ui.dialog != .None { return }
+    let vp_y = m.y - (if g.ui.place == .WatchBattle { 72.0 } else { 40.0 })
+    if m.x < 0.0 || m.x > g.viewport_w.to_f64() || vp_y < 0.0 || vp_y > g.viewport_h.to_f64() { return }
+    if m.right_clicked {
+        g.drag_start = .None
+        g.drag_end = .None
+        if g.ui.place == .Battle {
+            if g.placing is .Some(_) {
+                g.placing = .None
+                g.refresh_hud()
+            } else if g.world is .Some(w) {
+                let gpos = ground_at(g.cam, w.map, m.x, vp_y)
+                let target = pick_entity(w, g.cam, m.x, vp_y, g.me, g.reveal)
+                let units = g.selected_own_units(false)
+                if units.len() > 0u64 {
+                    let _ = g.issue_cmd(.Smart { units, x: gpos.0, z: gpos.1, target, form: .Some(g.formation), queue: m.shift, into: m.opt })
+                    g.order_marks.push(OrderMark { x: gpos.0, z: gpos.1, color: if target is .Some(_) { Rgba.rgb(255u8, 120u8, 90u8) } else { Rgba.rgb(110u8, 240u8, 130u8) }, age: 0.0 })
+                } else {
+                    let blds = g.selected_own_buildings()
+                    if blds.len() > 0u64 {
+                        let _ = g.issue_cmd(.Rally { buildings: blds, x: gpos.0, z: gpos.1, target })
+                        g.order_marks.push(OrderMark { x: gpos.0, z: gpos.1, color: Rgba.rgb(240u8, 210u8, 90u8), age: 0.0 })
+                    }
+                }
+            }
+        }
+    }
+    if std.f64.abs(m.wheel_dy) > 0.01 {
+        let map_n: Option<i32> = match g.world { .Some(w) => .Some(w.n), .None => .None }
+        if map_n is .Some(n) {
+            zoom_camera(mut g.cam, if m.wheel_dy > 0.0 { 1.09 } else { 0.917 }, n)
+            g.sync_watch_manual(8.0)
+        }
+    }
+    if g.world is .Some(w) { g.hover_id = pick_entity(w, g.cam, m.x, vp_y, g.me, g.reveal) }
+}
+
+pub fn GameController.handle_msg(mut g: GameController, move msg: UiMsg) -> bool needs { std.sys.Env, std.sys.Fs } {
+    match msg {
+        .GoPlace(pl) => {
+            g.ui.place = pl
+            g.ui.dialog = .None
+            if pl == .WatchSetup { g.ui.setup.watch_mode = true }
+            else if pl == .Setup { g.ui.setup.watch_mode = false }
+            else if pl == .Saves { g.ui.saves = list_saves() }
+            else if pl == .Title { g.pending_music = .Some(("title", true)); g.placing = .None }
+        }
+        .OpenDialog(d) => g.ui.dialog = d
+        .CloseDialog => g.ui.dialog = .None
+        .Quit => { g.quit_requested = true; return true }
+        .SetMap(m) => { g.ui.setup.map = m; g.ui.online.map = m }
+        .SetSize(sz) => { g.ui.setup.size = sz; g.ui.online.size = sz }
+        .SetStart(st) => { g.ui.setup.start = st; g.ui.online.start = st }
+        .SetSpeed(spd) => { g.ui.setup.speed = spd; g.ui.online.speed = spd }
+        .RollSeed => { g.ui.setup.roll_seed(); g.ui.online.seed = g.ui.setup.seed }
+        .AddSeat => g.ui.setup.add_seat()
+        .RemoveSeat(i) => g.ui.setup.remove_seat(i)
+        .CycleSeatFaction(i) => g.ui.setup.cycle_seat_faction(i)
+        .CycleSeatTeam(i) => g.ui.setup.cycle_seat_team(i)
+        .CycleSeatAi(i) => g.ui.setup.cycle_seat_ai(i)
+        .PickPlayerFaction(fid) => if g.ui.setup.seats.len() > 0u64 { g.ui.setup.seats[0].faction = fid }
+        .LaunchSkirmish => g.start_skirmish()
+        .LaunchWatch => g.start_watch()
+        .RefreshSaves => g.ui.saves = list_saves()
+        .LoadSavePath(path) => { let _ = g.load_save(path) }
+        .DeleteSavePath(path) => { let _ = delete_save_file(path); g.ui.saves = list_saves() }
+        .SaveCurrentBattle => { let _ = g.save_battle(g.ui.save_name_input) }
+        .SetSaveName(txt) => g.ui.save_name_input = move txt
+        .SetServerUrl(txt) => g.ui.online.server_url = move txt
+        .SetPlayerName(txt) => g.ui.online.player_name = move txt
+        .SetJoinCode(txt) => g.ui.online.join_code = move txt
+        .TogglePause => { g.ui.paused = !g.ui.paused; g.set_banner(if g.ui.paused { "Paused" } else { "Resumed" }, 1.5) }
+        .SetBattleSpeed(spd) => g.ui.speed = spd
+        .ToggleMute => { g.ui.muted = !g.ui.muted; g.audio.muted = g.ui.muted }
+        .ToggleReveal => { g.reveal = !g.reveal; g.refresh_hud() }
+        .SetSteadyFocus(foc) => { let _ = g.issue_cmd(.Steady { focus: foc }); g.refresh_hud() }
+        .RingBell => { let _ = g.issue_cmd(.Bell); g.pending_sfx.push("bell"); g.refresh_hud() }
+        .CallAllies => { let _ = g.issue_cmd(.Call); g.pending_sfx.push("bell"); g.refresh_hud() }
+        .EjectSelected => { if g.selected_ids.len() > 0u64 { let _ = g.issue_cmd(.Eject { from: g.selected_ids[0] }) }; g.refresh_hud() }
+        .StopSelected => { let u = g.selected_own_units(false); if u.len() > 0u64 { let _ = g.issue_cmd(.Stop { units: u }) }; g.refresh_hud() }
+        .DestroySelected => {
+            if g.selected_ids.len() > 0u64 { let _ = g.issue_cmd(.Destroy { ids: g.selected_ids.clone() }); g.selected_ids = [] }
+            g.refresh_hud()
+        }
+        .SetStance(st) => { let u = g.selected_own_units(false); if u.len() > 0u64 { let _ = g.issue_cmd(.Stance { units: u, stance: st }) }; g.refresh_hud() }
+        .SetFormation(fm) => { g.formation = fm; g.refresh_hud() }
+        .StartPlacing(bid) => { g.placing = .Some(bid); g.placing_rot = 0u8; g.refresh_hud() }
+        .CancelPlacing => { g.placing = .None; g.refresh_hud() }
+        .RotatePlacing => { g.placing_rot = if g.placing_rot == 0u8 { 1u8 } else { 0u8 }; g.refresh_hud() }
+        .TrainUnit(uid) => {
+            let b = g.selected_own_buildings()
+            if b.len() > 0u64 && g.issue_cmd(.Train { buildings: b, unit: uid, count: 1i32 }) is .Ok { g.pending_sfx.push("steel") }
+            g.refresh_hud()
+        }
+        .ResearchTech(tid) => {
+            let b = g.selected_own_buildings()
+            if b.len() > 0u64 && g.issue_cmd(.Research { building: b[0], tech: tid }) is .Ok { g.pending_sfx.push("coin") }
+            g.refresh_hud()
+        }
+        .CancelQueue(place) => {
+            let b = g.selected_own_buildings()
+            if b.len() > 0u64 {
+                if g.world is .Some(w) && w.bld_idx(b[0]) is .Some(bi) && place >= 0i32 && place.to_u64() < w.blds[bi].q.len() {
+                    let pair: (Option<tyrants.sim.UnitId>, Option<tyrants.sim.TechId>) = match w.blds[bi].q[place.to_u64()] {
+                        .Unit { id, .. } => (.Some(id), .None), .Tech { id, .. } => (.None, .Some(id)),
+                    }
+                    let _ = g.issue_cmd(.Cancel { building: b[0], place, unit: pair.0, tech: pair.1 })
+                }
+            }
+            g.refresh_hud()
+        }
+        .MarketTrade { what, buy } => { if g.issue_cmd(.Trade { what, buy }) is .Ok { g.pending_sfx.push("coin") }; g.refresh_hud() }
+        .ResignBattle => { g.ui.dialog = .None; let _ = g.issue_cmd(.Resign); g.refresh_hud() }
+        .SendChat => if g.ui.chat_input.len() > 0u64 { g.push_log("You: ${g.ui.chat_input}"); g.ui.chat_input = ""; g.refresh_hud() }
+        .SetChatInput(txt) => g.ui.chat_input = move txt
+        .SelectTechFaction(fid) => g.ui.tech_tree_faction = fid
+        .SelectHelpTab(tab) => g.ui.help_tab = tab
+        .PanCamera { dx, dz } => {
+            let map_n: Option<i32> = match g.world { .Some(w) => .Some(w.n), .None => .None }
+            if map_n is .Some(n) { g.cam.tx += dx; g.cam.tz += dz; clamp_camera(mut g.cam, n); g.sync_watch_manual(8.0) }
+        }
+        .ZoomCamera(f) => {
+            let map_n: Option<i32> = match g.world { .Some(w) => .Some(w.n), .None => .None }
+            if map_n is .Some(n) { zoom_camera(mut g.cam, f, n); g.sync_watch_manual(8.0) }
+        }
+        .CenterTown => {
+            if g.ui.place == .WatchBattle {
+                if move std.mem.replace(mut g.watch, .None) is .Some(wd) { wd.resume(); g.watch = .Some(move wd) }
+            } else { g.center_on_town() }
+        }
+        .IdleVillager => {
+            if g.world is .Some(w) {
+                let idles: Vec<i32> = []
+                for i in 0..w.units.len() {
+                    let u = w.units[i]
+                    if !u.dead && u.owner == g.me && u.type_id == .Villager && u.inside == 0i32 && u.ord is .None { idles.push(u.id) }
+                }
+                if idles.len() == 0u64 { g.set_banner("No idle villagers.", 2.0) }
+                else {
+                    let id = idles[g.idle_cursor % idles.len()]
+                    g.idle_cursor += 1u64
+                    g.selected_ids = [id]
+                    if w.unit_idx(id) is .Some(ui) { g.cam.tx = w.units[ui].x; g.cam.tz = w.units[ui].z; clamp_camera(mut g.cam, w.n) }
+                }
+            }
+            g.refresh_hud()
+        }
+        .BattleClick { x, y } => g.handle_battle_click(x.to_f64(), y.to_f64())
+        .BattleDrag { x, y } => if g.drag_start is .Some(st) && std.f64.hypot(x.to_f64() - st.0, y.to_f64() - st.1) >= 4.0 { g.drag_end = .Some((x.to_f64(), y.to_f64())) }
+        .BattleRelease { x, y } => if g.drag_start is .Some(st) {
+            g.drag_start = .None
+            g.drag_end = .None
+            if std.f64.hypot(x.to_f64() - st.0, y.to_f64() - st.1) >= 6.0 {
+                if g.world is .Some(w) { g.selected_ids = pick_box(w, g.cam, st.0, st.1, x.to_f64(), y.to_f64(), g.me, g.reveal); g.refresh_hud() }
+            }
+        }
+        .BattleDragCancel => { g.drag_start = .None; g.drag_end = .None }
+        .MinimapClick { x, y } => {
+            let map_n: Option<i32> = match g.world { .Some(w) => .Some(w.n), .None => .None }
+            if map_n is .Some(n) && minimap_to_world(x.to_f64(), y.to_f64(), g.minimap_size.to_f64(), n) is .Some(pt) {
+                g.cam.tx = pt.0; g.cam.tz = pt.1; clamp_camera(mut g.cam, n); g.sync_watch_manual(8.0)
+            }
+        }
+        _ => {}
+    }
+    false
+}
+
+pub fn GameController.handle_msg_online(
+    mut g: GameController, move msg: UiMsg,
+) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    match msg {
+        .OnlineConnect => {
+            g.ui.online.error_text = ""
+            match tyrants.net.find_rooms(g.ui.online.server_url, 4000u64) {
+                .Some(list) => { g.ui.online.open_rooms = move list; g.ui.online.status_text = "Found ${g.ui.online.open_rooms.len()} room(s)." }
+                .None => { g.ui.online.open_rooms = []; g.ui.online.error_text = "Could not list rooms from server." }
+            }
+            false
+        }
+        .OnlineOpenRoom => { g.online_connect_room("", false, false); false }
+        .OnlineJoinRoom(code) => { g.online_connect_room(code, true, false); false }
+        .OnlineWatchRoom(code) => { g.online_connect_room(code, true, true); false }
+        .OnlineLeaveRoom => { g.online_disconnect(); g.ui.place = .OnlineFind; false }
+        .OnlineToggleReady | .OnlineCycleFaction | .OnlineCycleTeam | .OnlineAddComputer | .OnlineRemoveSeat(_) | .OnlineStartMatch | .SetMap(_) => {
+            if msg is .SetMap(mid) { g.ui.setup.map = mid; g.ui.online.map = mid }
+            if move std.mem.replace(mut g.online_match, .None) is .Some(m) {
+                match msg {
+                    .OnlineToggleReady => { g.ui.online.ready = !g.ui.online.ready; tyrants.net.update_me(mut m, .None, .None, .None, .Some(g.ui.online.ready)) }
+                    .OnlineCycleFaction => tyrants.net.update_me(mut m, .None, .Some(next_faction(m.who.faction)), .None, .None)
+                    .OnlineCycleTeam => tyrants.net.update_me(mut m, .None, .None, .Some(if m.who.team >= 6i64 { 1i64 } else { m.who.team + 1i64 }), .None)
+                    .OnlineAddComputer => tyrants.net.add_computer(mut m)
+                    .OnlineRemoveSeat(idx) => tyrants.net.remove_seat(mut m, idx)
+                    .OnlineStartMatch => tyrants.net.start_battle(mut m)
+                    .SetMap(mid) => tyrants.net.change_settings(mut m, .Some(mid), .None, .None, .None, .None)
+                    _ => {}
+                }
+                g.online_match = .Some(move m)
+                g.sync_online_ui()
+            }
+            false
+        }
+        _ => g.handle_msg(move msg)
+    }
+}
+
+priv fn GameController.set_online_link(
+    mut g: GameController, move next: Option<tyrants.net.WsSocketLink>,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move std.mem.replace(mut g.online_link, move next) is .Some(old) { tyrants.net.close_ws_link(move old, 1000u64) }
+}
+
+pub fn GameController.online_disconnect(mut g: GameController) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    g.set_online_link(.None)
+    g.online_match = .None
+    g.ui.online.room_code = ""
+    g.ui.online.is_host = false
+    g.ui.online.is_watching = false
+    g.ui.online.seats_display = []
+    g.ui.online.viewers_display = []
+}
+
+priv fn GameController.online_connect_room(
+    mut g: GameController, code: str, is_join: bool, watch: bool,
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    g.online_disconnect()
+    g.ui.online.error_text = ""
+    let is_host = !is_join
+    let mode: tyrants.net.Arrival = if !is_join { .Open } else {
+        if code.len() == 0u64 { g.ui.online.error_text = "Enter a room code first."; return }
+        .Join { code: code.clone(), back: false, watch, was: .None, pass: .None }
+    }
+    let link = match try tyrants.net.WsSocketLink.connect(g.ui.online.server_url, mode, 5000u64) {
+        .Ok(l) => l
+        .Err(_) => { g.ui.online.error_text = if is_join { "Could not join room ${code}." } else { "Could not connect to server." }; return }
+    }
+    if g.online_key.len() == 0u64 { g.online_key = make_online_key() }
+    let who = tyrants.net.Who {
+        name: g.ui.online.player_name.clone(), key: g.online_key.clone(),
+        faction: if g.ui.setup.seats.len() > 0u64 { g.ui.setup.seats[0].faction } else if is_host { .Iron } else { .Sapphire },
+        team: if is_host { 1i64 } else { 0i64 }, ready: is_host, watches: is_join && watch,
+    }
+    let opts: Option<tyrants.net.RoomOptions> = if is_host {
+        .Some(tyrants.net.RoomOptions { map: g.ui.online.map, size: g.ui.online.size, seed: g.ui.online.seed.to_i64(), start: g.ui.online.start, speed: g.ui.online.speed })
+    } else { .None }
+    let m = tyrants.net.Match.new(who, opts, 0i64, link.id.clone(), tyrants.net.WS_PIECE)
+    if is_join { tyrants.net.hail(mut m) }
+    g.set_online_link(.Some(move link))
+    g.online_match = .Some(move m)
+    g.ui.online.room_code = if is_join { code.clone() } else { "" }
+    g.ui.online.is_host = is_host
+    g.ui.online.is_watching = is_join && watch
+    g.ui.online.status_text = if is_host { "Opening room..." } else if watch { "Joining as viewer..." } else { "Joining room..." }
+    g.ui.place = .OnlineRoom
+    g.sync_online_ui()
+}
+
+priv fn GameController.sync_online_ui(mut g: GameController) {
+    if g.online_link is .Some(l) && l.code.len() > 0u64 { g.ui.online.room_code = l.code.clone() }
+    let .Some(m) = g.online_match else { return }
+    g.ui.online.is_host = m.host
+    g.ui.online.is_watching = m.watches
+    g.ui.online.ready = m.who.ready
+    if m.lob is .Some(lob) {
+        g.ui.online.map = lob.map
+        g.ui.online.size = lob.size
+        g.ui.online.seed = lob.seed.to_i32()
+        g.ui.online.start = lob.start
+        g.ui.online.speed = lob.speed
+        g.ui.online.seats_display = lob.seats.clone()
+        g.ui.online.viewers_display = lob.w.clone()
+        let why = tyrants.net.why_not_start(lob.size, lob.seats.view_of())
+        g.ui.online.can_start = why is .None
+        g.ui.online.why_not_start = match why { .Some(s) => s, .None => "" }
+    }
+}
+
+pub fn GameController.shutdown(move g: GameController) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move g.online_link is .Some(link) { tyrants.net.close_ws_link(move link, 1000u64) }
+}
+
+priv fn GameController.pump_online(mut g: GameController, dt_sec: f64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let link_opt = std.mem.replace(mut g.online_link, .None)
+    let m_opt = std.mem.replace(mut g.online_match, .None)
+    if move link_opt is .Some(link) {
+        if move m_opt is .Some(m) {
+            g.net_now_sec += dt_sec
+            let w_opt = std.mem.replace(mut g.world, .None)
+            tyrants.net.pump_ws_link<tyrants.sim.World>(mut m, mut w_opt, mut link, g.net_now_sec, 0u64, 10.0)
+            let evs = m.drain_events()
+            g.world = move w_opt
+            g.set_online_link(.Some(move link))
+            g.online_match = .Some(move m)
+            for i in 0..evs.len() {
+                match evs[i] {
+                    .RoomChanged => g.sync_online_ui()
+                    .BeginBattle { cfg, slot, copy_json, .. } => if tyrants.net.world_from_begin_event(cfg, copy_json) is .Some(w) {
+                        g.init_battle_world(move w, if slot > 0i32 { slot } else { 1i32 }, g.ui.online.is_watching || slot == 0i32)
+                    }
+                    .Note { text, .. } => { g.set_banner(text, 4.0); g.push_log(text) }
+                    .Say { player, text } => g.push_log("P${player}: ${text}")
+                    .Fault { msg, .. } => { g.ui.online.error_text = msg.clone(); g.set_banner(msg, 5.0) }
+                    _ => {}
+                }
+            }
+            g.sync_online_ui()
+        } else { g.set_online_link(.Some(move link)) }
+    } else { g.online_match = move m_opt }
+}
+
+pub fn GameController.drain_world_events(mut g: GameController) {
+    let .Some(w) = g.world else { return }
+    if w.ev.len() == 0u64 { return }
+    let my_team = if g.me >= 0i32 && g.me.to_u64() < w.players.len() { w.players[g.me.to_u64()].team } else { 1i32 }
+    if move std.mem.replace(mut g.watch, .None) is .Some(wd) {
+        wd.hear_events(w, w.ev.view_of())
+        g.watch = .Some(move wd)
+    }
+    for i in 0..w.ev.len() {
+        let ev = w.ev[i]
+        if event_clip_name(ev, g.me, my_team) is .Some(clip) { g.pending_sfx.push(clip) }
+        match ev {
+            .Alarm { p, x, z, .. } => if p == g.me || g.reveal {
+                g.pings.push(AlertPing { x, z, age: 0.0 })
+                if p == g.me { g.push_log("Under attack!") }
+            }
+            .Age { p, id } => g.push_log("${player_name(w, p)} reached ${tyrants.sim.tech_def(id).name}.")
+            .Defeat { p, town } => {
+                let msg = if town { "${player_name(w, p)}'s last Town Center fell!" } else { "${player_name(w, p)} was defeated!" }
+                g.push_log(msg)
+                g.set_banner(msg, 4.0)
+            }
+            .Over { team, why } => {
+                let is_w = g.ui.place == .WatchBattle
+                let rows: Vec<EndStatsRow> = []
+                for pi in 1..w.players.len() {
+                    let qp = w.players[pi]
+                    rows.push(EndStatsRow {
+                        name: qp.name.clone(), faction_name: tyrants.sim.faction_def(qp.faction).name,
+                        color: qp.color.clone(), team: qp.team, won: qp.team == team, dead: qp.dead,
+                        kills: qp.stat.kills, lost: qp.stat.lost, razed: qp.stat.razed,
+                        gathered: tyrants.sim.js_round(qp.stat.gathered).to_i32(),
+                        trained: qp.stat.trained, converted: qp.stat.converted, score: player_score(qp),
+                    })
+                }
+                g.ui.end_summary = .Some(EndSummary {
+                    verdict_title: if is_w { "Battle Complete" } else if team == my_team { "Victory" } else { "Defeat" },
+                    reason_text: win_reason_text(why), duration_text: fmt_clock(w.time, false), rows: move rows, is_watch: is_w,
+                })
+                g.ui.dialog = .End
+                g.pending_music = .Some((if team == my_team { "win" } else { "lose" }, false))
+            }
+            .Refused { p, why } => if p == g.me { g.set_banner(why, 3.0) }
+            .Housed { p } => if p == g.me { g.set_banner("Build more houses!", 3.0) }
+            _ => {}
+        }
+    }
+}
+
+pub fn GameController.advance_ticks(mut g: GameController, ticks: u32) {
+    for _t in 0..ticks {
+        let stop = match move std.mem.replace(mut g.world, .None) {
+            .Some(w) => if w.over is .Some(_) { g.world = .Some(move w); true } else {
+                w.step()
+                g.sim_time = w.time
+                let over_now = w.over is .Some(_)
+                g.world = .Some(move w)
+                g.drain_world_events()
+                over_now
+            }
+            .None => true
+        }
+        if g.ui.place == .WatchBattle {
+            if move std.mem.replace(mut g.watch, .None) is .Some(wd) {
+                if g.world is .Some(w) { wd.update(w, mut g.cam, tyrants.sim.DT) }
+                g.watch = .Some(move wd)
+            }
+        }
+        if stop { break }
+    }
+}
+
+pub fn GameController.step_sim_offline(mut g: GameController, dt_sec: f64, render_frames: bool) {
+    let dt = std.f64.clamp(dt_sec, 0.0, 0.1)
+    if g.banner_timer > 0.0 {
+        g.banner_timer = std.f64.max(0.0, g.banner_timer - dt)
+        if g.banner_timer == 0.0 { g.ui.status_banner = "" }
+    }
+    if g.ui.place != .Battle && g.ui.place != .WatchBattle { return }
+    let km: Vec<OrderMark> = []
+    for i in 0..g.order_marks.len() {
+        let na = g.order_marks[i].age + dt
+        if na < ORDER_MARK_LIFE { km.push(OrderMark { age: na, ..g.order_marks[i] }) }
+    }
+    g.order_marks = move km
+    let kp: Vec<AlertPing> = []
+    for i in 0..g.pings.len() {
+        let na = g.pings[i].age + dt
+        if na < MINIMAP_PING_SEC { kp.push(AlertPing { age: na, ..g.pings[i] }) }
+    }
+    g.pings = move kp
+    if g.online_match is .None && !g.ui.paused && g.ui.dialog == .None {
+        if move std.mem.replace(mut g.world, .None) is .Some(w) {
+            let steps: u32 = 0u32
+            if w.over is .None {
+                g.accum_sec += dt * g.ui.speed
+                while g.accum_sec >= tyrants.sim.DT && steps < MAX_SIM_STEPS_PER_FRAME {
+                    g.accum_sec -= tyrants.sim.DT
+                    w.step()
+                    g.sim_time = w.time
+                    steps += 1u32
+                    if w.over is .Some(_) { break }
+                }
+            }
+            g.world = .Some(move w)
+            if steps > 0u32 { g.drain_world_events() }
+        }
+    }
+    if g.ui.place == .WatchBattle && !g.ui.paused {
+        if move std.mem.replace(mut g.watch, .None) is .Some(wd) {
+            if g.world is .Some(w) { wd.update(w, mut g.cam, dt) }
+            g.watch = .Some(move wd)
+        }
+    }
+    g.refresh_hud()
+    if render_frames { g.render_now() }
+}
+
+pub fn GameController.step_frame(
+    mut g: GameController, dt_sec: f64,
+) needs { std.sys.Clock, std.sys.Net, std.sys.Random, std.sys.Poll } {
+    if g.online_link is .Some(_) { g.pump_online(dt_sec) }
+    g.step_sim_offline(dt_sec, true)
+}
+
+pub fn GameController.flush_audio(mut g: GameController) needs { TyrantsHostAudio } {
+    g.audio.muted = g.ui.muted
+    if move std.mem.replace(mut g.pending_music, .None) is .Some(pair) { g.audio.play_music(pair.0, pair.1) }
+    let sfx = std.mem.replace(mut g.pending_sfx, [])
+    for i in 0..sfx.len() { g.audio.play_sfx(sfx[i], g.sim_time) }
+}
+
+pub fn GameController.render_now(mut g: GameController) {
+    let .Some(w) = g.world else { return }
+    let ghosts: Vec<GhostPlacement> = []
+    if g.placing is .Some(bid) && g.ui.place == .Battle {
+        let gpos = ground_at(g.cam, w.map, g.last_mouse_x, g.last_mouse_y - 40.0)
+        let bd = tyrants.sim.building_def(bid)
+        let bw = if g.placing_rot != 0u8 { bd.d } else { bd.w }
+        let depth = if g.placing_rot != 0u8 { bd.w } else { bd.d }
+        let tx = std.f64.floor(gpos.0 - bw * 0.5).to_i32()
+        let tz = std.f64.floor(gpos.1 - depth * 0.5).to_i32()
+        ghosts.push(GhostPlacement { type_id: bid, tx, tz, rot: g.placing_rot, ok: w.can_place(bid, tx, tz, g.placing_rot, g.me) })
+    }
+    let drag_box: Option<(f64, f64, f64, f64)> = match (g.drag_start, g.drag_end) { (.Some(a), .Some(b)) => .Some((a.0, a.1, b.0, b.1)), _ => .None }
+    g.renderer.render(w, g.cam, g.me, g.reveal, g.selected_ids, g.hover_id ?? -1i32, ghosts, g.order_marks, drag_box, g.sim_time)
+    render_minimap_cached(mut g.minimap_cache, mut g.minimap_buf, w, g.cam, g.me, g.reveal, g.pings, g.selected_ids)
+}
+
+pub fn GameController.refresh_hud(mut g: GameController) {
+    let .Some(w) = g.world else {
+        g.hud = HudSnapshot.empty()
+        g.hud.viewport_w = g.viewport_w.to_f32()
+        g.hud.viewport_h = g.viewport_h.to_f32()
+        g.hud.minimap_size = g.minimap_size.to_f32()
+        return
+    }
+    let p = w.players[if g.me >= 0i32 && g.me.to_u64() < w.players.len() { g.me.to_u64() } else { 1u64 }]
+    let players: Vec<HudPlayerScore> = []
+    for i in 1..w.players.len() {
+        let qp = w.players[i]
+        players.push(HudPlayerScore {
+            id: qp.id, name: qp.name.clone(), faction: qp.faction, color: qp.color.clone(),
+            age: qp.age, score: player_score(qp), pop: qp.pop, dead: qp.dead,
+            won: match w.over { .Some(v) => v.team == qp.team, .None => false },
+        })
+    }
+    let hint = if g.ui.place == .Battle && g.placing is .None {
+        "Left-click select · Right-click order · WASD pan · Scroll zoom · H town center · . idle villager"
+    } else if g.ui.place == .WatchBattle {
+        "WASD / Drag pan · Scroll zoom · V toggle fog · Space pause · C resume director"
+    } else { "" }
+    g.hud = HudSnapshot {
+        food: tyrants.sim.js_round(p.res.f).to_i32(), wood: tyrants.sim.js_round(p.res.w).to_i32(),
+        gold: tyrants.sim.js_round(p.res.g).to_i32(), stone: tyrants.sim.js_round(p.res.s).to_i32(),
+        pop: p.pop, cap: p.cap,
+        age_name: tyrants.sim.AGES[if p.age.to_u64() < 4u64 { p.age.to_u64() } else { 3u64 }],
+        timer_sec: w.time, faction: p.faction, player_color: p.color.clone(),
+        steady_focus: match p.plan { .Some(pl) => pl.focus, .None => .None },
+        has_allies: tyrants.sim.allies_of(w, p.id).len() > 0u64,
+        call_wait_sec: std.f64.ceil(tyrants.sim.call_wait(w, p.id)).to_i32(),
+        reveal: g.reveal, watch_caption: match g.watch { .Some(wd) => wd.caption.clone(), .None => "" },
+        players: move players, placing: g.placing, placing_rot: g.placing_rot,
+        viewport_w: g.viewport_w.to_f32(), viewport_h: g.viewport_h.to_f32(), minimap_size: g.minimap_size.to_f32(),
+        sel: g.build_selection_snapshot(w, p), event_log: g.event_log.clone(), status_hint: hint,
+    }
+}
+
+priv fn GameController.build_selection_snapshot(g: GameController, w: tyrants.sim.World, p: tyrants.sim.Player) -> HudSelection {
+    let sel = HudSelection.empty()
+    sel.formation = g.formation
+    if g.selected_ids.len() == 0u64 { return sel }
+    let unit_idxs: Vec<u64> = []
+    let bld_idx: Option<u64> = .None
+    let res_idx: Option<u64> = .None
+    for i in 0..g.selected_ids.len() {
+        match w.get_ref(g.selected_ids[i]) {
+            .Some(.Unit(ui)) => if !w.units[ui].dead { unit_idxs.push(ui) }
+            .Some(.Building(bi)) => if !w.blds[bi].dead && bld_idx is .None { bld_idx = .Some(bi) }
+            .Some(.Resource(ri)) => if !w.ress[ri].dead && res_idx is .None { res_idx = .Some(ri) }
+            .None => {}
+        }
+    }
+    if unit_idxs.len() > 0u64 {
+        let u0 = w.units[unit_idxs[0]]
+        let st0 = w.u_stats(u0.owner, u0.type_id)
+        let own = u0.owner == g.me
+        let hp_sum = 0.0
+        let max_sum = 0.0
+        let has_vil = false
+        let has_sol = false
+        for i in 0..unit_idxs.len() {
+            let uu = w.units[unit_idxs[i]]
+            hp_sum += uu.hp
+            max_sum += uu.max
+            if uu.owner == g.me { if uu.type_id == .Villager { has_vil = true } else { has_sol = true } }
+        }
+        sel.has_any = true; sel.is_own = own; sel.title = st0.name.clone(); sel.count = unit_idxs.len().to_i32()
+        sel.subtitle = st0.desc.clone(); sel.hp = tyrants.sim.js_round(hp_sum).to_i32(); sel.max_hp = tyrants.sim.js_round(max_sum).to_i32()
+        sel.atk = tyrants.sim.js_round(st0.atk).to_i32(); sel.melee_ar = tyrants.sim.js_round(st0.m_ar).to_i32(); sel.pierce_ar = tyrants.sim.js_round(st0.p_ar).to_i32()
+        sel.range_tiles = st0.range; sel.stance = u0.stance; sel.has_villagers = own && has_vil; sel.has_soldiers = own && has_sol; sel.can_destroy = own
+        if u0.carry is .Value(ld) && ld.n > 0.0 { sel.carry_text = "Carrying ${ld.n.to_i32()} ${res_key_name(ld.k)}" }
+        if st0.cap is .Some(cf) && cf > 0.0 {
+            let gc = match u0.gar { .Some(gv) => gv.len().to_i32(), .None => 0i32 }
+            sel.has_garrison = true; sel.garrison_count = gc; sel.garrison_cap = cf.to_i32(); sel.can_eject = own && gc > 0i32
+        }
+        if sel.has_villagers {
+            let menu = tyrants.sim.build_menu()
+            for col in 0..menu.len() {
+                for row in 0..menu[col].len() {
+                    let bid = menu[col][row]
+                    let cost = tyrants.sim.b_cost(p, bid)
+                    let why = tyrants.sim.bld_ok(w, p.id, bid)
+                    sel.build_btns.push(HudBuildBtn {
+                        id: bid, label: tyrants.sim.building_def(bid).name, cost: format_cost_str(cost),
+                        affordable: tyrants.sim.can_pay(p, cost), unlocked: why is .None,
+                        reason: match why { .Some(r) => r, .None => "" },
+                    })
+                }
+            }
+        }
+        return sel
+    }
+    if bld_idx is .Some(bi) {
+        let b = w.blds[bi]
+        let bs = w.b_stats(b.owner, b.type_id)
+        let own = b.owner == g.me
+        sel.has_any = true; sel.is_building = true; sel.is_own = own; sel.selected_bld_id = b.id
+        sel.title = bs.name.clone(); sel.count = 1i32
+        sel.subtitle = if !b.done { "Under construction (${(b.prog * 100.0).to_i32()}%)" } else { bs.desc.clone() }
+        sel.hp = tyrants.sim.js_round(b.hp).to_i32(); sel.max_hp = tyrants.sim.js_round(b.max).to_i32()
+        sel.atk = tyrants.sim.js_round(bs.atk ?? 0.0).to_i32(); sel.melee_ar = tyrants.sim.js_round(bs.m_ar).to_i32(); sel.pierce_ar = tyrants.sim.js_round(bs.p_ar).to_i32()
+        sel.range_tiles = bs.range ?? 0.0; sel.can_destroy = own
+        if b.relics > 0i32 { sel.carry_text = "Holding ${b.relics} relic(s)" }
+        if bs.garrison is .Some(gc) && gc > 0.0 {
+            sel.has_garrison = true; sel.garrison_count = b.gar.len().to_i32(); sel.garrison_cap = gc.to_i32(); sel.can_eject = own && b.gar.len() > 0u64
+        }
+        if own && b.done {
+            for qi in 0..b.q.len() {
+                match b.q[qi] {
+                    .Unit { id, t, .. } => sel.queue.push(HudQueueItem {
+                        place: qi.to_i32(), name: tyrants.sim.unit_def(id).name,
+                        progress: std.f64.clamp(1.0 - t / std.f64.max(0.1, w.u_stats(p.id, id).time ?? 1.0), 0.0, 1.0),
+                        unit: .Some(id), tech: .None,
+                    })
+                    .Tech { id, t, .. } => {
+                        let td = tyrants.sim.tech_def(id)
+                        sel.queue.push(HudQueueItem { place: qi.to_i32(), name: td.name, progress: std.f64.clamp(1.0 - t / std.f64.max(0.1, td.time), 0.0, 1.0), unit: .None, tech: .Some(id) })
+                    }
+                }
+            }
+            let units = tyrants.sim.unlocked_units(p.faction, b.type_id)
+            for i in 0..units.len() {
+                let us = w.u_stats(p.id, units[i])
+                let why = tyrants.sim.unit_ok(p, units[i])
+                sel.train_btns.push(HudTrainBtn {
+                    id: units[i], label: us.name.clone(), cost: format_cost_str(us.cost),
+                    affordable: tyrants.sim.can_pay(p, us.cost), unlocked: why is .None,
+                    reason: match why { .Some(r) => r, .None => "" },
+                })
+            }
+            let techs = tyrants.sim.techs_at(p, b.type_id)
+            for i in 0..techs.len() {
+                let td = techs[i]
+                let cost = tyrants.sim.t_cost(p, td.id)
+                let why = tyrants.sim.tech_ok(w, p.id, td.id)
+                sel.tech_btns.push(HudTechBtn {
+                    id: td.id, label: td.name.clone(), cost: format_cost_str(cost),
+                    affordable: tyrants.sim.can_pay(p, cost), available: why is .None,
+                    reason: match why { .Some(r) => r, .None => "" },
+                })
+            }
+            if b.type_id == .Market {
+                sel.is_market = true
+                sel.market_f = tyrants.sim.js_round(p.market.f).to_i32(); sel.market_w = tyrants.sim.js_round(p.market.w).to_i32()
+                sel.market_s = tyrants.sim.js_round(p.market.s).to_i32(); sel.market_fee = std.f64.max(0.05, p.m.fee)
+            }
+        }
+        return sel
+    }
+    if res_idx is .Some(ri) {
+        let r = w.ress[ri]
+        sel.has_any = true; sel.is_resource = true; sel.title = res_type_name(r.type_id); sel.count = 1i32
+        sel.subtitle = "${r.amt.to_i32()} remaining"; sel.hp = r.amt.to_i32(); sel.max_hp = if r.max > 0.0 { r.max.to_i32() } else { r.amt.to_i32() }
+    }
+    sel
+}

@@ -1,0 +1,261 @@
+/// Walking, sailing, and flying to a place matching `packages/sim/src/movement.ts`.
+namespace tyrants.sim
+
+/// `.At` arrived (1), `.Go` on the way (0), `.Stuck` cannot get there (-1).
+@derive(Copy, Eq, Show)
+pub enum Progress {
+    At
+    Go
+    Stuck
+}
+
+/// Turns from angle `a` towards `b`, the short way round, by the share `t`.
+pub fn ang_lerp(a: f64, b: f64, t: f64) -> f64 {
+    let two_pi = PI * 2.0
+    let d = b - a
+    if d >= two_pi {
+        if d < two_pi * 2.0 { d = d - two_pi } else { d = d % two_pi }
+    } else if d <= -two_pi {
+        if d > -two_pi * 2.0 { d = d + two_pi } else { d = d % two_pi }
+    }
+    if d > PI {
+        d = d - two_pi
+    }
+    if d < -PI {
+        d = d + two_pi
+    }
+    a + d * fmin(1.0, t)
+}
+
+pub fn toward(mut w: World, ui: u64, x: f64, z: f64, sp: f64) {
+    let dx = x - w.units[ui].x
+    let dz = z - w.units[ui].z
+    let l = hypot(dx, dz)
+    if l < 1.0e-3 {
+        return
+    }
+    let st = fmin(l, sp * DT)
+    let turn = if w.units[ui].r > 0.7 { 0.16 } else { 0.3 }
+    w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(dx, dz), turn)
+    shift(mut w, ui, (dx / l) * st, (dz / l) * st)
+    w.units[ui].want = .Some(st)
+    w.units[ui].mv = .Some(1u8)
+}
+
+/// Where a unit has to stop on its way to a place it cannot get to, or `.None` when it can get there.
+priv fn shore_towards(w: World, ui: u64, rect: Rect, reach: f64, dom: u8) -> Option<Rect> {
+    let c = w.nav.comp_at(w.units[ui].x, w.units[ui].z, dom)
+    if c == 0i32 {
+        return .None
+    }
+    let z = std.f64.floor(rect.z0 - reach)
+    let z_end = rect.z1 + reach
+    let x_start = std.f64.floor(rect.x0 - reach)
+    let x_end = rect.x1 + reach
+    while z <= z_end {
+        let x = x_start
+        while x <= x_end {
+            if w.nav.comp_at(x, z, dom) == c && rect_dist(x + 0.5, z + 0.5, rect) <= reach {
+                return .None
+            }
+            x = x + 1.0
+        }
+        z = z + 1.0
+    }
+    let mx = (rect.x0 + rect.x1) / 2.0
+    let mz = (rect.z0 + rect.z1) / 2.0
+    let team = w.players[w.units[ui].owner.to_u64()].team
+    let q_opt: Option<PointF> = match w.nav.nearest(mx, mz, dom, c, team) {
+        .Some(pt) => .Some(pt)
+        .None => w.nav.closest(mx, mz, dom, c, team)
+    }
+    match q_opt {
+        .Some(q) => .Some(Rect { x0: q.x, z0: q.z, x1: q.x, z1: q.z })
+        .None => .None
+    }
+}
+
+pub fn go(mut w: World, ui: u64, rect: Rect, reach: f64) -> Progress {
+    let owner = w.units[ui].owner.to_u64()
+    let u_type = w.units[ui].type_id
+    let d_speed = w.players[owner].u_speed[u_type.index()]
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let dist = rect_dist(ux, uz, rect)
+    if dist <= reach {
+        w.units[ui].path = .None
+        return .At
+    }
+    let vcap = w.units[ui].vcap ?? 0.0
+    let sp = if vcap != 0.0 { fmin(vcap, d_speed) } else { d_speed }
+    let nx = fmax(rect.x0, fmin(rect.x1, ux))
+    let nz = fmax(rect.z0, fmin(rect.z1, uz))
+    let dom_opt = domain_index(u_type)
+    if dom_opt is .None {
+        toward(mut w, ui, nx, nz, sp)
+        return .Go
+    }
+    let dom = dom_opt ?? 0u8
+    let team = w.players[owner].team
+    let cx = (rect.x0 + rect.x1) / 2.0
+    let cz = (rect.z0 + rect.z1) / 2.0
+    if w.units[ui].stuck > 0.7 {
+        w.units[ui].path = .None
+        w.units[ui].stuck = 0.0
+        w.units[ui].sn = w.units[ui].sn + 1.0
+        w.units[ui].rp = .Some(0i32)
+        if w.units[ui].sn > 4.0 {
+            w.units[ui].sn = 0.0
+            return .Stuck
+        }
+    }
+    let has_path = w.units[ui].path is .Some(_)
+    let drift_lim = if dist > 8.0 { 1.5 } else { 0.5 }
+    let gx = w.units[ui].gx ?? 0.0
+    let gz = w.units[ui].gz ?? 0.0
+    if !has_path || hypot(gx - cx, gz - cz) > drift_lim {
+        if (w.units[ui].rp ?? 0i32) <= w.tick {
+            if w.budget <= 0i32 {
+                return .Go
+            }
+            w.units[ui].gx = .Some(cx)
+            w.units[ui].gz = .Some(cz)
+            w.units[ui].pi = .Some(0i32)
+            if dist < 16.0
+                && w.nav.pass(nx, nz, dom, team)
+                && w.nav.clear(ux, uz, nx, nz, dom, team)
+            {
+                w.units[ui].path = .Some([PointF { x: nx, z: nz }])
+                w.units[ui].part = .Some(false)
+                w.budget -= 20i32
+            } else {
+                let shore: Option<Rect> = if w.limits.wide {
+                    shore_towards(w, ui, rect, fmax(reach, 0.72), dom)
+                } else {
+                    .None
+                }
+                let target_rect = shore ?? rect
+                let target_reach = if shore is .Some(_) { 0.72 } else { fmax(reach, 0.72) }
+                let way = find_way(mut w, ui, target_rect, target_reach, dom, team)
+                match way {
+                    .Wait => {
+                        w.budget = 0i32
+                        w.units[ui].path = .None
+                        return .Go
+                    }
+                    .Found(pts) => {
+                        w.units[ui].path = .Some(move pts)
+                        w.units[ui].part = .Some(w.nav.partial || shore is .Some(_))
+                        w.budget -= w.nav.exp + 40i32
+                    }
+                    .None => {
+                        w.units[ui].path = .Some([])
+                        w.units[ui].part = .Some(w.nav.partial || shore is .Some(_))
+                        w.budget -= w.nav.exp + 40i32
+                    }
+                }
+            }
+            let part_now = w.units[ui].part ?? false
+            w.units[ui].rp = .Some(w.tick + if part_now { 30i32 } else { 7i32 })
+        } else if w.units[ui].path is .None {
+            return .Go
+        }
+    }
+    let path_opt = std.mem.replace(mut w.units[ui].path, .None)
+    let path: Vec<PointF> = path_opt ?? []
+    let i = w.units[ui].pi ?? 0i32
+    let p_len = path.len()
+    while i >= 0i32 && i.to_u64() < p_len {
+        let iu = i.to_u64()
+        let tol = if iu == p_len - 1u64 { 0.12 } else { 0.4 }
+        if hypot(path[iu].x - ux, path[iu].z - uz) < tol {
+            i += 1i32
+        } else {
+            break
+        }
+    }
+    w.units[ui].pi = .Some(i)
+    if i < 0i32 || i.to_u64() >= p_len {
+        w.units[ui].path = .Some(move path)
+        if w.units[ui].part ?? false {
+            w.units[ui].path = .None
+            return .Stuck
+        }
+        toward(mut w, ui, nx, nz, sp)
+        return .Go
+    }
+    let wp = path[i.to_u64()]
+    w.units[ui].path = .Some(move path)
+    toward(mut w, ui, wp.x, wp.z, sp)
+    .Go
+}
+
+pub fn dist_unit_unit(u: Unit, t: Unit) -> f64 {
+    hypot(u.x - t.x, u.z - t.z) - t.r
+}
+
+pub fn dist_unit_bld(u: Unit, b: Building) -> f64 {
+    rect_dist(u.x, u.z, rect_of_bld(b))
+}
+
+pub fn dist_ref(w: World, ui: u64, er: EntityRef) -> f64 {
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    match er {
+        .Unit(ti) => hypot(ux - w.units[ti].x, uz - w.units[ti].z) - w.units[ti].r
+        .Resource(ri) => {
+            let rx = w.ress[ri].x
+            let rz = w.ress[ri].z
+            if w.ress[ri].type_id == .Carcass {
+                hypot(ux - rx, uz - rz) - w.ress[ri].r
+            } else if w.ress[ri].type_id == .Relic {
+                hypot(ux - rx, uz - rz)
+            } else {
+                rect_dist(ux, uz, Rect { x0: rx - 0.5, z0: rz - 0.5, x1: rx + 0.5, z1: rz + 0.5 })
+            }
+        }
+        .Building(bi) => rect_dist(ux, uz, Rect {
+            x0: w.blds[bi].tx.to_f64(),
+            z0: w.blds[bi].tz.to_f64(),
+            x1: (w.blds[bi].tx + w.blds[bi].w).to_f64(),
+            z1: (w.blds[bi].tz + w.blds[bi].d).to_f64(),
+        })
+    }
+}
+
+pub fn reach_for(w: World, ui: u64, er: EntityRef) -> f64 {
+    let owner = w.units[ui].owner.to_u64()
+    let u_type = w.units[ui].type_id
+    let d_range = w.players[owner].u_range[u_type.index()]
+    let d_cat = unit_cat(u_type)
+    let ur = w.units[ui].r
+    if d_range != 0.0 && d_cat != .Villager {
+        let tr = match er {
+            .Unit(ti) => w.units[ti].r
+            _ => 0.0
+        }
+        d_range + tr
+    } else {
+        match er {
+            .Unit(ti) => ur + w.units[ti].r + 0.22
+            _ => fmax(0.82, ur + 0.4)
+        }
+    }
+}
+
+pub fn go_to(mut w: World, ui: u64, er: EntityRef, reach: f64) -> Progress {
+    go(mut w, ui, rect_of_ref(w, er), reach)
+}
+
+pub fn reachable(w: World, ui: u64, er: EntityRef) -> bool {
+    let .Some(dom) = domain_index(w.units[ui].type_id) else {
+        return true
+    }
+    let c = w.nav.comp_at(w.units[ui].x, w.units[ui].z, dom)
+    if c == 0i32 {
+        return true
+    }
+    let rect = rect_of_ref(w, er)
+    let m = imax(1i32, js_to_i32(std.f64.floor(unit_range_base(w.units[ui].type_id))))
+    w.nav.touches(rect, dom, c, m)
+}

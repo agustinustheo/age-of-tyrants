@@ -1,0 +1,675 @@
+/// Naval fleet management matching `packages/sim/src/ai/fleet.ts`.
+namespace tyrants.sim
+
+priv const AI_FLEET_WANTED_SEA: [f64; 4] = [0.0, 5.0, 9.0, 12.0]
+priv const AI_FLEET_WANTED_RIVER: [f64; 4] = [0.0, 3.0, 5.0, 7.0]
+priv const AI_FLEET_MOST: i32 = 16i32
+priv const AI_FLEET_FOND: f64 = 0.4
+priv const AI_FLEET_PACK: f64 = 3.0
+priv const AI_FLEET_READY: f64 = 0.7
+priv const AI_FLEET_NEAR: f64 = 15.0
+priv const AI_FLEET_FIGHT: f64 = 13.0
+priv const AI_FLEET_SEEK: f64 = 1.0
+priv const AI_FLEET_STAY: f64 = 0.45
+priv const AI_FLEET_STAND: f64 = 0.3
+priv const AI_FLEET_FRESH: f64 = 50.0
+priv const AI_FLEET_STALE: f64 = 240.0
+priv const AI_FLEET_PAUSE: f64 = 25.0
+priv const AI_FLEET_HUNT: f64 = 130.0
+priv const AI_FLEET_HURT: f64 = 0.45
+priv const AI_FLEET_SOUND: f64 = 0.93
+priv const AI_FLEET_MENDERS: i32 = 2i32
+priv const AI_FLEET_MENDING: f64 = 70.0
+priv const AI_FLEET_SAME: f64 = 6.0
+
+priv fn fl_is_ship(ut: UnitId) -> bool { unit_domain(ut) == .Water }
+priv fn fl_is_warship(ut: UnitId) -> bool { unit_domain(ut) == .Water && is_military(ut) }
+priv fn fl_is_sea_foe(ut: UnitId) -> bool { is_military(ut) && unit_domain(ut) != .Land }
+priv fn fl_off(a: PointF, b: PointF) -> f64 { hypot(a.x - b.x, a.z - b.z) }
+
+pub fn ai_has_fleet(w: World, t: AiTurn) -> bool { w.limits.fish && t.naval }
+
+priv fn fl_set(mut plan: Fleet, step: FleetStep, at: PointF, time: f64) {
+    if plan.step != step || fl_off(PointF { x: plan.x, z: plan.z }, at) > AI_FLEET_SAME { plan.t = time }
+    plan.step = step; plan.x = at.x; plan.z = at.z
+}
+
+priv fn fl_clone_fleet(f: Fleet) -> Fleet {
+    Fleet {
+        x: f.x, z: f.z, step: f.step, t: f.t, scout: f.scout,
+        mend: match f.mend { .Some(ms) => .Some(ms.clone()), .None => .None },
+        seen: f.seen,
+        foes: match f.foes { .Some(fs) => .Some(fs.clone()), .None => .None },
+        met: f.met,
+    }
+}
+
+priv fn fl_save_fleet(mut w: World, pid: i32, move plan: Fleet) {
+    let p_u = pid.to_u64()
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.fleet = .Some(move plan); w.players[p_u].ai = .Some(move ai) }
+}
+
+priv fn fl_middle_units(w: World, ids: [i32]) -> PointF {
+    let sx: f64 = 0.0
+    let sz: f64 = 0.0
+    for i in 0..ids.len() { if w.unit_idx(ids[i]) is .Some(ui) { sx += w.units[ui].x; sz += w.units[ui].z } }
+    PointF { x: sx / ids.len().to_f64(), z: sz / ids.len().to_f64() }
+}
+
+priv fn fl_sort_pts(mut pts: Vec<PointF>, lead: PointF) {
+    let i: u64 = 1u64
+    while i < pts.len() {
+        let key = pts[i]
+        let kd = fl_off(key, lead)
+        let j = i
+        while j > 0u64 && kd < fl_off(pts[j - 1u64], lead) { pts[j] = pts[j - 1u64]; j -= 1u64 }
+        pts[j] = key
+        i += 1u64
+    }
+}
+
+priv fn fl_sail(mut w: World, mut t: AiTurn, us: [i32], at: PointF, kind: MoveKind) {
+    let near = AI_FLEET_SAME + us.len().to_f64() / 3.0
+    let late: Vec<u64> = []
+    for i in 0..us.len() {
+        if w.unit_idx(us[i]) is .Some(ui) {
+            let u_pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            let send = match w.units[ui].ord {
+                .None => fl_off(u_pt, at) > near
+                .Some(.Attack(_)) => kind == .Move
+                .Some(.Move(m)) => if m.kind == .Amove && (w.units[ui].tgt ?? 0i32) != 0i32 && kind == .Amove { false } else { m.kind != kind || fl_off(PointF { x: m.x, z: m.z }, at) > near }
+                _ => true
+            }
+            if send { late.push(ui) }
+        }
+    }
+    let few = kind == .Amove && late.len() * 4u64 < us.len()
+    if late.len() > 0u64 && (!few || ai_due(w, t, 8i32)) && ai_act(mut w, mut t, AI_SEND) {
+        move_group(mut w, late.view_of(), at.x, at.z, kind, if late.len() > 5u64 { .Box } else { .Line })
+    }
+}
+
+priv fn fl_harbour(w: World, dock_x: f64, dock_z: f64, sea: i32, team: i32) -> Option<PointF> {
+    let dirs_x: [f64; 8] = [1.0, 0.0, -1.0, 0.0, 1.0, -1.0, 1.0, -1.0]
+    let dirs_z: [f64; 8] = [0.0, 1.0, 0.0, -1.0, 1.0, 1.0, -1.0, -1.0]
+    let best: Option<PointF> = .None
+    let most: i32 = -1i32
+    for di in 0..8u64 {
+        let a = dirs_x[di]
+        let b = dirs_z[di]
+        let room: i32 = 0i32
+        let k: i32 = 2i32
+        while k <= 7i32 {
+            let x = js_to_i32(std.f64.floor(dock_x + a * k.to_f64()))
+            let z = js_to_i32(std.f64.floor(dock_z + b * k.to_f64()))
+            if w.nav.pass_tile(x, z, DOM_WATER, team) && w.nav.comp_at(x.to_f64(), z.to_f64(), DOM_WATER) == sea { room += 1i32 }
+            k += 1i32
+        }
+        if room > most { most = room; best = .Some(PointF { x: dock_x + a * 5.0, z: dock_z + b * 5.0 }) }
+    }
+    match best { .Some(bp) => w.nav.nearest(bp.x, bp.z, DOM_WATER, sea, team, 12i32), .None => .None }
+}
+
+priv fn fl_harm_idx(w: World, ao: u64, at: UnitId, bo: u64, bt: UnitId) -> f64 {
+    let ai = at.index()
+    let bi = bt.index()
+    let atk = w.players[ao].u_atk[ai]
+    if atk == 0.0 || (unit_domain(bt) == .Air && !unit_is_aa(at)) { return 0.0 }
+    let bonus = w.players[ao].us[ai].bonus.for_unit(unit_cat(bt), unit_tags(bt))
+    let armour = if w.players[ao].us[ai].pierce { w.players[bo].u_p_ar[bi] } else { w.players[bo].u_m_ar[bi] }
+    (fmax(1.0, fmax(0.0, atk - armour) + bonus) / w.players[ao].u_rate[ai]) * (1.0 + fmin(6.0, w.players[ao].u_range[ai]) * 0.06)
+}
+
+priv fn fl_chances(w: World, us: [i32], them: [i32]) -> f64 {
+    if them.len() == 0u64 { return 9.0 }
+    let us_hits: f64 = 0.0
+    let us_life: f64 = 0.0
+    let them_len_f = them.len().to_f64()
+    for i in 0..us.len() {
+        if w.unit_idx(us[i]) is .Some(ui) {
+            us_life += w.units[ui].hp
+            let ao = w.units[ui].owner.to_u64()
+            let at = w.units[ui].type_id
+            let sum: f64 = 0.0
+            for j in 0..them.len() {
+                if w.unit_idx(them[j]) is .Some(vi) { sum += fl_harm_idx(w, ao, at, w.units[vi].owner.to_u64(), w.units[vi].type_id) }
+            }
+            us_hits += sum / them_len_f
+        }
+    }
+    let th_hits: f64 = 0.0
+    let th_life: f64 = 0.0
+    let us_len_f = us.len().to_f64()
+    for i in 0..them.len() {
+        if w.unit_idx(them[i]) is .Some(vi) {
+            th_life += w.units[vi].hp
+            let ao = w.units[vi].owner.to_u64()
+            let at = w.units[vi].type_id
+            let sum: f64 = 0.0
+            for j in 0..us.len() {
+                if w.unit_idx(us[j]) is .Some(ui) { sum += fl_harm_idx(w, ao, at, w.units[ui].owner.to_u64(), w.units[ui].type_id) }
+            }
+            th_hits += sum / us_len_f
+        }
+    }
+    std.f64.sqrt((us_hits * us_life) / fmax(1.0, th_hits * th_life))
+}
+
+priv fn fl_remember(w: World, mut plan: Fleet, foes: [i32], sea: i32) {
+    let fleet: Vec<i32> = []
+    let warships: Vec<i32> = []
+    let plan_pt = PointF { x: plan.x, z: plan.z }
+    for i in 0..foes.len() {
+        if w.unit_idx(foes[i]) is .Some(ui) {
+            let ux = w.units[ui].x
+            let uz = w.units[ui].z
+            let ut = w.units[ui].type_id
+            if w.nav.comp_at(ux, uz, DOM_WATER) == sea && (fl_is_ship(ut) || fl_off(PointF { x: ux, z: uz }, plan_pt) < 40.0) {
+                fleet.push(foes[i])
+                if fl_is_ship(ut) { warships.push(foes[i]) }
+            }
+        }
+    }
+    if warships.len() > 0u64 {
+        let .Some(lui) = w.unit_idx(warships[0u64]) else { return }
+        let lead_pt = PointF { x: w.units[lui].x, z: w.units[lui].z }
+        let grp: Vec<i32> = []
+        for i in 0..warships.len() {
+            if w.unit_idx(warships[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, lead_pt) < AI_FLEET_FIGHT { grp.push(warships[i]) }
+        }
+        let mid = fl_middle_units(w, grp.view_of())
+        plan.seen = .Some(FleetSeen { x: mid.x, z: mid.z, n: grp.len().to_i32(), t: w.time })
+    }
+    let known: f64 = 0.0
+    if plan.foes is .Some(old_fs) { for i in 0..old_fs.len() { known += old_fs[i].1.to_f64() } }
+    if fleet.len() > 0u64 && (fleet.len().to_f64() >= known * 0.6 || w.time - (plan.met ?? 0.0) > AI_FLEET_STALE) {
+        let next_foes: Vec<(UnitId, i32)> = []
+        for i in 0..fleet.len() {
+            if w.unit_idx(fleet[i]) is .Some(ui) {
+                let ut = w.units[ui].type_id
+                let found = false
+                for fi in 0..next_foes.len() { if next_foes[fi].0 == ut { next_foes[fi] = (ut, next_foes[fi].1 + 1i32); found = true; break } }
+                if !found { next_foes.push((ut, 1i32)) }
+            }
+        }
+        plan.foes = .Some(move next_foes)
+        plan.met = .Some(w.time)
+    }
+}
+
+priv fn fl_trouble(w: World, t: AiTurn, docks: [i32], foes: [i32]) -> Option<PointF> {
+    let own: Vec<PointF> = []
+    for i in 0..docks.len() { if w.bld_idx(docks[i]) is .Some(bi) { own.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) } }
+    for i in 0..t.units.len() {
+        if w.unit_idx(t.units[i]) is .Some(ui) {
+            let ut = w.units[ui].type_id
+            if ut == .FishingShip || ut == .Transport { own.push(PointF { x: w.units[ui].x, z: w.units[ui].z }) }
+        }
+    }
+    let best: Option<PointF> = .None
+    let m: f64 = AI_FLEET_NEAR
+    for i in 0..foes.len() {
+        if w.unit_idx(foes[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) != .Air {
+            let up = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            for oi in 0..own.len() { let d = fl_off(up, own[oi]); if d < m { m = d; best = .Some(up) } }
+        }
+    }
+    best
+}
+
+priv fn fl_known_docks(w: World, t: AiTurn, sea: i32) -> Vec<i32> {
+    let pid = t.pid
+    let p_u = pid.to_u64()
+    let n = w.n
+    let out: Vec<i32> = []
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].type_id == .Dock && w.foe(pid, w.blds[bi].owner) {
+            if w.players[p_u].exp[(js_to_i32(w.blds[bi].z) * n + js_to_i32(w.blds[bi].x)).to_u64()] != 0u8 && w.nav.touches(rect_of_ref(w, .Building(bi)), DOM_WATER, sea) {
+                out.push(w.blds[bi].id)
+            }
+        }
+    }
+    out
+}
+
+priv fn fl_scout_sea(mut w: World, mut t: AiTurn, mut plan: Fleet, ships: [i32], sea: i32) {
+    let pid = t.pid
+    let p_u = pid.to_u64()
+    let known = fl_known_docks(w, t, sea)
+    let lost = false
+    for qi in 0..w.players.len() {
+        let qid = w.players[qi].id
+        if qid != 0i32 && !w.players[qi].dead && w.foe(pid, qid) {
+            let found = false
+            for ki in 0..known.len() { if w.bld_idx(known[ki]) is .Some(bi) && w.blds[bi].owner == qid { found = true; break } }
+            if !found { lost = true; break }
+        }
+    }
+    let scout_ui: Option<u64> = .None
+    if plan.scout is .Some(sid) { for i in 0..ships.len() { if ships[i] == sid { scout_ui = w.unit_idx(sid); break } } }
+    if !lost || w.time > w.limits.scouting.to_f64() * 1.5 { plan.scout = .None; return }
+    let .Some(ui) = scout_ui else {
+        plan.scout = .None
+        if ships.len() > 1u64 {
+            let best_id = ships[0u64]
+            let best_sp: f64 = -1.0
+            for i in 0..ships.len() {
+                if w.unit_idx(ships[i]) is .Some(sui) {
+                    let sp = w.players[w.units[sui].owner.to_u64()].u_speed[w.units[sui].type_id.index()]
+                    if sp > best_sp { best_sp = sp; best_id = ships[i] }
+                }
+            }
+            plan.scout = .Some(best_id)
+        }
+        return
+    }
+    if w.units[ui].ord is .Some(_) { return }
+    let n = w.n
+    let nf = n.to_f64()
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    let best: Option<PointF> = .None
+    let m: f64 = 1.0e9
+    for _i in 0..40i32 {
+        let x = 2.0 + w.r.next() * (nf - 4.0)
+        let z = 2.0 + w.r.next() * (nf - 4.0)
+        if w.players[p_u].exp[(js_to_i32(z) * n + js_to_i32(x)).to_u64()] != 0u8 || w.nav.comp_at(x, z, DOM_WATER) != sea { continue }
+        let d = hypot(x - ux, z - uz)
+        if d < m { m = d; best = .Some(PointF { x, z }) }
+    }
+    if best is .Some(bp) && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, [ui], bp.x, bp.z, .Move) }
+}
+
+priv fn fl_strength(w: World, here: [i32], plan: Fleet) -> f64 {
+    let hits: f64 = 0.0
+    let their_hits: f64 = 0.0
+    let their_life: f64 = 0.0
+    let total: f64 = 0.0
+    let here_len_f = here.len().to_f64()
+    if plan.foes is .Some(fs) {
+        for fi in 0..fs.len() {
+            let ut = fs[fi].0
+            let nf = fs[fi].1.to_f64()
+            total += nf
+            their_life += w.players[0u64].u_hp[ut.index()] * nf
+            for i in 0..here.len() {
+                if w.unit_idx(here[i]) is .Some(ui) {
+                    let uo = w.units[ui].owner.to_u64()
+                    let hut = w.units[ui].type_id
+                    hits += (fl_harm_idx(w, uo, hut, 0u64, ut) * nf) / 10.0
+                    their_hits += (fl_harm_idx(w, 0u64, ut, uo, hut) * nf) / here_len_f
+                }
+            }
+        }
+    }
+    hits = hits * (10.0 / (if total != 0.0 { total } else { 1.0 }))
+    let life: f64 = 0.0
+    for i in 0..here.len() { if w.unit_idx(here[i]) is .Some(ui) { life += w.units[ui].hp } }
+    std.f64.sqrt((hits * life) / fmax(1.0, their_hits * their_life))
+}
+
+priv fn fl_is_guarded_bi(w: World, tbi: u64) -> bool {
+    let bp = PointF { x: w.blds[tbi].x, z: w.blds[tbi].z }
+    let bo = w.blds[tbi].owner
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == bo && w.blds[bi].done && bld_has_arrows(w.blds[bi].type_id) && fl_off(PointF { x: w.blds[bi].x, z: w.blds[bi].z }, bp) < 12.0 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn fl_next_goal(mut w: World, t: AiTurn, plan: Fleet, here: [i32], lead: PointF, sea: i32) -> Option<PointF> {
+    let strong = plan.foes is .None || fl_strength(w, here, plan) >= AI_FLEET_SEEK
+    if plan.seen is .Some(sn) && w.time - sn.t < AI_FLEET_FRESH && strong { return .Some(PointF { x: sn.x, z: sn.z }) }
+    let pid = t.pid
+    let goals: Vec<PointF> = []
+    for ui in 0..w.units.len() {
+        let uo = w.units[ui].owner
+        let ut = w.units[ui].type_id
+        if !w.units[ui].dead && uo != 0i32 && w.foe(pid, uo) && fl_is_ship(ut) && !fl_is_warship(ut) && sees_ref(w, pid, .Unit(ui)) && w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_WATER) == sea {
+            goals.push(PointF { x: w.units[ui].x, z: w.units[ui].z })
+        }
+    }
+    let guns = here.len() >= 6u64
+    if !guns { for i in 0..here.len() { if w.unit_idx(here[i]) is .Some(ui) && w.units[ui].type_id == .CannonGalleon { guns = true; break } } }
+    if strong {
+        let known = fl_known_docks(w, t, sea)
+        for i in 0..known.len() {
+            if w.bld_idx(known[i]) is .Some(bi) && (guns || !fl_is_guarded_bi(w, bi)) { goals.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) }
+        }
+    }
+    if goals.len() == 0u64 {
+        let banks: Vec<PointF> = []
+        for ri in 0..w.ress.len() {
+            if !w.ress[ri].dead && w.ress[ri].type_id == .Fish {
+                let rp = PointF { x: w.ress[ri].x, z: w.ress[ri].z }
+                if fl_off(rp, t.home) > 30.0 && w.nav.comp_at(rp.x, rp.z, DOM_WATER) == sea { banks.push(rp) }
+            }
+        }
+        if banks.len() == 0u64 { return .None }
+        return .Some(banks[js_to_i32(std.f64.floor(w.r.next() * banks.len().to_f64())).to_u64()])
+    }
+    fl_sort_pts(mut goals, lead)
+    .Some(goals[0u64])
+}
+
+priv fn fl_hunt(mut w: World, mut t: AiTurn, mut plan: Fleet, here: [i32], lead: PointF, sea: i32, port: PointF) {
+    if here.len().to_f64() < AI_FLEET_PACK - 1.0 { fl_set(mut plan, .Home, port, w.time); fl_sail(mut w, mut t, here, port, .Move); return }
+    let busy = false
+    for i in 0..here.len() {
+        if w.unit_idx(here[i]) is .Some(ui) && ((w.units[ui].tgt ?? 0i32) != 0i32 || w.units[ui].ord is .Some(.Attack(_))) { busy = true; break }
+    }
+    let plan_pt = PointF { x: plan.x, z: plan.z }
+    let there = fl_off(lead, plan_pt) < 8.0
+    if busy { plan.t = fmax(plan.t, w.time - AI_FLEET_HUNT / 2.0) }
+    let met = match plan.seen { .Some(sn) => w.time - sn.t < 4.0 && fl_off(PointF { x: sn.x, z: sn.z }, plan_pt) > AI_FLEET_SAME, .None => false }
+    if (there && !busy) || met || w.time - plan.t > AI_FLEET_HUNT {
+        let goal: Option<PointF> = if w.time - plan.t > AI_FLEET_HUNT { .None } else { fl_next_goal(mut w, t, plan, here, lead, sea) }
+        match goal {
+            .None => { fl_set(mut plan, .Home, port, w.time); fl_sail(mut w, mut t, here, port, .Move); return }
+            .Some(gp) => {
+                if fl_off(gp, lead) < 3.0 { fl_set(mut plan, .Home, port, w.time); fl_sail(mut w, mut t, here, port, .Move); return }
+                plan.x = gp.x; plan.z = gp.z
+            }
+        }
+    }
+    let slow_cnt: u64 = 0u64
+    let gap = 14.0 + here.len().to_f64() / 2.0
+    for i in 0..here.len() { if w.unit_idx(here[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, lead) > gap { slow_cnt += 1u64 } }
+    if slow_cnt > 0u64 && !busy && slow_cnt < here.len() { fl_sail(mut w, mut t, here, lead, .Amove); return }
+    fl_sail(mut w, mut t, here, PointF { x: plan.x, z: plan.z }, .Amove)
+}
+
+priv fn fl_in_dock(w: World, plan: Fleet, uid: i32) -> bool {
+    if plan.mend is .Some(ms) { for i in 0..ms.len() { if ms[i].id == uid && w.time - ms[i].t < AI_FLEET_MENDING { return true } } }
+    false
+}
+
+priv fn fl_hide_fishers(mut w: World, mut t: AiTurn, foes: [i32], port: PointF) {
+    let scared: Vec<u64> = []
+    for i in 0..t.fishers.len() {
+        if w.unit_idx(t.fishers[i]) is .Some(ui) {
+            let moving = w.units[ui].ord is .Some(.Move(m)) && m.kind == .Move
+            let up = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            if !moving && fl_off(up, port) > AI_FLEET_SAME {
+                for fi in 0..foes.len() {
+                    if w.unit_idx(foes[fi]) is .Some(fui) && unit_domain(w.units[fui].type_id) != .Air && fl_off(PointF { x: w.units[fui].x, z: w.units[fui].z }, up) < 9.0 {
+                        scared.push(ui); break
+                    }
+                }
+            }
+        }
+    }
+    if scared.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, scared.view_of(), port.x, port.z, .Move) }
+}
+
+priv fn fl_quay_of(w: World, dock_x: f64, dock_z: f64, port: PointF) -> PointF {
+    let sea = w.nav.comp_at(port.x, port.z, DOM_WATER)
+    let best = port
+    let m: f64 = 1.0e9
+    let z = std.f64.floor(dock_z) - 7.0
+    while z <= dock_z + 7.0 {
+        let x = std.f64.floor(dock_x) - 7.0
+        while x <= dock_x + 7.0 {
+            let d = hypot(x + 0.5 - dock_x, z + 0.5 - dock_z)
+            if d < m && w.nav.comp_at(x, z, DOM_WATER) == sea && (w.nav.comp_at(x - 1.0, z, DOM_LAND) != 0i32 || w.nav.comp_at(x + 1.0, z, DOM_LAND) != 0i32 || w.nav.comp_at(x, z - 1.0, DOM_LAND) != 0i32 || w.nav.comp_at(x, z + 1.0, DOM_LAND) != 0i32) {
+                m = d; best = PointF { x: x + 0.5, z: z + 0.5 }
+            }
+            x = x + 1.0
+        }
+        z = z + 1.0
+    }
+    best
+}
+
+priv fn fl_mend(mut w: World, mut t: AiTurn, mut plan: Fleet, ships: [i32], dock_x: f64, dock_z: f64, port: PointF) {
+    let list: Vec<FleetMend> = []
+    if plan.mend is .Some(old) {
+        for i in 0..old.len() {
+            let item = old[i]
+            if w.unit_idx(item.id) is .Some(ui) && !w.units[ui].dead && w.units[ui].hp < w.units[ui].max * AI_FLEET_SOUND && w.time - item.t < AI_FLEET_STALE { list.push(item) }
+        }
+    }
+    for i in 0..ships.len() {
+        if w.unit_idx(ships[i]) is .Some(ui) && w.units[ui].hp < w.units[ui].max * AI_FLEET_HURT {
+            let has = false
+            for li in 0..list.len() { if list[li].id == ships[i] { has = true; break } }
+            if !has { list.push(FleetMend { id: ships[i], t: w.time }) }
+        }
+    }
+    if list.len() == 0u64 { plan.mend = .None; return }
+    let ids: Vec<i32> = []
+    let now: Vec<FleetMend> = []
+    for i in 0..list.len() { ids.push(list[i].id); if w.time - list[i].t < AI_FLEET_MENDING { now.push(list[i]) } }
+    plan.mend = .Some(move list)
+    let quay = fl_quay_of(w, dock_x, dock_z, port)
+    let late: Vec<u64> = []
+    let hurt_id: Option<i32> = .None
+    for i in 0..now.len() {
+        if w.unit_idx(now[i].id) is .Some(ui) {
+            let d = hypot(w.units[ui].x - quay.x, w.units[ui].z - quay.z)
+            let moving = w.units[ui].ord is .Some(.Move(m)) && m.kind == .Move
+            if d > 5.0 && !moving { late.push(ui) }
+            if hurt_id is .None && d < 6.0 { hurt_id = .Some(now[i].id) }
+        }
+    }
+    if late.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, late.view_of(), quay.x, quay.z, .Move) }
+    let .Some(hid) = hurt_id else { return }
+    if t.threat is .Some(_) { return }
+    let busy: i32 = 0i32
+    let dock_pt = PointF { x: dock_x, z: dock_z }
+    let candidates: Vec<(u64, f64)> = []
+    for i in 0..t.villagers.len() {
+        if w.unit_idx(t.villagers[i]) is .Some(vi) {
+            if w.units[vi].ord is .Some(.Target(to)) && to.kind == .Repair && ids.contains(to.id) { busy += 1i32 }
+            if match w.units[vi].ord { .None | .Some(.Gather(_)) => true, _ => false } {
+                let d = fl_off(PointF { x: w.units[vi].x, z: w.units[vi].z }, dock_pt)
+                if d < 30.0 { candidates.push((vi, d)) }
+            }
+        }
+    }
+    let need = imax(0i32, AI_FLEET_MENDERS - busy)
+    if need == 0i32 || candidates.len() == 0u64 { return }
+    let ci: u64 = 1u64
+    while ci < candidates.len() {
+        let key = candidates[ci]
+        let j = ci
+        while j > 0u64 && key.1 < candidates[j - 1u64].1 { candidates[j] = candidates[j - 1u64]; j -= 1u64 }
+        candidates[j] = key
+        ci += 1u64
+    }
+    let take = if candidates.len() < need.to_u64() { candidates.len() } else { need.to_u64() }
+    if take > 0u64 && ai_act(mut w, mut t, AI_SEND) {
+        for k in 0..take { give(mut w, candidates[k].0, .Some(.Target(TargetOrder { kind: .Repair, id: hid }))) }
+    }
+}
+
+priv fn fl_limit(t: AiTurn) -> i32 { if t.d.bands ?? false { 4i32 } else { AI_FLEET_MOST } }
+
+pub fn ai_wanted(w: World, t: AiTurn) -> i32 {
+    let p_u = t.pid.to_u64()
+    let age = w.players[p_u].age.to_u64()
+    let few = if w.map.kind == .Isles { AI_FLEET_WANTED_SEA[age] } else { AI_FLEET_WANTED_RIVER[age] }
+    let base = js_to_i32(js_round(few * (1.0 + ((faction_def(w.players[p_u].faction).ai.ship ?? 1.0) - 1.0) * AI_FLEET_FOND)))
+    let theirs: i32 = 0i32
+    if w.players[p_u].ai is .Some(ai) {
+        if ai.fleet is .Some(fl) { if fl.foes is .Some(fs) { for i in 0..fs.len() { theirs += fs[i].1 } } }
+    }
+    imin(fl_limit(t), imax(base, if age > 0u64 { theirs + 2i32 } else { 0i32 }))
+}
+
+priv fn fl_is_master(w: World, t: AiTurn, have: [i32]) -> bool {
+    match w.players[t.pid.to_u64()].ai {
+        .Some(ai) => match ai.fleet { .Some(fl) => fl.foes is .None || fl_strength(w, have, fl) > 1.5, .None => true }
+        .None => true
+    }
+}
+
+pub fn ai_ship_wishes(w: World, t: AiTurn) -> Vec<(UnitId, f64)> {
+    let p_u = t.pid.to_u64()
+    let have: Vec<i32> = []
+    let guns: i32 = 0i32
+    for i in 0..t.units.len() {
+        if w.unit_idx(t.units[i]) is .Some(ui) && fl_is_warship(w.units[ui].type_id) {
+            have.push(t.units[i])
+            if w.units[ui].type_id == .CannonGalleon { guns += 1i32 }
+        }
+    }
+    let out: Vec<(UnitId, f64)> = []
+    if have.len().to_i32() < ai_wanted(w, t) {
+        let foes: Vec<(UnitId, i32)> = match w.players[p_u].ai {
+            .Some(ai) => match ai.fleet { .Some(fl) => match fl.foes { .Some(fs) => fs.clone(), .None => [(.Galley, 3i32), (.FireShip, 1i32), (.TideRider, 1i32)] }, .None => [(.Galley, 3i32), (.FireShip, 1i32), (.TideRider, 1i32)] }
+            .None => [(.Galley, 3i32), (.FireShip, 1i32), (.TideRider, 1i32)]
+        }
+        let all: f64 = 0.0
+        for fi in 0..foes.len() { all += foes[fi].1.to_f64() }
+        if all == 0.0 { all = 1.0 }
+        let warships: [UnitId; 3] = [.Galley, .FireShip, .TideRider]
+        for wi in 0..3u64 {
+            let ut = warships[wi]
+            if unit_ok(w.players[p_u], ut) is .Some(_) { continue }
+            let cost = w.players[p_u].us[ut.index()].cost
+            let price = cost.f + cost.w + cost.g + cost.s
+            let deals: f64 = 0.0
+            let takes: f64 = 0.0
+            for fi in 0..foes.len() {
+                let nf = foes[fi].1.to_f64()
+                deals += (fl_harm_idx(w, p_u, ut, 0u64, foes[fi].0) * nf) / all
+                takes += (fl_harm_idx(w, 0u64, foes[fi].0, p_u, ut) * nf) / all
+            }
+            out.push((ut, ((deals * w.players[p_u].u_hp[ut.index()]) / fmax(0.5, takes) / price / price) * 200.0))
+        }
+        let best: f64 = 1.0e-9
+        for i in 0..out.len() { if out[i].1 > best { best = out[i].1 } }
+        for i in 0..out.len() { let share = out[i].1 / best; out[i] = (out[i].0, 0.4 + 5.0 * share * share) }
+    }
+    if t.no_land && have.len() > 4u64 && guns < 4i32 {
+        out.push((.CannonGalleon, if fl_is_master(w, t, have.view_of()) { 6.0 } else { 1.5 }))
+    }
+    out
+}
+
+pub fn ai_sea_is_clear(w: World, t: AiTurn, at: PointF) -> bool {
+    let .Some(ai) = w.players[t.pid.to_u64()].ai else { return true }
+    let .Some(plan) = ai.fleet else { return true }
+    let .Some(seen) = plan.seen else { return true }
+    if w.time - seen.t > AI_FLEET_FRESH { return true }
+    let ships: Vec<i32> = []
+    for i in 0..t.units.len() { if w.unit_idx(t.units[i]) is .Some(ui) && fl_is_warship(w.units[ui].type_id) { ships.push(t.units[i]) } }
+    ships.len() > 0u64 && fl_strength(w, ships.view_of(), plan) > AI_FLEET_SEEK && fl_off(PointF { x: plan.x, z: plan.z }, at) < 25.0
+}
+
+priv fn fl_command(mut w: World, mut t: AiTurn, ships: [i32]) {
+    let pid = t.pid
+    let p_u = pid.to_u64()
+    let docks: Vec<i32> = []
+    for i in 0..t.done.len() { if w.bld_idx(t.done[i]) is .Some(bi) && w.blds[bi].type_id == .Dock { docks.push(t.done[i]) } }
+    if docks.len() == 0u64 { return }
+    let .Some(dock_bi) = w.bld_idx(docks[0u64]) else { return }
+    let dock_x = w.blds[dock_bi].x
+    let dock_z = w.blds[dock_bi].z
+    let team = w.players[p_u].team
+    let first_pt: Option<PointF> = if ships.len() > 0u64 {
+        match w.unit_idx(ships[0u64]) { .Some(ui) => .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }), .None => .None }
+    } else if t.fishers.len() > 0u64 {
+        match w.unit_idx(t.fishers[0u64]) { .Some(ui) => .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }), .None => .None }
+    } else { w.nav.nearest(dock_x, dock_z, DOM_WATER, 0i32, team, 9i32) }
+    let .Some(fp) = first_pt else { return }
+    let plan: Fleet = match w.players[p_u].ai {
+        .Some(ai) => match ai.fleet { .Some(fl) => fl_clone_fleet(fl), .None => Fleet { step: .Rest, x: dock_x, z: dock_z, t: w.time } }
+        .None => Fleet { step: .Rest, x: dock_x, z: dock_z, t: w.time }
+    }
+    let sea = w.nav.comp_at(fp.x, fp.z, DOM_WATER)
+    let .Some(port) = fl_harbour(w, dock_x, dock_z, sea, team) else { fl_save_fleet(mut w, pid, move plan); return }
+    let foes: Vec<i32> = []
+    for ui in 0..w.units.len() {
+        let uo = w.units[ui].owner
+        if !w.units[ui].dead && uo != 0i32 && w.foe(pid, uo) && fl_is_sea_foe(w.units[ui].type_id) && w.units[ui].inside == 0i32 && sees_ref(w, pid, .Unit(ui)) {
+            foes.push(w.units[ui].id)
+        }
+    }
+    fl_remember(w, mut plan, foes.view_of(), sea)
+    if !ai_due(w, t, 2i32) { fl_save_fleet(mut w, pid, move plan); return }
+    fl_mend(mut w, mut t, mut plan, ships, dock_x, dock_z, port)
+    fl_hide_fishers(mut w, mut t, foes.view_of(), port)
+    let here: Vec<i32> = []
+    for i in 0..ships.len() { if plan.scout != .Some(ships[i]) && !fl_in_dock(w, plan, ships[i]) { here.push(ships[i]) } }
+    if here.len() == 0u64 { fl_scout_sea(mut w, mut t, mut plan, ships, sea); fl_save_fleet(mut w, pid, move plan); return }
+    let lead = fl_middle_units(w, here.view_of())
+    let close: Vec<i32> = []
+    for i in 0..foes.len() { if w.unit_idx(foes[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, lead) < AI_FLEET_FIGHT { close.push(foes[i]) } }
+    if close.len() > 0u64 {
+        t.hands.urgent = true
+        if fl_chances(w, here.view_of(), close.view_of()) < (if fl_off(lead, port) < AI_FLEET_NEAR { AI_FLEET_STAND } else { AI_FLEET_STAY }) {
+            fl_set(mut plan, .Home, port, w.time); fl_sail(mut w, mut t, here.view_of(), port, .Move); fl_save_fleet(mut w, pid, move plan); return
+        }
+    }
+    if plan.step == .Home {
+        let far_any = false
+        for i in 0..here.len() { if w.unit_idx(here[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, port) > AI_FLEET_NEAR { far_any = true; break } }
+        if far_any && w.time - plan.t < AI_FLEET_HUNT / 2.0 { fl_sail(mut w, mut t, here.view_of(), port, .Move); fl_save_fleet(mut w, pid, move plan); return }
+        fl_set(mut plan, .Rest, port, w.time)
+    }
+    if fl_trouble(w, t, docks.view_of(), foes.view_of()) is .Some(raid_pt) {
+        t.hands.urgent = true
+        let near_raid: Vec<i32> = []
+        for i in 0..foes.len() { if w.unit_idx(foes[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, raid_pt) < AI_FLEET_FIGHT { near_raid.push(foes[i]) } }
+        if fl_off(raid_pt, port) < AI_FLEET_NEAR || fl_chances(w, here.view_of(), near_raid.view_of()) > AI_FLEET_STAY {
+            fl_set(mut plan, .Guard, raid_pt, w.time); fl_sail(mut w, mut t, here.view_of(), raid_pt, .Amove)
+        } else { fl_sail(mut w, mut t, here.view_of(), port, .Move) }
+        fl_save_fleet(mut w, pid, move plan); return
+    }
+    let landing_opt: Option<PointF> = .None
+    if w.players[p_u].ai is .Some(ai) {
+        if ai.ferries is .Some(fs) { let ls = ai_landings_idx(w, fs.view_of()); if ls.len() > 0u64 { landing_opt = .Some(PointF { x: fs[ls[0u64]].x, z: fs[ls[0u64]].z }) } }
+        if landing_opt is .None && ai.pact is .Some(_) {
+            let ms = ai_mates(w, pid)
+            for mi in 0..ms.len() {
+                if w.players[ms[mi].to_u64()].ai is .Some(qai) {
+                    if qai.ferries is .Some(qfs) { let ls = ai_landings_idx(w, qfs.view_of()); if ls.len() > 0u64 { landing_opt = .Some(PointF { x: qfs[ls[0u64]].x, z: qfs[ls[0u64]].z }); break } }
+                }
+            }
+        }
+    }
+    if landing_opt is .Some(land_pt) {
+        if w.nav.nearest(land_pt.x, land_pt.z, DOM_WATER, sea) is .Some(at) {
+            fl_set(mut plan, .Escort, at, w.time); fl_sail(mut w, mut t, here.view_of(), PointF { x: plan.x, z: plan.z }, .Amove); fl_save_fleet(mut w, pid, move plan); return
+        }
+    }
+    fl_scout_sea(mut w, mut t, mut plan, ships, sea)
+    if plan.step == .Hunt { fl_hunt(mut w, mut t, mut plan, here.view_of(), lead, sea, port); fl_save_fleet(mut w, pid, move plan); return }
+    let enough = fmax(AI_FLEET_PACK, fmin(ai_wanted(w, t).to_f64(), fl_limit(t).to_f64()) * AI_FLEET_READY)
+    if plan.step == .Rest && w.time - plan.t > AI_FLEET_PAUSE && here.len().to_f64() >= enough {
+        if fl_next_goal(mut w, t, plan, here.view_of(), lead, sea) is .Some(gp) {
+            fl_set(mut plan, .Hunt, gp, w.time); fl_sail(mut w, mut t, here.view_of(), gp, .Amove); fl_save_fleet(mut w, pid, move plan); return
+        }
+    }
+    if plan.step != .Rest { fl_set(mut plan, .Rest, port, w.time) }
+    let dock_pt = PointF { x: dock_x, z: dock_z }
+    let nets: Vec<i32> = []
+    for i in 0..t.fishers.len() { if w.unit_idx(t.fishers[i]) is .Some(ui) && fl_off(PointF { x: w.units[ui].x, z: w.units[ui].z }, dock_pt) < 45.0 { nets.push(t.fishers[i]) } }
+    let m = if nets.len() > 0u64 { fl_middle_units(w, nets.view_of()) } else { port }
+    let at_opt = w.nav.nearest((m.x + port.x) / 2.0, (m.z + port.z) / 2.0, DOM_WATER, sea)
+    let calm: Vec<i32> = []
+    for i in 0..here.len() { if w.unit_idx(here[i]) is .Some(ui) && w.units[ui].ord is .None { calm.push(here[i]) } }
+    if ai_raid_from_water(w, t, sea, port, 25.0) is .Some(rp) && ai_due(w, t, 6i32) {
+        fl_sail(mut w, mut t, calm.view_of(), rp, .Amove)
+    } else if at_opt is .Some(at) && ai_due(w, t, 6i32) {
+        let far_calm: Vec<i32> = []
+        for i in 0..calm.len() { if w.unit_idx(calm[i]) is .Some(ui) && hypot(w.units[ui].x - at.x, w.units[ui].z - at.z) > 9.0 { far_calm.push(calm[i]) } }
+        fl_sail(mut w, mut t, far_calm.view_of(), at, .Amove)
+    }
+    fl_save_fleet(mut w, pid, move plan)
+}
+
+pub fn ai_manage_fleet(mut w: World, mut t: AiTurn) {
+    if !ai_has_fleet(w, t) { return }
+    let away = ai_helpers(w, t.pid)
+    let ships: Vec<i32> = []
+    for i in 0..t.units.len() {
+        let id = t.units[i]
+        if !away.contains(id) { if w.unit_idx(id) is .Some(ui) && fl_is_warship(w.units[ui].type_id) { ships.push(id) } }
+    }
+    fl_command(mut w, mut t, ships.view_of())
+}

@@ -1,0 +1,284 @@
+/// Exact battle state copy/paste for spectators matching `packages/sim/src/copy.ts`.
+namespace tyrants.sim
+
+pub fn runs_i32(a: [i32]) -> Vec<i32> {
+    let o: Vec<i32> = []; let len = a.len()
+    if len == 0u64 { return o }
+    let from: u64 = 0u64
+    for i in 1..(len + 1u64) {
+        if i == len || a[i] != a[from] { o.push(a[from]); o.push((i - from).to_i32()); from = i }
+    }
+    o
+}
+
+pub fn names_of(comp: [i32]) -> Vec<i32> {
+    let seen: Set<i32> = Set.new(); let out: Vec<i32> = []; let last: i32 = 0i32
+    for i in 0..comp.len() {
+        let c = comp[i]
+        if c != 0i32 && c != last {
+            if !seen.contains(c) { let _ = seen.insert(c); out.push(c) }
+            last = c
+        }
+    }
+    out
+}
+
+pub fn copy_world_json(w: World) -> str {
+    let more: str = "{\"fields\":["; let f_first = true
+    for i in 0..w.nav.fields.len() {
+        if w.tick - w.nav.fields[i].born < (if w.nav.fields[i].shut == w.nav.shut { 600i32 } else { 60i32 }) {
+            if !f_first { more.push(",") }; f_first = false
+            let fc = w.nav.fields[i].to_copy()
+            more.push("{\"born\":"); std.text.push_i64(mut more, fc.born.to_i64())
+            more.push(",\"dom\":"); std.text.push_i64(mut more, fc.dom.to_i64())
+            more.push(",\"goal\":"); std.text.push_i64(mut more, fc.goal.to_i64())
+            more.push(",\"level\":"); std.text.push_i64(mut more, fc.level.to_i64()); more.push(",\"rows\":[")
+            for r in 0..fc.rows.len() { if r > 0u64 { more.push(",") }; j_i32_arr(mut more, fc.rows[r].view_of()) }
+            more.push("],\"shut\":"); std.text.push_i64(mut more, fc.shut.to_i64())
+            more.push(",\"steps\":"); push_json_str(mut more, fc.steps)
+            more.push(",\"team\":"); std.text.push_i64(mut more, fc.team.to_i64()); more.push("}")
+        }
+    }
+    more.push("],\"names\":")
+    if w.nav.dirty {
+        more.push("[[],[],[]],\"old\":{\"changed\":"); more.push(if w.nav.changed { "true" } else { "false" }); more.push(",\"comp\":[")
+        j_i32_arr(mut more, runs_i32(w.nav.comp0.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, runs_i32(w.nav.comp1.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, runs_i32(w.nav.comp2.view_of()).view_of())
+        more.push("],\"opened\":"); j_i32_arr(mut more, w.nav.opened.view_of()); more.push("}")
+    } else {
+        more.push("[")
+        j_i32_arr(mut more, names_of(w.nav.comp0.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, names_of(w.nav.comp1.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, names_of(w.nav.comp2.view_of()).view_of()); more.push("]")
+    }
+    more.push(",\"paths\":["); let p_first = true
+    for i in 0..w.units.len() {
+        if w.units[i].path is .Some(path) {
+            if !p_first { more.push(",") }; p_first = false
+            more.push("["); std.text.push_i64(mut more, w.units[i].id.to_i64()); more.push(",[")
+            for j in 0..path.len() {
+                if j > 0u64 { more.push(",") }
+                more.push("["); push_js_f64(mut more, path[j].x); more.push(","); push_js_f64(mut more, path[j].z); more.push("]")
+            }
+            more.push("]]")
+        }
+    }
+    more.push("],\"shut\":"); std.text.push_i64(mut more, w.nav.shut.to_i64()); more.push(",\"vis\":[")
+    for i in 0..w.players.len() {
+        if i > 0u64 { more.push(",") }
+        if w.players[i].id != 0i32 { j_i32_arr(mut more, pack_runs(w.players[i].vis.view_of()).view_of()) } else { more.push("[]") }
+    }
+    more.push("],\"work\":["); let w_first = true
+    for i in 0..w.ress.len() {
+        if w.ress[i].wk != 0i32 || w.ress[i].wt is .Some(_) {
+            if !w_first { more.push(",") }; w_first = false
+            more.push("["); std.text.push_i64(mut more, w.ress[i].id.to_i64()); more.push(","); std.text.push_i64(mut more, w.ress[i].wk.to_i64()); more.push(",")
+            match w.ress[i].wk2 { .Some(v) => std.text.push_i64(mut more, v.to_i64()), .None => more.push("null") }
+            more.push(",")
+            match w.ress[i].wt { .Some(v) => std.text.push_i64(mut more, v.to_i64()), .None => more.push("null") }
+            more.push("]")
+        }
+    }
+    more.push("]}")
+    let out: str = ""; push_save_world_json(mut out, w, true, true, .Some(more)); out
+}
+
+priv fn is_whole_nonneg(n: std.json.DocNode) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && std.f64.trunc(x) == x && x >= 0.0, .None => false }
+}
+priv fn is_int_node(n: std.json.DocNode) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && std.f64.trunc(x) == x, .None => false }
+}
+priv fn is_finite_num(n: std.json.DocNode) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x), .None => false }
+}
+priv fn fills_runs(arr: std.json.DocNode, start: u64, step: u64, tiles: f64) -> bool {
+    if !arr.is_array() || arr.len() < start { return false }
+    let sum: f64 = 0.0
+    for idx in start..arr.len() {
+        let .Some(el) = arr.at(idx) else { return false }
+        if !is_whole_nonneg(el) { return false }
+        if ((idx - start) + 1u64) % step == 0u64 { sum += el.as_f64() ?? 0.0 }
+    }
+    sum == tiles
+}
+priv fn is_tile_list(arr: std.json.DocNode, tiles: f64) -> bool {
+    if !arr.is_array() { return false }
+    let it = arr.elems()
+    while it.next(arr) is .Some(el) { if !is_whole_nonneg(el) || (el.as_f64() ?? tiles) >= tiles { return false } }
+    true
+}
+
+priv fn read_copy_node(root: std.json.DocNode, w: World) -> bool {
+    if !root.is_object() || !(read_save_node(root, true) is .Ok) { return false }
+    let .Some(cfg) = root.get("cfg") else { return false }
+    let .Some(players) = root.get("players") else { return false }
+    if ((cfg.get("size") ?? cfg).as_f64() ?? -1.0) != w.n.to_f64() || players.len() != w.players.len() { return false }
+    let .Some(more) = root.get("more") else { return false }
+    if !more.is_object() { return false }
+    let tiles = (w.n * w.n).to_f64(); let tiles_u = (w.n * w.n).to_u64()
+    let .Some(paths) = more.get("paths") else { return false }
+    if !paths.is_array() { return false }
+    let pit = paths.elems()
+    while pit.next(paths) is .Some(entry) {
+        if !entry.is_array() || entry.len() < 2u64 { return false }
+        let .Some(idn) = entry.at(0u64) else { return false }
+        let .Some(path) = entry.at(1u64) else { return false }
+        if !is_whole_nonneg(idn) || !path.is_array() { return false }
+        let pt_it = path.elems()
+        while pt_it.next(path) is .Some(pt) {
+            if !pt.is_array() || pt.len() != 2u64 || !is_finite_num(pt.at(0u64) ?? pt) || !is_finite_num(pt.at(1u64) ?? pt) { return false }
+        }
+    }
+    let .Some(work) = more.get("work") else { return false }
+    if !work.is_array() { return false }
+    let wit = work.elems(); while wit.next(work) is .Some(el) { if !el.is_array() { return false } }
+    let .Some(vis) = more.get("vis") else { return false }
+    if !vis.is_array() || vis.len() != w.players.len() || !(vis.at(0u64) ?? vis).is_array() { return false }
+    for vi in 1..vis.len() { if !fills_runs(vis.at(vi) ?? vis, 1u64, 1u64, tiles) { return false } }
+    if !is_whole_nonneg(more.get("shut") ?? more) { return false }
+    let .Some(names) = more.get("names") else { return false }
+    if !names.is_array() || names.len() != 3u64 { return false }
+    for di in 0..3u64 {
+        let .Some(no) = names.at(di) else { return false }
+        if !no.is_array() { return false }
+        let max_c = no.len().to_f64(); let nit = no.elems()
+        while nit.next(no) is .Some(cn) { let c = cn.as_f64() ?? 0.0; if !is_whole_nonneg(cn) || c <= 0.0 || c > max_c { return false } }
+    }
+    if more.get("old") is .Some(old) {
+        let .Some(comp) = old.get("comp") else { return false }
+        if !old.is_object() || !comp.is_array() || comp.len() != 3u64 { return false }
+        for di in 0..3u64 { if !fills_runs(comp.at(di) ?? comp, 0u64, 2u64, tiles) { return false } }
+        if !(old.get("changed") ?? old).is_bool() || !is_tile_list(old.get("opened") ?? old, tiles) { return false }
+    }
+    let .Some(fields) = more.get("fields") else { return false }
+    if !fields.is_array() { return false }
+    let fit = fields.elems()
+    while fit.next(fields) is .Some(f) {
+        if !f.is_object() { return false }
+        let goal = f.get("goal") ?? f; let dom = f.get("dom") ?? f; let dom_v = dom.as_f64() ?? -1.0
+        let rows = f.get("rows") ?? f; let steps = f.get("steps") ?? f
+        if !is_whole_nonneg(goal) || (goal.as_f64() ?? tiles) >= tiles || !dom.is_number() || (dom_v != 0.0 && dom_v != 1.0 && dom_v != 2.0)
+            || !is_int_node(f.get("team") ?? f) || !is_int_node(f.get("born") ?? f)
+            || !is_whole_nonneg(f.get("shut") ?? f) || !is_whole_nonneg(f.get("level") ?? f)
+            || !rows.is_array() || rows.len() != 8u64 { return false }
+        let rit = rows.elems(); while rit.next(rows) is .Some(row) { if !is_tile_list(row, tiles) { return false } }
+        let .Some(st) = steps.as_str() else { return false }
+        if st.len() != tiles_u || !steps_of_a_field_valid(st) { return false }
+    }
+    true
+}
+
+pub fn read_copy(json: str, w: World) -> bool {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return false }
+    read_copy_node(doc.root(), w)
+}
+
+priv fn remap_comp_vec(mut comp: Vec<i32>, mut sizes: Vec<i32>, names: [i32]) {
+    let now_len = sizes.len()
+    if names.len() != now_len - 1u64 { return }
+    let same = true
+    for k in 0..names.len() { if names[k] != (k + 1u64).to_i32() { same = false; break } }
+    if same { return }
+    let next_size = Vec.filled<i32>(now_len, 0i32)
+    for k in 0..names.len() { let c = names[k].to_u64(); if c < next_size.len() { next_size[c] = sizes[k + 1u64] } }
+    sizes = move next_size
+    for i in 0..comp.len() { if comp[i] != 0i32 { comp[i] = names[(comp[i] - 1i32).to_u64()] } }
+}
+
+priv fn restore_comp_runs(mut comp: Vec<i32>, o: std.json.DocNode) -> Vec<i32> {
+    let size: Vec<i32> = [0i32]; let i: u64 = 0u64; let k: u64 = 0u64; let len = o.len()
+    while k + 1u64 < len {
+        let c = (o.at(k) ?? o).as_i64() ?? 0i64; let n = (o.at(k + 1u64) ?? o).as_i64() ?? 0i64
+        let c_i32 = c.to_i32(); let c_u = c.to_u64(); let n_u = n.to_u64()
+        let end = if i + n_u > comp.len() { comp.len() } else { i + n_u }
+        for j in i..end { comp[j] = c_i32 }
+        while size.len() <= c_u { size.push(0i32) }
+        if c_i32 != 0i32 { size[c_u] = size[c_u] + n.to_i32() }
+        i += n_u; k += 2u64
+    }
+    size
+}
+
+priv fn node_i32_vec(arr: std.json.DocNode) -> Vec<i32> {
+    let out: Vec<i32> = []; let it = arr.elems()
+    while it.next(arr) is .Some(el) { out.push((el.as_i64() ?? 0i64).to_i32()) }
+    out
+}
+
+pub fn paste_world_json(mut w: World, json: str) -> bool {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return false }
+    let root = doc.root()
+    if !read_copy_node(root, w) { return false }
+    let .Some(more) = root.get("more") else { return false }
+    w.nav = Nav.new(w.n, w.map.ter.clone())
+    for i in 0..w.occ.len() { w.occ[i] = 0i32 }
+    w.ent_reset(); w.units = []; w.blds = []; w.ress = []; w.finds = Finds.new(w.n); w.budget = 0i32
+    restore_from_node(mut w, root) catch { SaveParseError { .. } => return false }
+    for i in 0..w.units.len() {
+        if w.units[i].dead { w.ent_clear(w.units[i].id) }
+        w.units[i].px = w.units[i].x; w.units[i].pz = w.units[i].z
+    }
+    if more.get("paths") is .Some(paths) {
+        let pit = paths.elems()
+        while pit.next(paths) is .Some(entry) {
+            let uid_i = ((entry.at(0u64) ?? entry).as_i64() ?? -1i64).to_i32()
+            let .Some(pnode) = entry.at(1u64) else { continue }
+            let pts: Vec<PointF> = []; let pt_it = pnode.elems()
+            while pt_it.next(pnode) is .Some(pt) { pts.push(PointF { x: (pt.at(0u64) ?? pt).as_f64() ?? 0.0, z: (pt.at(1u64) ?? pt).as_f64() ?? 0.0 }) }
+            for ui in 0..w.units.len() { if w.units[ui].id == uid_i { w.units[ui].path = .Some(move pts); break } }
+        }
+    }
+    if more.get("work") is .Some(work) {
+        let wit = work.elems()
+        while wit.next(work) is .Some(entry) {
+            let rid = ((entry.at(0u64) ?? entry).as_i64() ?? -1i64).to_i32()
+            if w.res_idx(rid) is .Some(ri) {
+                w.ress[ri].wk = ((entry.at(1u64) ?? entry).as_i64() ?? 0i64).to_i32()
+                w.ress[ri].wk2 = match entry.at(2u64) { .Some(n) => if n.is_null() { .None } else { .Some((n.as_i64() ?? 0i64).to_i32()) }, .None => .None }
+                w.ress[ri].wt = match entry.at(3u64) { .Some(n) => if n.is_null() { .None } else { .Some((n.as_i64() ?? 0i64).to_i32()) }, .None => .None }
+            }
+        }
+    }
+    let tiles = (w.n * w.n).to_u64()
+    if more.get("vis") is .Some(vis) {
+        for i in 0..w.players.len() {
+            if w.players[i].id != 0i32 && vis.at(w.players[i].id.to_u64()) is .Some(vo) {
+                w.players[i].vis = unpack_runs(node_i32_vec(vo).view_of(), tiles)
+            }
+        }
+    }
+    w.nav.regions()
+    if more.get("old") is .Some(old) {
+        if old.get("comp") is .Some(ca) {
+            if ca.at(0u64) is .Some(o0) { w.nav.size0 = restore_comp_runs(mut w.nav.comp0, o0) }
+            if ca.at(1u64) is .Some(o1) { w.nav.size1 = restore_comp_runs(mut w.nav.comp1, o1) }
+            if ca.at(2u64) is .Some(o2) { w.nav.size2 = restore_comp_runs(mut w.nav.comp2, o2) }
+        }
+        w.nav.dirty = true; w.nav.dirty_dom = 7u8; w.nav.changed = match old.get("changed") { .Some(ch) => ch.as_bool() ?? false, .None => false }
+        w.nav.opened = match old.get("opened") { .Some(op) => node_i32_vec(op), .None => [] }
+    } else if more.get("names") is .Some(names) {
+        if names.at(0u64) is .Some(d0) { remap_comp_vec(mut w.nav.comp0, mut w.nav.size0, node_i32_vec(d0).view_of()) }
+        if names.at(1u64) is .Some(d1) { remap_comp_vec(mut w.nav.comp1, mut w.nav.size1, node_i32_vec(d1).view_of()) }
+        if names.at(2u64) is .Some(d2) { remap_comp_vec(mut w.nav.comp2, mut w.nav.size2, node_i32_vec(d2).view_of()) }
+    }
+    if more.get("shut") is .Some(sn) { w.nav.shut = (sn.as_i64() ?? 0i64).to_i32() }
+    let restored: Vec<Field> = []
+    if more.get("fields") is .Some(fields) {
+        let fit = fields.elems()
+        while fit.next(fields) is .Some(f) {
+            if f.get("rows") is .Some(rn) && (f.get("steps") ?? f).as_str() is .Some(steps) {
+                let rows: Vec<Vec<i32>> = []; let rit = rn.elems()
+                while rit.next(rn) is .Some(row) { rows.push(node_i32_vec(row)) }
+                let fc = FieldCopy {
+                    goal: ((f.get("goal") ?? f).as_i64() ?? 0i64).to_i32(), dom: ((f.get("dom") ?? f).as_i64() ?? 0i64).to_u8(),
+                    team: ((f.get("team") ?? f).as_i64() ?? 0i64).to_i32(), born: ((f.get("born") ?? f).as_i64() ?? 0i64).to_i32(),
+                    shut: ((f.get("shut") ?? f).as_i64() ?? 0i64).to_i32(), level: ((f.get("level") ?? f).as_i64() ?? 0i64).to_i32(), rows, steps,
+                }
+                restored.push(Field.from_copy(w.nav, fc))
+            }
+        }
+    }
+    w.nav.fields = move restored; rebuild_grid(mut w); true
+}

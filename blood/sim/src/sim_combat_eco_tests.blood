@@ -1,0 +1,186 @@
+/// Unit tests for damage, combat, gathering, construction, production, animals, and unit state machine. Zero `pub` items.
+namespace tyrants.sim
+
+priv fn ce_world(size: i32, facs: Vec<FactionId>, teams: Vec<i32>) -> World {
+    let ps: Vec<SeatConfig> = []
+    for i in 0..facs.len() { ps.push(SeatConfig { name: "P${i + 1u64}", faction: facs[i], color: faction_def(facs[i]).color, team: .Some(teams[i]) }) }
+    let cfg = BattleConfig { map: .Plains, size, land: .Some(3u8), seed: 42i32, players: ps, start: .Some(.Standard) }
+    let total = (size * size).to_u64(); let ter = Vec.filled<u8>(total, TER_GRASS)
+    let map = GameMap { kind: .Plains, seed: 42i32, n: size, ter: ter.clone(), hgt: Vec.filled<f32>(((size + 1i32) * (size + 1i32)).to_u64(), 0.0f32), starts: [], things: [] }
+    let hc = std.f64.ceil(size.to_f64() / 2.0).to_i32()
+    let players: Vec<Player> = [nature_player()]
+    for i in 0..cfg.players.len() { players.push(new_player(cfg, cfg.players[i], i.to_i32() + 1i32)) }
+    let w = World { cfg, n: size, limits: limits_of(size, .Some(3u8)), r: Rng.new(42i32 ^ 0x5bd1e995i32), map, nav: Nav.new(size, move ter), occ: Vec.filled<i32>(total, 0i32), ents: Map.new(), units: [], blds: [], ress: [], finds: Finds.new(size), projs: [], ev: [], nid: 1i32, tick: 0i32, time: 0.0, remap: [], over: .None, budget: 50000i32, hold: [], hc, head: Vec.filled<i32>((hc * hc).to_u64(), -1i32), nxt: [], players, circles: [] }
+    for pid in 1..w.players.len() { compute_stats(mut w, pid.to_i32()) }
+    w.nav.regions(); w
+}
+
+priv fn ce_step(mut w: World, ticks: i32) {
+    for _i in 0i32..ticks {
+        w.tick += 1i32; w.time = w.tick.to_f64() * DT; w.budget = 50000i32; rebuild_grid(mut w)
+        for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
+        for ui in 0..w.units.len() { w.units[ui].px = w.units[ui].x; w.units[ui].pz = w.units[ui].z; w.units[ui].mv = .Some(0u8) }
+        let b_ids: Vec<i32> = []; for bi in 0..w.blds.len() { b_ids.push(w.blds[bi].id) }
+        for k in 0..b_ids.len() { if w.bld_idx(b_ids[k]) is .Some(bi) { update_building(mut w, bi) } }
+        for ui in 0..w.units.len() { if !w.units[ui].dead { update_unit(mut w, ui) } }
+        update_projectiles(mut w)
+    }
+}
+priv fn ce_reveal(mut w: World, pid: i32) {
+    let p = pid.to_u64(); for i in 0..w.players[p].exp.len() { w.players[p].exp[i] = 1u8; w.players[p].vis[i] = 1u8 }
+}
+priv fn ce_approx(a: f64, b: f64, eps: f64 = 1.0e-6) -> bool { std.f64.abs(a - b) <= eps }
+
+test "height_at bilinear interpolation and damage modifiers" {
+    let w = ce_world(16i32, [.Iron, .Emerald], [1i32, 2i32]); let st = w.n + 1i32
+    w.map.hgt[(5i32 * st + 5i32).to_u64()] = 0.0f32; w.map.hgt[(5i32 * st + 6i32).to_u64()] = 1.0f32
+    w.map.hgt[(6i32 * st + 5i32).to_u64()] = 2.0f32; w.map.hgt[(6i32 * st + 6i32).to_u64()] = 3.0f32
+    assert ce_approx(height_at(w, 5.5, 5.5), 1.5) && ce_approx(height_at(w, -5.0, -5.0), 0.0)
+    let tgt = add_unit(mut w, .Militia, 2i32, 10.5, 10.5)
+    let base = fmax(1.0, 10.0 - w.players[2u64].u_m_ar[UnitId.Militia.index()])
+    assert ce_approx(damage_to(w, .Unit(tgt), Damage { atk: 10.0, bonus: Bonus.empty(), owner: 1i32, by: 0i32, h: 0.0 }), base)
+    assert ce_approx(damage_to(w, .Unit(tgt), Damage { atk: 10.0, bonus: Bonus.empty(), owner: 1i32, by: 0i32, h: 1.0 }), base * 1.25)
+    assert ce_approx(damage_to(w, .Unit(tgt), Damage { atk: 10.0, bonus: Bonus.empty(), owner: 1i32, by: 0i32, h: -1.0 }), base * 0.8)
+    let wall = add_building(mut w, .Wall, 2i32, 3i32, 3i32, true)
+    let bonus = Bonus.empty(); bonus.set(.Building, 10.0); bonus.set(.Wall, 20.0)
+    let exp_w = fmax(1.0, fmax(0.0, 50.0 - w.players[2u64].b_m_ar[BuildingId.Wall.index()]) * 0.7 + 30.0)
+    assert ce_approx(damage_to(w, .Building(wall), Damage { atk: 50.0, bonus, siege: true, owner: 1i32, by: 0i32, h: 0.0 }), exp_w)
+    assert ce_approx(damage_to(w, .Building(wall), Damage { atk: 0.0, bonus: Bonus.empty(), pierce: true, owner: 1i32, by: 0i32, h: 0.0 }), 1.0)
+}
+
+test "melee clash, ranged ballistics, splash, bomber pass-over, building fire, stealth & animals" {
+    let w = ce_world(32i32, [.Iron, .Iron], [1i32, 2i32])
+    let a = add_unit(mut w, .Militia, 1i32, 10.0, 10.0); let b = add_unit(mut w, .Militia, 2i32, 10.8, 10.0)
+    w.units[b].hp = 3.0; let b_id = w.units[b].id
+    give(mut w, a, .Some(.Attack(AttackOrder { id: b_id }))); ce_step(mut w, 25i32)
+    assert w.units[b].dead && w.players[1u64].stat.kills == 1i32 && w.players[2u64].stat.lost == 1i32
+    let clash = false; let die = false; let alarm = false
+    for i in 0..w.ev.len() { match w.ev[i] { .Clash { .. } => clash = true, .Die { id, .. } => if id == b_id { die = true }, .Alarm { p, b: ib, .. } => if p == 2i32 && !ib { alarm = true }, _ => () } }
+    assert clash && die && alarm
+
+    w.players[1u64].m.ballistics = 1.0
+    let arch = add_unit(mut w, .Archer, 1i32, 10.0, 10.0); let tgt = add_unit(mut w, .Militia, 2i32, 14.0, 10.0)
+    w.units[tgt].px = 14.0; w.units[tgt].pz = 9.9; w.units[tgt].mv = .Some(1u8)
+    let da = w.u_stats(1i32, .Archer)
+    shoot(mut w, .Unit(arch), .Unit(tgt), .Arrow, Damage { atk: da.atk, bonus: da.bonus, pierce: da.pierce, owner: 1i32, by: w.units[arch].id, h: 0.0 }, 0.0, 0.0)
+    assert w.projs.len() == 1u64 && w.projs[0u64].z > 10.0 && w.projs[0u64].total_t >= 0.12
+
+    w.projs = []
+    let ctr = add_unit(mut w, .Militia, 2i32, 20.0, 20.0); let edge = add_unit(mut w, .Militia, 2i32, 21.5, 20.0)
+    rebuild_grid(mut w); let chp0 = w.units[ctr].hp; let ehp0 = w.units[edge].hp
+    w.projs.push(Projectile { kind: .Rock, sx: 15.0, sz: 20.0, x: 20.0, z: 20.0, t: 0.99, total_t: 1.0, id: w.units[ctr].id, dmg: Damage { atk: 20.0, bonus: Bonus.empty(), siege: true, owner: 1i32, by: w.units[arch].id, h: 0.0 }, splash: 1.5, from: w.units[arch].id, fb: false, air: false, fa: false, n: 999i32 })
+    update_projectiles(mut w)
+    assert w.projs.len() == 0u64 && (chp0 - w.units[ctr].hp) > (ehp0 - w.units[edge].hp)
+    assert ce_approx(ehp0 - w.units[edge].hp, 20.0 * 0.55 - w.players[2u64].u_m_ar[UnitId.Militia.index()])
+
+    let bomber = add_unit(mut w, .Skybomber, 1i32, 10.0, 10.0)
+    w.units[bomber].dir = HALF_PI; w.units[bomber].aim = .Some(w.units[tgt].id); strike(mut w, bomber)
+    assert w.units[bomber].pass is .Value(_) && w.projs.len() >= 1u64
+    let i: i32 = 0i32; while i < 80i32 && w.units[bomber].pass is .Value(_) { w.tick += 1i32; let _ = fight(mut w, bomber, .Unit(tgt)); i += 1i32 }
+    assert w.units[bomber].pass is .Null
+
+    let w2 = ce_world(32i32, [.Iron, .Iron], [1i32, 2i32]); ce_reveal(mut w2, 1i32)
+    let tc = add_building(mut w2, .Tc, 1i32, 10i32, 10i32, true)
+    for _k in 0i32..4i32 { assert garrison_into(mut w2, add_unit(mut w2, .Villager, 1i32, 12.0, 12.0), .Building(tc)) }
+    let _ = add_unit(mut w2, .Militia, 2i32, 16.0, 12.0); rebuild_grid(mut w2)
+    w2.tick = 40i32 - w2.blds[tc].id; update_building(mut w2, tc)
+    assert w2.projs.len() == 3u64 && ce_approx(w2.blds[tc].cd, 2.0)
+
+    let shade = add_unit(mut w2, .ShadeAgent, 1i32, 10.0, 10.0); w2.tick = 50i32
+    hurt_unit(mut w2, shade, Damage { atk: 2.0, bonus: Bonus.empty(), owner: 2i32, by: 0i32, h: 0.0 }); assert w2.units[shade].last_atk == .Some(50.0)
+    let hunter = add_unit(mut w2, .Militia, 1i32, 15.0, 15.0); let prey = add_unit(mut w2, .Dryo, 0i32, 16.0, 15.0)
+    hurt_unit(mut w2, prey, Damage { atk: 1.0, bonus: Bonus.empty(), owner: 1i32, by: w2.units[hunter].id, h: 0.0 }); assert w2.units[prey].run is .Value(_)
+    let r1 = add_unit(mut w2, .WildRaptor, 0i32, 22.0, 22.0); let r2 = add_unit(mut w2, .WildRaptor, 0i32, 24.0, 22.0)
+    let vic = add_unit(mut w2, .Militia, 1i32, 21.0, 22.0); rebuild_grid(mut w2)
+    hurt_unit(mut w2, r1, Damage { atk: 1.0, bonus: Bonus.empty(), owner: 1i32, by: w2.units[vic].id, h: 0.0 })
+    assert w2.units[r1].foe == .Some(w2.units[vic].id) && w2.units[r2].foe == .Some(w2.units[vic].id)
+}
+
+test "gathering, fishing, construction, training, research, trade" {
+    let w = ce_world(32i32, [.Iron, .Emerald], [1i32, 2i32]); ce_reveal(mut w, 1i32)
+    let _ = add_building(mut w, .Tc, 1i32, 10i32, 10i32, true)
+    let v = add_unit(mut w, .Villager, 1i32, 14.5, 12.5)
+    let tree = add_res(mut w, .Tree, 15i32, 12i32, 100.0); let berry = add_res(mut w, .Berry, 16i32, 12i32, 125.0)
+    let gold = add_res(mut w, .Gold, 17i32, 12i32, 800.0); let stone = add_res(mut w, .Stone, 18i32, 12i32, 350.0)
+    let carcass = add_res(mut w, .Carcass, 0i32, 0i32, 100.0, .Some(14.5), .Some(12.5))
+    w.players[1u64].res.w = 0.0; give(mut w, v, .Some(.Gather(GatherOrder { id: w.ress[tree].id, res: .Tree }))); ce_step(mut w, 400i32); assert w.players[1u64].res.w >= 10.0
+    give(mut w, v, .Some(.Gather(GatherOrder { id: w.ress[berry].id, res: .Berry }))); ce_step(mut w, 60i32); assert w.ress[berry].amt < 125.0
+    give(mut w, v, .Some(.Gather(GatherOrder { id: w.ress[gold].id, res: .Gold }))); ce_step(mut w, 60i32); assert w.ress[gold].amt < 800.0
+    give(mut w, v, .Some(.Gather(GatherOrder { id: w.ress[stone].id, res: .Stone }))); ce_step(mut w, 60i32); assert w.ress[stone].amt < 350.0
+    w.units[v].x = 14.5; w.units[v].z = 12.5; give(mut w, v, .Some(.Gather(GatherOrder { id: w.ress[carcass].id, res: .Carcass }))); ce_step(mut w, 40i32); assert w.ress[carcass].amt < 100.0
+    let farm = add_building(mut w, .Farm, 1i32, 6i32, 10i32, true); w.blds[farm].food = 0.01
+    w.units[v].x = 7.5; w.units[v].z = 11.5; w.units[v].carry = .Null; w.players[1u64].res.w = 0.0
+    give(mut w, v, .Some(.Gather(GatherOrder { id: w.blds[farm].id, res: .Farm }))); ce_step(mut w, 5i32); assert ce_approx(w.blds[farm].food, 0.0)
+    w.players[1u64].res.w = 200.0; ce_step(mut w, 5i32); assert w.blds[farm].food > 100.0 && w.players[1u64].res.w < 200.0
+
+    let wf = ce_world(24i32, [.Iron, .Emerald], [1i32, 2i32])
+    for z in 0i32..24i32 { for x in 10i32..24i32 { let idx = (z * 24i32 + x).to_u64(); wf.map.ter[idx] = TER_WATER; wf.nav.ter[idx] = TER_WATER } }
+    wf.nav.change(); wf.nav.regions(); ce_reveal(mut wf, 1i32)
+    let dock = add_building(mut wf, .Dock, 1i32, 10i32, 10i32, true); wf.nav.regions()
+    let fish = add_res(mut wf, .Fish, 14i32, 11i32, 250.0); let ship = add_unit(mut wf, .FishingShip, 1i32, 13.5, 11.5)
+    assert find_drop(wf, ship, .F) is .Some(_) && wf.nav.touches(rect_of_ref(wf, .Building(dock)), 1u8, wf.nav.comp_at(13.5, 11.5, 1u8))
+    wf.players[1u64].res.f = 0.0; wf.players[1u64].ai_level = .Some(.Brutal)
+    give(mut wf, ship, .Some(.Gather(GatherOrder { id: wf.ress[fish].id, res: .Fish }))); ce_step(mut wf, 700i32)
+    assert wf.ress[fish].amt < 240.0 && wf.players[1u64].res.f >= 20.0 * diff_eco(.Brutal) - 0.1
+
+    let wc = ce_world(24i32, [.Iron, .Emerald], [1i32, 2i32]); ce_reveal(mut wc, 1i32)
+    let l1 = add_building(mut wc, .Lumber, 1i32, 10i32, 10i32, false); let v1 = add_unit(mut wc, .Villager, 1i32, 9.5, 11.0)
+    let _ = add_res(mut wc, .Tree, 14i32, 10i32, 100.0); let l1_id = wc.blds[l1].id
+    give(mut wc, v1, .Some(.Target(TargetOrder { kind: .Build, id: l1_id }))); wc.tick = 1i32
+    construct(mut wc, v1, TargetOrder { kind: .Build, id: l1_id }); let p1 = wc.blds[l1].prog
+    let l2 = add_building(mut wc, .Lumber, 1i32, 10i32, 16i32, false); let l2_id = wc.blds[l2].id
+    let bs: [u64; 3] = [add_unit(mut wc, .Villager, 1i32, 9.5, 17.0), add_unit(mut wc, .Villager, 1i32, 9.5, 17.5), add_unit(mut wc, .Villager, 1i32, 12.5, 17.0)]
+    for b in bs { construct(mut wc, b, TargetOrder { kind: .Build, id: l2_id }) }
+    wc.blds[l2].prog = 0.0; wc.tick = 2i32; for b in bs { construct(mut wc, b, TargetOrder { kind: .Build, id: l2_id }) }
+    assert ce_approx(wc.blds[l2].prog, p1 * (5.0 / 3.0), 1.0e-5)
+    wc.blds[l2].done = true; wc.blds[l1].prog = 0.9999; wc.tick = 3i32; construct(mut wc, v1, TargetOrder { kind: .Build, id: l1_id })
+    assert wc.blds[l1].done && wc.units[v1].ord is .Some(.Gather(go_o)) && go_o.res == .Tree
+    let house = add_building(mut wc, .House, 1i32, 4i32, 4i32, true); wc.blds[house].hp = 100.0; wc.players[1u64].res.w = 100.0
+    construct(mut wc, add_unit(mut wc, .Villager, 1i32, 3.5, 5.0), TargetOrder { kind: .Repair, id: wc.blds[house].id })
+    assert wc.blds[house].hp > 100.0 && ce_approx(100.0 - wc.players[1u64].res.w, building_def(.House).cost.w * 0.5 * (DT / 25.0))
+
+    let wp = ce_world(24i32, [.Iron, .Emerald], [1i32, 2i32])
+    let tc = add_building(mut wp, .Tc, 1i32, 10i32, 10i32, true); let tc_id = wp.blds[tc].id
+    wp.players[1u64].cap = 1i32; wp.players[1u64].pop = 1i32; wp.players[1u64].res = Purse { f: 500.0, w: 500.0, g: 500.0, s: 200.0 }
+    assert train(mut wp, 1i32, tc_id, .Villager) is .None && wp.players[1u64].res.f < 500.0
+    cancel(mut wp, 1i32, tc_id, 0i32); assert ce_approx(wp.players[1u64].res.f, 500.0)
+    assert train(mut wp, 1i32, tc_id, .Villager) is .None
+    if wp.blds[tc].q[0u64] is .Unit { id, c, .. } { wp.blds[tc].q[0u64] = .Unit { id, t: unit_def(.Villager).time ?? 25.0, c } }
+    update_building(mut wp, tc); assert wp.blds[tc].held == .Some(1u8) && wp.blds[tc].q.len() == 1u64
+    wp.players[1u64].cap = 5i32; set_rally(mut wp, 1i32, tc_id, 18.0, 12.0, .None); update_building(mut wp, tc)
+    assert wp.blds[tc].q.len() == 0u64 && wp.players[1u64].stat.trained == 1i32 && wp.players[1u64].pop == 2i32
+    wp.players[1u64].res.f = 500.0; let _ = add_building(mut wp, .House, 1i32, 4i32, 4i32, true); let _ = add_building(mut wp, .Mill, 1i32, 4i32, 8i32, true)
+    assert research(mut wp, 1i32, tc_id, .Age1) is .None && research(mut wp, 1i32, tc_id, .Age1) is .Some(_)
+    if wp.blds[tc].q[0u64] is .Tech { id, c, .. } { wp.blds[tc].q[0u64] = .Tech { id, t: tech_def(.Age1).time, c } }
+    update_building(mut wp, tc); assert wp.players[1u64].age == 1u8 && wp.players[1u64].has_tech(.Age1)
+    let _ = add_building(mut wp, .Market, 1i32, 16i32, 4i32, true)
+    let g0 = wp.players[1u64].res.g; let pr0 = wp.players[1u64].market.f; let fee = fmax(0.05, wp.players[1u64].m.fee)
+    assert trade(mut wp, 1i32, .F, true) is .None && ce_approx(wp.players[1u64].res.g, g0 - js_round(pr0 * (1.0 + fee))) && ce_approx(wp.players[1u64].market.f, pr0 + 3.0)
+    let g1 = wp.players[1u64].res.g; let pr1 = wp.players[1u64].market.f
+    assert trade(mut wp, 1i32, .F, false) is .None && ce_approx(wp.players[1u64].res.g, g1 + js_round(pr1 * (1.0 - fee))) && ce_approx(wp.players[1u64].market.f, pr1 - 3.0)
+}
+
+test "shaman healing conversion relic, skeleton expiry, garrison heal, animal wander & patrol" {
+    let w = ce_world(24i32, [.Iron, .Iron], [1i32, 2i32])
+    let shaman = add_unit(mut w, .Shaman, 1i32, 10.0, 10.0); let ally = add_unit(mut w, .Militia, 1i32, 11.0, 10.0)
+    w.units[ally].hp = 10.0; ce_step(mut w, 25i32); assert w.units[ally].hp > 10.0
+    let enemy = add_unit(mut w, .Militia, 2i32, 12.0, 10.0)
+    give(mut w, shaman, .Some(.Convert(ConvertOrder { id: w.units[enemy].id, p: 0.999 }))); ce_step(mut w, 2i32)
+    assert w.units[enemy].owner == 1i32 && w.players[1u64].stat.converted == 1i32
+    let shrine = add_building(mut w, .Shrine, 1i32, 6i32, 10i32, true)
+    let relic = add_res(mut w, .Relic, 10i32, 10i32, 0.0, .Some(10.2), .Some(10.0))
+    give(mut w, shaman, .Some(.Target(TargetOrder { kind: .Relic, id: w.ress[relic].id }))); ce_step(mut w, 120i32)
+    assert w.blds[shrine].relics == 1i32 && (w.units[shaman].relic ?? 0u8) == 0u8
+
+    let sk = add_unit(mut w, .Skeleton, 1i32, 10.0, 10.0); w.units[sk].life = .Some(0.08)
+    update_unit(mut w, sk); assert !w.units[sk].dead; update_unit(mut w, sk); assert w.units[sk].dead
+    let tc = add_building(mut w, .Tc, 1i32, 4i32, 4i32, true); let v = add_unit(mut w, .Villager, 1i32, 6.0, 6.0); w.units[v].hp = 10.0
+    assert garrison_into(mut w, v, .Building(tc)); update_unit(mut w, v); assert ce_approx(w.units[v].hp, 10.0 + 0.6 * DT * 5.0)
+    let deer = add_unit(mut w, .Dryo, 0i32, 14.0, 14.0); w.units[deer].wander = .Value(PointF { x: 15.0, z: 14.0 })
+    update_animal(mut w, deer); assert w.units[deer].x > 14.0 && ce_approx(w.units[deer].vcap ?? 0.0, 0.5)
+    let raptor = add_unit(mut w, .WildRaptor, 0i32, 18.0, 18.0); let meal = add_unit(mut w, .Militia, 1i32, 19.0, 18.0)
+    rebuild_grid(mut w); w.tick = 100i32 - w.units[raptor].id; update_animal(mut w, raptor); assert w.units[raptor].foe == .Some(w.units[meal].id)
+    let pu = add_unit(mut w, .Militia, 1i32, 12.0, 20.0)
+    give(mut w, pu, .Some(.Move(MoveOrder { kind: .Patrol, x: 12.1, z: 20.0, ax: .Some(16.0), az: .Some(20.0) }))); update_unit(mut w, pu)
+    assert w.units[pu].ord is .Some(.Move(mo)) && ce_approx(mo.x, 16.0) && ce_approx(mo.ax ?? 0.0, 12.1)
+}

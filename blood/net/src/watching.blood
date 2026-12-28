@@ -1,0 +1,275 @@
+/// Live spectator exact-copy sync matching `packages/net/src/match/watching.ts`.
+namespace tyrants.net
+
+pub const FAR: i64 = 400i64
+priv const MOST_WATCHERS: u64 = 12u64
+priv const FRESH_SEC: f64 = 10.0
+priv const AGAIN_SEC: f64 = 10.0
+priv const SAME_SEC: f64 = 30.0
+priv const PIECE_SEC: f64 = 0.1
+priv const REST_SEC: f64 = 5.0
+priv const SOON_SEC: f64 = 1.0
+priv const ASK_SEC: f64 = 3.0
+priv const PATIENT_SEC: f64 = 60.0
+priv const LEFT_SEC: f64 = 20.0
+
+pub fn new_service() -> Service {
+    Service { wants: std.Set.new(), turns: Map.new(), gave: Map.new(), copy: .None, packing: false, round: .None, began: -1.0e9 }
+}
+
+pub fn new_lookout() -> Lookout {
+    Lookout { early: false, copy: .None, heard: -1.0e9, got: -1.0e9, asked: 0i64, what: .None, at: -1.0e9, gap: 0.0, alone: 0.0, sum: .None, differs: false }
+}
+
+priv fn pow2_i64(exp: i64) -> f64 {
+    let out: f64 = 1.0
+    let i = 0i64
+    while i < exp && out < 1_000_000.0 { out *= 2.0; i += 1i64 }
+    out
+}
+
+pub fn hear_viewer(mut m: Match, from: str, name: str, at: Option<i64>) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let is_seated = for i in 0u64..l.seats.len() { if opt_str_eq(l.seats[i].p, from) { break true } } else { false }
+    if is_seated { m.lob = .Some(l); return }
+    let known = for i in 0u64..l.w.len() { if l.w[i].p == from { break true } } else { false }
+    let added = false
+    if !known {
+        if l.w.len() >= MOST_WATCHERS { m.lob = .Some(l); return }
+        let cleaned = clean_text(name, 20u64)
+        l.w.push(Viewer { p: from.clone(), n: cleaned.clone() })
+        if l.cfg_json is .None {
+            m.emit_note("${if cleaned.len() > 0u64 { cleaned } else { "Someone" }} is watching.")
+        }
+        added = true
+    }
+    m.lob = .Some(l)
+    if added { m.changed() }
+    if !m.playing { return }
+    let want_at = match at { .Some(a) => a, .None => return }
+    if want_at < m.base || want_at > m.top || m.top - want_at > FAR {
+        let _ = m.service.wants.insert(from.clone())
+    } else if m.now - (m.service.turns.get_cloned(from) ?? -1.0e9) > 0.8 {
+        let _ = m.service.turns.put(from.clone(), m.now)
+        send_turns(mut m, want_at, m.top, .Some([from.clone()]))
+    }
+}
+
+pub fn serve(mut m: Match) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let here: Vec<Viewer> = []
+    for i in 0u64..l.w.len() {
+        let v = l.w[i]
+        let seated = for j in 0u64..l.seats.len() { if opt_str_eq(l.seats[j].p, v.p) { break true } } else { false }
+        if m.here(.Some(v.p.clone())) && !seated { here.push(v.clone()) }
+    }
+    let dropped = here.len() < l.w.len()
+    if dropped {
+        for i in 0u64..l.w.len() {
+            let vp = l.w[i].p.clone()
+            let kept = for j in 0u64..here.len() { if here[j].p == vp { break true } } else { false }
+            if !kept {
+                let _ = m.service.wants.remove(vp)
+                let _ = m.service.turns.remove(vp)
+                let _ = m.service.gave.remove(vp)
+            }
+        }
+        l.w = here
+    }
+    m.lob = .Some(l)
+    if dropped { m.changed() }
+    if m.service.round is .None || !m.every(.Piece, PIECE_SEC) { return }
+    if move std.mem.replace(mut m.service.round, .None) is .Some(r) {
+        if r.i < r.d.len() {
+            m.send_to(.V { n: r.n, i: r.i.to_i64(), z: r.d.len().to_i64(), d: r.d[r.i].clone() }, .Some(r.to.clone()))
+            r.i += 1u64
+        }
+        if r.i < r.d.len() { m.service.round = .Some(r) }
+    }
+}
+
+priv fn start_copy_round_if_fresh(mut m: Match, to: Vec<str>) -> bool {
+    let (cn, cd, cat) = match m.service.copy { .Some(c) => (c.n, c.d.clone(), c.at), .None => return false }
+    let all_had = for i in 0u64..to.len() {
+        match m.service.gave.get_cloned(to[i]) { .Some(g) => if g.n != cn { break false }, .None => break false }
+    } else { true }
+    let max_age = if all_had { SAME_SEC } else { FRESH_SEC }
+    if m.now - cat < max_age && cn >= m.base && ((m.top - cn).to_f64()) < (FAR.to_f64()) * 0.75 {
+        m.service.round = .Some(CopyRound { to: to.clone(), i: 0u64, n: cn, d: cd })
+        m.service.began = m.now
+        for i in 0u64..to.len() {
+            let p = to[i].clone()
+            let _ = m.service.wants.remove(p)
+            let _ = m.service.gave.put(p, GaveCopy { at: m.now, n: cn })
+        }
+        return true
+    }
+    false
+}
+
+pub fn give_copy<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>) {
+    if m.service.wants.len() == 0u64 || m.service.packing || m.service.round is .Some(_) { return }
+    if m.now - m.service.began < REST_SEC { return }
+    let all_wants = m.service.wants.items()
+    let to: Vec<str> = []
+    for i in 0u64..all_wants.len() {
+        let p = all_wants[i].clone()
+        let last = match m.service.gave.get_cloned(p) { .Some(g) => g.at, .None => -1.0e9 }
+        if m.now - last > AGAIN_SEC { to.push(p) }
+    }
+    if to.len() == 0u64 || start_copy_round_if_fresh(mut m, to) { return }
+    let world_json = match world_copy(mut w) { .Some(c) => c, .None => return }
+    let paused_opt: Option<str> = match m.paused {
+        .Some(p) => if p == "You" { match m.my_seat() { .Some(s) => s.n, .None => .None } } else { .Some(p.clone()) }
+        .None => .None
+    }
+    let payload: str = "{\"paused\":"
+    match paused_opt { .Some(ps) => tyrants.sim.push_json_str(mut payload, ps), .None => payload.push("null") }
+    payload.push(",\"world\":$world_json}")
+    let piece = if m.link_piece > 0u64 { m.link_piece } else { WS_PIECE }
+    m.service.copy = .Some(PackedCopy { n: m.pos, d: split_chunks(squeeze(payload), piece), at: m.now })
+    let _ = start_copy_round_if_fresh(mut m, to)
+}
+
+pub fn see_room(mut m: Match, known: Option<Vec<Viewer>>, sum_wire: Option<(f64, f64)>) {
+    if known is .None {
+        m.refused = .Some("This battle cannot be watched, because its host has an older version of the game open.")
+        return
+    }
+    m.refused = .None
+    let (cfg_opt, l_speed, l_seed, l_n, l_seats) = match m.lob {
+        .Some(l) => (l.cfg_json.clone(), l.speed, l.seed, l.n, l.seats.clone())
+        .None => return
+    }
+    match cfg_opt {
+        .None => {
+            m.stale = .None
+            if !m.playing { m.log.clear(); let o = new_lookout(); o.early = true; m.lookout = o }
+        }
+        .Some(cfg_json) => {
+            let should_open = if m.playing { m.seed != .Some(l_seed) } else { m.stale != .Some(l_seed) && m.lookout.early }
+            if should_open {
+                let _ = open_battle(mut m, l_speed, l_seed, l_seats.view_of(), cfg_json)
+                m.lookout = new_lookout()
+            }
+            if m.playing && l_n - 1i64 > m.max { m.max = l_n - 1i64 }
+            if sum_wire is .Some(pair) && std.f64.is_finite(pair.0) && std.f64.is_finite(pair.1)
+                && pair.0 >= 0.0 && pair.0 <= 1_000_000_000.0 && pair.1 >= 0.0 && pair.1 <= 4_294_967_295.0
+            {
+                let st = pair.0.to_i64()
+                if m.lookout.sum is .None && (st > m.pos || m.sums.contains(st)) {
+                    m.lookout.sum = .Some((st, pair.1.to_u32()))
+                }
+            }
+        }
+    }
+}
+
+priv fn missing_turn(mut m: Match, seed: i64) -> Option<i64> {
+    if !m.playing { return if m.stale == .Some(seed) { .None } else { .Some(-1i64) } }
+    if m.seed != .Some(seed) { return .None }
+    if m.lookout.sum is .Some(pair) && m.pos >= pair.0 {
+        if m.sums.get_cloned(pair.0) is .Some(mine) && mine != pair.1 && !m.lookout.differs {
+            m.lookout.differs = true
+            m.emit_drift(.Watched, pair.0.to_i32(), 0i32)
+        }
+        m.lookout.sum = .None
+    }
+    let highest = if m.max > m.top - 1i64 { m.max } else { m.top - 1i64 }
+    if m.lookout.differs || highest - m.pos > FAR {
+        return if m.now - m.lookout.got > PATIENT_SEC { .Some(-1i64) } else { .None }
+    }
+    m.lookout.gap = if m.max >= m.top { if m.lookout.gap == 0.0 { m.now } else { m.lookout.gap } } else { 0.0 }
+    if m.lookout.gap != 0.0 && m.now - m.lookout.gap > 0.5 { .Some(m.top) } else { .None }
+}
+
+pub fn look_on(mut m: Match) {
+    if !m.link_up || m.refused is .Some(_) { return }
+    let my_id = opt_str_or_empty(m.link_id)
+    let (known, has_cfg, seed) = match m.lob {
+        .Some(l) => {
+            let k = for i in 0u64..l.w.len() { if l.w[i].p == my_id { break true } } else { false }
+            (k, l.cfg_json is .Some(_), l.seed)
+        }
+        .None => (false, false, 0i64)
+    }
+    let at: Option<i64> = if has_cfg { missing_turn(mut m, seed) } else { .None }
+    if known && at is .None { m.lookout.asked = 0i64; return }
+    if known && m.lookout.copy is .Some(_) && m.now - m.lookout.heard < ASK_SEC * 2.0 { return }
+    if at != m.lookout.what {
+        if m.lookout.what is .None && at == .Some(-1i64) { m.lookout.at = -1.0e9 }
+        m.lookout.asked = 0i64; m.lookout.what = at
+    }
+    let base = match at { .Some(a) => if a < 0i64 { ASK_SEC } else { SOON_SEC }, .None => ASK_SEC }
+    let wait = std.f64.min(PATIENT_SEC, base * pow2_i64(m.lookout.asked - 1i64))
+    if m.now - m.lookout.at < wait { return }
+    m.lookout.at = m.now; m.lookout.asked += 1i64
+    m.send(.W { n: m.who.name.clone(), at: at })
+}
+
+pub fn take_copy<W: MatchWorld + std.Storable>(
+    mut m: Match, mut w: Option<W>, n: i64, i: i64, z: i64, d: str,
+) {
+    let (l_speed, l_seed, l_n, l_seats, cfg_json) = match m.lob {
+        .Some(l) => match l.cfg_json { .Some(cj) => (l.speed, l.seed, l.n, l.seats.clone(), cj.clone()), .None => return }
+        .None => return
+    }
+    if (m.playing && n <= m.pos && !m.lookout.differs) || z <= 0i64 || i < 0i64 || i >= z { return }
+    let reset = match m.lookout.copy { .Some(c) => c.n != n || c.d.len().to_i64() != z, .None => true }
+    if reset {
+        if m.lookout.copy is .Some(c) && c.n > n { return }
+        let slots: Vec<Option<str>> = Vec.with_capacity(z.to_u64())
+        for _k in 0i64..z { slots.push(.None) }
+        m.lookout.copy = .Some(Incoming { n: n, d: slots, got: 0i64 })
+    }
+    m.lookout.heard = m.now
+    let c = match move std.mem.replace(mut m.lookout.copy, .None) { .Some(v) => v, .None => return }
+    if c.d[i.to_u64()] is .Some(_) { m.lookout.copy = .Some(c); return }
+    c.d[i.to_u64()] = .Some(d.clone()); c.got += 1i64
+    if c.got < z { m.lookout.copy = .Some(c); return }
+    let joined: str = ""
+    for idx in 0u64..c.d.len() { if c.d[idx] is .Some(part) { joined.push(part) } }
+    let copy_n = c.n
+    let dec_opt: Option<str> = try unsqueeze(joined)
+    let decoded_json = match dec_opt {
+        .Some(txt) => txt
+        .None => { m.fault("the battle from the host", "Failed to decompress spectator copy"); return }
+    }
+    if m.dead { return }
+    match m.lob { .Some(cur_l) => if cur_l.seed != l_seed || cur_l.cfg_json is .None { return }, .None => return }
+    let root = match parse_json_val(decoded_json) {
+        .Some(v) => if v.is_object() { v } else { m.fault("the battle from the host", "Spectator copy is not an object"); return }
+        .None => { m.fault("the battle from the host", "Invalid spectator copy JSON"); return }
+    }
+    let world_json = match root.get_view("world") {
+        .Some(wv) => std.json.Value.encode(wv)
+        .None => { m.fault("the battle from the host", "Spectator copy missing world"); return }
+    }
+    let paused_str = j_clean(root, "paused")
+    if m.playing && w is .Some(_) {
+        if !world_paste(mut w, world_json) { m.fault("the battle from the host", "Failed to paste spectator copy"); return }
+    } else {
+        let saved_log = std.mem.replace(mut m.log, Map.new())
+        let ok = open_battle(mut m, l_speed, l_seed, l_seats.view_of(), cfg_json, .Some(world_json))
+        m.log = saved_log
+        if !ok { return }
+        m.top = 0i64; m.pos = 0i64
+    }
+    let fresh_o = new_lookout(); fresh_o.got = m.now; m.lookout = fresh_o
+    go_on_from(mut m, copy_n)
+    if l_n - 1i64 > m.max { m.max = l_n - 1i64 }
+    m.paused = if paused_str.len() > 0u64 { .Some(paused_str) } else { .None }
+    m.emit_state()
+}
+
+pub fn why_still(mut m: Match) -> Option<str> {
+    let played = match m.lob {
+        .Some(l) => for i in 0u64..l.seats.len() {
+            if l.seats[i].k == .Human && m.here(l.seats[i].p) { break true }
+        } else { false }
+        .None => false
+    }
+    if played { m.lookout.alone = 0.0; return .None }
+    if m.lookout.alone == 0.0 { m.lookout.alone = m.now }
+    if m.now - m.lookout.alone < LEFT_SEC { .Some("Waiting for the players…") } else { .Some("Everyone has left this battle.") }
+}

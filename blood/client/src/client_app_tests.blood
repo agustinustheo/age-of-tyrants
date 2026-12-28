@@ -1,0 +1,118 @@
+/// Tests for CLI arg parsing, GameController skirmish/watch/save cycles,
+/// and headless `ui.Scene` layout verification for `.Battle` and `.WatchBattle`.
+namespace tyrants.client
+
+test "cli arg parser handles all launch flags" {
+    let o = parse_cli_args(["--headless-render", "out.png", "--screen", "battle", "--ticks", "45", "--width", "1440", "--height", "900", "--mute", "--skirmish", "--watch"])
+    assert o.headless_out == .Some("out.png") && o.screen == "battle" && o.ticks == 45u32 && o.width == 1440u32 && o.height == 900u32 && o.mute && o.skirmish && o.watch
+    let n = parse_cli_args(["--server", "http://127.0.0.1:5173", "--join", "AB12C", "--watch-room", "XY99Z", "--load", "/tmp/b.json", "--help"])
+    assert n.server_url == .Some("http://127.0.0.1:5173") && n.join_code == .Some("AB12C") && n.watch_room == .Some("XY99Z") && n.load_path == .Some("/tmp/b.json") && n.show_help
+}
+
+test "skirmish gameplay cycle select place train move steady save reload checksum" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let g = GameController.new_with_assets(false)
+        let _ = g.handle_msg(.LaunchSkirmish)
+        assert g.ui.place == .Battle && g.world is .Some(_)
+        let tc_id: i32 = 0i32; let vil_id: i32 = 0i32; let tc_tx: i32 = 10i32; let tc_tz: i32 = 10i32
+        let vil_x: f64 = 10.0; let vil_z: f64 = 10.0
+        if g.world is .Some(w) {
+            for i in 0..w.blds.len() {
+                if !w.blds[i].dead && w.blds[i].owner == 1i32 && w.blds[i].type_id == .Tc {
+                    tc_id = w.blds[i].id; tc_tx = w.blds[i].tx; tc_tz = w.blds[i].tz; break
+                }
+            }
+            for i in 0..w.units.len() {
+                if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager {
+                    vil_id = w.units[i].id; vil_x = w.units[i].x; vil_z = w.units[i].z; break
+                }
+            }
+        }
+        assert tc_id != 0i32 && vil_id != 0i32
+        g.selected_ids = [vil_id]
+        g.refresh_hud()
+        assert g.hud.sel.has_villagers && g.hud.sel.build_btns.len() > 0u64
+
+        let found_tile: Option<(i32, i32)> = .None
+        if g.world is .Some(w) {
+            let dz: i32 = -8i32
+            while dz <= 8i32 && found_tile is .None {
+                let dx: i32 = -8i32
+                while dx <= 8i32 && found_tile is .None {
+                    if w.can_place(.House, tc_tx + dx, tc_tz + dz, 0u8, 1i32) { found_tile = .Some((tc_tx + dx, tc_tz + dz)) }
+                    dx += 1i32
+                }
+                dz += 1i32
+            }
+        }
+        let placed_ok = if found_tile is .Some(tile) {
+            g.issue_cmd(.Place { building: .House, turned: 0u8, tiles: [tile.0, tile.1], builders: [vil_id], queue: false }) is .Ok
+        } else { false }
+        assert placed_ok
+
+        g.selected_ids = [tc_id]
+        let _ = g.handle_msg(.TrainUnit(.Villager))
+        g.refresh_hud()
+        assert g.hud.sel.queue.len() >= 1u64
+        let _ = g.issue_cmd(.Move { units: [vil_id], x: vil_x + 2.0, z: vil_z + 1.0, kind: .Move, form: .Some(.Line), queue: false })
+        let _ = g.handle_msg(.SetSteadyFocus(.Some(.W)))
+        g.refresh_hud()
+        assert g.hud.steady_focus == .Some(.W)
+
+        g.advance_ticks(60u32)
+        let saved_json = ""
+        let sum_before: u32 = 0u32
+        if g.world is .Some(w) { assert w.tick == 60i32; saved_json = w.save_json(); sum_before = w.sum() }
+        assert saved_json.len() > 100u64
+
+        let tmp = try { std.test.TempDir.with_prefix("tyrants-app-test-")? } catch { std.sys.IoError { .. } => { g.shutdown(); assert false; return } }
+        defer std.test.TempDir.close_quiet(move tmp)
+        let save_path = "${tmp.path()}/battle.json"
+        let save_bytes: Vec<u8> = []
+        for bi in 0..std.text.len(saved_json) { save_bytes.push(std.text.byte(saved_json, bi)) }
+        let wr = try std.sys.Fs.write(save_path, save_bytes)
+        assert wr is .Ok(_)
+
+        let g2 = GameController.new_with_assets(false)
+        assert g2.load_save(save_path)
+        let sum_after = match g2.world { .Some(w2) => w2.sum(), .None => 0u32 }
+        assert sum_after == sum_before
+        g.shutdown(); g2.shutdown()
+    }
+}
+
+test "watch mode director does not mutate sim and battle/watch HUD pass ui.lint_layout" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let g_watch = GameController.new_with_assets(false)
+        g_watch.ui.setup = SetupDraft.default_watch()
+        g_watch.set_viewport(1280u64, 544u64, 132u64)
+        let _ = g_watch.handle_msg(.LaunchWatch)
+        assert g_watch.ui.place == .WatchBattle
+
+        let w_ref = tyrants.sim.World.new(g_watch.ui.setup.to_battle_config())
+        for _t in 0..60u64 { w_ref.step() }
+        g_watch.advance_ticks(60u32)
+        if g_watch.world is .Some(w) { assert w.sum() == w_ref.sum() }
+        g_watch.refresh_hud()
+        assert g_watch.hud.players.len() == 2u64
+
+        let scene = ui.Scene.open<UiMsg>(4096, 1280.0, 800.0)
+        let sh = ui.FakeShell {}
+        let cfg_lint = ui.LayoutLintConfig { viewport: ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 } }
+        let _ = scene.step_with(AppViewModel { ui: g_watch.ui.clone(), hud: g_watch.hud.clone() }, mut sh, ui.OutlineText {}, draw_root)
+        assert ui.lint_layout(scene, cfg_lint).len() == 0u64
+
+        let g_bat = GameController.new_with_assets(false)
+        g_bat.set_viewport(1280u64, 576u64, 132u64)
+        let _ = g_bat.handle_msg(.LaunchSkirmish)
+        if g_bat.world is .Some(w) {
+            for i in 0..w.units.len() {
+                if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager { g_bat.selected_ids = [w.units[i].id]; break }
+            }
+        }
+        g_bat.refresh_hud()
+        let _ = scene.step_with(AppViewModel { ui: g_bat.ui.clone(), hud: g_bat.hud.clone() }, mut sh, ui.OutlineText {}, draw_root)
+        assert ui.lint_layout(scene, cfg_lint).len() == 0u64
+        g_watch.shutdown(); g_bat.shutdown()
+    }
+}

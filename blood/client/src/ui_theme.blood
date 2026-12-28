@@ -1,0 +1,200 @@
+/// Warm parchment, iron, gilded amber, and tyrant crimson UI theme palette and shared style/format helpers
+/// matching Age of Tyrants (`apps/web/src/page/theme.ts`).
+namespace tyrants.client
+
+pub struct UiPalette {
+    pub bg: ui.Color
+    pub bg_deep: ui.Color
+    pub surface: ui.Color
+    pub surface_alt: ui.Color
+    pub border: ui.Color
+    pub border_strong: ui.Color
+    pub accent: ui.Color
+    pub accent_dim: ui.Color
+    pub accent_soft: ui.Color
+    pub crimson: ui.Color
+    pub crimson_hover: ui.Color
+    pub crimson_press: ui.Color
+    pub text: ui.Color
+    pub muted: ui.Color
+    pub ok: ui.Color
+    pub ok_bg: ui.Color
+    pub warn: ui.Color
+    pub warn_bg: ui.Color
+    pub danger: ui.Color
+    pub danger_bg: ui.Color
+    pub backdrop: ui.Color
+    pub faction_cloth: ui.Color
+    pub faction_stone: ui.Color
+}
+
+pub fn color_from_hex(hex: str) -> ui.Color {
+    let c = parse_hex_rgba(hex)
+    ui.Color.srgb(c.r, c.g, c.b, c.a.to_f32() / 255.0)
+}
+
+pub fn ui_palette() -> UiPalette {
+    UiPalette {
+        bg: ui.Color.from_rgb(0x161310u32, 1.0),
+        bg_deep: ui.Color.from_rgb(0x0f0c0au32, 1.0),
+        surface: ui.Color.from_rgb(0x241e18u32, 1.0),
+        surface_alt: ui.Color.from_rgb(0x302820u32, 1.0),
+        border: ui.Color.from_rgb(0x463b30u32, 1.0),
+        border_strong: ui.Color.from_rgb(0x736048u32, 1.0),
+        accent: ui.Color.from_rgb(0xc9a227u32, 1.0),
+        accent_dim: ui.Color.from_rgb(0x8e721bu32, 1.0),
+        accent_soft: ui.Color.from_rgb(0x352b16u32, 1.0),
+        crimson: ui.Color.from_rgb(0xa62b1fu32, 1.0),
+        crimson_hover: ui.Color.from_rgb(0xbe3426u32, 1.0),
+        crimson_press: ui.Color.from_rgb(0x872117u32, 1.0),
+        text: ui.Color.from_rgb(0xece6d6u32, 1.0),
+        muted: ui.Color.from_rgb(0x9f9584u32, 1.0),
+        ok: ui.Color.from_rgb(0x63c07eu32, 1.0),
+        ok_bg: ui.Color.from_rgb(0x1c3424u32, 1.0),
+        warn: ui.Color.from_rgb(0xe0ad3bu32, 1.0),
+        warn_bg: ui.Color.from_rgb(0x382a13u32, 1.0),
+        danger: ui.Color.from_rgb(0xdf5f52u32, 1.0),
+        danger_bg: ui.Color.from_rgb(0x3a1c19u32, 1.0),
+        backdrop: ui.Color.from_rgb(0x0a0806u32, 0.80),
+        faction_cloth: ui.Color.from_rgb(0xa32c1eu32, 1.0),
+        faction_stone: ui.Color.from_rgb(0x46423fu32, 1.0),
+    }
+}
+
+pub fn ui_palette_for(f: tyrants.sim.FactionId) -> UiPalette {
+    let p = ui_palette()
+    let stone_rgb = match f {
+        .Iron => 0x46423fu32
+        .Emerald => 0x4c4a35u32
+        .Ivory => 0x75664du32
+        .Pale => 0x3e3f45u32
+        .Frost => 0x515b62u32
+        .Sapphire => 0x434d58u32
+        .Jade => 0x5a4740u32
+        .Sky => 0x655641u32
+    }
+    let cloth_rgb = match f {
+        .Sky => 0xa85f12u32
+        .Frost => 0x2f7ba8u32
+        .Jade => 0x2d7d5au32
+        .Ivory => 0x0f766du32
+        .Iron => 0xa32c1eu32
+        .Emerald => 0x2a7343u32
+        .Sapphire => 0x2a52a8u32
+        .Pale => 0x744096u32
+    }
+    UiPalette {
+        faction_cloth: ui.Color.from_rgb(cloth_rgb, 1.0),
+        faction_stone: ui.Color.from_rgb(stone_rgb, 1.0),
+        ..p
+    }
+}
+
+/// Shared cost formatter used across setup, tech tree, and in-battle HUD.
+pub fn format_cost_str(c: tyrants.sim.Cost) -> str {
+    let out: str = ""
+    if c.has_f && c.f > 0.0 { out.push("${c.f.to_i32()}F") }
+    if c.has_w && c.w > 0.0 {
+        if out.len() > 0u64 { out.push(" ") }
+        out.push("${c.w.to_i32()}W")
+    }
+    if c.has_g && c.g > 0.0 {
+        if out.len() > 0u64 { out.push(" ") }
+        out.push("${c.g.to_i32()}G")
+    }
+    if c.has_s && c.s > 0.0 {
+        if out.len() > 0u64 { out.push(" ") }
+        out.push("${c.s.to_i32()}S")
+    }
+    if out.len() == 0u64 { "Free" } else { out }
+}
+
+/// Shared `M:SS` or `MM:SS` duration formatter.
+pub fn fmt_clock(sec: f64, pad_min: bool) -> str {
+    let whole = if sec < 0.0 { 0i64 } else { sec.to_i64() }
+    let mins = whole / 60i64
+    let secs = whole % 60i64
+    let ms = if pad_min && mins < 10i64 { "0${mins}" } else { "${mins}" }
+    let ss = if secs < 10i64 { "0${secs}" } else { "${secs}" }
+    "${ms}:${ss}"
+}
+
+pub fn box_style(bg: ui.Color, border: ui.Color, radius: f32, pad: ui.Insets) -> ui.Style {
+    ui.Style { bg: .Some(bg), border: .Some(border), border_w: 1.0, radius, pad }
+}
+
+pub fn root_screen_style(p: UiPalette, pad_pt: f32) -> ui.Style {
+    ui.Style { bg: .Some(p.bg_deep), color: .Some(p.text), pad: ui.Insets.all(pad_pt) }
+}
+
+pub fn panel_style(p: UiPalette) -> ui.Style {
+    ui.Style { bg: .Some(p.bg), color: .Some(p.text), border: .Some(p.border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(16.0) }
+}
+
+pub fn card_style(p: UiPalette) -> ui.Style {
+    ui.Style { bg: .Some(p.surface), color: .Some(p.text), border: .Some(p.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(12.0) }
+}
+
+pub fn card_selected_style(p: UiPalette, accent: ui.Color) -> ui.Style {
+    ui.Style { bg: .Some(ui.Color.over_srgb(p.surface, accent, 0.14)), color: .Some(p.text), border: .Some(accent), border_w: 1.5, radius: 8.0, pad: ui.Insets.all(12.0) }
+}
+
+priv fn make_btn(bg: ui.Color, hbg: ui.Color, pbg: ui.Color, fg: ui.Color, bd: ui.Color, px: f32, py: f32, pt: f32, rad: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(bg), hover_bg: .Some(hbg), pressed_bg: .Some(pbg), color: .Some(fg),
+        border: .Some(bd), border_w: 1.0, radius: rad, pad: ui.Insets.xy(px, py),
+        font: ui.Font { size_pt: pt }, text_align: .Some(.Center), animate: true,
+    }
+}
+
+pub fn btn_primary_style(p: UiPalette) -> ui.Style {
+    ui.Style { hover_border: .Some(ui.Color.mix_srgb(p.accent, p.text, 0.25)), ..make_btn(p.crimson, p.crimson_hover, p.crimson_press, p.text, p.accent, 18.0, 10.0, 14.0, 8.0) }
+}
+
+pub fn btn_secondary_style(p: UiPalette) -> ui.Style {
+    ui.Style { hover_border: .Some(p.accent_dim), ..make_btn(p.surface_alt, ui.Color.over_srgb(p.surface_alt, p.text, 0.08), ui.Color.over_srgb(p.surface_alt, p.bg_deep, 0.22), p.text, p.border_strong, 14.0, 8.0, 13.0, 8.0) }
+}
+
+pub fn btn_active_style(p: UiPalette) -> ui.Style {
+    make_btn(p.accent_soft, ui.Color.over_srgb(p.accent_soft, p.accent, 0.14), ui.Color.over_srgb(p.accent_soft, p.bg_deep, 0.18), p.accent, p.accent, 14.0, 8.0, 13.0, 8.0)
+}
+
+pub fn btn_ghost_style(p: UiPalette) -> ui.Style {
+    ui.Style { hover_color: .Some(p.text), ..make_btn(ui.Color.clear(), ui.Color.over_srgb(p.bg, p.text, 0.07), ui.Color.over_srgb(p.bg, p.text, 0.14), p.muted, p.border, 12.0, 7.0, 12.5, 8.0) }
+}
+
+pub fn btn_danger_style(p: UiPalette) -> ui.Style {
+    make_btn(p.danger_bg, ui.Color.over_srgb(p.danger_bg, p.danger, 0.22), ui.Color.over_srgb(p.danger_bg, p.bg_deep, 0.25), p.danger, p.danger, 12.0, 7.0, 12.5, 8.0)
+}
+
+pub fn compact_btn_style(p: UiPalette, active: bool) -> ui.Style {
+    let bg = if active { p.accent_soft } else { p.surface_alt }
+    make_btn(bg, ui.Color.over_srgb(bg, p.accent, 0.14), p.bg_deep, if active { p.accent } else { p.text }, if active { p.accent } else { p.border_strong }, 6.0, 4.0, 11.0, 6.0)
+}
+
+pub fn tiny_btn_style(p: UiPalette, active: bool) -> ui.Style {
+    make_btn(if active { p.accent_soft } else { p.bg }, p.surface_alt, p.bg_deep, if active { p.accent } else { p.muted }, if active { p.accent } else { p.border }, 5.0, 3.0, 10.5, 5.0)
+}
+
+pub fn badge_style(bg: ui.Color, fg: ui.Color, border: ui.Color) -> ui.Style {
+    ui.Style {
+        bg: .Some(bg), color: .Some(fg), border: .Some(border), border_w: 1.0,
+        radius: 999.0, corners: .Capsule, pad: ui.Insets.xy(8.0, 2.0), font: ui.Font { size_pt: 11.0 },
+    }
+}
+
+pub fn heading_style(p: UiPalette, size_pt: f32) -> ui.Style { ui.Style { color: .Some(p.accent), font: ui.Font { size_pt } } }
+pub fn body_style(p: UiPalette, size_pt: f32) -> ui.Style { ui.Style { color: .Some(p.text), font: ui.Font { size_pt } } }
+pub fn muted_style(p: UiPalette, size_pt: f32) -> ui.Style { ui.Style { color: .Some(p.muted), font: ui.Font { size_pt } } }
+
+pub fn field_style(p: UiPalette) -> ui.Style {
+    ui.Style {
+        bg: .Some(p.bg_deep), color: .Some(p.text), caret_ink: .Some(p.accent),
+        border: .Some(p.border_strong), hover_border: .Some(p.accent_dim),
+        border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(10.0, 6.0), font: ui.Font { size_pt: 13.0 },
+    }
+}
+
+pub fn faction_swatch_style(color: ui.Color, border: ui.Color) -> ui.Style {
+    ui.Style { bg: .Some(color), border: .Some(border), border_w: 1.0, radius: 4.0 }
+}

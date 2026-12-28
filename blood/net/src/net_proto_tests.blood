@@ -1,0 +1,309 @@
+/// Unit tests for `tyrants.net` protocol, crypto, compression, room rules, and WS helpers. Zero `pub` items.
+namespace tyrants.net
+
+priv fn repeat_str(s: str, count: u64) -> str {
+    let out: str = ""
+    for _i in 0u64..count { out.push(s) }
+    out
+}
+
+priv fn must_unsqueeze(b64: str) -> str {
+    unsqueeze(b64) catch {
+        std.Malformed { .. }
+        | std.compress.gzip.Error.BadMagic | std.compress.gzip.Error.Corrupt
+        | std.compress.gzip.Error.Truncated | std.compress.gzip.Error.ChecksumMismatch
+        | std.compress.gzip.Error.OutputTooLarge => { assert false; "" }
+    }
+}
+
+test "sha256 matches Node crypto vectors" {
+    assert sha256_hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert sha256_hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert sha256_hex("Zoë 🦖") == "76410a9f9cee756a0c98be0927bfedb1be5226e12c2cc92ac4ca9b633ad4af97"
+    assert sha256_hex(repeat_str("x", 55u64)) == "d5e285683cd4efc02d021a5c62014694958901005d6f71e89e0989fac77e4072"
+    assert sha256_hex(repeat_str("x", 56u64)) == "04c26261370ee7541549d16dee320c723e3fd14671e66a099afe0a377c16888e"
+    assert sha256_hex(repeat_str("x", 64u64)) == "7ce100971f64e7001e8fe5a51973ecdfe1ced42befe7ee8d5fd6219506b5393c"
+    assert sha256_hex(repeat_str("y", 300u64)) == "9637cfead94a85e03a7ea004468a639f68a872e98696b90a023e13f42b8a0ad1"
+}
+
+test "tag_of, locks_of, and opens match TS proof chain" {
+    assert tag_of("secret") == "6296de07df7961"
+    assert tag_of("other") == "e388b476e9f7ed"
+    let locks = locks_of("secret")
+    assert locks.len() == 1000u64
+    assert locks[0u64] == "2bb80d537b1da3e38bd30361aa855686"
+    assert locks[1u64] == "d23c43d3b663e7993c0ca44d6e38e425"
+    assert locks[995u64] == "a684a4c14daf654796c5c9b4bf14cfe2"
+    assert locks[998u64] == "2833a34044fe87e0e1610cf05bda675b"
+    assert locks[999u64] == "ebdd7e589c7a701606361c1044639b59"
+    let lock = locks[999u64]
+    assert opens(locks[998u64], lock) && opens(locks[995u64], lock) && opens(locks[949u64], lock)
+    assert !opens(locks[948u64], lock) && !opens(lock, lock) && !opens(locks[998u64], locks[998u64])
+    assert !opens(locks_of("other")[998u64], lock)
+}
+
+test "squeeze and unsqueeze round-trip and decode Node gzipSync payload" {
+    let node_gz = "H4sIAAAAAAAAEwXBvRFAQBRG0VbMi2+wn/21pTACDVCA0YtEpIaNtEIfztltsWrj9tx0bzu/qxm2Wp0coscTiCQyhQE5JNQjjwKKKKGMChrm4weERZceTAAAAA=="
+    assert must_unsqueeze(node_gz) == "{\"a\":\"Zoë, 你好\",\"n\":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]}"
+    assert must_unsqueeze(squeeze("")) == ""
+    let big: str = "{\"a\":\"Zoë, 你好\",\"n\":["
+    for i in 0u64..5000u64 { if i > 0u64 { big.push(",") }; std.text.push_u64(mut big, i) }
+    big.push("]}")
+    let packed = squeeze(big)
+    assert packed.len() < big.len() && must_unsqueeze(packed) == big
+    let bad_b64: Option<str> = try unsqueeze("!!!not-base64!!!")
+    let bad_gz: Option<str> = try unsqueeze("aGVsbG8=")
+    assert bad_b64 is .None && bad_gz is .None
+}
+
+test "room codes validate, normalize homoglyphs, and generate" {
+    let c = code_from_bytes([0u8, 1u8, 17u8, 18u8, 255u8])
+    assert c == "fh9fk" && is_code(c) && show_code(c) == "FH9FK"
+    assert is_code("f7k3m") && is_code("abc12")
+    for bad in ["../x", "f7k", "f7k3m2", "F7K3M", ""] { assert !is_code(bad) }
+    assert read_code("f7k3m") == .Some("f7k3m")
+    assert read_code(" F-7-K-3-M ") == .Some("f7k3m")
+    assert read_code("https://x.example/play/?join=f7k3m&a=b") == .Some("f7k3m")
+    assert read_code("https://x.example/play/?a=1&join=F%207K3M#top") == .Some("f7k3m")
+    assert read_code("01bzg") == .Some("ql826")
+    for bad in ["../x", "f7k", "f7k3m2", "", "https://x.example/", "x/?join="] { assert read_code(bad) is .None }
+    provide { std.sys.Random.Live } {
+        for _i in 0u64..32u64 {
+            let gen = new_code() catch { std.os.Errno { .. } => { assert false; "" } }
+            assert is_code(gen) && read_code(gen) == .Some(gen)
+        }
+    }
+}
+
+test "field reading and strange checks match messages.test.ts" {
+    assert OLD_LAND == 4u64 && OUR_LAND == 5u64
+    assert land_matches(.Some(5u64), .Some(5u64)) && !land_matches(.Some(4u64), .Some(5u64)) && land_matches(.None, .None)
+    assert read_field("{\"size\":98,\"land\":4}") == Field { size: .Some(98i64), land: .Some(4u64) }
+    assert read_field("{\"size\":80}") == Field { size: .Some(80i64), land: .None }
+    assert !strange("{\"cfg\":{\"size\":98,\"land\":4}}")
+    for raw in ["null", "true", "{}", "{\"size\":1e6}", "{\"size\":\"98\"}"] {
+        assert read_field(raw).size is .None
+        assert !strange("{\"cfg\":$raw}")
+    }
+    assert strange("{\"cfg\":{\"size\":98,\"land\":99}}")
+    assert strange("{\"cfg\":{\"size\":98,\"land\":\"__proto__\"}}")
+    assert strange("{\"cfg\":{\"size\":98,\"land\":[]}}")
+    assert read_field("{\"size\":98,\"land\":99}") == Field { size: .Some(98i64), land: .None }
+    assert strange("{\"size\":\"endless\"}") && strange("{\"map\":\"moon\"}")
+    assert !strange("{\"map\":\"river\",\"size\":\"large\",\"cfg\":{\"land\":5}}")
+}
+
+test "relay messages, addresses, and malformed inputs" {
+    for bad in ["{nonsense", "null", "[1]"] { assert read_to_relay(bad) is .None }
+    assert read_from_relay("{") is .None
+    assert read_to_relay("{\"join\":\"f7k3m\",\"back\":1,\"was\":7,\"pass\":\"p\"}")
+        == .Some(.Come(.Join { code: "f7k3m", back: true, watch: false, was: .None, pass: .Some("p") }))
+    assert read_to_relay("{\"join\":\"../x\"}") is .None && read_to_relay("{\"ask\":\"nonsense\"}") is .None
+    assert read_to_relay("{\"d\":0}") == .Some(.Data { d_json: "0", to: .None })
+    assert read_to_relay("{\"d\":0,\"to\":[\"a\",7]}") == .Some(.Data { d_json: "0", to: .Some(["a"]) })
+    assert read_to_relay("{\"join\":\"f7k3m\",\"watch\":1}")
+        == .Some(.Come(.Join { code: "f7k3m", back: false, watch: true, was: .None, pass: .None }))
+    match read_from_relay("{\"no\":\"nonsense\"}") { .Some(fr) => assert fr.no is .None, .None => assert false }
+    match read_from_relay("{\"no\":\"today\"}") { .Some(fr) => assert fr.no == .Some(.Today), .None => assert false }
+    assert read_to_relay("{\"ad\":{\"host\":\"Ana\",\"map\":\"river\",\"n\":2,\"now\":\"begun\",\"run\":true}}")
+        == .Some(.SetAd { ad: .Some(Ad { host: "Ana", map: "river", n: 2i32, now: .Begun, run: true }) })
+    assert read_to_relay("{\"ad\":{\"host\":\"Ana\",\"map\":\"river\",\"n\":2,\"now\":\"begun\",\"run\":1}}")
+        == .Some(.SetAd { ad: .Some(Ad { host: "Ana", map: "river", n: 2i32, now: .Begun, run: false }) })
+    match read_from_relay("{\"rooms\":null}") { .Some(fr) => assert fr.rooms == .Null, .None => assert false }
+
+    let fr_out = FromRelay.empty()
+    fr_out.i = .Some("p1"); fr_out.k = .Some("sec1"); fr_out.c = .Some("f7k3m"); fr_out.s = .Some("pass1")
+    fr_out.u = .Some(["https://play.example"]); fr_out.p = .Some(["p1", "w1"]); fr_out.w = .Some(["w1"])
+    fr_out.rooms = .List([OpenRoom { code: "f7k3m", host: "Ana", map: "river", n: 2i32, now: .Open, run: true }])
+    assert read_from_relay(encode_from_relay(fr_out)) == .Some(fr_out)
+
+    let back_arr = Arrival.Join { code: "f7k3m", back: true, watch: false, was: .Some("hidden"), pass: .Some("hidden") }
+    let addr = address_for(back_arr)
+    assert addr == "/play?room=f7k3m" && !addr.contains("hidden")
+    assert read_address("?list") == .Some(.List) && read_address("?open") == .Some(.Open)
+    assert read_address("?room=f7k3m") == .Some(.Room { code: "f7k3m" })
+    for bad in ["", "?", "?room=", "?room=../x", "?room=F7K3M", "?join=f7k3m"] { assert read_address(bad) is .None }
+    assert read_to_relay(encode_arrival(back_arr)) == .Some(.Come(back_arr))
+    assert encode_to_relay(.Data { d_json: "{\"t\":\"bye\"}", to: .Some(["p2"]) }) == "{\"d\":{\"t\":\"bye\"},\"to\":[\"p2\"]}"
+    assert SIGN == "{\"b\":1}" && BEAT == 4000u64 && LEFT == 4000u16
+}
+
+test "match messages validate, sanitize, fallback, and round-trip" {
+    for bad in ["null", "1", "\"x\"", "[]", "{}", "{\"t\":\"x\"}", "{\"t\":\"T\"}", "{\"t\":\"T\",\"n\":\"a\",\"c\":[]}",
+        "{\"t\":\"lob\",\"e\":1,\"h\":\"p1\",\"seats\":[{},{},{},{},{},{},{}]}",
+        "{\"t\":\"S\",\"n\":1,\"to\":[2],\"i\":5,\"z\":4,\"d\":\"x\"}"] {
+        assert read_message(bad) is .None
+    }
+    let lob_json = "{\"t\":\"lob\",\"e\":1,\"h\":\"p1\",\"map\":\"__proto__\",\"size\":\"constructor\",\"seed\":-4,\"start\":\"x\",\"speed\":9,\"seats\":[{\"k\":\"h\",\"p\":\"p1\",\"g\":\"g\",\"n\":\" A\\u202eB \",\"f\":\"constructor\",\"m\":99,\"r\":1}]}"
+    match read_message(lob_json) {
+        .Some(.Lob(l)) => {
+            assert l.map == .Plains && l.size == .Small && l.seed == 7i64 && l.start == .Standard && l.speed == 1.5
+            assert !l.begun && l.strange && l.seats.len() == 1u64
+            assert l.seats[0u64].n == .Some("AB") && l.seats[0u64].f == .Iron && l.seats[0u64].m == 1i64 && l.seats[0u64].r
+        }
+        _ => assert false
+    }
+    match read_turn("{\"n\":3,\"k\":99,\"s\":7,\"c\":[[1,2,\"stop\",[]],\"x\",[1,2,3]]}") {
+        .Some(t) => {
+            assert t.n == 3i64 && t.k == 4i64 && t.s == 1.5 && t.c.len() == 1u64
+            assert t.c[0u64] == TurnOrder { player: 1i64, q: 2i64, op: "stop", raw_json: "[1,2,\"stop\",[]]" }
+            assert encode_turn(t) == "{\"t\":\"T\",\"n\":3,\"k\":4,\"s\":1.5,\"c\":[[1,2,\"stop\",[]]]}"
+        }
+        .None => assert false
+    }
+    let hi = Hello { n: "Ada", g: "6296de07df7961", x: "abc", f: "jade", m: 2i64, r: true, v: 5i64 }
+    assert read_message(encode_hello(hi)) == .Some(.Hi(hi))
+    assert read_message(encode_message(.Bye)) == .Some(.Bye)
+    assert read_message(encode_message(.N { a: 1i64, b: 9i64 })) == .Some(.N { a: 1i64, b: 9i64 })
+    assert read_message(encode_message(.L { c_json: ["{\"t\":\"T\",\"n\":1,\"k\":4,\"s\":1,\"c\":[]}"] }))
+        == .Some(.L { c_json: ["{\"t\":\"T\",\"n\":1,\"k\":4,\"s\":1,\"c\":[]}"] })
+    assert read_message(encode_message(.C { c: [SentOrder { q: 5i64, op: "move", raw_json: "[5,\"move\",1,2]" }] }))
+        == .Some(.C { c: [SentOrder { q: 5i64, op: "move", raw_json: "[5,\"move\",1,2]" }] })
+    assert read_message(encode_message(.A { at: 4i64, top: 8i64, h: .Some((4.0, 12345.0)) }))
+        == .Some(.A { at: 4i64, top: 8i64, h: .Some((4.0, 12345.0)) })
+    assert read_message(encode_message(.Sn { n: 12.0, miss: .Some([0i64, 2i64]) }))
+        == .Some(.Sn { n: 12.0, miss: .Some([0i64, 2i64]) })
+    assert read_message(encode_message(.S { n: 12i64, to: [1i64, 3i64], i: 0i64, z: 2i64, d: "chunk0" }))
+        == .Some(.S { n: 12i64, to: [1i64, 3i64], i: 0i64, z: 2i64, d: "chunk0" })
+    assert read_message(encode_message(.W { n: "Spec", at: .Some(-1i64) })) == .Some(.W { n: "Spec", at: .Some(-1i64) })
+    assert read_message("{\"t\":\"W\",\"n\":\"Spec\",\"at\":-99}") == .Some(.W { n: "Spec", at: .Some(-1i64) })
+    assert read_message(encode_message(.V { n: 10i64, i: 1i64, z: 3i64, d: "copy1" }))
+        == .Some(.V { n: 10i64, i: 1i64, z: 3i64, d: "copy1" })
+
+    let lob = Lobby {
+        e: 2i64, h: "p1", map: .River, size: .Standard, seed: 42i64, start: .High, speed: 2.0
+        seats: [Seat { k: .Human, p: .Some("p1"), g: .Some("6296de07df7961"), x: .Some("lock1"), n: .Some("Ada"),
+            f: .Sky, m: 1i64, d: .Some(.Hard), r: true, v: .Some(5i64), ai: false, told: false }]
+        out: ["badtag"], cfg_json: .Some("{\"size\":139,\"land\":5}"), n: 7i64, q: [3.0]
+        w: [Viewer { p: "w1", n: "Obs" }], s: .Some((7.0, 999.0))
+    }
+    match read_message(encode_lobby(lob)) {
+        .Some(.Lob(hl)) => {
+            assert hl.e == 2i64 && hl.h == "p1" && hl.map == .River && hl.size == .Standard && hl.seed == 42i64
+            assert hl.start == .High && hl.speed == 2.0 && hl.begun && !hl.strange
+            assert hl.field == Field { size: .Some(139i64), land: .Some(5u64) } && hl.n == 7i64
+            assert hl.q == [3.0] && hl.w == .Some([Viewer { p: "w1", n: "Obs" }]) && hl.s == .Some((7.0, 999.0))
+        }
+        _ => assert false
+    }
+}
+
+priv fn mk_guest(id: str, watches: bool = false) -> Guest {
+    Guest { id: id.clone(), secret: "secret of $id", watches: watches }
+}
+priv fn mk_ad(now: RoomNow = .Open) -> Ad {
+    Ad { host: "Ana", map: "river", n: 2i32, now: now, run: false }
+}
+
+test "room admission, keeper, watchers, presence, entry, and limits" {
+    let fresh = Coming.fresh()
+    let back = Coming { back: true, watch: false }
+    let watch = Coming { back: false, watch: true }
+
+    let r = RoomState.new("ABCDE", 1000i64)
+    assert r.how(fresh) == .Refused(.Away) && r.how(back) == .Open
+    r.add_guest(mk_guest("a")); r.add_guest(mk_guest("b"))
+    assert r.how(fresh) == .Open && r.tell("a", .Some(mk_ad(.Begun)))
+    assert r.how(fresh) == .Refused(.Begun) && r.how(back) == .Open && !r.tell("b", .Some(mk_ad(.Full)))
+    for i in 2u64..PLACES { r.add_guest(mk_guest("$i")) }
+    assert r.how(back) == .Refused(.Full)
+
+    let r2 = RoomState.new("ABCDE", 1000i64)
+    r2.add_guest(mk_guest("a")); r2.add_guest(mk_guest("b"))
+    assert r2.tell("a", .Some(mk_ad(.Open)))
+    assert r2.listed() == .Some(OpenRoom { code: "ABCDE", host: "Ana", map: "river", n: 2i32, now: .Open, run: false })
+    assert !r2.tell("b", .Some(mk_ad(.Full)))
+    r2.leave_at("a", 2000i64)
+    assert r2.listed() is .None && r2.tell("b", .Some(mk_ad(.Full))) && r2.listed() is .None
+    assert r2.present().p == .Some(["b"]) && r2.present().w is .None
+
+    let r3 = RoomState.new("ABCDE", 1000i64)
+    assert r3.how(watch) == .Refused(.Away)
+    for i in 0u64..PLACES { r3.add_guest(mk_guest("p$i")) }
+    assert r3.tell("p0", .Some(mk_ad(.Begun)))
+    for i in 0u64..WATCHERS { assert r3.how(watch) == .Open; r3.add_guest(mk_guest("w$i", true)) }
+    assert r3.how(watch) == .Refused(.Crowded) && r3.how(back) == .Refused(.Full)
+    r3.leave_at("p11", 1000i64)
+    assert r3.how(back) == .Open
+    assert r3.hearers("w0", .None) == ["p0"]
+    assert r3.hearers("p0", .None).len() == (PLACES - 2u64 + WATCHERS)
+    let tgt: [str; 3] = ["w1", "p0", "nobody"]
+    assert r3.hearers("p0", .Some(tgt)) == ["w1"] && !r3.tell("w0", .Some(mk_ad(.Open)))
+    assert r3.present().w == .Some(["w0", "w1", "w2", "w3", "w4", "w5"])
+    r3.leave_at("p0", 1000i64)
+    assert r3.hearers("w0", .None).len() == 0u64 && !r3.tell("w0", .Some(mk_ad(.Open)))
+    for i in 1u64..11u64 { r3.leave_at("p$i", 5000i64) }
+    assert !r3.deserted(5000i64 + EMPTY_MS) && r3.deserted(5001i64 + EMPTY_MS) && r3.how(watch) == .Refused(.Away)
+
+    let r4 = RoomState.new("ABCDE", 1000i64)
+    r4.add_guest(mk_guest("a"))
+    assert r4.before(.Some("a")).len() == 0u64 && r4.before(.None).len() == 0u64 && r4.before(.Some("secret of a")) == ["a"]
+    let empty_r = RoomState.new("ABCDE", 1000i64)
+    assert !empty_r.deserted(1000i64 + EMPTY_MS) && empty_r.deserted(1001i64 + EMPTY_MS)
+    empty_r.add_guest(mk_guest("a"))
+    assert !empty_r.deserted(1001i64 + EMPTY_MS)
+    assert entry(.None, RoomRecord { over: false, pass: false }, fresh) == .Refused(.Missing)
+    assert entry(.None, RoomRecord { over: false, pass: false }, back) == .Refused(.Missing)
+    assert entry(.None, RoomRecord { over: true, pass: false }, fresh) == .Refused(.Over)
+    assert entry(.None, RoomRecord { over: true, pass: true }, fresh) == .Again
+    assert entry(.None, RoomRecord { over: true, pass: true }, watch) == .Refused(.Away)
+    assert entry(.None, RoomRecord { over: false, pass: false }, watch) == .Refused(.Missing)
+    assert entry(.Some(empty_r), RoomRecord { over: false, pass: false }, back) == .Open
+    assert may_open(Opening { rooms: 3u64, most: 3u64, again: false }) == .Some(.Busy)
+    assert may_open(Opening { rooms: 2u64, most: 3u64, again: false }) is .None
+    assert same_pass("abc", "abc") && !same_pass("abc", "abd") && !same_pass("abc", "abcd") && !same_pass("", "a")
+}
+
+test "buckets, allowance, too_long, asker, settings, and ws_link helpers" {
+    let t0 = 100_000i64
+    let b = Bucket.new_at(2.0, 1.0 / 3600.0, t0)
+    assert b.take_at(1.0, t0) && b.take_at(1.0, t0) && !b.take_at(1.0, t0)
+    let b2 = Bucket.from_state(2.0, 1.0 / 3600.0, b.state())
+    assert b2.is_empty_at(t0)
+    let b3 = Bucket.from_state(2.0, 1.0, BucketState { left: 0.0, at_ms: t0 - 5000i64 })
+    assert b3.is_full_at(t0)
+
+    let all = Buckets.new(1.0, 1.0 / 3600.0)
+    assert all.take_at("a", 1.0, t0)
+    all.ensure_at("b", t0); all.sweep_at(t0)
+    assert !all.take_at("a", 1.0, t0) && all.take_at("b", 1.0, t0)
+
+    let a = Allowance.new_at(false, t0)
+    for _i in 0u64..400u64 { assert a.take_at(10u64, t0) == .Fine }
+    for _i in 0u64..2000u64 { assert a.take_at(10u64, t0) == .Drop }
+    assert a.take_at(10u64, t0) == .Flood
+    assert !too_long(repeat_str("x", LONGEST)) && too_long(repeat_str("x", LONGEST + 1u64))
+    assert too_long(repeat_str("é", LONGEST / 2u64 + 1u64))
+
+    let hosts: [str; 1] = ["a.example"]
+    let none_al: [str; 0] = []
+    let one_al: [str; 1] = ["https://b.example"]
+    let star_al: [str; 1] = ["*"]
+    assert same_site(.None, hosts, none_al) && same_site(.Some("https://a.example"), hosts, none_al)
+    assert !same_site(.Some("https://b.example"), hosts, none_al) && !same_site(.Some("null"), hosts, none_al)
+    assert same_site(.Some("https://b.example"), hosts, one_al) && same_site(.Some("https://b.example"), [], star_al)
+    assert home("::ffff:1.2.3.4") == "1.2.3.4" && home("2001:db8:1:2:3:4:5:6") == "2001:db8:1:2" && home("2001:db8::1") == "2001:db8:0:0"
+
+    let env: Map<str, str> = Map.new()
+    env.put("N", " 7 "); env.put("Y", "No")
+    env.put("PUBLIC_URL", "play.example.com"); env.put("ALLOWED_ORIGINS", "*, https://b.example/x")
+    assert (setting_whole(env, "N", 1i64, 0i64, 9i64) catch { SettingError { .. } => { assert false; -1i64 } }) == 7i64
+    assert (setting_whole(env, "MISSING", 1i64, 0i64, 9i64) catch { SettingError { .. } => { assert false; -1i64 } }) == 1i64
+    env.put("BADN", "10"); assert (try setting_whole(env, "BADN", 1i64, 0i64, 9i64)) is .Err(_)
+    assert !(setting_yes(env, "Y", true) catch { SettingError { .. } => { assert false; true } })
+    env.put("BADY", "perhaps"); assert (try setting_yes(env, "BADY", true)) is .Err(_)
+    assert (read_public_url(env) catch { SettingError { .. } => { assert false; .None } }) == .Some("https://play.example.com")
+    assert (read_public_url(Map.new()) catch { SettingError { .. } => { assert false; .Some("bad") } }) is .None
+    let empty_o: Vec<str> = []
+    assert (read_origins(env) catch { SettingError { .. } => { assert false; empty_o } }) == ["*", "https://b.example"]
+    env.put("ALLOWED_ORIGINS", "example.com"); assert (try read_origins(env)) is .Err(_)
+
+    assert socket_url("http://127.0.0.1:8080", .Open) == "ws://127.0.0.1:8080/play?open"
+    assert socket_url("https://play.example/some/path", .List) == "wss://play.example/play?list"
+    assert socket_url("https://play.example:8443/", .Join { code: "f7k3m", back: true, watch: false, was: .Some("s"), pass: .Some("p") })
+        == "wss://play.example:8443/play?room=f7k3m"
+    assert is_passing_refusal(.Stopping) && is_passing_refusal(.Many) && is_passing_refusal(.Busy) && is_passing_refusal(.Full)
+    assert !is_passing_refusal(.Missing) && !is_passing_refusal(.Today)
+    let cfg = ws_dial_config(5000u64)
+    assert cfg.allow_insecure && cfg.allow_private_ips && cfg.connect_timeout_ms == 5000u64
+}

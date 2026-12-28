@@ -1,0 +1,91 @@
+/// Buildings that keep training matching `packages/sim/src/repeat.ts`.
+namespace tyrants.sim
+
+priv const REPEAT_LOOK: i32 = 10i32
+
+pub fn set_repeat(mut w: World, pid: i32, ids: [i32], u_type: UnitId, on: bool, dry: bool) -> Option<str> {
+    let p_u = pid.to_u64(); let fac = w.players[p_u].faction; let at: Vec<u64> = []
+    for i in 0..ids.len() {
+        if w.bld_idx(ids[i]) is .Some(bi) && w.blds[bi].owner == pid && w.blds[bi].done
+            && unlocked_units(fac, w.blds[bi].type_id).contains(u_type) { at.push(bi) }
+    }
+    if at.len() == 0u64 { return .Some("Unavailable") }
+    let why: Option<str> = if on { unit_ok(w.players[p_u], u_type) } else { .None }
+    if why is .None && !dry {
+        for i in 0..at.len() {
+            let bi = at[i]
+            if on { w.blds[bi].rep = .Some(u_type) } else if w.blds[bi].rep == .Some(u_type) { w.blds[bi].rep = .None }
+            w.blds[bi].due = .None
+        }
+    }
+    why
+}
+
+pub fn set_saving(mut w: World, pid: i32, on: bool, dry: bool) -> Option<str> {
+    let p_u = pid.to_u64(); let id_opt = next_age(w.players[p_u].age)
+    if on {
+        let .Some(id) = id_opt else { return .Some("Unavailable") }
+        if researching(w, pid, id) { return .Some("Unavailable") }
+    }
+    let why: Option<str> = if on { match id_opt { .Some(id) => tech_ok(w, pid, id), .None => .None } } else { .None }
+    if why is .None && !dry {
+        let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
+        pl.save = on; plan_told_delete(mut pl, "ready"); w.players[p_u].plan = .Some(move pl)
+    }
+    why
+}
+
+pub fn train_again(mut w: World, pid: i32) {
+    let p_u = pid.to_u64()
+    if w.players[p_u].ai is .Some(_) || (w.tick + pid) % REPEAT_LOOK != 0i32 { return }
+    let left = w.players[p_u].res
+    let saving = match w.players[p_u].plan { .Some(pl) => pl.save, .None => false }
+    if saving && next_age(w.players[p_u].age) is .Some(nid) {
+        let price = t_cost(w.players[p_u], nid)
+        let ready_told = match w.players[p_u].plan { .Some(pl) => (plan_told_get(pl, "ready") ?? 0i32) != 0i32, .None => false }
+        if can_pay(w.players[p_u], price) && !ready_told {
+            if std.mem.replace(mut w.players[p_u].plan, .None) is .Some(pl) {
+                plan_told_set(mut pl, "ready", 1i32); w.players[p_u].plan = .Some(move pl)
+            }
+            w.ev.push(.Hint { p: pid, what: .Ready, k: .None })
+        }
+        let ks = price.keys()
+        for i in 0..ks.len() { left.add(ks[i], -price.amount(ks[i])) }
+    }
+    let waiting: Vec<(i32, i32)> = []; let coming: i32 = 0i32
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead || w.blds[bi].owner != pid { continue }
+        for qi in 0..w.blds[bi].q.len() {
+            if w.blds[bi].q[qi] is .Unit { id, .. } { coming += unit_pop(id).to_i32() }
+        }
+        if w.blds[bi].rep is .Some(_) && w.blds[bi].done && w.blds[bi].q.len() == 0u64 {
+            let due_v = w.blds[bi].due ?? w.tick
+            w.blds[bi].due = .Some(due_v); waiting.push((due_v, w.blds[bi].id))
+        }
+    }
+    for i in 1..waiting.len() {
+        let key = waiting[i]; let j = i
+        while j > 0u64 && (key.0 < waiting[j - 1u64].0 || (key.0 == waiting[j - 1u64].0 && key.1 < waiting[j - 1u64].1)) {
+            waiting[j] = waiting[j - 1u64]; j -= 1u64
+        }
+        waiting[j] = key
+    }
+    let pop_cap = w.cfg.pop_cap ?? 200i32
+    for wi in 0..waiting.len() {
+        let bid = waiting[wi].1
+        let .Some(bi) = w.bld_idx(bid) else { continue }
+        let .Some(u_type) = w.blds[bi].rep else { continue }
+        let u_pop = unit_pop(u_type).to_i32()
+        if w.players[p_u].pop + coming + u_pop > w.players[p_u].cap {
+            if w.players[p_u].cap < pop_cap { hint(mut w, pid, .Houses) }
+            continue
+        }
+        let cost = w.players[p_u].us[u_type.index()].cost; let ks = cost.keys(); let pays = true
+        for ki in 0..ks.len() { if left.get(ks[ki]) < cost.amount(ks[ki]) { pays = false; break } }
+        for ki in 0..ks.len() { left.add(ks[ki], -cost.amount(ks[ki])) }
+        if pays && train(mut w, pid, bid, u_type) is .None {
+            coming += u_pop
+            if w.bld_idx(bid) is .Some(bi2) { w.blds[bi2].due = .None }
+        }
+    }
+}

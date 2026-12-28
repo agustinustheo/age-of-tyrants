@@ -1,0 +1,274 @@
+/// Canonical JSON formatting, JS-compatible float serialization, and FNV-1a UTF-16 hashing
+/// matching `packages/sim/test/support/trace.ts`.
+namespace tyrants.sim
+
+/// Exact FNV-1a over UTF-16 code units matching `hashText(text, h)` in `trace.ts`.
+@overflow(wrap)
+pub fn hash_text(text: str, seed: u32 = 0x811c9dc5u32) -> u32 {
+    let h: i32 = seed.to_i32()
+    let len = text.len()
+    let i: u64 = 0u64
+    while i + 4u64 <= len {
+        let b0 = text.byte(i); let b1 = text.byte(i + 1u64); let b2 = text.byte(i + 2u64); let b3 = text.byte(i + 3u64)
+        if (b0 | b1 | b2 | b3) < 128u8 {
+            h = js_imul(h ^ b0.to_i32(), 0x01000193i32)
+            h = js_imul(h ^ b1.to_i32(), 0x01000193i32)
+            h = js_imul(h ^ b2.to_i32(), 0x01000193i32)
+            h = js_imul(h ^ b3.to_i32(), 0x01000193i32)
+            i += 4u64
+            continue
+        }
+        break
+    }
+    while i < len {
+        let b = text.byte(i)
+        if b < 128u8 {
+            h = js_imul(h ^ b.to_i32(), 0x01000193i32)
+            i += 1u64
+        } else {
+            let dec = std.text.decode_char(text, i)
+            let ch = dec.c
+            if ch <= 0xFFFFu32 {
+                h = js_imul(h ^ ch.to_i32(), 0x01000193i32)
+            } else {
+                let v: u32 = ch - 0x10000u32
+                let hi: u32 = 0xD800u32 + (v >> 10u32)
+                let lo: u32 = 0xDC00u32 + (v & 0x3FFu32)
+                h = js_imul(h ^ hi.to_i32(), 0x01000193i32)
+                h = js_imul(h ^ lo.to_i32(), 0x01000193i32)
+            }
+            i += dec.len
+        }
+    }
+    h.to_u32()
+}
+
+/// Encodes an unsigned 32-bit integer in lowercase base-36 matching `(n >>> 0).toString(36)`.
+pub fn to_base36(n_in: u32) -> str {
+    if n_in == 0u32 { return "0" }
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    let rev: [u8; 8] = [0u8; 8]
+    let len: u64 = 0u64
+    let n: u32 = n_in
+    while n > 0u32 {
+        rev[len] = digits.byte((n % 36u32).to_u64())
+        len += 1u64
+        n = n / 36u32
+    }
+    let out: str = ""
+    while len > 0u64 {
+        len -= 1u64
+        let b = rev[len]
+        if b < 128u8 { std.text.push_byte(mut out, b) }
+    }
+    out
+}
+
+/// Pushes a JSON-escaped string matching `JSON.stringify(s)` in JavaScript (zero-alloc fast path for clean ASCII).
+pub fn push_json_str(mut out: str, s: str) {
+    let clean = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x20u8 || b == 34u8 || b == 92u8 {
+            clean = false
+            break
+        }
+    }
+    if clean {
+        out.push("\"")
+        out.push(s)
+        out.push("\"")
+        return
+    }
+    let b = std.bytes.Bytes.new()
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions {})
+    out.push(b.to_str() ?? "\"\"")
+}
+
+/// Formats `+x.toFixed(2)` identically to `push_js_f64(out, round_fixed2(x))` with zero-alloc integer fast path.
+pub fn push_js_f64_r2(mut out: str, x: f64) {
+    if !std.f64.is_finite(x) || x == 0.0 { out.push("0"); return }
+    let ax = std.f64.abs(x)
+    if ax < 1_000_000_000_000.0 {
+        let s100 = ax * 100.0
+        let fl = std.f64.floor(s100)
+        let frac = s100 - fl
+        if std.f64.abs(frac - 0.5) > 1.0e-6 {
+            let cents = (if frac >= 0.5 { fl + 1.0 } else { fl }).to_i64()
+            if cents == 0i64 { out.push("0"); return }
+            if x < 0.0 { out.push("-") }
+            let whole = cents / 100i64
+            let rem = cents - whole * 100i64
+            std.text.push_i64(mut out, whole)
+            if rem != 0i64 {
+                out.push(".")
+                let d1 = (rem / 10i64).to_u8() + 48u8
+                let d2 = (rem % 10i64).to_u8() + 48u8
+                if d1 < 128u8 { std.text.push_byte(mut out, d1) }
+                if d2 > 48u8 && d2 < 128u8 { std.text.push_byte(mut out, d2) }
+            }
+            return
+        }
+    }
+    push_js_f64(mut out, round_fixed2(x))
+}
+
+/// Formats an `f64` identically to JavaScript's `JSON.stringify(n)` (ECMAScript Number::toString).
+pub fn push_js_f64(mut out: str, x: f64) {
+    if !std.f64.is_finite(x) { out.push("null"); return }
+    if x == 0.0 { out.push("0"); return }
+    let ax = std.f64.abs(x)
+    if std.f64.trunc(x) == x && ax < 1_000_000_000_000_000_000.0 {
+        std.text.push_i64(mut out, x.to_i64())
+        return
+    }
+    let raw: str = ""
+    std.text.push_f64_shortest_compact(mut raw, x)
+    let rlen = raw.len()
+    let e_idx: u64 = rlen
+    let ri: u64 = 0u64
+    while ri < rlen {
+        let b = raw.byte(ri)
+        if b == 101u8 || b == 69u8 { e_idx = ri; break }
+        ri += 1u64
+    }
+    if e_idx == rlen {
+        if rlen >= 2u64 && raw.byte(rlen - 2u64) == 46u8 && raw.byte(rlen - 1u64) == 48u8 {
+            let trimmed: view str = raw[0..rlen - 2u64]
+            out.push(trimmed)
+        } else {
+            out.push(raw)
+        }
+        return
+    }
+    let neg = rlen > 0u64 && raw.byte(0u64) == 45u8
+    let start: u64 = if neg { 1u64 } else { 0u64 }
+    let mant: view str = raw[start..e_idx]
+    let exp = std.num.parse_i64(raw[e_idx + 1u64..rlen]) ?? 0i64
+    let digits: str = ""
+    let dot_pos: i64 = -1i64
+    for i in 0..mant.len() {
+        let ch = mant.byte(i)
+        if ch == 46u8 { dot_pos = i.to_i64() } else if ch < 128u8 { std.text.push_byte(mut digits, ch) }
+    }
+    let int_digits: i64 = if dot_pos < 0i64 { digits.len().to_i64() } else { dot_pos }
+    let n: i64 = exp + int_digits - 1i64
+    let dlen = digits.len()
+    while dlen > 1u64 && digits.byte(dlen - 1u64) == 48u8 {
+        dlen -= 1u64
+    }
+    let dview: view str = digits[0..dlen]
+    let k: i64 = dlen.to_i64()
+    let p: i64 = n + 1i64
+    if neg { out.push("-") }
+    if p >= 1i64 && p <= 21i64 {
+        if k <= p {
+            out.push(dview)
+            for _z in 0..(p - k).to_u64() { out.push("0") }
+        } else {
+            let pu = p.to_u64()
+            out.push(dview[0..pu])
+            out.push(".")
+            out.push(dview[pu..dlen])
+        }
+    } else if p <= 0i64 && p > -6i64 {
+        out.push("0.")
+        for _z in 0..(-p).to_u64() { out.push("0") }
+        out.push(dview)
+    } else {
+        out.push(dview[0..1u64])
+        if k > 1i64 {
+            out.push(".")
+            out.push(dview[1u64..dlen])
+        }
+        out.push(if n >= 0i64 { "e+" } else { "e" })
+        std.text.push_i64(mut out, n)
+    }
+}
+
+/// Generic JSON DOM node for canonical serialization and sorting object keys in exact UTF-16 order.
+pub enum JsonVal {
+    Null
+    Bool(bool)
+    Int(i64)
+    Num(f64)
+    Str(str)
+    Arr(Vec<JsonVal>)
+    Obj(Vec<(str, JsonVal)>)
+}
+
+pub fn cmp_utf16_str(a: str, b: str) -> Ordering {
+    let ia: u64 = 0u64
+    let ib: u64 = 0u64
+    let la = a.len()
+    let lb = b.len()
+    while ia < la && ib < lb {
+        let ba = a.byte(ia)
+        let bb = b.byte(ib)
+        if ba < 128u8 && bb < 128u8 {
+            if ba < bb { return Ordering.Less }
+            if ba > bb { return Ordering.Greater }
+            ia += 1u64
+            ib += 1u64
+        } else {
+            let da = std.text.decode_char(a, ia)
+            let db = std.text.decode_char(b, ib)
+            let ca: u32 = da.c
+            let cb: u32 = db.c
+            if ca != cb {
+                let ua = if ca <= 0xFFFFu32 { ca } else { 0xD800u32 + ((ca - 0x10000u32) >> 10u32) }
+                let ub = if cb <= 0xFFFFu32 { cb } else { 0xD800u32 + ((cb - 0x10000u32) >> 10u32) }
+                if ua < ub { return Ordering.Less }
+                if ua > ub { return Ordering.Greater }
+                let la2 = 0xDC00u32 + ((ca - 0x10000u32) & 0x3FFu32)
+                let lb2 = 0xDC00u32 + ((cb - 0x10000u32) & 0x3FFu32)
+                return if la2 < lb2 { Ordering.Less } else { Ordering.Greater }
+            }
+            ia += da.len
+            ib += db.len
+        }
+    }
+    if ia < la { Ordering.Greater } else if ib < lb { Ordering.Less } else { Ordering.Equal }
+}
+
+pub fn push_canonical_json(mut out: str, v: JsonVal) {
+    match v {
+        .Null => out.push("null")
+        .Bool(b) => out.push(if b { "true" } else { "false" })
+        .Int(n) => std.text.push_i64(mut out, n)
+        .Num(x) => push_js_f64(mut out, x)
+        .Str(s) => push_json_str(mut out, s)
+        .Arr(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0u64 { out.push(",") }
+                push_canonical_json(mut out, items[i])
+            }
+            out.push("]")
+        }
+        .Obj(entries) => {
+            let order: Vec<u64> = []
+            for i in 0..entries.len() { order.push(i) }
+            order.sort_by { a, b => cmp_utf16_str(entries[a].0, entries[b].0) }
+            out.push("{")
+            for i in 0..order.len() {
+                if i > 0u64 { out.push(",") }
+                let idx = order[i]
+                push_json_str(mut out, entries[idx].0)
+                out.push(":")
+                push_canonical_json(mut out, entries[idx].1)
+            }
+            out.push("}")
+        }
+    }
+}
+
+pub fn canonical_json(v: JsonVal) -> str {
+    let out: str = ""
+    push_canonical_json(mut out, v)
+    out
+}
+
+pub fn canonical_hash_b36(v: JsonVal) -> str {
+    to_base36(hash_text(canonical_json(v)))
+}

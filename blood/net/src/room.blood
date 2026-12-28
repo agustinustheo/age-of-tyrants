@@ -1,0 +1,396 @@
+/// Pre-battle room management, greeting/proof verification, host election, and battle start (`room.ts`).
+namespace tyrants.net
+
+pub const NEWER_MSG: str = "The host has a newer version of the game. Load this page again to"
+
+pub fn open_room(m: Match, o: RoomOptions) -> Lobby {
+    let my_id = opt_str_or_empty(m.link_id)
+    let first_lock = if m.locks.len() > 0u64 { m.locks[m.locks.len() - 1u64].clone() } else { "" }
+    let cn = clean_text(m.who.name, 20u64)
+    let host_seat = Seat {
+        k: .Human, p: .Some(my_id.clone()), g: .Some(m.tag.clone()), x: .Some(first_lock)
+        n: .Some(if cn.len() > 0u64 { cn } else { "Player 1" })
+        f: m.who.faction, m: 1i64, d: .None, r: true, v: .Some(OUR_LAND.to_i64()), ai: false, told: false
+    }
+    Lobby {
+        e: 1i64, h: my_id, map: o.map, size: o.size
+        seed: clamp_whole(o.seed, 1i64, 99_999i64, 7i64)
+        start: o.start, speed: if is_speed_f64(o.speed) { o.speed } else { 1.5 }
+        seats: [host_seat], out: [], cfg_json: .None, n: 0i64, q: [], w: [], s: .None
+    }
+}
+
+pub fn hail(mut m: Match) {
+    let shown = show_lock(m)
+    m.shown = shown.clone()
+    m.send(.Hi(Hello {
+        n: m.who.name.clone(), g: m.tag.clone(), x: shown
+        f: tyrants.sim.FactionId.as_str(m.who.faction)
+        m: m.who.team, r: m.who.ready, v: OUR_LAND.to_i64()
+    }))
+}
+
+pub fn update_me(
+    mut m: Match,
+    name: Option<str> = .None,
+    faction: Option<tyrants.sim.FactionId> = .None,
+    team: Option<i64> = .None,
+    ready: Option<bool> = .None,
+) {
+    if name is .Some(v) { m.who.name = v.clone() }
+    if faction is .Some(v) { m.who.faction = v }
+    if team is .Some(v) { m.who.team = v }
+    if ready is .Some(v) { m.who.ready = v }
+    if m.watches { return }
+    if !m.host { hail(mut m); return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        for i in 0u64..l.seats.len() {
+            if opt_str_eq(l.seats[i].g, m.tag) {
+                let cn = clean_text(m.who.name, 20u64)
+                if cn.len() > 0u64 { l.seats[i].n = .Some(cn) }
+                l.seats[i].f = m.who.faction
+                l.seats[i].m = clamp_whole(m.who.team, 1i64, SEATS, l.seats[i].m)
+                break
+            }
+        }
+        m.lob = .Some(l)
+        m.changed()
+    }
+}
+
+priv fn can_edit_room(m: Match) -> bool {
+    m.host && match m.lob { .Some(l) => l.cfg_json is .None, .None => false }
+}
+
+pub fn change_settings(
+    mut m: Match,
+    map: Option<tyrants.sim.MapId> = .None,
+    size: Option<tyrants.sim.MapSizeId> = .None,
+    seed: Option<i64> = .None,
+    start: Option<tyrants.sim.StartId> = .None,
+    speed: Option<f64> = .None,
+) {
+    if !can_edit_room(m) { return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if map is .Some(v) { l.map = v }
+        if size is .Some(v) { l.size = v }
+        if start is .Some(v) { l.start = v }
+        if speed is .Some(v) && is_speed_f64(v) { l.speed = v }
+        if seed is .Some(v) { l.seed = clamp_whole(v, 1i64, 99_999i64, l.seed) }
+        m.lob = .Some(l)
+        m.changed()
+    }
+}
+
+priv fn free_side(seats: [Seat]) -> i64 {
+    for side in 1i64..(SEATS + 1i64) {
+        let taken = for i in 0u64..seats.len() { if seats[i].m == side { break true } } else { false }
+        if !taken { return side }
+    }
+    1i64
+}
+
+pub fn add_computer(mut m: Match) {
+    if !can_edit_room(m) { return }
+    let r = m.next_rand()
+    let added = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if l.seats.len() < SEATS.to_u64() {
+            let free: Vec<tyrants.sim.FactionId> = []
+            for idx in 0u64..tyrants.sim.FACTION_COUNT {
+                if tyrants.sim.FactionId.from_index(idx) is .Some(fid) {
+                    let used = for j in 0u64..l.seats.len() { if l.seats[j].f == fid { break true } } else { false }
+                    if !used { free.push(fid) }
+                }
+            }
+            let picked: tyrants.sim.FactionId = if free.len() > 0u64 { free[(r.to_u64()) % free.len()] } else { .Iron }
+            l.seats.push(Seat {
+                k: .Cpu, p: .None, g: .None, x: .None, n: .None
+                f: picked, m: free_side(l.seats.view_of()), d: .Some(.Easy), r: true, v: .None, ai: false, told: false
+            })
+            added = true
+        }
+        m.lob = .Some(l)
+    }
+    if added { m.changed() }
+}
+
+pub fn edit_computer(
+    mut m: Match,
+    i: u64,
+    faction: Option<tyrants.sim.FactionId> = .None,
+    team: Option<i64> = .None,
+    level: Option<tyrants.sim.DifficultyId> = .None,
+) {
+    if !can_edit_room(m) { return }
+    let edited = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if i < l.seats.len() && l.seats[i].k == .Cpu {
+            if faction is .Some(f) { l.seats[i].f = f }
+            if team is .Some(tm) { l.seats[i].m = clamp_whole(tm, 1i64, SEATS, l.seats[i].m) }
+            if level is .Some(lv) { l.seats[i].d = .Some(lv) }
+            edited = true
+        }
+        m.lob = .Some(l)
+    }
+    if edited { m.changed() }
+}
+
+pub fn remove_seat(mut m: Match, i: u64) {
+    if !can_edit_room(m) { return }
+    let removed = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if i < l.seats.len() && !opt_str_eq(l.seats[i].g, m.tag) {
+            if l.seats[i].k == .Human {
+                let g = opt_str_or_empty(l.seats[i].g)
+                if g.len() > 0u64 { l.out.push(g) }
+            }
+            let _ = l.seats.remove(i) catch { std.NotFound { .. } => { m.lob = .Some(l); return } }
+            removed = true
+        }
+        m.lob = .Some(l)
+    }
+    if removed { m.changed() }
+}
+
+pub fn why_not_start(size: tyrants.sim.MapSizeId, seats: [Seat]) -> Option<str> {
+    if behind_seat(size, seats) is .Some(old) {
+        let name = opt_str_or_empty(old.n)
+        let who = if name.len() > 0u64 { name } else { "One player" }
+        return .Some("$who has an older version of the game. They have to load the page again, or you can choose a small map.")
+    }
+    if seats.len() < 2u64 { return .Some("Wait for a friend to join, or add a computer player.") }
+    let teams: std.Set<i64> = std.Set.new()
+    for i in 0u64..seats.len() { let _ = teams.insert(seats[i].m) }
+    if teams.len() < 2u64 { return .Some("Everyone is on the same side. Put someone on another one.") }
+    for i in 0u64..seats.len() { if !seats[i].r { return .Some("Waiting for everyone to be ready.") } }
+    .None
+}
+
+pub fn start_battle(mut m: Match) {
+    if !can_edit_room(m) || m.why() is .Some(_) { return }
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let cfg = setup_of(lobby_settings(l), l.seats.view_of())
+    let cfg_json = encode_battle_config(cfg)
+    l.cfg_json = .Some(cfg_json.clone())
+    let l_speed = l.speed
+    let l_seed = l.seed
+    let seats_snap = l.seats.clone()
+    m.lob = .Some(l)
+    m.lob_cfg = .Some(cfg)
+    if !open_battle(mut m, l_speed, l_seed, seats_snap.view_of(), cfg_json) {
+        if move std.mem.replace(mut m.lob, .None) is .Some(l2) { l2.cfg_json = .None; m.lob = .Some(l2) }
+        m.lob_cfg = .None
+    }
+    m.changed()
+}
+
+pub fn open_battle(
+    mut m: Match, l_speed: f64, l_seed: i64, seats: [Seat], cfg_json: str, copy_json: Option<str> = .None,
+) -> bool {
+    m.fresh()
+    m.slot = for i in 0u64..seats.len() {
+        if opt_str_eq(seats[i].g, m.tag) { break (i + 1u64).to_i64() }
+    } else { 0i64 }
+    if m.slot == 0i64 && !m.watches { return false }
+    let cfg = match m.lob_cfg { .Some(c) => c, .None => return false }
+    m.speed = l_speed; m.seed = .Some(l_seed); m.playing = true
+    m.born = .None; m.timers.ack = -1.0e9; m.q += 1i64
+    m.events.push(.BeginBattle { cfg_json: cfg_json.clone(), cfg: cfg.clone(), slot: m.slot.to_i32(), copy_json: copy_json.clone() })
+    true
+}
+
+pub fn match_begin_failed(mut m: Match, msg: str) {
+    m.playing = false; m.stale = m.seed; m.fault("begin", msg)
+    if m.host && m.born is .None && m.pos == 0i64 && m.top == 0i64 {
+        if move std.mem.replace(mut m.lob, .None) is .Some(l) { l.cfg_json = .None; m.lob = .Some(l) }
+        m.lob_cfg = .None
+        m.changed()
+    }
+}
+
+pub fn back_to_room(mut m: Match) {
+    m.playing = false; m.fresh(); m.who.ready = false
+    if m.host {
+        let r = m.next_rand()
+        if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+            l.cfg_json = .None; l.n = 0i64; l.seed = 1i64 + (r.to_i64() % 99_998i64)
+            let kept: Vec<Seat> = []
+            for i in 0u64..l.seats.len() {
+                let s = l.seats[i].clone()
+                if s.k == .Cpu || m.here(s.p) {
+                    s.r = s.k == .Cpu || opt_str_eq(s.g, m.tag); s.ai = false; kept.push(s)
+                }
+            }
+            l.seats = kept
+            m.lob = .Some(l); m.lob_cfg = .None
+        }
+        m.changed()
+    } else {
+        m.stale = match m.lob_cfg { .Some(c) => .Some(c.seed.to_i64()), .None => .None }
+        if !m.watches { hail(mut m) }
+        m.events.push(.RoomChanged)
+    }
+}
+
+priv fn apply_hi_to_seat(mut s: Seat, hi: Hello) -> bool {
+    let was = encode_seat(s)
+    if hi.n.len() > 0u64 { s.n = .Some(hi.n.clone()) }
+    if tyrants.sim.FactionId.from_str(hi.f) is .Some(fid) { s.f = fid }
+    s.m = clamp_whole(hi.m, 1i64, SEATS, s.m)
+    s.r = hi.r
+    s.v = .Some(hi.v)
+    let changed = was != encode_seat(s) || !s.told
+    if changed { s.told = true }
+    changed
+}
+
+pub fn greet(mut m: Match, from: str, hi: Hello) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    if str_slice_contains(l.out.view_of(), hi.g) { m.lob = .Some(l); m.changed(); return }
+    let idx: Option<u64> = for i in 0u64..l.seats.len() {
+        if opt_str_eq(l.seats[i].g, hi.g) { break .Some(i) }
+    } else { .None }
+    match idx {
+        .Some(i) => {
+            let slot = (i + 1u64).to_i64()
+            if !opt_str_eq(l.seats[i].p, from) {
+                if !opens(hi.x, opt_str_or_empty(l.seats[i].x)) { m.lob = .Some(l); m.changed(); return }
+                if m.here(l.seats[i].p) && !opt_str_eq(l.seats[i].p, opt_str_or_empty(m.link_id)) { m.lob = .Some(l); return }
+                l.seats[i].p = .Some(from.clone()); l.seats[i].x = .Some(hi.x.clone())
+                let _ = m.st.remove(slot)
+            }
+            if l.cfg_json is .Some(_) {
+                let needed = match m.lob_cfg { .Some(cfg) => match cfg.land { .Some(lv) => lv.to_i64(), .None => 0i64 }, .None => 0i64 }
+                if hi.v < needed { m.lob = .Some(l); return }
+                m.lob = .Some(l)
+                present(mut m, slot)
+                if m.now - 1.6 < m.timers.lob { m.timers.lob = m.now - 1.6 }
+                return
+            }
+            let changed = apply_hi_to_seat(mut l.seats[i], hi)
+            m.lob = .Some(l)
+            if changed { m.changed() }
+        }
+        .None => {
+            if l.cfg_json is .Some(_) || l.seats.len() >= SEATS.to_u64() { m.lob = .Some(l); m.changed(); return }
+            let joined_name = if hi.n.len() > 0u64 { hi.n.clone() } else { "Player ${l.seats.len() + 1u64}" }
+            let ns = Seat {
+                k: .Human, p: .Some(from.clone()), g: .Some(hi.g.clone()), x: .Some(hi.x.clone())
+                n: .Some(joined_name.clone()), f: .Iron, m: free_side(l.seats.view_of())
+                d: .None, r: false, v: .None, ai: false, told: false
+            }
+            m.emit_note("$joined_name has joined.")
+            let changed = apply_hi_to_seat(mut ns, hi)
+            l.seats.push(ns)
+            m.lob = .Some(l)
+            if changed { m.changed() }
+        }
+    }
+}
+
+priv fn may_host(m: Match, from: str, heard: HeardLobby) -> bool {
+    if heard.h != from { return false }
+    let l = match m.lob { .Some(v) => v, .None => return true }
+    if from == l.h { return heard.e >= l.e }
+    let has_me = for i in 0u64..l.seats.len() { if opt_str_eq(l.seats[i].g, m.tag) { break true } } else { false }
+    if !m.watches && !has_me { return !m.here(.Some(l.h)) }
+    let now_s: Option<Seat> = for i in 0u64..heard.seats.len() {
+        if opt_str_eq(heard.seats[i].p, from) { break .Some(heard.seats[i].clone()) }
+    } else { .None }
+    let ns = match now_s { .Some(s) => s, .None => return false }
+    let known_s: Option<Seat> = for i in 0u64..l.seats.len() {
+        if l.seats[i].k == .Human && opt_str_eq(l.seats[i].g, opt_str_or_empty(ns.g)) { break .Some(l.seats[i].clone()) }
+    } else { .None }
+    let ks = match known_s { .Some(s) => s, .None => return false }
+    let ok = opt_str_eq(ks.p, from) || opens(opt_str_or_empty(ns.x), opt_str_or_empty(ks.x))
+    ok && (heard.e > l.e || (heard.e == l.e && from < l.h))
+}
+
+priv fn host_tag_of(h: str, seats: [Seat]) -> str {
+    for i in 0u64..seats.len() { if opt_str_eq(seats[i].p, h) { return opt_str_or_empty(seats[i].g) } }
+    ""
+}
+
+priv fn new_host(mut m: Match, seats: [Seat], from: str, another: bool) {
+    if another {
+        let name = for i in 0u64..seats.len() {
+            if opt_str_eq(seats[i].p, from) { break opt_str_or_empty(seats[i].n) }
+        } else { "" }
+        m.emit_note("${if name.len() > 0u64 { name } else { "Another player" }} is hosting now.")
+    }
+    m.timers.ack = -1.0e9
+    drop_ahead(mut m)
+}
+
+pub fn heed(mut m: Match, from: str, heard: HeardLobby) -> bool {
+    if !may_host(m, from, heard) { return false }
+    let (moved, another) = match m.lob {
+        .Some(prev) => if prev.h != from {
+            (true, host_tag_of(prev.h, prev.seats.view_of()) != host_tag_of(heard.h, heard.seats.view_of()))
+        } else { (false, false) }
+        .None => (false, false)
+    }
+    let seat_idx = for i in 0u64..heard.seats.len() {
+        if opt_str_eq(heard.seats[i].g, m.tag) { break i.to_i64() }
+    } else { -1i64 }
+    if m.host {
+        m.host = false; m.elect = 0.0
+        for i in 0u64..m.inbox.len() {
+            if m.inbox[i].player == m.slot { m.pend.push(turn_to_sent_order(m.inbox[i])) }
+        }
+        m.pend.sort_by { a, b => if a.q < b.q { Ordering.Less } else if a.q > b.q { Ordering.Greater } else { Ordering.Equal } }
+    }
+    let settings = RoomSettings { map: heard.map, size: heard.size, seed: heard.seed, start: heard.start, speed: heard.speed }
+    let cfg_opt: Option<tyrants.sim.BattleConfig> = if heard.begun {
+        let sz_ov: Option<i32> = match heard.field.size { .Some(sz) => .Some(sz.to_i32()), .None => .None }
+        let ld_ov: Option<u8> = match heard.field.land { .Some(lv) => .Some(lv.to_u8()), .None => .None }
+        .Some(setup_of(settings, heard.seats.view_of(), sz_ov, .Some(ld_ov)))
+    } else { .None }
+    let cfg_json: Option<str> = match cfg_opt { .Some(c) => .Some(encode_battle_config(c)), .None => .None }
+    m.lob = .Some(Lobby {
+        e: heard.e, h: heard.h.clone(), map: heard.map, size: heard.size, seed: heard.seed
+        start: heard.start, speed: heard.speed, seats: heard.seats.clone(), out: heard.out.clone()
+        cfg_json: cfg_json.clone(), n: heard.n, q: heard.q.clone()
+        w: match heard.w { .Some(ws) => ws.clone(), .None => [] }, s: heard.s
+    })
+    m.lob_cfg = cfg_opt
+    m.outdated = heard.strange
+    if heard.strange {
+        m.refused = .Some("$NEWER_MSG ${if m.watches { "watch" } else { "play" }}.")
+        m.events.push(.RoomChanged)
+        return true
+    }
+    if m.watches {
+        if moved { new_host(mut m, heard.seats.view_of(), from, another) }
+        return true
+    }
+    let sitting = seat_idx >= 0i64 && m.link_id is .Some(_) && opt_str_eq(heard.seats[seat_idx.to_u64()].p, opt_str_or_empty(m.link_id))
+    if seat_idx >= 0i64 && !sitting && show_lock(m) != m.shown { m.timers.hi = -1.0e9 }
+    m.twin = if seat_idx >= 0i64 && !sitting && m.here(heard.seats[seat_idx.to_u64()].p) {
+        if m.twin == 0.0 { m.now } else { m.twin }
+    } else { 0.0 }
+    m.refused = if seat_idx >= 0i64 {
+        if m.twin != 0.0 && m.now - m.twin > 16.0 { .Some("You are already in this battle in another tab or on another device.") } else { .None }
+    } else if str_slice_contains(heard.out.view_of(), m.tag) { .Some("The host has closed this room to you.") }
+    else if heard.begun { .Some("This battle has already begun.") }
+    else if heard.seats.len() >= SEATS.to_u64() { .Some("This room is full.") }
+    else { .None }
+    if seat_idx >= 0i64 && !heard.begun && m.who.team == 0i64 { m.who.team = heard.seats[seat_idx.to_u64()].m }
+    if moved { new_host(mut m, heard.seats.view_of(), from, another) }
+    if seat_idx >= 0i64 && cfg_json is .Some(cj) && (sitting || m.playing) {
+        let should_open = if m.playing { m.seed != .Some(heard.seed) } else { m.stale != .Some(heard.seed) }
+        if should_open { let _ = open_battle(mut m, heard.speed, heard.seed, heard.seats.view_of(), cj) }
+        if m.playing {
+            if heard.n - 1i64 > m.max { m.max = heard.n - 1i64 }
+            if m.slot >= 1i64 && (m.slot - 1i64).to_u64() < heard.q.len() {
+                let q = heard.q[(m.slot - 1i64).to_u64()]
+                if q > 0.0 && m.top >= heard.n { m.pend.retain({ c => c.q.to_f64() > q }) }
+            }
+        }
+    } else if !heard.begun {
+        m.stale = .None
+    }
+    m.events.push(.RoomChanged)
+    true
+}

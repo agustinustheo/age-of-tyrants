@@ -1,0 +1,88 @@
+/// AI player mind initialization and threat alarms matching `packages/sim/src/ai/mind.ts`.
+namespace tyrants.sim
+
+priv const AI_TOWN_RADIUS: f64 = 30.0
+pub const AI_QUIET: i32 = 200i32
+
+pub fn mind_cd_get(m: Mind, key: str) -> Option<f64> {
+    for i in 0..m.cd.len() {
+        if m.cd[i].0 == key {
+            return .Some(m.cd[i].1)
+        }
+    }
+    .None
+}
+
+pub fn mind_cd_set(mut m: Mind, key: str, val: f64) {
+    for i in 0..m.cd.len() {
+        if m.cd[i].0 == key {
+            m.cd[i] = (key.clone(), val)
+            return
+        }
+    }
+    m.cd.push((key.clone(), val))
+}
+
+/// Initializes AI memory for player `pid` anchored at `home`.
+pub fn ai_init_at(mut w: World, pid: i32, home: PointF) {
+    let p_u = pid.to_u64()
+    let level = w.players[p_u].ai_level ?? .Normal
+    let target = difficulty_def(level).army * 0.6
+    w.players[p_u].ai = .Some(Mind {
+        home,
+        wave: 0i32,
+        target,
+        attack: 0u8,
+        threat: .None,
+        scout_t: 0.0,
+        n: 0i32,
+        foe: 0i32,
+        reach: true,
+        cd: [],
+    })
+}
+
+pub fn ai_init(mut w: World, pid: i32) {
+    let home = PointF { x: 0.0, z: 0.0 }
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc {
+            home = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            break
+        }
+    }
+    ai_init_at(mut w, pid, home)
+}
+
+/// Records a threat near the player's town center matching `alarm` in `packages/sim/src/ai/mind.ts`.
+pub fn ai_alarm(mut w: World, pid: i32, x: f64, z: f64, id: i32, foe_pid: Option<i32>) {
+    let p_u = pid.to_u64()
+    let .Some(ref_ai) = w.players[p_u].ai else {
+        return
+    }
+    if hypot(x - ref_ai.home.x, z - ref_ai.home.z) >= AI_TOWN_RADIUS {
+        return
+    }
+    let tick_f = w.tick.to_f64()
+    let since: i32 = match ref_ai.threat {
+        .Some(was) => {
+            if tick_f - was.t < AI_QUIET.to_f64() {
+                was.since ?? js_to_i32(was.t)
+            } else {
+                w.tick
+            }
+        }
+        .None => w.tick
+    }
+    let taken = std.mem.replace(mut w.players[p_u].ai, .None)
+    if taken is .Some(ai) {
+        ai.threat = .Some(Threat {
+            x,
+            z,
+            t: tick_f,
+            id,
+            since: .Some(since),
+            p: foe_pid,
+        })
+        w.players[p_u].ai = .Some(move ai)
+    }
+}

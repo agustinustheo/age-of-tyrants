@@ -1,0 +1,217 @@
+/// Shared flow fields for vast maps matching `packages/sim/src/ways.ts`.
+namespace tyrants.sim
+
+priv const WAY_ALONE: i32 = 2500i32
+priv const WAY_SHARED: f64 = 6.0
+priv const WAY_SPREAD: i32 = 9i32
+priv const WAY_FRESH: i32 = 60i32
+priv const WAY_OLD: i32 = 600i32
+priv const WAY_KEPT: u64 = 6u64
+priv const WAY_STRAIGHT: i32 = 5i32
+priv const WAY_ASLANT: i32 = 7i32
+priv const WAY_ROWS: u64 = 8u64
+priv const WAY_NOWAY: u8 = 8u8
+priv const WAY_INF: i32 = 1000000000i32
+
+priv const FIELD_DX: [i32; 8] = [1i32, -1i32, 0i32, 0i32, 1i32, 1i32, -1i32, -1i32]
+priv const FIELD_DZ: [i32; 8] = [0i32, 0i32, 1i32, -1i32, 1i32, -1i32, 1i32, -1i32]
+priv const FIELD_COST: [i32; 8] = [5i32, 5i32, 5i32, 5i32, 7i32, 7i32, 7i32, 7i32]
+
+pub enum WayResult { Found(Vec<PointF>), None, Wait }
+
+pub fn steps_of_a_field_valid(steps: str) -> bool {
+    for i in 0..steps.len() { let b = steps.byte(i); if b < 48u8 || b > 56u8 { return false } }
+    true
+}
+
+pub fn Field.new(n: i32, goal: i32, dom: u8, team: i32, born: i32, shut: i32) -> Field {
+    let s = (n * n).to_u64()
+    let cost = Vec.filled<i32>(s, WAY_INF); let next = Vec.filled<i32>(s, -1i32); let done = Vec.filled<u8>(s, 0u8)
+    let rows: Vec<Vec<i32>> = []
+    for _i in 0..WAY_ROWS { rows.push([]) }
+    cost[goal.to_u64()] = 0i32; rows[0u64].push(goal)
+    Field { goal, dom, team, born, shut, n, cost, next, done, rows, level: 0i32, waiting: 1i32 }
+}
+
+pub fn Field.to_copy(f: Field) -> FieldCopy {
+    let n = f.n; let rows_copy: Vec<Vec<i32>> = []
+    for k in 0..f.rows.len() { rows_copy.push(f.rows[k].clone()) }
+    let steps_bytes: Vec<u8> = Vec.with_capacity_u8(f.next.len())
+    for j in 0..f.next.len() {
+        let nxt = f.next[j]; let code: u8 = WAY_NOWAY
+        if nxt >= 0i32 {
+            let diff = j.to_i32() - nxt
+            for k in 0..8u64 { if FIELD_DZ[k] * n + FIELD_DX[k] == diff { code = k.to_u8(); break } }
+        }
+        steps_bytes.push_byte(48u8 + code)
+    }
+    FieldCopy { goal: f.goal, dom: f.dom, team: f.team, born: f.born, shut: f.shut, level: f.level, rows: rows_copy, steps: steps_bytes.to_str() ?? "" }
+}
+
+pub fn Field.from_copy(nav: Nav, c: FieldCopy) -> Field {
+    let n = nav.n; let f = Field.new(n, c.goal, c.dom, c.team, c.born, c.shut)
+    f.level = c.level; f.waiting = 0i32
+    for k in 0..WAY_ROWS {
+        let dst: Vec<i32> = if k < c.rows.len() { c.rows[k].clone() } else { [] }
+        f.waiting += dst.len().to_i32(); f.rows[k] = move dst
+    }
+    let s = f.next.len(); let s_i32 = s.to_i32()
+    for j in 0..s {
+        if j >= c.steps.len() { f.next[j] = -1i32; continue }
+        let ch = c.steps.byte(j)
+        let k_u = if ch >= 48u8 && ch <= 56u8 { (ch - 48u8).to_u64() } else { 8u64 }
+        if k_u == 8u64 { f.next[j] = -1i32 } else {
+            let i = j.to_i32() - (FIELD_DZ[k_u] * n + FIELD_DX[k_u])
+            f.next[j] = if i >= 0i32 && i < s_i32 { i } else { -1i32 }
+        }
+    }
+    let way: Vec<i32> = []
+    for j in 0..s {
+        let i = j.to_i32()
+        while i >= 0i32 && f.next[i.to_u64()] >= 0i32 && f.cost[i.to_u64()] == WAY_INF && way.len() < s {
+            way.push(i); i = f.next[i.to_u64()]
+        }
+        while way.len() > 0u64 {
+            let wi_u = way[way.len() - 1u64].to_u64(); way.truncate(way.len() - 1u64)
+            let ni = f.next[wi_u]
+            if ni >= 0i32 && f.cost[ni.to_u64()] < WAY_INF {
+                f.cost[wi_u] = f.cost[ni.to_u64()] + FIELD_COST[(c.steps.byte(wi_u) - 48u8).to_u64()]
+            } else { f.next[wi_u] = -1i32 }
+        }
+    }
+    let last: Map<i32, bool> = Map.new()
+    let lvl_row = (c.level % WAY_ROWS.to_i32()).to_u64()
+    for i in 0..f.rows[lvl_row].len() { last.insert(f.rows[lvl_row][i], true) }
+    for j in 0..s {
+        let cj = f.cost[j]
+        f.done[j] = if cj < c.level || (cj == c.level && !last.contains(j.to_i32())) { 1u8 } else { 0u8 }
+    }
+    f
+}
+
+pub fn Field.knows(f: Field, s: i32) -> bool { f.done[s.to_u64()] != 0u8 || f.waiting == 0i32 }
+pub fn Field.leads_from(f: Field, s: i32) -> bool { f.done[s.to_u64()] != 0u8 }
+
+@overflow(wrap)
+priv fn field_spread_raw(mut f: Field, n: i32, ter: [u8], block: [u8], gate: [u8], s: i32, most: i32) -> i32 {
+    let rows_len = WAY_ROWS.to_i32(); let count: i32 = 0i32
+    while count < most && !f.knows(s) {
+        let r_idx = (f.level % rows_len).to_u64(); let r_len = f.rows[r_idx].len()
+        if r_len == 0u64 { f.level += 1i32; continue }
+        let i = f.rows[r_idx][r_len - 1u64]; f.rows[r_idx].truncate(r_len - 1u64); f.waiting -= 1i32
+        let i_u = i.to_u64()
+        if f.done[i_u] != 0u8 { continue }
+        f.done[i_u] = 1u8; count += 1i32
+        let z = i / n; let x = i - z * n
+        for k in 0..8u64 {
+            let u = x + FIELD_DX[k]; let v = z + FIELD_DZ[k]
+            if u < 0i32 || v < 0i32 || u >= n || v >= n { continue }
+            let j = v * n + u; let j_u = j.to_u64(); let far = f.level + FIELD_COST[k]
+            if far >= f.cost[j_u] || !nav_pass_raw(ter, block, gate, j_u, f.dom, f.team) { continue }
+            if FIELD_COST[k] == WAY_ASLANT {
+                if !nav_pass_raw(ter, block, gate, (z * n + u).to_u64(), f.dom, f.team)
+                    || !nav_pass_raw(ter, block, gate, (v * n + x).to_u64(), f.dom, f.team) { continue }
+            }
+            f.cost[j_u] = far; f.next[j_u] = i; f.rows[(far % rows_len).to_u64()].push(j); f.waiting += 1i32
+        }
+    }
+    count
+}
+
+pub fn Field.spread(mut f: Field, nav: Nav, s: i32, most: i32) -> i32 {
+    field_spread_raw(mut f, nav.n, nav.ter.view_of(), nav.block.view_of(), nav.gate.view_of(), s, most)
+}
+
+pub fn Field.walk(f: Field, s: i32) -> Vec<PointF> {
+    let n = f.n; let out: Vec<PointF> = []; let i = s; let stop = WAY_SPREAD * WAY_STRAIGHT
+    while i >= 0i32 && f.cost[i.to_u64()] > stop {
+        let nxt = f.next[i.to_u64()]
+        if nxt < 0i32 { break }
+        i = nxt; out.push(PointF { x: (i % n).to_f64() + 0.5, z: (i / n).to_f64() + 0.5 })
+    }
+    out
+}
+
+pub fn fresh_fields(move fields: Vec<Field>, shut: i32, tick: i32) -> Vec<Field> {
+    let out: Vec<Field> = []; let rev: Vec<Field> = []
+    while fields.len() > 0u64 { rev.push(fields.pop() catch { std.NotFound {} => break }) }
+    while rev.len() > 0u64 {
+        let f = rev.pop() catch { std.NotFound {} => break }
+        if tick - f.born < (if f.shut == shut { WAY_OLD } else { WAY_FRESH }) { out.push(move f) }
+    }
+    out
+}
+
+priv fn find_known_field(mut w: World, r: Rect, dom: u8, team: i32) -> Option<u64> {
+    let old = std.mem.replace(mut w.nav.fields, [])
+    w.nav.fields = fresh_fields(move old, w.nav.shut, w.tick)
+    let x = (r.x0 + r.x1) / 2.0; let z = (r.z0 + r.z1) / 2.0
+    let c = w.nav.comp_at(x, z, dom); let n = w.nav.n
+    for i in 0..w.nav.fields.len() {
+        let fg = w.nav.fields[i].goal; let a = (fg % n).to_f64() + 0.5; let b = (fg / n).to_f64() + 0.5
+        if w.nav.fields[i].dom == dom && w.nav.fields[i].team == team
+            && hypot(a - x, b - z) <= WAY_SHARED && (c == 0i32 || c == w.nav.comp_at(a, b, dom))
+        { return .Some(i) }
+    }
+    .None
+}
+
+priv fn stand_beside(nav: Nav, ux: f64, uz: f64, r: Rect, reach: f64, dom: u8, team: i32) -> i32 {
+    let c = nav.comp_at(ux, uz, dom); let best: i32 = -1i32; let d: f64 = 1.0e9
+    let z = js_to_i32(std.f64.floor(r.z0 - reach)); let z_end = r.z1 + reach
+    let x_start = js_to_i32(std.f64.floor(r.x0 - reach)); let x_end = r.x1 + reach
+    while z.to_f64() <= z_end {
+        let x = x_start
+        while x.to_f64() <= x_end {
+            let xf = x.to_f64() + 0.5; let zf = z.to_f64() + 0.5; let far = hypot(xf - ux, zf - uz)
+            if far < d && rect_dist(xf, zf, r) <= reach && nav.pass_tile(x, z, dom, team)
+                && nav.comp_at(x.to_f64(), z.to_f64(), dom) == c
+            { d = far; best = z * nav.n + x }
+            x += 1i32
+        }
+        z += 1i32
+    }
+    best
+}
+
+pub fn find_way(mut w: World, ui: u64, rect: Rect, reach: f64, dom: u8, team: i32) -> WayResult {
+    let ux = w.units[ui].x; let uz = w.units[ui].z
+    if !w.limits.vast {
+        return match w.nav.find(ux, uz, rect, reach, dom, team, w.limits.way) { .Some(pts) => .Found(move pts), .None => .None }
+    }
+    let spent: i32 = 0i32; let field_idx: u64 = 0u64
+    if find_known_field(mut w, rect, dom, team) is .Some(idx) {
+        field_idx = idx
+    } else {
+        let way = w.nav.find(ux, uz, rect, reach, dom, team, WAY_ALONE)
+        if !w.nav.partial || w.nav.exp <= WAY_ALONE {
+            return match way { .Some(pts) => .Found(move pts), .None => .None }
+        }
+        spent = w.nav.exp
+        let goal = stand_beside(w.nav, ux, uz, rect, reach, dom, team)
+        if goal < 0i32 { return match way { .Some(pts) => .Found(move pts), .None => .None } }
+        let old_fields = std.mem.replace(mut w.nav.fields, [])
+        old_fields.reverse()
+        let next_fields: Vec<Field> = [Field.new(w.nav.n, goal, dom, team, w.tick, w.nav.shut)]
+        while old_fields.len() > 0u64 && next_fields.len() < WAY_KEPT {
+            next_fields.push(old_fields.pop() catch { std.NotFound {} => break })
+        }
+        w.nav.fields = move next_fields
+    }
+    let at_opt: Option<PointF> = if w.nav.pass(ux, uz, dom, team) { .Some(PointF { x: ux, z: uz }) } else { w.nav.nearest(ux, uz, dom, 0i32, team, 8i32) }
+    let .Some(at) = at_opt else { return .None }
+    let s = js_to_i32(at.z) * w.nav.n + js_to_i32(at.x)
+    let added = field_spread_raw(mut w.nav.fields[field_idx], w.nav.n, w.nav.ter.view_of(), w.nav.block.view_of(), w.nav.gate.view_of(), s, imax(0i32, w.budget - spent))
+    let knows = w.nav.fields[field_idx].knows(s); let leads = w.nav.fields[field_idx].leads_from(s)
+    spent += added
+    if !knows { w.nav.exp = spent; return .Wait }
+    if !leads {
+        let way = w.nav.find(ux, uz, rect, reach, dom, team, WAY_ALONE); w.nav.exp += spent
+        return match way { .Some(pts) => .Found(move pts), .None => .None }
+    }
+    let way_pts = w.nav.fields[field_idx].walk(s)
+    let last_pt = if way_pts.len() > 0u64 { way_pts[way_pts.len() - 1u64] } else { at }
+    if w.nav.find(last_pt.x, last_pt.z, rect, reach, dom, team, WAY_ALONE) is .Some(tail) { way_pts.append_copy(tail) }
+    w.nav.exp += spent
+    .Found(w.nav.pull(ux, uz, way_pts.view_of(), dom, team))
+}

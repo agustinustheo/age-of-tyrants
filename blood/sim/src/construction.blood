@@ -1,0 +1,227 @@
+/// Building and repairing matching `packages/sim/src/construction.ts`.
+namespace tyrants.sim
+
+/// What the builders of a camp turn to when it is finished.
+priv fn nearby_for(btype: BuildingId) -> Vec<GatherType> {
+    match btype {
+        .Lumber => [.Tree]
+        .Mining => [.Gold, .Stone]
+        .Mill => [.Berry, .Carcass, .Fish]
+        .Dock => [.Fish]
+        _ => []
+    }
+}
+
+pub fn construct(mut w: World, ui: u64, o: TargetOrder) {
+    let raw_opt = w.get_ref(o.id)
+    let t_opt: Option<EntityRef> = match raw_opt {
+        .Some(.Resource(_)) => .None
+        other => other
+    }
+    let bad = match t_opt {
+        .None => true
+        .Some(.Building(bi)) => {
+            w.blds[bi].dead
+                || (o.kind == .Build && w.blds[bi].done)
+                || (o.kind == .Repair && w.blds[bi].hp >= w.blds[bi].max)
+        }
+        .Some(.Unit(ti)) => {
+            w.units[ti].dead
+                || o.kind == .Build
+                || (o.kind == .Repair && w.units[ti].hp >= w.units[ti].max)
+        }
+        .Some(.Resource(_)) => true
+    }
+    if bad {
+        if o.kind == .Build {
+            after_build(mut w, ui, t_opt)
+            return
+        }
+        next_order(mut w, ui)
+        return
+    }
+    let .Some(t_ref) = t_opt else {
+        return
+    }
+    let walk = match t_ref {
+        .Building(bi) => bld_walk(w.blds[bi].type_id)
+        _ => false
+    }
+    let reach: f64 = if walk {
+        0.3
+    } else {
+        match t_ref {
+            .Unit(ti) => 1.1 + w.units[ti].r
+            _ => 0.88
+        }
+    }
+    let a = go_to(mut w, ui, t_ref, reach)
+    match a {
+        .Stuck => {
+            next_order(mut w, ui)
+            return
+        }
+        .Go => return
+        .At => {}
+    }
+    let tx: f64 = match t_ref {
+        .Building(bi) => w.blds[bi].x
+        .Unit(ti) => w.units[ti].x
+        .Resource(ri) => w.ress[ri].x
+    }
+    let tz: f64 = match t_ref {
+        .Building(bi) => w.blds[bi].z
+        .Unit(ti) => w.units[ti].z
+        .Resource(ri) => w.ress[ri].z
+    }
+    let u_id = w.units[ui].id
+    let u_owner = w.units[ui].owner
+    let p_u = u_owner.to_u64()
+    w.units[ui].busy = .Some(true)
+    w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(tx - w.units[ui].x, tz - w.units[ui].z), 0.3)
+    if w.units[ui].sw < 0.0 && (w.tick + u_id) % 18i32 == 0i32 {
+        w.units[ui].sw = 0.0
+        w.units[ui].hit_done = .Some(true)
+        w.ev.push(.Work { k: .Build, x: w.units[ui].x, z: w.units[ui].z })
+    }
+    if o.kind == .Build && t_ref is .Building(bi) {
+        if !(w.blds[bi].wt is .Some(wt) && wt == w.tick) {
+            w.blds[bi].nb = if w.blds[bi].wt is .Some(wt) && wt == w.tick - 1i32 {
+                w.blds[bi].nb2
+            } else {
+                .Some(1i32)
+            }
+            w.blds[bi].wt = .Some(w.tick)
+            w.blds[bi].nb2 = .Some(0i32)
+        }
+        w.blds[bi].nb2 = .Some((w.blds[bi].nb2 ?? 0i32) + 1i32)
+        let nb_val = w.blds[bi].nb ?? 1i32
+        let n_f = (if nb_val > 1i32 { nb_val } else { 1i32 }).to_f64()
+        let b_type = w.blds[bi].type_id
+        let b_time = w.players[p_u].b_time[b_type.index()]
+        let k = ((DT / b_time) * (n_f + 2.0)) / 3.0 / n_f
+        w.blds[bi].prog = fmin(1.0, w.blds[bi].prog + k)
+        w.blds[bi].hp = fmin(w.blds[bi].max, w.blds[bi].hp + w.blds[bi].max * k * 0.97)
+        if w.blds[bi].prog >= 1.0 {
+            w.blds[bi].done = true
+            w.blds[bi].hp = fmax(w.blds[bi].hp, w.blds[bi].max * 0.98)
+            w.ev.push(.Built {
+                p: u_owner,
+                type_id: b_type,
+                x: w.blds[bi].x,
+                z: w.blds[bi].z,
+                id: w.blds[bi].id,
+            })
+            after_build(mut w, ui, .Some(.Building(bi)))
+        }
+    } else {
+        let c: Cost = match t_ref {
+            .Building(bi) => w.players[p_u].bs[w.blds[bi].type_id.index()].cost
+            .Unit(ti) => w.players[0u64].us[w.units[ti].type_id.index()].cost
+            .Resource(_) => Cost.empty()
+        }
+        let f = DT / 25.0
+        let ks = c.keys()
+        for ki in 0..ks.len() {
+            let k = ks[ki]
+            let x = c.amount(k) * 0.5 * f
+            if w.players[p_u].res.get(k) < x {
+                next_order(mut w, ui)
+                return
+            }
+            w.players[p_u].res.add(k, -x)
+        }
+        match t_ref {
+            .Building(bi) => {
+                w.blds[bi].hp = fmin(w.blds[bi].max, w.blds[bi].hp + w.blds[bi].max * f)
+            }
+            .Unit(ti) => {
+                w.units[ti].hp = fmin(w.units[ti].max, w.units[ti].hp + w.units[ti].max * f)
+            }
+            .Resource(_) => {}
+        }
+    }
+}
+
+pub fn after_build(mut w: World, ui: u64, t_opt: Option<EntityRef>) {
+    next_order(mut w, ui)
+    if w.units[ui].ord is .Some(_) {
+        return
+    }
+    let u_id = w.units[ui].id
+    let u_owner = w.units[ui].owner
+    let ux = w.units[ui].x
+    let uz = w.units[ui].z
+    if t_opt is .Some(.Building(bi)) {
+        if w.blds[bi].type_id == .Farm && w.blds[bi].wk == 0i32 && !w.blds[bi].dead {
+            w.blds[bi].wk = u_id
+            w.units[ui].ord = .Some(.Gather(GatherOrder { id: w.blds[bi].id, res: .Farm }))
+            return
+        }
+    }
+    let at_x: f64 = match t_opt {
+        .Some(.Building(bi)) => w.blds[bi].x
+        .Some(.Unit(ti)) => w.units[ti].x
+        .Some(.Resource(ri)) => w.ress[ri].x
+        .None => ux
+    }
+    let at_z: f64 = match t_opt {
+        .Some(.Building(bi)) => w.blds[bi].z
+        .Some(.Unit(ti)) => w.units[ti].z
+        .Some(.Resource(ri)) => w.ress[ri].z
+        .None => uz
+    }
+    let next_b: Option<i32> = .None
+    let m: f64 = 14.0
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].owner == u_owner && !w.blds[bi].done {
+            let d = hypot(w.blds[bi].x - ux, w.blds[bi].z - uz)
+            if d < m {
+                m = d
+                next_b = .Some(w.blds[bi].id)
+            }
+        }
+    }
+    if next_b is .Some(bid) {
+        w.units[ui].ord = .Some(.Target(TargetOrder { kind: .Build, id: bid }))
+        return
+    }
+    let res_opt: Option<(i32, GatherType, f64)> = .None
+    if t_opt is .Some(.Building(bi)) {
+        let types = nearby_for(w.blds[bi].type_id)
+        for ti in 0..types.len() {
+            let r = types[ti]
+            if r == .Fish && !w.limits.fish && w.players[u_owner.to_u64()].ai_level is .Some(_) {
+                continue // computer players of older battles leave the fish to boats
+            }
+            if find_res(w, ui, r, at_x, at_z, 9.0) is .Some(q_ref) {
+                let qx: f64 = match q_ref {
+                    .Unit(qu) => w.units[qu].x
+                    .Building(qb) => w.blds[qb].x
+                    .Resource(qr) => w.ress[qr].x
+                }
+                let qz: f64 = match q_ref {
+                    .Unit(qu) => w.units[qu].z
+                    .Building(qb) => w.blds[qb].z
+                    .Resource(qr) => w.ress[qr].z
+                }
+                let qid: i32 = match q_ref {
+                    .Unit(qu) => w.units[qu].id
+                    .Building(qb) => w.blds[qb].id
+                    .Resource(qr) => w.ress[qr].id
+                }
+                let qd = hypot(qx - ux, qz - uz)
+                let better = match res_opt {
+                    .None => true
+                    .Some(cur) => qd < cur.2
+                }
+                if better {
+                    res_opt = .Some((qid, r, qd))
+                }
+            }
+        }
+    }
+    if res_opt is .Some(chosen) {
+        w.units[ui].ord = .Some(.Gather(GatherOrder { id: chosen.0, res: chosen.1 }))
+    }
+}

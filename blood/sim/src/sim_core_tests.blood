@@ -1,0 +1,119 @@
+/// Unit tests for the foundational core of `tyrants.sim`. Zero `pub` items.
+namespace tyrants.sim
+
+priv fn make_cfg(map: MapId, size: i32, seed: i32, start: Option<StartId>, land: Option<u8>, facs: Vec<FactionId>, ai: Option<DifficultyId>) -> BattleConfig {
+    let ps: Vec<SeatConfig> = []
+    for i in 0..facs.len() { ps.push(SeatConfig { name: "P${i + 1u64}", faction: facs[i], color: faction_def(facs[i]).color, team: .Some((i + 1u64).to_i32()), ai }) }
+    BattleConfig { map, size, land, seed, players: ps, start }
+}
+priv fn count_u(w: World, o: i32) -> i32 { let n: i32 = 0i32; for i in 0..w.units.len() { if !w.units[i].dead && w.units[i].owner == o { n += 1i32 } }; n }
+priv fn count_b(w: World, o: i32) -> i32 { let n: i32 = 0i32; for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == o { n += 1i32 } }; n }
+priv fn count_vis(w: World, pid: i32) -> u64 { let n: u64 = 0u64; let v = w.players[pid.to_u64()].vis.view_of(); for i in 0..v.len() { if v[i] != 0u8 { n += 1u64 } }; n }
+
+priv fn empty_world(n: i32, land: Option<u8>, start: Option<StartId>, facs: Vec<FactionId>, ai: Option<DifficultyId>) -> World {
+    let cfg = make_cfg(.Plains, n, 42i32, start, land, facs, ai); let total = (n * n).to_u64(); let ter = Vec.filled<u8>(total, TER_GRASS)
+    let map = GameMap { kind: .Plains, seed: 42i32, n, ter: ter.clone(), hgt: Vec.filled<f32>(total, 0.0f32), starts: [], things: [] }
+    let hc = std.f64.ceil(n.to_f64() / 2.0).to_i32(); let players: Vec<Player> = [nature_player()]
+    for i in 0..cfg.players.len() { players.push(new_player(cfg, cfg.players[i], i.to_i32() + 1i32)) }
+    let w = World { cfg, n, limits: limits_of(n, land), r: Rng.new(42i32 ^ 0x5bd1e995i32), map, nav: Nav.new(n, move ter), occ: Vec.filled<i32>(total, 0i32), ents: Map.new(), units: [], blds: [], ress: [], finds: Finds.new(n), projs: [], ev: [], nid: 1i32, tick: 0i32, time: 0.0, remap: [], over: .None, budget: 0i32, hold: [], hc, head: Vec.filled<i32>((hc * hc).to_u64(), -1i32), nxt: [], players, circles: [] }
+    for pid in 1..w.players.len() { compute_stats(mut w, pid.to_i32()) }
+    w.nav.regions(); w
+}
+
+test "World.new_fresh across all 5 maps and 3 starts" {
+    let maps: [MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]; let starts: [StartId; 3] = [.Standard, .High, .Tyrant]
+    for mi in 0..5u64 {
+        let start = starts[mi % 3u64]
+        let w = World.new_fresh(make_cfg(maps[mi], 80i32, (mi + 1u64).to_i32() * 7i32, .Some(start), .Some(3u8), [.Iron, .Emerald], .None))
+        assert w.players.len() == 3u64 && w.map.starts.len() == 2u64 && count_b(w, 1i32) == 1i32 && count_b(w, 2i32) == 1i32
+        assert count_u(w, 1i32) == 9i32 && count_u(w, 2i32) == 9i32 && w.ress.len() > 50u64 && count_vis(w, 1i32) > 50u64 && !w.nav.dirty
+        let p1 = w.players[1u64]
+        match start {
+            .Standard => assert p1.age == 0u8 && p1.res.f == 200.0 && p1.res.g == 100.0
+            .High => assert p1.age == 0u8 && p1.res.f == 1000.0 && p1.res.s == 500.0
+            .Tyrant => assert p1.age == 3u8 && p1.res.f == 6000.0 && p1.has_tech(.Age1) && p1.has_tech(.Age3)
+        }
+        assert (w.blds[0u64].known ?? 0i32) == 2i32 && (w.blds[1u64].known ?? 0i32) == 4i32
+    }
+    let wa = World.new_fresh(make_cfg(.Plains, 80i32, 99i32, .Some(.Standard), .Some(3u8), [.Ivory, .Pale], .Some(.Brutal)))
+    assert wa.players[1u64].res.f == 500.0 && wa.players[1u64].res.g == 400.0 && wa.players[1u64].ai is .Some(_)
+    ai_alarm(mut wa, 1i32, wa.blds[0u64].x + 5.0, wa.blds[0u64].z, 77i32, .Some(2i32))
+    assert wa.players[1u64].ai is .Some(m) && m.threat is .Some(th) && th.id == 77i32
+    wa.tick = 10i32; ai_alarm(mut wa, 1i32, wa.blds[0u64].x + 40.0, wa.blds[0u64].z, 88i32, .Some(2i32))
+    assert wa.players[1u64].ai is .Some(m2) && m2.threat is .Some(th2) && th2.id == 77i32
+}
+
+test "compute_stats across all 8 factions and techs" {
+    let w = empty_world(32i32, .None, .Some(.Standard), [.Iron, .Emerald, .Ivory, .Pale, .Frost, .Sapphire, .Jade, .Sky], .None)
+    assert w.players.len() == 9u64
+    for pid in 1..9u64 { assert w.players[pid].us.len() == UNIT_COUNT && w.players[pid].bs.len() == BUILDING_COUNT && w.players[pid].bs[BuildingId.House.index()].air == 2.0 }
+    let ui = add_unit(mut w, .Militia, 1i32, 10.5, 10.5); let bi = add_building(mut w, .House, 1i32, 5i32, 5i32, true)
+    let bhp = w.units[ui].max; let bmax = w.blds[bi].max; w.units[ui].hp = bhp - 5.0
+    apply_tech(mut w, 1i32, .Militia2)
+    assert w.players[1u64].has_tech(.Militia2) && w.units[ui].max > bhp && w.units[ui].hp == w.units[ui].max - 5.0
+    apply_tech(mut w, 1i32, .Masonry); assert w.blds[bi].max > bmax && w.blds[bi].hp == w.blds[bi].max
+    assert can_pay(w.players[1u64], Cost.fw(100.0, 100.0)) && !can_pay(w.players[1u64], Cost.g(500.0))
+    pay(mut w.players[1u64], Cost.f(50.0)); assert w.players[1u64].res.f == 150.0
+    refund(mut w.players[1u64], Cost.f(50.0)); assert w.players[1u64].res.f == 200.0
+    assert bld_ok(w, 1i32, .House) is .None && bld_ok(w, 1i32, .Castle) is .Some(_) && unit_ok(w.players[1u64], .Villager) is .None
+    assert tech_ok(w, 1i32, .Militia2) is .Some("Done") && tech_ok(w, 1i32, .Age1) is .Some(_) && !researching(w, 1i32, .Loom)
+    assert techs_at(w.players[1u64], .Tc).len() > 0u64
+}
+
+test "Nav regions, incremental open, A*, Field flow field, and vast find_way" {
+    let n: i32 = 24i32; let nav = Nav.new(n, Vec.filled<u8>((n * n).to_u64(), TER_GRASS))
+    for z in 0i32..19i32 { nav.block[(z * n + 10i32).to_u64()] = 1u8 }
+    nav.regions()
+    assert nav.same_region(2.5, 2.5, 20.5, 2.5, DOM_LAND) && !nav.pass(10.5, 5.5, DOM_LAND, -1i32) && nav.region(10.5, 5.5, DOM_LAND) == 0i32
+    let goal = Rect { x0: 14.0, z0: 4.0, x1: 15.0, z1: 5.0 }
+    let .Some(path) = nav.find(5.5, 4.5, goal, 0.5, DOM_LAND, -1i32, 9000i32) else { assert false; return }
+    assert !nav.partial && path.len() >= 2u64 && rect_dist(path[path.len() - 1u64].x, path[path.len() - 1u64].z, goal) <= 0.5
+    let went_south = false; for i in 0..path.len() { if path[i].z >= 19.0 { went_south = true } }; assert went_south
+    assert nav.find(14.5, 4.5, goal, 0.5, DOM_LAND, -1i32, 9000i32) is .Some(ep) && ep.len() == 0u64
+    let _ = nav.find(5.5, 4.5, goal, 0.5, DOM_LAND, -1i32, 10i32); assert nav.partial
+    nav.open((5i32 * n + 10i32).to_u64()); nav.regions()
+    assert nav.pass(10.5, 5.5, DOM_LAND, -1i32) && nav.same_region(5.5, 5.5, 10.5, 5.5, DOM_LAND)
+    assert nav.nearest(10.5, 4.5, DOM_LAND, 0i32, -1i32, 5i32) is .Some(_) && nav.roomy(5.5, 5.5, DOM_LAND, -1i32, 6i32) is .Some(_)
+    assert nav.touches(goal, DOM_LAND, nav.region(14.5, 4.5, DOM_LAND), 1i32)
+
+    let fn_n: i32 = 20i32; let fnav = Nav.new(fn_n, Vec.filled<u8>((fn_n * fn_n).to_u64(), TER_GRASS))
+    for z in 0i32..14i32 { fnav.block[(z * fn_n + 10i32).to_u64()] = 1u8 }; fnav.regions()
+    let fg = 3i32 * fn_n + 15i32; let fs = 3i32 * fn_n + 4i32
+    let f = Field.new(fn_n, fg, DOM_LAND, 1i32, 10i32, fnav.shut)
+    assert f.spread(fnav, fs, 1000i32) > 0i32 && f.knows(fs) && f.leads_from(fs)
+    let walk = f.walk(fs); let cp = f.to_copy(); assert walk.len() > 0u64 && steps_of_a_field_valid(cp.steps)
+    let f2 = Field.from_copy(fnav, cp); let walk2 = f2.walk(fs); assert walk.len() == walk2.len()
+    for i in 0..walk.len() { assert walk[i].x == walk2[i].x && walk[i].z == walk2[i].z }
+    let kept = fresh_fields([Field.new(fn_n, fg, DOM_LAND, 1i32, 0i32, fnav.shut), Field.new(fn_n, fg, DOM_LAND, 1i32, 500i32, fnav.shut)], fnav.shut, 650i32)
+    assert kept.len() == 1u64 && kept[0u64].born == 500i32
+
+    let cn: i32 = 6i32; let cnav = Nav.new(cn, Vec.filled<u8>((cn * cn).to_u64(), TER_GRASS))
+    cnav.block[(2i32 * cn + 3i32).to_u64()] = 1u8; cnav.block[(3i32 * cn + 2i32).to_u64()] = 1u8; cnav.regions()
+    assert cnav.find(2.5, 2.5, Rect { x0: 3.0, z0: 3.0, x1: 4.0, z1: 4.0 }, 0.2, DOM_LAND, -1i32, 200i32) is .Some(cp2) && cp2.len() >= 2u64
+    for k in 0i32..cn { cnav.block[(k * cn + (cn - 1i32 - k)).to_u64()] = 1u8 }; cnav.changed = true; cnav.regions()
+    assert !cnav.same_region(0.5, 0.5, 5.5, 5.5, DOM_LAND)
+
+    let wv = empty_world(64i32, .Some(5u8), .Some(.Standard), [.Iron, .Emerald], .None)
+    for z in 0i32..56i32 { wv.nav.block[(z * 64i32 + 32i32).to_u64()] = 1u8 }; wv.nav.regions()
+    let runner = add_unit(mut wv, .Flanker, 1i32, 4.5, 4.5); wv.budget = 10000i32
+    assert find_way(mut wv, runner, Rect { x0: 56.0, z0: 4.0, x1: 57.0, z1: 5.0 }, 1.0, DOM_LAND, 1i32) is .Found(pts) && pts.len() > 0u64
+}
+
+test "Finds tie-breaking, remove_res index refresh, separate, and stealth sight" {
+    let w = empty_world(32i32, .None, .Some(.Standard), [.Iron, .Emerald], .None)
+    let r1 = add_res(mut w, .Tree, 9i32, 10i32, 100.0); let _ = add_res(mut w, .Tree, 11i32, 10i32, 100.0)
+    let r3 = add_res(mut w, .Tree, 20i32, 20i32, 100.0); let r1_id = w.ress[r1].id; let r3_id = w.ress[r3].id
+    assert find_nearest_res(w, 10.5, 10.5, 100.0, { r, _ => hypot(r.x - 10.5, r.z - 10.5) }) is .Some(bi) && w.ress[bi].id == r1_id
+    remove_res(mut w, r1)
+    assert w.res_idx(r1_id) is .None && w.res_idx(r3_id) is .Some(nr3) && w.ress[nr3].id == r3_id
+    assert w.ev.len() == 1u64 && w.ev[0u64] is .Gone { id, .. } && id == r1_id
+    assert find_nearest_res(w, 10.5, 10.5, 100.0, { r, _ => hypot(r.x - 10.5, r.z - 10.5) }) is .Some(bi2) && w.ress[bi2].x == 11.5
+    let u1 = add_unit(mut w, .Militia, 1i32, 15.0, 15.0); let u2 = add_unit(mut w, .Militia, 1i32, 15.0, 15.0)
+    rebuild_grid(mut w); let near_cnt: i32 = 0i32; for_near(w, 15.0, 15.0, 1.0, { _ => near_cnt += 1i32 })
+    assert near_cnt == 2i32; separate(mut w); assert hypot(w.units[u1].x - w.units[u2].x, w.units[u1].z - w.units[u2].z) > 0.0
+    let s1 = add_unit(mut w, .ShadeAgent, 1i32, 25.5, 25.5); let foe = add_unit(mut w, .Militia, 2i32, 25.5, 25.5)
+    rebuild_grid(mut w); update_sight(mut w, 1i32); update_sight(mut w, 2i32)
+    assert w.units[s1].hid is .Some(false) && sees_ref(w, 2i32, .Unit(s1))
+    w.units[foe].x = 5.5; w.units[foe].z = 5.5; rebuild_grid(mut w); update_sight(mut w, 1i32); update_sight(mut w, 2i32)
+    assert w.units[s1].hid is .Some(true) && !sees_ref(w, 2i32, .Unit(s1)) && w.circles.len() > 0u64
+}

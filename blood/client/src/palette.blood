@@ -1,0 +1,194 @@
+/// Exact biome palettes (`apps/web/src/view/biomes.ts`), packed RGBA helpers, lighting, and faction hues.
+namespace tyrants.client
+
+@derive(Copy, Eq, Show)
+pub struct Rgba {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+    pub a: u8
+}
+
+pub fn Rgba.rgb(r: u8, g: u8, b: u8) -> Rgba { Rgba { r, g, b, a: 255u8 } }
+pub fn Rgba.rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba { Rgba { r, g, b, a } }
+pub fn Rgba.with_alpha(c: Rgba, a: u8) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a } }
+
+pub fn hex_rgb(v: u32) -> Rgba {
+    Rgba {
+        r: ((v >> 16u32) & 0xffu32).to_u8(),
+        g: ((v >> 8u32) & 0xffu32).to_u8(),
+        b: (v & 0xffu32).to_u8(),
+        a: 255u8,
+    }
+}
+
+pub fn pack_rgba(c: Rgba) -> u32 {
+    c.r.to_u32() | (c.g.to_u32() << 8u32) | (c.b.to_u32() << 16u32) | (c.a.to_u32() << 24u32)
+}
+
+pub fn pack_rgba2(p: u32) -> u64 {
+    p.to_u64() | (p.to_u64() << 32u64)
+}
+
+/// Fast integer RGB scale (`num` in 0..512 where 256 == 1.0), preserving opaque alpha=255.
+pub fn scale_packed(p: u32, num: u32) -> u32 {
+    let r = (((p & 0xffu32) * num + 128u32) >> 8u32)
+    let g = ((((p >> 8u32) & 0xffu32) * num + 128u32) >> 8u32)
+    let b = ((((p >> 16u32) & 0xffu32) * num + 128u32) >> 8u32)
+    let cr = if r > 255u32 { 255u32 } else { r }
+    let cg = if g > 255u32 { 255u32 } else { g }
+    let cb = if b > 255u32 { 255u32 } else { b }
+    cr | (cg << 8u32) | (cb << 16u32) | 0xff000000u32
+}
+
+pub fn Rgba.mix(a: Rgba, b: Rgba, t_in: f64) -> Rgba {
+    let t = std.f64.clamp(t_in, 0.0, 1.0)
+    let it = 1.0 - t
+    Rgba {
+        r: std.f64.clamp(a.r.to_f64() * it + b.r.to_f64() * t + 0.5, 0.0, 255.0).to_u8(),
+        g: std.f64.clamp(a.g.to_f64() * it + b.g.to_f64() * t + 0.5, 0.0, 255.0).to_u8(),
+        b: std.f64.clamp(a.b.to_f64() * it + b.b.to_f64() * t + 0.5, 0.0, 255.0).to_u8(),
+        a: std.f64.clamp(a.a.to_f64() * it + b.a.to_f64() * t + 0.5, 0.0, 255.0).to_u8(),
+    }
+}
+
+pub fn Rgba.scale(c: Rgba, k: f64) -> Rgba {
+    Rgba {
+        r: std.f64.clamp(c.r.to_f64() * k + 0.5, 0.0, 255.0).to_u8(),
+        g: std.f64.clamp(c.g.to_f64() * k + 0.5, 0.0, 255.0).to_u8(),
+        b: std.f64.clamp(c.b.to_f64() * k + 0.5, 0.0, 255.0).to_u8(),
+        a: c.a,
+    }
+}
+
+pub fn Rgba.darken(c: Rgba, amt: f64) -> Rgba { Rgba.scale(c, std.f64.clamp(1.0 - amt, 0.0, 1.0)) }
+pub fn Rgba.lighten(c: Rgba, amt: f64) -> Rgba { Rgba.mix(c, Rgba.rgb(255u8, 255u8, 255u8), amt) }
+
+priv fn hex_nibble(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { b - 48u8 }
+    else if b >= 65u8 && b <= 70u8 { b - 55u8 }
+    else if b >= 97u8 && b <= 102u8 { b - 87u8 }
+    else { 0u8 }
+}
+
+priv fn hex_pair(s: str, at: u64) -> u8 {
+    hex_nibble(std.text.byte(s, at)) * 16u8 + hex_nibble(std.text.byte(s, at + 1u64))
+}
+
+/// Parses `#rgb`, `#rrggbb`, or `#rrggbbaa` into `Rgba`.
+pub fn parse_hex_rgba(s: str) -> Rgba {
+    let n = std.text.len(s)
+    if n == 0u64 { return Rgba.rgb(255u8, 255u8, 255u8) }
+    let off = if std.text.byte(s, 0u64) == 35u8 { 1u64 } else { 0u64 }
+    let digits = n - off
+    if digits == 3u64 {
+        Rgba.rgb(
+            hex_nibble(std.text.byte(s, off)) * 17u8,
+            hex_nibble(std.text.byte(s, off + 1u64)) * 17u8,
+            hex_nibble(std.text.byte(s, off + 2u64)) * 17u8,
+        )
+    } else if digits == 6u64 {
+        Rgba.rgb(hex_pair(s, off), hex_pair(s, off + 2u64), hex_pair(s, off + 4u64))
+    } else if digits == 8u64 {
+        Rgba.rgba(hex_pair(s, off), hex_pair(s, off + 2u64), hex_pair(s, off + 4u64), hex_pair(s, off + 6u64))
+    } else {
+        Rgba.rgb(200u8, 200u8, 200u8)
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct BiomePalette {
+    pub g: Rgba
+    pub g2: Rgba
+    pub dirt: Rgba
+    pub sand: Rgba
+    pub forest: Rgba
+    pub rock: Rgba
+    pub deep: Rgba
+    pub shal: Rgba
+}
+
+pub fn biome_palette(b: tyrants.sim.Biome) -> BiomePalette {
+    match b {
+        .Steppe => BiomePalette {
+            g: hex_rgb(0x657a37u32), g2: hex_rgb(0x87893fu32), dirt: hex_rgb(0x8f6c3eu32),
+            sand: hex_rgb(0xc4a468u32), forest: hex_rgb(0x565a2bu32), rock: hex_rgb(0x7b7263u32),
+            deep: hex_rgb(0x1c4a60u32), shal: hex_rgb(0x4c8f92u32),
+        }
+        .Forest => BiomePalette {
+            g: hex_rgb(0x4f7030u32), g2: hex_rgb(0x6d8839u32), dirt: hex_rgb(0x7c6039u32),
+            sand: hex_rgb(0xbb9f6cu32), forest: hex_rgb(0x3d4a24u32), rock: hex_rgb(0x77756bu32),
+            deep: hex_rgb(0x16405au32), shal: hex_rgb(0x3c838eu32),
+        }
+        .Desert => BiomePalette {
+            g: hex_rgb(0xcda460u32), g2: hex_rgb(0xdab672u32), dirt: hex_rgb(0xb98549u32),
+            sand: hex_rgb(0xdcc188u32), forest: hex_rgb(0xa5854au32), rock: hex_rgb(0xa87d50u32),
+            deep: hex_rgb(0x1a5670u32), shal: hex_rgb(0x4fa5a4u32),
+        }
+        .Snow => BiomePalette {
+            g: hex_rgb(0xd6e0e8u32), g2: hex_rgb(0xbfced9u32), dirt: hex_rgb(0x8f8a80u32),
+            sand: hex_rgb(0xaeb2aeu32), forest: hex_rgb(0xa4b2b4u32), rock: hex_rgb(0x6f7880u32),
+            deep: hex_rgb(0x1c3f5cu32), shal: hex_rgb(0x6a9fb6u32),
+        }
+    }
+}
+
+pub fn terrain_base_color(pal: BiomePalette, ter: u8) -> Rgba {
+    if ter == tyrants.sim.TER_GRASS { pal.g }
+    else if ter == tyrants.sim.TER_DIRT { pal.dirt }
+    else if ter == tyrants.sim.TER_SAND { pal.sand }
+    else if ter == tyrants.sim.TER_SHALLOW { Rgba.mix(pal.sand, pal.shal, 0.48) }
+    else if ter == tyrants.sim.TER_WATER { pal.deep }
+    else if ter == tyrants.sim.TER_FOREST { pal.forest }
+    else { pal.g }
+}
+
+pub fn faction_stone_tint(style: tyrants.sim.FactionId) -> Rgba {
+    hex_rgb(match style {
+        .Iron => 0x5b5658u32
+        .Emerald => 0x6f7460u32
+        .Ivory => 0xd7cbb0u32
+        .Pale => 0x9c958du32
+        .Frost => 0x8c9aa8u32
+        .Sapphire => 0x7c8799u32
+        .Jade => 0x8a8d82u32
+        .Sky => 0xa88b68u32
+    })
+}
+
+pub fn faction_roof_tint(style: tyrants.sim.FactionId) -> Rgba {
+    hex_rgb(match style {
+        .Iron => 0x8c2d23u32
+        .Emerald => 0x386a3au32
+        .Ivory => 0xc89b3fu32
+        .Pale => 0x5a3f6eu32
+        .Frost => 0x4e6d88u32
+        .Sapphire => 0x274b92u32
+        .Jade => 0x2d745au32
+        .Sky => 0xb86b2au32
+    })
+}
+
+pub fn resource_minimap_color(rt: tyrants.sim.ResourceType) -> Option<Rgba> {
+    match rt {
+        .Gold => .Some(hex_rgb(0xffd84au32))
+        .Stone => .Some(hex_rgb(0xd5d8dcu32))
+        .Relic => .Some(hex_rgb(0xff9a2eu32))
+        .Berry => .Some(hex_rgb(0xe05a66u32))
+        .Fish => .Some(hex_rgb(0xcfe9ffu32))
+        .Tree | .Carcass => .None
+    }
+}
+
+/// Computes directional Lambert shade multiplier for a terrain tile from its corner heights.
+pub fn slope_light(h00: f64, h10: f64, h01: f64, h11: f64) -> f64 {
+    let dx = (h10 + h11) - (h00 + h01)
+    let dz = (h01 + h11) - (h00 + h10)
+    let nx = -dx * 0.85
+    let nz = -dz * 0.85
+    let inv = 1.0 / std.f64.sqrt(nx * nx + 1.0 + nz * nz)
+    let dot = std.f64.clamp((nx * (-SHX) + 1.0 + nz * (-SHZ)) * inv, 0.0, 1.0)
+    0.58 + 0.56 * dot
+}
+
+pub fn warm_tone(c: Rgba, shade: f64) -> Rgba { Rgba.scale(c, shade) }
