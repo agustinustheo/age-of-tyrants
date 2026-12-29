@@ -13,74 +13,45 @@ pub const TAG_SWIMMER: u8 = 8u8
 pub const TAG_UNIQUE: u8 = 16u8
 
 priv fn find_str(names: [str], s: str) -> Option<u64> {
-    for i in 0..names.len() {
-        if names[i] == s {
-            return .Some(i)
-        }
-    }
+    for i in 0..names.len() { if names[i] == s { return .Some(i) } }
     .None
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum ResourceKey { F, W, G, S }
-
-pub fn ResourceKey.as_str(k: ResourceKey) -> str {
-    match k { .F => "f", .W => "w", .G => "g", .S => "s" }
-}
+pub fn ResourceKey.as_str(k: ResourceKey) -> str { match k { .F => "f", .W => "w", .G => "g", .S => "s" } }
 pub fn ResourceKey.from_str(s: str) -> Option<ResourceKey> {
     if s == "f" { .Some(.F) } else if s == "w" { .Some(.W) } else if s == "g" { .Some(.G) } else if s == "s" { .Some(.S) } else { .None }
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum TradeKey { F, W, S }
-
-pub fn TradeKey.as_str(k: TradeKey) -> str {
-    match k { .F => "f", .W => "w", .S => "s" }
-}
+pub fn TradeKey.as_str(k: TradeKey) -> str { match k { .F => "f", .W => "w", .S => "s" } }
 pub fn TradeKey.from_str(s: str) -> Option<TradeKey> {
     if s == "f" { .Some(.F) } else if s == "w" { .Some(.W) } else if s == "s" { .Some(.S) } else { .None }
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Category { Villager, Infantry, Archer, Cavalry, Siege, Air, Monk, Ship, Animal }
-
 pub fn Category.as_str(c: Category) -> str {
-    match c {
-        .Villager => "villager", .Infantry => "infantry", .Archer => "archer",
-        .Cavalry => "cavalry", .Siege => "siege", .Air => "air",
-        .Monk => "monk", .Ship => "ship", .Animal => "animal",
-    }
+    match c { .Villager => "villager", .Infantry => "infantry", .Archer => "archer", .Cavalry => "cavalry", .Siege => "siege", .Air => "air", .Monk => "monk", .Ship => "ship", .Animal => "animal" }
 }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Domain { Land, Water, Amph, Air }
-
-pub fn Domain.as_str(d: Domain) -> str {
-    match d { .Land => "land", .Water => "water", .Amph => "amph", .Air => "air" }
-}
+pub fn Domain.as_str(d: Domain) -> str { match d { .Land => "land", .Water => "water", .Amph => "amph", .Air => "air" } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Tag { Mounted, Heavy, Amph, Swimmer, Unique }
-
-pub fn Tag.as_str(t: Tag) -> str {
-    match t { .Mounted => "mounted", .Heavy => "heavy", .Amph => "amph", .Swimmer => "swimmer", .Unique => "unique" }
-}
-pub fn Tag.bit(t: Tag) -> u8 {
-    match t { .Mounted => TAG_MOUNTED, .Heavy => TAG_HEAVY, .Amph => TAG_AMPH, .Swimmer => TAG_SWIMMER, .Unique => TAG_UNIQUE }
-}
+pub fn Tag.as_str(t: Tag) -> str { match t { .Mounted => "mounted", .Heavy => "heavy", .Amph => "amph", .Swimmer => "swimmer", .Unique => "unique" } }
+pub fn Tag.bit(t: Tag) -> u8 { match t { .Mounted => TAG_MOUNTED, .Heavy => TAG_HEAVY, .Amph => TAG_AMPH, .Swimmer => TAG_SWIMMER, .Unique => TAG_UNIQUE } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Missile { Arrow, Javelin, Cannon, Rock, Bomb, Fire }
-
 priv const MISSILE_IDS: [Missile; 6] = [.Arrow, .Javelin, .Cannon, .Rock, .Bomb, .Fire]
 priv const MISSILE_NAMES: [str; 6] = ["arrow", "javelin", "cannon", "rock", "bomb", "fire"]
-
-pub fn Missile.as_str(m: Missile) -> str {
-    match m { .Arrow => "arrow", .Javelin => "javelin", .Cannon => "cannon", .Rock => "rock", .Bomb => "bomb", .Fire => "fire" }
-}
-pub fn Missile.from_str(s: str) -> Option<Missile> {
-    match find_str(MISSILE_NAMES, s) { .Some(i) => .Some(MISSILE_IDS[i]), .None => .None }
-}
+pub fn Missile.as_str(m: Missile) -> str { match m { .Arrow => "arrow", .Javelin => "javelin", .Cannon => "cannon", .Rock => "rock", .Bomb => "bomb", .Fire => "fire" } }
+pub fn Missile.from_str(s: str) -> Option<Missile> { match find_str(MISSILE_NAMES, s) { .Some(i) => .Some(MISSILE_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum UnitId {
@@ -90,7 +61,6 @@ pub enum UnitId {
     TyrantRider, ShadeAgent, SiegeWarden, BoneTyrant, Frostclaw, RiverReaper, JadeCrest, StormQuetzal,
     Skeleton, Proto, Dryo, Pachy, WildRaptor,
 }
-
 priv const UNIT_IDS: [UnitId; 35] = [
     .Villager, .Militia, .Spearman, .Archer, .Skirmisher, .DuneRunner, .Flanker, .RoyalGuard,
     .Breacher, .Spinethrower, .Powderback, .Skyback, .Skylancer, .Skybomber, .Shaman,
@@ -105,131 +75,77 @@ priv const UNIT_NAMES: [str; 35] = [
     "tyrantRider", "shadeAgent", "siegeWarden", "boneTyrant", "frostclaw", "riverReaper", "jadeCrest", "stormQuetzal",
     "skeleton", "proto", "dryo", "pachy", "wildRaptor",
 ]
-
+@inline(always)
 pub fn UnitId.index(u: UnitId) -> u64 {
     match u {
-        .Villager => 0u64, .Militia => 1u64, .Spearman => 2u64, .Archer => 3u64, .Skirmisher => 4u64,
-        .DuneRunner => 5u64, .Flanker => 6u64, .RoyalGuard => 7u64, .Breacher => 8u64, .Spinethrower => 9u64,
-        .Powderback => 10u64, .Skyback => 11u64, .Skylancer => 12u64, .Skybomber => 13u64, .Shaman => 14u64,
-        .FishingShip => 15u64, .Transport => 16u64, .Galley => 17u64, .FireShip => 18u64, .CannonGalleon => 19u64,
-        .TideRider => 20u64, .MarshRanger => 21u64, .TyrantRider => 22u64, .ShadeAgent => 23u64, .SiegeWarden => 24u64,
-        .BoneTyrant => 25u64, .Frostclaw => 26u64, .RiverReaper => 27u64, .JadeCrest => 28u64, .StormQuetzal => 29u64,
+        .Villager => 0u64, .Militia => 1u64, .Spearman => 2u64, .Archer => 3u64, .Skirmisher => 4u64, .DuneRunner => 5u64, .Flanker => 6u64, .RoyalGuard => 7u64,
+        .Breacher => 8u64, .Spinethrower => 9u64, .Powderback => 10u64, .Skyback => 11u64, .Skylancer => 12u64, .Skybomber => 13u64, .Shaman => 14u64,
+        .FishingShip => 15u64, .Transport => 16u64, .Galley => 17u64, .FireShip => 18u64, .CannonGalleon => 19u64, .TideRider => 20u64, .MarshRanger => 21u64,
+        .TyrantRider => 22u64, .ShadeAgent => 23u64, .SiegeWarden => 24u64, .BoneTyrant => 25u64, .Frostclaw => 26u64, .RiverReaper => 27u64, .JadeCrest => 28u64, .StormQuetzal => 29u64,
         .Skeleton => 30u64, .Proto => 31u64, .Dryo => 32u64, .Pachy => 33u64, .WildRaptor => 34u64,
     }
 }
-pub fn UnitId.from_index(i: u64) -> Option<UnitId> {
-    if i < UNIT_COUNT { .Some(UNIT_IDS[i]) } else { .None }
-}
-pub fn UnitId.as_str(u: UnitId) -> str {
-    UNIT_NAMES[u.index()]
-}
-pub fn UnitId.from_str(s: str) -> Option<UnitId> {
-    match find_str(UNIT_NAMES, s) { .Some(i) => .Some(UNIT_IDS[i]), .None => .None }
-}
+pub fn UnitId.from_index(i: u64) -> Option<UnitId> { if i < UNIT_COUNT { .Some(UNIT_IDS[i]) } else { .None } }
+pub fn UnitId.as_str(u: UnitId) -> str { UNIT_NAMES[u.index()] }
+pub fn UnitId.from_str(s: str) -> Option<UnitId> { match find_str(UNIT_NAMES, s) { .Some(i) => .Some(UNIT_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
-pub enum BuildingId {
-    Tc, House, Mill, Lumber, Mining, Farm, Dock, Barracks, Palisade, Range, Stable,
-    Aerie, Blacksmith, Market, Tower, Wall, Gate, Siege, Shrine, University, Castle, Wonder,
-}
-
-priv const BUILDING_IDS: [BuildingId; 22] = [
-    .Tc, .House, .Mill, .Lumber, .Mining, .Farm, .Dock, .Barracks, .Palisade, .Range, .Stable,
-    .Aerie, .Blacksmith, .Market, .Tower, .Wall, .Gate, .Siege, .Shrine, .University, .Castle, .Wonder,
-]
-priv const BUILDING_NAMES: [str; 22] = [
-    "tc", "house", "mill", "lumber", "mining", "farm", "dock", "barracks", "palisade", "range", "stable",
-    "aerie", "blacksmith", "market", "tower", "wall", "gate", "siege", "shrine", "university", "castle", "wonder",
-]
-
+pub enum BuildingId { Tc, House, Mill, Lumber, Mining, Farm, Dock, Barracks, Palisade, Range, Stable, Aerie, Blacksmith, Market, Tower, Wall, Gate, Siege, Shrine, University, Castle, Wonder }
+priv const BUILDING_IDS: [BuildingId; 22] = [.Tc, .House, .Mill, .Lumber, .Mining, .Farm, .Dock, .Barracks, .Palisade, .Range, .Stable, .Aerie, .Blacksmith, .Market, .Tower, .Wall, .Gate, .Siege, .Shrine, .University, .Castle, .Wonder]
+priv const BUILDING_NAMES: [str; 22] = ["tc", "house", "mill", "lumber", "mining", "farm", "dock", "barracks", "palisade", "range", "stable", "aerie", "blacksmith", "market", "tower", "wall", "gate", "siege", "shrine", "university", "castle", "wonder"]
+@inline(always)
 pub fn BuildingId.index(b: BuildingId) -> u64 {
     match b {
-        .Tc => 0u64, .House => 1u64, .Mill => 2u64, .Lumber => 3u64, .Mining => 4u64, .Farm => 5u64,
-        .Dock => 6u64, .Barracks => 7u64, .Palisade => 8u64, .Range => 9u64, .Stable => 10u64,
-        .Aerie => 11u64, .Blacksmith => 12u64, .Market => 13u64, .Tower => 14u64, .Wall => 15u64,
-        .Gate => 16u64, .Siege => 17u64, .Shrine => 18u64, .University => 19u64, .Castle => 20u64, .Wonder => 21u64,
+        .Tc => 0u64, .House => 1u64, .Mill => 2u64, .Lumber => 3u64, .Mining => 4u64, .Farm => 5u64, .Dock => 6u64, .Barracks => 7u64,
+        .Palisade => 8u64, .Range => 9u64, .Stable => 10u64, .Aerie => 11u64, .Blacksmith => 12u64, .Market => 13u64, .Tower => 14u64,
+        .Wall => 15u64, .Gate => 16u64, .Siege => 17u64, .Shrine => 18u64, .University => 19u64, .Castle => 20u64, .Wonder => 21u64,
     }
 }
-pub fn BuildingId.from_index(i: u64) -> Option<BuildingId> {
-    if i < BUILDING_COUNT { .Some(BUILDING_IDS[i]) } else { .None }
-}
-pub fn BuildingId.as_str(b: BuildingId) -> str {
-    BUILDING_NAMES[b.index()]
-}
-pub fn BuildingId.from_str(s: str) -> Option<BuildingId> {
-    match find_str(BUILDING_NAMES, s) { .Some(i) => .Some(BUILDING_IDS[i]), .None => .None }
-}
+pub fn BuildingId.from_index(i: u64) -> Option<BuildingId> { if i < BUILDING_COUNT { .Some(BUILDING_IDS[i]) } else { .None } }
+pub fn BuildingId.as_str(b: BuildingId) -> str { BUILDING_NAMES[b.index()] }
+pub fn BuildingId.from_str(s: str) -> Option<BuildingId> { match find_str(BUILDING_NAMES, s) { .Some(i) => .Some(BUILDING_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum FactionId { Iron, Emerald, Ivory, Pale, Frost, Sapphire, Jade, Sky }
-
 priv const FACTION_IDS: [FactionId; 8] = [.Iron, .Emerald, .Ivory, .Pale, .Frost, .Sapphire, .Jade, .Sky]
 priv const FACTION_NAMES: [str; 8] = ["iron", "emerald", "ivory", "pale", "frost", "sapphire", "jade", "sky"]
-
-pub fn FactionId.index(f: FactionId) -> u64 {
-    match f {
-        .Iron => 0u64, .Emerald => 1u64, .Ivory => 2u64, .Pale => 3u64,
-        .Frost => 4u64, .Sapphire => 5u64, .Jade => 6u64, .Sky => 7u64,
-    }
-}
-pub fn FactionId.from_index(i: u64) -> Option<FactionId> {
-    if i < FACTION_COUNT { .Some(FACTION_IDS[i]) } else { .None }
-}
-pub fn FactionId.as_str(f: FactionId) -> str {
-    FACTION_NAMES[f.index()]
-}
-pub fn FactionId.from_str(s: str) -> Option<FactionId> {
-    match find_str(FACTION_NAMES, s) { .Some(i) => .Some(FACTION_IDS[i]), .None => .None }
-}
+@inline(always)
+pub fn FactionId.index(f: FactionId) -> u64 { match f { .Iron => 0u64, .Emerald => 1u64, .Ivory => 2u64, .Pale => 3u64, .Frost => 4u64, .Sapphire => 5u64, .Jade => 6u64, .Sky => 7u64 } }
+pub fn FactionId.from_index(i: u64) -> Option<FactionId> { if i < FACTION_COUNT { .Some(FACTION_IDS[i]) } else { .None } }
+pub fn FactionId.as_str(f: FactionId) -> str { FACTION_NAMES[f.index()] }
+pub fn FactionId.from_str(s: str) -> Option<FactionId> { match find_str(FACTION_NAMES, s) { .Some(i) => .Some(FACTION_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum TechId {
-    Age1, Age2, Age3, Loom, Wheelbarrow, Handcart, Watch,
-    Axe1, Axe2, Axe3, Farm1, Farm2, Farm3, Gold1, Gold2, Stone1,
-    Forge1, Forge2, Forge3, Arrow1, Arrow2, Arrow3, Mail1, Mail2, Mail3,
-    Bard1, Bard2, Bard3, Pad1, Pad2,
-    Militia2, Militia3, Militia4, Spear2, Spear3, Squires,
-    Archer2, Archer3, Skirm2, Dune2, Thumbring,
-    Flank2, Flank3, Guard2, Bloodlines, Husbandry,
-    Ram2, Spine2, Bones, Harness, Talons, Lancer2,
-    Gillnets, Galley2, Galley3, Careen,
-    Masonry, Ballistics, Towers2, Flak, SiegeEng, Chemistry,
+    Age1, Age2, Age3, Loom, Wheelbarrow, Handcart, Watch, Axe1, Axe2, Axe3, Farm1, Farm2, Farm3, Gold1, Gold2, Stone1,
+    Forge1, Forge2, Forge3, Arrow1, Arrow2, Arrow3, Mail1, Mail2, Mail3, Bard1, Bard2, Bard3, Pad1, Pad2,
+    Militia2, Militia3, Militia4, Spear2, Spear3, Squires, Archer2, Archer3, Skirm2, Dune2, Thumbring,
+    Flank2, Flank3, Guard2, Bloodlines, Husbandry, Ram2, Spine2, Bones, Harness, Talons, Lancer2,
+    Gillnets, Galley2, Galley3, Careen, Masonry, Ballistics, Towers2, Flak, SiegeEng, Chemistry,
     Sanctity, Fervor, Illumination, Coinage, Hoardings, Conscription,
     UtIron, UtEmerald, UtIvory, UtPale, UtFrost, UtSapphire, UtJade, UtSky,
     EliteIron, EliteEmerald, EliteIvory, ElitePale, EliteFrost, EliteSapphire, EliteJade, EliteSky,
 }
-
 priv const TECH_IDS: [TechId; 84] = [
-    .Age1, .Age2, .Age3, .Loom, .Wheelbarrow, .Handcart, .Watch,
-    .Axe1, .Axe2, .Axe3, .Farm1, .Farm2, .Farm3, .Gold1, .Gold2, .Stone1,
-    .Forge1, .Forge2, .Forge3, .Arrow1, .Arrow2, .Arrow3, .Mail1, .Mail2, .Mail3,
-    .Bard1, .Bard2, .Bard3, .Pad1, .Pad2,
-    .Militia2, .Militia3, .Militia4, .Spear2, .Spear3, .Squires,
-    .Archer2, .Archer3, .Skirm2, .Dune2, .Thumbring,
-    .Flank2, .Flank3, .Guard2, .Bloodlines, .Husbandry,
-    .Ram2, .Spine2, .Bones, .Harness, .Talons, .Lancer2,
-    .Gillnets, .Galley2, .Galley3, .Careen,
-    .Masonry, .Ballistics, .Towers2, .Flak, .SiegeEng, .Chemistry,
+    .Age1, .Age2, .Age3, .Loom, .Wheelbarrow, .Handcart, .Watch, .Axe1, .Axe2, .Axe3, .Farm1, .Farm2, .Farm3, .Gold1, .Gold2, .Stone1,
+    .Forge1, .Forge2, .Forge3, .Arrow1, .Arrow2, .Arrow3, .Mail1, .Mail2, .Mail3, .Bard1, .Bard2, .Bard3, .Pad1, .Pad2,
+    .Militia2, .Militia3, .Militia4, .Spear2, .Spear3, .Squires, .Archer2, .Archer3, .Skirm2, .Dune2, .Thumbring,
+    .Flank2, .Flank3, .Guard2, .Bloodlines, .Husbandry, .Ram2, .Spine2, .Bones, .Harness, .Talons, .Lancer2,
+    .Gillnets, .Galley2, .Galley3, .Careen, .Masonry, .Ballistics, .Towers2, .Flak, .SiegeEng, .Chemistry,
     .Sanctity, .Fervor, .Illumination, .Coinage, .Hoardings, .Conscription,
     .UtIron, .UtEmerald, .UtIvory, .UtPale, .UtFrost, .UtSapphire, .UtJade, .UtSky,
     .EliteIron, .EliteEmerald, .EliteIvory, .ElitePale, .EliteFrost, .EliteSapphire, .EliteJade, .EliteSky,
 ]
 priv const TECH_NAMES: [str; 84] = [
-    "age1", "age2", "age3", "loom", "wheelbarrow", "handcart", "watch",
-    "axe1", "axe2", "axe3", "farm1", "farm2", "farm3", "gold1", "gold2", "stone1",
-    "forge1", "forge2", "forge3", "arrow1", "arrow2", "arrow3", "mail1", "mail2", "mail3",
-    "bard1", "bard2", "bard3", "pad1", "pad2",
-    "militia2", "militia3", "militia4", "spear2", "spear3", "squires",
-    "archer2", "archer3", "skirm2", "dune2", "thumbring",
-    "flank2", "flank3", "guard2", "bloodlines", "husbandry",
-    "ram2", "spine2", "bones", "harness", "talons", "lancer2",
-    "gillnets", "galley2", "galley3", "careen",
-    "masonry", "ballistics", "towers2", "flak", "siegeEng", "chemistry",
+    "age1", "age2", "age3", "loom", "wheelbarrow", "handcart", "watch", "axe1", "axe2", "axe3", "farm1", "farm2", "farm3", "gold1", "gold2", "stone1",
+    "forge1", "forge2", "forge3", "arrow1", "arrow2", "arrow3", "mail1", "mail2", "mail3", "bard1", "bard2", "bard3", "pad1", "pad2",
+    "militia2", "militia3", "militia4", "spear2", "spear3", "squires", "archer2", "archer3", "skirm2", "dune2", "thumbring",
+    "flank2", "flank3", "guard2", "bloodlines", "husbandry", "ram2", "spine2", "bones", "harness", "talons", "lancer2",
+    "gillnets", "galley2", "galley3", "careen", "masonry", "ballistics", "towers2", "flak", "siegeEng", "chemistry",
     "sanctity", "fervor", "illumination", "coinage", "hoardings", "conscription",
     "ut_iron", "ut_emerald", "ut_ivory", "ut_pale", "ut_frost", "ut_sapphire", "ut_jade", "ut_sky",
     "elite_iron", "elite_emerald", "elite_ivory", "elite_pale", "elite_frost", "elite_sapphire", "elite_jade", "elite_sky",
 ]
-
 pub fn TechId.index(t: TechId) -> u64 {
     match t {
         .Age1 => 0u64, .Age2 => 1u64, .Age3 => 2u64, .Loom => 3u64, .Wheelbarrow => 4u64, .Handcart => 5u64, .Watch => 6u64,
@@ -248,168 +164,89 @@ pub fn TechId.index(t: TechId) -> u64 {
     }
 }
 pub fn TechId.as_str(t: TechId) -> str { TECH_NAMES[t.index()] }
-pub fn TechId.from_str(s: str) -> Option<TechId> {
-    match find_str(TECH_NAMES, s) { .Some(i) => .Some(TECH_IDS[i]), .None => .None }
-}
+pub fn TechId.from_str(s: str) -> Option<TechId> { match find_str(TECH_NAMES, s) { .Some(i) => .Some(TECH_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum MapSizeId { Small, Standard, Large }
-
-pub fn MapSizeId.as_str(s: MapSizeId) -> str {
-    match s { .Small => "small", .Standard => "standard", .Large => "large" }
-}
-pub fn MapSizeId.from_str(s: str) -> Option<MapSizeId> {
-    if s == "small" { .Some(.Small) } else if s == "standard" { .Some(.Standard) } else if s == "large" { .Some(.Large) } else { .None }
-}
+pub fn MapSizeId.as_str(s: MapSizeId) -> str { match s { .Small => "small", .Standard => "standard", .Large => "large" } }
+pub fn MapSizeId.from_str(s: str) -> Option<MapSizeId> { if s == "small" { .Some(.Small) } else if s == "standard" { .Some(.Standard) } else if s == "large" { .Some(.Large) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum MapId { Plains, River, Isles, Dunes, Fjord }
-
 priv const MAP_IDS: [MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]
 priv const MAP_NAMES: [str; 5] = ["plains", "river", "isles", "dunes", "fjord"]
-
-pub fn MapId.as_str(m: MapId) -> str {
-    match m { .Plains => "plains", .River => "river", .Isles => "isles", .Dunes => "dunes", .Fjord => "fjord" }
-}
-pub fn MapId.from_str(s: str) -> Option<MapId> {
-    match find_str(MAP_NAMES, s) { .Some(i) => .Some(MAP_IDS[i]), .None => .None }
-}
+pub fn MapId.as_str(m: MapId) -> str { match m { .Plains => "plains", .River => "river", .Isles => "isles", .Dunes => "dunes", .Fjord => "fjord" } }
+pub fn MapId.from_str(s: str) -> Option<MapId> { match find_str(MAP_NAMES, s) { .Some(i) => .Some(MAP_IDS[i]), .None => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Biome { Steppe, Forest, Desert, Snow }
-
-pub fn Biome.as_str(b: Biome) -> str {
-    match b { .Steppe => "steppe", .Forest => "forest", .Desert => "desert", .Snow => "snow" }
-}
+pub fn Biome.as_str(b: Biome) -> str { match b { .Steppe => "steppe", .Forest => "forest", .Desert => "desert", .Snow => "snow" } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum DifficultyId { Easy, Normal, Hard, Brutal }
-
-pub fn DifficultyId.index(d: DifficultyId) -> u64 {
-    match d { .Easy => 0u64, .Normal => 1u64, .Hard => 2u64, .Brutal => 3u64 }
-}
-pub fn DifficultyId.as_str(d: DifficultyId) -> str {
-    match d { .Easy => "easy", .Normal => "normal", .Hard => "hard", .Brutal => "brutal" }
-}
-pub fn DifficultyId.from_str(s: str) -> Option<DifficultyId> {
-    if s == "easy" { .Some(.Easy) } else if s == "normal" { .Some(.Normal) } else if s == "hard" { .Some(.Hard) } else if s == "brutal" { .Some(.Brutal) } else { .None }
-}
+@inline(always)
+pub fn DifficultyId.index(d: DifficultyId) -> u64 { match d { .Easy => 0u64, .Normal => 1u64, .Hard => 2u64, .Brutal => 3u64 } }
+pub fn DifficultyId.as_str(d: DifficultyId) -> str { match d { .Easy => "easy", .Normal => "normal", .Hard => "hard", .Brutal => "brutal" } }
+pub fn DifficultyId.from_str(s: str) -> Option<DifficultyId> { if s == "easy" { .Some(.Easy) } else if s == "normal" { .Some(.Normal) } else if s == "hard" { .Some(.Hard) } else if s == "brutal" { .Some(.Brutal) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum FormationId { Line, Box, Stagger, Flank }
-
-pub fn FormationId.as_str(f: FormationId) -> str {
-    match f { .Line => "line", .Box => "box", .Stagger => "stagger", .Flank => "flank" }
-}
-pub fn FormationId.from_str(s: str) -> Option<FormationId> {
-    if s == "line" { .Some(.Line) } else if s == "box" { .Some(.Box) } else if s == "stagger" { .Some(.Stagger) } else if s == "flank" { .Some(.Flank) } else { .None }
-}
+pub fn FormationId.as_str(f: FormationId) -> str { match f { .Line => "line", .Box => "box", .Stagger => "stagger", .Flank => "flank" } }
+pub fn FormationId.from_str(s: str) -> Option<FormationId> { if s == "line" { .Some(.Line) } else if s == "box" { .Some(.Box) } else if s == "stagger" { .Some(.Stagger) } else if s == "flank" { .Some(.Flank) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum StanceId { Aggressive, Defensive, Stand, Passive }
-
-pub fn StanceId.as_str(s: StanceId) -> str {
-    match s { .Aggressive => "aggressive", .Defensive => "defensive", .Stand => "stand", .Passive => "passive" }
-}
-pub fn StanceId.from_str(s: str) -> Option<StanceId> {
-    if s == "aggressive" { .Some(.Aggressive) } else if s == "defensive" { .Some(.Defensive) } else if s == "stand" { .Some(.Stand) } else if s == "passive" { .Some(.Passive) } else { .None }
-}
+pub fn StanceId.as_str(s: StanceId) -> str { match s { .Aggressive => "aggressive", .Defensive => "defensive", .Stand => "stand", .Passive => "passive" } }
+pub fn StanceId.from_str(s: str) -> Option<StanceId> { if s == "aggressive" { .Some(.Aggressive) } else if s == "defensive" { .Some(.Defensive) } else if s == "stand" { .Some(.Stand) } else if s == "passive" { .Some(.Passive) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum StartId { Standard, High, Tyrant }
-
-pub fn StartId.as_str(s: StartId) -> str {
-    match s { .Standard => "standard", .High => "high", .Tyrant => "tyrant" }
-}
-pub fn StartId.from_str(s: str) -> Option<StartId> {
-    if s == "standard" { .Some(.Standard) } else if s == "high" { .Some(.High) } else if s == "tyrant" { .Some(.Tyrant) } else { .None }
-}
+pub fn StartId.as_str(s: StartId) -> str { match s { .Standard => "standard", .High => "high", .Tyrant => "tyrant" } }
+pub fn StartId.from_str(s: str) -> Option<StartId> { if s == "standard" { .Some(.Standard) } else if s == "high" { .Some(.High) } else if s == "tyrant" { .Some(.Tyrant) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum ResourceType { Tree, Berry, Gold, Stone, Fish, Carcass, Relic }
-
 priv const RES_TYPE_IDS: [ResourceType; 7] = [.Tree, .Berry, .Gold, .Stone, .Fish, .Carcass, .Relic]
 priv const RES_TYPE_NAMES: [str; 7] = ["tree", "berry", "gold", "stone", "fish", "carcass", "relic"]
-
-pub fn ResourceType.as_str(r: ResourceType) -> str {
-    match r { .Tree => "tree", .Berry => "berry", .Gold => "gold", .Stone => "stone", .Fish => "fish", .Carcass => "carcass", .Relic => "relic" }
-}
-pub fn ResourceType.from_str(s: str) -> Option<ResourceType> {
-    match find_str(RES_TYPE_NAMES, s) { .Some(i) => .Some(RES_TYPE_IDS[i]), .None => .None }
-}
-pub fn ResourceType.is_solid(r: ResourceType) -> bool {
-    r is .Tree | .Berry | .Gold | .Stone
-}
+pub fn ResourceType.as_str(r: ResourceType) -> str { match r { .Tree => "tree", .Berry => "berry", .Gold => "gold", .Stone => "stone", .Fish => "fish", .Carcass => "carcass", .Relic => "relic" } }
+pub fn ResourceType.from_str(s: str) -> Option<ResourceType> { match find_str(RES_TYPE_NAMES, s) { .Some(i) => .Some(RES_TYPE_IDS[i]), .None => .None } }
+pub fn ResourceType.is_solid(r: ResourceType) -> bool { r is .Tree | .Berry | .Gold | .Stone }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum GatherType { Tree, Berry, Gold, Stone, Fish, Carcass, Farm }
-
 priv const GATHER_IDS: [GatherType; 7] = [.Tree, .Berry, .Gold, .Stone, .Fish, .Carcass, .Farm]
 priv const GATHER_NAMES: [str; 7] = ["tree", "berry", "gold", "stone", "fish", "carcass", "farm"]
-
-pub fn GatherType.as_str(g: GatherType) -> str {
-    match g { .Tree => "tree", .Berry => "berry", .Gold => "gold", .Stone => "stone", .Fish => "fish", .Carcass => "carcass", .Farm => "farm" }
-}
-pub fn GatherType.from_str(s: str) -> Option<GatherType> {
-    match find_str(GATHER_NAMES, s) { .Some(i) => .Some(GATHER_IDS[i]), .None => .None }
-}
-pub fn GatherType.from_resource(r: ResourceType) -> Option<GatherType> {
-    match r { .Tree => .Some(.Tree), .Berry => .Some(.Berry), .Gold => .Some(.Gold), .Stone => .Some(.Stone), .Fish => .Some(.Fish), .Carcass => .Some(.Carcass), .Relic => .None }
-}
+pub fn GatherType.as_str(g: GatherType) -> str { match g { .Tree => "tree", .Berry => "berry", .Gold => "gold", .Stone => "stone", .Fish => "fish", .Carcass => "carcass", .Farm => "farm" } }
+pub fn GatherType.from_str(s: str) -> Option<GatherType> { match find_str(GATHER_NAMES, s) { .Some(i) => .Some(GATHER_IDS[i]), .None => .None } }
+@inline(always)
+pub fn GatherType.from_resource(r: ResourceType) -> Option<GatherType> { match r { .Tree => .Some(.Tree), .Berry => .Some(.Berry), .Gold => .Some(.Gold), .Stone => .Some(.Stone), .Fish => .Some(.Fish), .Carcass => .Some(.Carcass), .Relic => .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum MoveKind { Move, Amove, Patrol }
-
-pub fn MoveKind.as_str(m: MoveKind) -> str {
-    match m { .Move => "move", .Amove => "amove", .Patrol => "patrol" }
-}
-pub fn MoveKind.from_str(s: str) -> Option<MoveKind> {
-    if s == "move" { .Some(.Move) } else if s == "amove" { .Some(.Amove) } else if s == "patrol" { .Some(.Patrol) } else { .None }
-}
+pub fn MoveKind.as_str(m: MoveKind) -> str { match m { .Move => "move", .Amove => "amove", .Patrol => "patrol" } }
+pub fn MoveKind.from_str(s: str) -> Option<MoveKind> { if s == "move" { .Some(.Move) } else if s == "amove" { .Some(.Amove) } else if s == "patrol" { .Some(.Patrol) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum Focus { Balanced, F, W, G, S }
-
-pub fn Focus.as_str(f: Focus) -> str {
-    match f { .Balanced => "balanced", .F => "f", .W => "w", .G => "g", .S => "s" }
-}
-pub fn Focus.from_str(s: str) -> Option<Focus> {
-    if s == "balanced" { .Some(.Balanced) } else if s == "f" { .Some(.F) } else if s == "w" { .Some(.W) } else if s == "g" { .Some(.G) } else if s == "s" { .Some(.S) } else { .None }
-}
+pub fn Focus.as_str(f: Focus) -> str { match f { .Balanced => "balanced", .F => "f", .W => "w", .G => "g", .S => "s" } }
+pub fn Focus.from_str(s: str) -> Option<Focus> { if s == "balanced" { .Some(.Balanced) } else if s == "f" { .Some(.F) } else if s == "w" { .Some(.W) } else if s == "g" { .Some(.G) } else if s == "s" { .Some(.S) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum WinReason { Wonder, Relics, Conquest, Town }
-
-pub fn WinReason.as_str(w: WinReason) -> str {
-    match w { .Wonder => "wonder", .Relics => "relics", .Conquest => "conquest", .Town => "town" }
-}
-pub fn WinReason.from_str(s: str) -> Option<WinReason> {
-    if s == "wonder" { .Some(.Wonder) } else if s == "relics" { .Some(.Relics) } else if s == "conquest" { .Some(.Conquest) } else if s == "town" { .Some(.Town) } else { .None }
-}
+pub fn WinReason.as_str(w: WinReason) -> str { match w { .Wonder => "wonder", .Relics => "relics", .Conquest => "conquest", .Town => "town" } }
+pub fn WinReason.from_str(s: str) -> Option<WinReason> { if s == "wonder" { .Some(.Wonder) } else if s == "relics" { .Some(.Relics) } else if s == "conquest" { .Some(.Conquest) } else if s == "town" { .Some(.Town) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum HoldReason { Wonder, Relics }
-
-pub fn HoldReason.as_str(h: HoldReason) -> str {
-    match h { .Wonder => "wonder", .Relics => "relics" }
-}
+pub fn HoldReason.as_str(h: HoldReason) -> str { match h { .Wonder => "wonder", .Relics => "relics" } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum HintKind { Camp, Food, Houses, Ready }
-
-pub fn HintKind.as_str(h: HintKind) -> str {
-    match h { .Camp => "camp", .Food => "food", .Houses => "houses", .Ready => "ready" }
-}
+pub fn HintKind.as_str(h: HintKind) -> str { match h { .Camp => "camp", .Food => "food", .Houses => "houses", .Ready => "ready" } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum AttackKind { Push, Big, Counter, Raid, Feint, Air, Sea }
-
 priv const ATTACK_IDS: [AttackKind; 7] = [.Push, .Big, .Counter, .Raid, .Feint, .Air, .Sea]
 priv const ATTACK_NAMES: [str; 7] = ["push", "big", "counter", "raid", "feint", "air", "sea"]
-
-pub fn AttackKind.as_str(a: AttackKind) -> str {
-    match a { .Push => "push", .Big => "big", .Counter => "counter", .Raid => "raid", .Feint => "feint", .Air => "air", .Sea => "sea" }
-}
-pub fn AttackKind.from_str(s: str) -> Option<AttackKind> {
-    match find_str(ATTACK_NAMES, s) { .Some(i) => .Some(ATTACK_IDS[i]), .None => .None }
-}
+pub fn AttackKind.as_str(a: AttackKind) -> str { match a { .Push => "push", .Big => "big", .Counter => "counter", .Raid => "raid", .Feint => "feint", .Air => "air", .Sea => "sea" } }
+pub fn AttackKind.from_str(s: str) -> Option<AttackKind> { match find_str(ATTACK_NAMES, s) { .Some(i) => .Some(ATTACK_IDS[i]), .None => .None } }

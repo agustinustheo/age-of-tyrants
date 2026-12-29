@@ -4,17 +4,25 @@ namespace tyrants.sim
 priv fn fighter_ref(w: World, id: i32) -> Option<EntityRef> {
     match w.get_ref(id) { .Some(.Unit(ui)) => .Some(.Unit(ui)), .Some(.Building(bi)) => .Some(.Building(bi)), _ => .None }
 }
-priv fn unit_ref_id(w: World, er: EntityRef) -> i32 {
+@inline(always)
+pub fn ref_id(w: World, er: EntityRef) -> i32 {
     match er { .Unit(ui) => w.units[ui].id, .Building(bi) => w.blds[bi].id, .Resource(ri) => w.ress[ri].id }
 }
-priv fn unit_ref_dead(w: World, er: EntityRef) -> bool {
+@inline(always)
+pub fn ref_dead(w: World, er: EntityRef) -> bool {
     match er { .Unit(ui) => w.units[ui].dead, .Building(bi) => w.blds[bi].dead, .Resource(ri) => w.ress[ri].dead }
 }
-priv fn unit_ref_owner(w: World, er: EntityRef) -> i32 {
+@inline(always)
+pub fn ref_owner(w: World, er: EntityRef) -> i32 {
     match er { .Unit(ui) => w.units[ui].owner, .Building(bi) => w.blds[bi].owner, .Resource(ri) => w.ress[ri].owner }
 }
-priv fn unit_ref_r(w: World, er: EntityRef) -> f64 {
+@inline(always)
+pub fn ref_r(w: World, er: EntityRef) -> f64 {
     match er { .Unit(ui) => w.units[ui].r, .Building(bi) => w.blds[bi].r, .Resource(ri) => w.ress[ri].r }
+}
+@inline(always)
+pub fn ref_xy(w: World, er: EntityRef) -> (f64, f64) {
+    match er { .Unit(ui) => (w.units[ui].x, w.units[ui].z), .Building(bi) => (w.blds[bi].x, w.blds[bi].z), .Resource(ri) => (w.ress[ri].x, w.ress[ri].z) }
 }
 
 priv fn look_of(w: World, ui: u64, los: f64) -> f64 {
@@ -37,16 +45,208 @@ priv fn turn_to(mut w: World, ui: u64, t_ref: EntityRef) -> Option<EntityRef> {
 
 priv fn instead(mut w: World, ui: u64, t_ref: EntityRef) -> EntityRef {
     if (w.tick + w.units[ui].id) % 30i32 != 0i32 { return t_ref }
-    let prev_skip = w.units[ui].skip; w.units[ui].skip = .Some(unit_ref_id(w, t_ref))
+    let prev_skip = w.units[ui].skip; w.units[ui].skip = .Some(ref_id(w, t_ref))
     let los = w.players[w.units[ui].owner.to_u64()].u_los[w.units[ui].type_id.index()]
     if acquire(w, ui, los) is .Some(n_ref) { w.units[ui].path = .None; return n_ref }
     w.units[ui].skip = prev_skip
     t_ref
 }
 
-pub fn update_unit(mut w: World, ui: u64) {
+@inline(never)
+priv fn update_unit_move(mut w: World, ui: u64) {
     let u_owner = w.units[ui].owner; let u_type = w.units[ui].type_id
-    let p_u = u_owner.to_u64(); let tidx = u_type.index()
+    let u_id = w.units[ui].id; let d_los = w.players[u_owner.to_u64()].u_los[u_type.index()]
+    let mkind = match w.units[ui].ord { .Some(.Move(m)) => m.kind, _ => return }
+    if mkind == .Move {
+        if std.mem.replace(mut w.units[ui].ord, .None) is .Some(.Move(mo)) {
+            let a = march(mut w, ui, mut mo, 0.15)
+            let arrived = !(a is .Go) || (mo.way is .None && w.units[ui].sn > 1.0 && hypot(w.units[ui].x - mo.x, w.units[ui].z - mo.z) < 2.5)
+            let face_opt = mo.dir; w.units[ui].ord = .Some(.Move(move mo))
+            if arrived {
+                if face_opt is .Some(fc) && w.units[ui].q.len() == 0u64 && unit_domain(u_type) != .Air { w.units[ui].face = .Some(fc) }
+                next_order(mut w, ui); w.units[ui].home = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z })
+            }
+        }
+        return
+    }
+    let tgt_id = w.units[ui].tgt ?? 0i32; let t_opt: Option<EntityRef> = if tgt_id != 0i32 { fighter_ref(w, tgt_id) } else { .None }
+    if tgt_id != 0i32 {
+        let bad = match t_opt {
+            .None => true
+            .Some(tr) => ref_dead(w, tr) || !can_hit_ref(w, ui, tr) || dist_ref(w, ui, tr) > d_los + 3.0 || !sees_ref(w, u_owner, tr)
+        }
+        if bad { t_opt = .None; w.units[ui].tgt = .Some(0i32); w.units[ui].path = .None }
+    }
+    if t_opt is .Some(tr) {
+        t_opt = turn_to(mut w, ui, tr)
+        w.units[ui].tgt = .Some(match t_opt { .Some(nt) => ref_id(w, nt), .None => 0i32 })
+    }
+    if t_opt is .None && (w.tick + u_id) % 6i32 == 0i32 {
+        t_opt = acquire(w, ui, d_los)
+        if t_opt is .Some(nt) { w.units[ui].tgt = .Some(ref_id(w, nt)); w.units[ui].path = .None }
+    }
+    if t_opt is .Some(tr) {
+        if w.units[ui].spot is .Value(sp) && sp.far {
+            let nt = instead(mut w, ui, tr); t_opt = .Some(nt); w.units[ui].tgt = .Some(ref_id(w, nt))
+        }
+    }
+    if t_opt is .Some(tr) {
+        if fight(mut w, ui, tr) is .Stuck { w.units[ui].tgt = .Some(0i32); w.units[ui].path = .None; w.units[ui].skip = .Some(ref_id(w, tr)) }
+        return
+    }
+    if std.mem.replace(mut w.units[ui].ord, .None) is .Some(.Move(mo)) {
+        let a = march(mut w, ui, mut mo, 0.3)
+        let arrived = !(a is .Go) || (mo.way is .None && w.units[ui].sn > 1.0 && hypot(w.units[ui].x - mo.x, w.units[ui].z - mo.z) < 3.0)
+        if arrived {
+            if mo.kind == .Patrol {
+                let ox = mo.x; let oz = mo.z; mo.x = mo.ax ?? ox; mo.z = mo.az ?? oz; mo.ax = .Some(ox); mo.az = .Some(oz)
+                w.units[ui].ord = .Some(.Move(move mo)); w.units[ui].path = .None; w.units[ui].sn = 0.0
+            } else {
+                w.units[ui].ord = .Some(.Move(move mo)); next_order(mut w, ui)
+                w.units[ui].home = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z })
+            }
+        } else { w.units[ui].ord = .Some(.Move(move mo)) }
+    }
+}
+
+@inline(never)
+priv fn update_unit_attack(mut w: World, ui: u64, ao: AttackOrder) {
+    let u_owner = w.units[ui].owner; let u_id = w.units[ui].id; let d_los = w.players[u_owner.to_u64()].u_los[w.units[ui].type_id.index()]
+    let o = ao; let t_opt = fighter_ref(w, o.id)
+    let bad = match t_opt {
+        .None => true
+        .Some(tr) => ref_dead(w, tr) || !can_hit_ref(w, ui, tr) || (!w.foe(u_owner, ref_owner(w, tr)) && !(o.force ?? false))
+    }
+    if bad {
+        next_order(mut w, ui)
+        if w.units[ui].ord is .None && !(o.auto ?? false) { look_for_foe(mut w, ui) }
+        return
+    }
+    let .Some(t_ref) = t_opt else { return }
+    if o.auto ?? false {
+        if !sees_ref(w, u_owner, t_ref) { next_order(mut w, ui); return }
+        if w.units[ui].stance == .Defensive && w.units[ui].home is .Some(h) && hypot(w.units[ui].x - h.x, w.units[ui].z - h.z) > 7.0 {
+            give(mut w, ui, .Some(.Move(MoveOrder { kind: .Move, x: h.x, z: h.z }))); return
+        }
+        if w.units[ui].stance == .Stand && dist_ref(w, ui, t_ref) > reach_for(w, ui, t_ref) - ref_r(w, t_ref) + 0.3 {
+            next_order(mut w, ui); return
+        }
+        let next_opt = turn_to(mut w, ui, t_ref)
+        let same = match next_opt { .Some(nr) => ref_id(w, nr) == ref_id(w, t_ref), .None => false }
+        if !same {
+            if next_opt is .Some(nr) { o.id = ref_id(w, nr); w.units[ui].ord = .Some(.Attack(o)) } else { next_order(mut w, ui) }
+            return
+        }
+        if (w.tick + u_id) % 30i32 == 0i32 && t_ref is .Building(_) {
+            if acquire(w, ui, d_los) is .Some(.Unit(ni)) {
+                o.id = w.units[ni].id; w.units[ui].ord = .Some(.Attack(o)); w.units[ui].path = .None
+            } else if w.units[ui].spot is .Value(sp) && sp.far {
+                o.id = ref_id(w, instead(mut w, ui, t_ref)); w.units[ui].ord = .Some(.Attack(o))
+            }
+        }
+    }
+    if fight(mut w, ui, t_ref) is .Stuck { w.units[ui].skip = .Some(ref_id(w, t_ref)); next_order(mut w, ui) }
+}
+
+@cold
+priv fn update_unit_convert(mut w: World, ui: u64, co_ord: ConvertOrder) {
+    let u_owner = w.units[ui].owner; let u_id = w.units[ui].id; let p_u = u_owner.to_u64(); let tidx = w.units[ui].type_id.index()
+    let o = co_ord; let .Some(ti) = w.unit_idx(o.id) else { next_order(mut w, ui); return }
+    if w.units[ti].dead || w.units[ti].inside != 0i32 || !w.foe(u_owner, w.units[ti].owner) { next_order(mut w, ui); return }
+    match go_to(mut w, ui, .Unit(ti), w.players[p_u].u_range[tidx]) {
+        .At => {
+            w.units[ui].busy = .Some(true)
+            w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(w.units[ti].x - w.units[ui].x, w.units[ti].z - w.units[ui].z), 0.3)
+            if w.tick % 14i32 == 0i32 {
+                w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true)
+                w.ev.push(.Chant { x: w.units[ti].x, z: w.units[ti].z, id: w.units[ti].id, from: u_id })
+            }
+            let ttags = unit_tags(w.units[ti].type_id)
+            let div: f64 = if (ttags & TAG_HEAVY) != 0u8 { 11.0 } else if (ttags & TAG_UNIQUE) != 0u8 { 9.0 } else { 6.5 }
+            o.p = o.p + (DT * w.players[p_u].m.convert) / div
+            if o.p >= 1.0 { convert(mut w, ti, u_owner); next_order(mut w, ui) } else { w.units[ui].ord = .Some(.Convert(o)) }
+        }
+        .Stuck => { o.p = fmax(0.0, o.p - DT * 0.1); next_order(mut w, ui) }
+        .Go => { o.p = fmax(0.0, o.p - DT * 0.1); w.units[ui].ord = .Some(.Convert(o)) }
+    }
+}
+
+@cold
+priv fn update_unit_unload(mut w: World, ui: u64, uo: UnloadOrder) {
+    let a = go(mut w, ui, Rect { x0: uo.x, z0: uo.z, x1: uo.x, z1: uo.z }, 2.4); let ux = w.units[ui].x; let uz = w.units[ui].z
+    let near = w.nav.touches(Rect { x0: ux, z0: uz, x1: ux, z1: uz }, 0u8, w.nav.comp_at(uo.x, uo.z, 0u8), 2i32)
+    if !(a is .Go) || (near && w.units[ui].sn > 0.0) {
+        if near { let _ = eject_unit(mut w, ui) }
+        next_order(mut w, ui)
+    }
+}
+
+@inline(never)
+priv fn update_unit_target(mut w: World, ui: u64, tg: TargetOrder) {
+    let u_owner = w.units[ui].owner
+    match tg.kind {
+        .Deposit => {
+            let .Some(bi) = w.bld_idx(tg.id) else { next_order(mut w, ui); return }
+            if w.blds[bi].dead || !w.blds[bi].done || !(w.units[ui].carry is .Value(_)) { next_order(mut w, ui); return }
+            match go_to(mut w, ui, .Building(bi), 0.9) { .At => { unload_res(mut w, ui); next_order(mut w, ui) }, .Stuck => next_order(mut w, ui), .Go => () }
+        }
+        .Build | .Repair => construct(mut w, ui, tg)
+        .Garrison => {
+            let .Some(t_ref) = fighter_ref(w, tg.id) else { next_order(mut w, ui); return }
+            let bad = match t_ref { .Building(bi) => w.blds[bi].dead || !w.blds[bi].done, .Unit(ti) => w.units[ti].dead, .Resource(_) => true }
+            if bad { next_order(mut w, ui); return }
+            match go_to(mut w, ui, t_ref, if t_ref is .Unit(_) { 2.2 } else { 0.95 }) {
+                .At => {
+                    if (w.units[ui].relic ?? 0u8) != 0u8 && t_ref is .Building(bi) && w.blds[bi].type_id == .Shrine {
+                        w.blds[bi].relics += 1i32; w.units[ui].relic = .Some(0u8); next_order(mut w, ui)
+                        w.ev.push(.Relic { p: u_owner, x: w.blds[bi].x, z: w.blds[bi].z })
+                    } else if !garrison_into(mut w, ui, t_ref) { next_order(mut w, ui) }
+                }
+                .Stuck => next_order(mut w, ui), .Go => ()
+            }
+        }
+        .Heal => {
+            let .Some(ti) = w.unit_idx(tg.id) else { next_order(mut w, ui); return }
+            if w.units[ti].dead || w.units[ti].inside != 0i32 || w.units[ti].hp >= w.units[ti].max { next_order(mut w, ui); return }
+            match go_to(mut w, ui, .Unit(ti), 3.5) {
+                .At => {
+                    w.units[ui].busy = .Some(true)
+                    w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(w.units[ti].x - w.units[ui].x, w.units[ti].z - w.units[ui].z), 0.3)
+                    w.units[ti].hp = fmin(w.units[ti].max, w.units[ti].hp + 3.0 * DT)
+                    if w.tick % 16i32 == 0i32 {
+                        w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true)
+                        w.ev.push(.Heal { x: w.units[ti].x, z: w.units[ti].z, id: w.units[ti].id })
+                    }
+                }
+                .Stuck => next_order(mut w, ui), .Go => ()
+            }
+        }
+        .Relic => {
+            let .Some(ri) = w.res_idx(tg.id) else { next_order(mut w, ui); return }
+            if w.ress[ri].dead { next_order(mut w, ui); return }
+            match go_to(mut w, ui, .Resource(ri), 0.7) {
+                .At => {
+                    w.units[ui].relic = .Some(1u8); remove_res(mut w, ri); next_order(mut w, ui)
+                    let ux = w.units[ui].x; let uz = w.units[ui].z; let best_s: Option<i32> = .None; let best_d: f64 = 1.0e9
+                    for bi in 0..w.blds.len() {
+                        if w.blds[bi].owner == u_owner && w.blds[bi].type_id == .Shrine && w.blds[bi].done {
+                            let bd = hypot(w.blds[bi].x - ux, w.blds[bi].z - uz)
+                            if bd < best_d { best_d = bd; best_s = .Some(w.blds[bi].id) }
+                        }
+                    }
+                    if best_s is .Some(sid) && w.units[ui].ord is .None {
+                        give(mut w, ui, .Some(.Target(TargetOrder { kind: .Garrison, id: sid })))
+                    }
+                }
+                .Stuck => next_order(mut w, ui), .Go => ()
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn update_unit(mut w: World, ui: u64) {
+    let u_owner = w.units[ui].owner; let u_type = w.units[ui].type_id; let p_u = u_owner.to_u64(); let tidx = u_type.index()
     w.units[ui].busy = .Some(false)
     if w.units[ui].cd > 0.0 { w.units[ui].cd = w.units[ui].cd - DT }
     if w.units[ui].inside != 0i32 {
@@ -65,190 +265,14 @@ pub fn update_unit(mut w: World, ui: u64) {
         if w.units[ui].sw > 0.75 { w.units[ui].sw = -1.0 }
     }
     if unit_cat(u_type) == .Animal { update_animal(mut w, ui); return }
-    if w.units[ui].ord is .None { idle(mut w, ui); return }
-    let u_id = w.units[ui].id; let d_los = w.players[p_u].u_los[tidx]
-    if w.units[ui].ord is .Some(.Move(m)) {
-        let mkind = m.kind
-        if mkind == .Move {
-            if std.mem.replace(mut w.units[ui].ord, .None) is .Some(.Move(mo)) {
-                let a = march(mut w, ui, mut mo, 0.15)
-                let arrived = !(a is .Go) || (mo.way is .None && w.units[ui].sn > 1.0 && hypot(w.units[ui].x - mo.x, w.units[ui].z - mo.z) < 2.5)
-                let face_opt = mo.dir; w.units[ui].ord = .Some(.Move(move mo))
-                if arrived {
-                    if face_opt is .Some(fc) && w.units[ui].q.len() == 0u64 && unit_domain(u_type) != .Air { w.units[ui].face = .Some(fc) }
-                    next_order(mut w, ui); w.units[ui].home = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z })
-                }
-            }
-            return
-        }
-        let tgt_id = w.units[ui].tgt ?? 0i32
-        let t_opt: Option<EntityRef> = if tgt_id != 0i32 { fighter_ref(w, tgt_id) } else { .None }
-        if tgt_id != 0i32 {
-            let bad = match t_opt {
-                .None => true
-                .Some(tr) => unit_ref_dead(w, tr) || !can_hit_ref(w, ui, tr) || dist_ref(w, ui, tr) > d_los + 3.0 || !sees_ref(w, u_owner, tr)
-            }
-            if bad { t_opt = .None; w.units[ui].tgt = .Some(0i32); w.units[ui].path = .None }
-        }
-        if t_opt is .Some(tr) {
-            t_opt = turn_to(mut w, ui, tr)
-            w.units[ui].tgt = .Some(match t_opt { .Some(nt) => unit_ref_id(w, nt), .None => 0i32 })
-        }
-        if t_opt is .None && (w.tick + u_id) % 6i32 == 0i32 {
-            t_opt = acquire(w, ui, d_los)
-            if t_opt is .Some(nt) { w.units[ui].tgt = .Some(unit_ref_id(w, nt)); w.units[ui].path = .None }
-        }
-        if t_opt is .Some(tr) {
-            if w.units[ui].spot is .Value(sp) && sp.far {
-                let nt = instead(mut w, ui, tr); t_opt = .Some(nt); w.units[ui].tgt = .Some(unit_ref_id(w, nt))
-            }
-        }
-        if t_opt is .Some(tr) {
-            if fight(mut w, ui, tr) is .Stuck { w.units[ui].tgt = .Some(0i32); w.units[ui].path = .None; w.units[ui].skip = .Some(unit_ref_id(w, tr)) }
-            return
-        }
-        if std.mem.replace(mut w.units[ui].ord, .None) is .Some(.Move(mo)) {
-            let a = march(mut w, ui, mut mo, 0.3)
-            let arrived = !(a is .Go) || (mo.way is .None && w.units[ui].sn > 1.0 && hypot(w.units[ui].x - mo.x, w.units[ui].z - mo.z) < 3.0)
-            if arrived {
-                if mo.kind == .Patrol {
-                    let ox = mo.x; let oz = mo.z; mo.x = mo.ax ?? ox; mo.z = mo.az ?? oz; mo.ax = .Some(ox); mo.az = .Some(oz)
-                    w.units[ui].ord = .Some(.Move(move mo)); w.units[ui].path = .None; w.units[ui].sn = 0.0
-                } else {
-                    w.units[ui].ord = .Some(.Move(move mo)); next_order(mut w, ui)
-                    w.units[ui].home = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z })
-                }
-            } else { w.units[ui].ord = .Some(.Move(move mo)) }
-        }
-        return
-    }
     match w.units[ui].ord {
-        .Some(.Attack(ao)) => {
-            let o = ao; let t_opt = fighter_ref(w, o.id)
-            let bad = match t_opt {
-                .None => true
-                .Some(tr) => unit_ref_dead(w, tr) || !can_hit_ref(w, ui, tr) || (!w.foe(u_owner, unit_ref_owner(w, tr)) && !(o.force ?? false))
-            }
-            if bad {
-                next_order(mut w, ui)
-                if w.units[ui].ord is .None && !(o.auto ?? false) { look_for_foe(mut w, ui) }
-                return
-            }
-            let .Some(t_ref) = t_opt else { return }
-            if o.auto ?? false {
-                if !sees_ref(w, u_owner, t_ref) { next_order(mut w, ui); return }
-                if w.units[ui].stance == .Defensive && w.units[ui].home is .Some(h) && hypot(w.units[ui].x - h.x, w.units[ui].z - h.z) > 7.0 {
-                    give(mut w, ui, .Some(.Move(MoveOrder { kind: .Move, x: h.x, z: h.z }))); return
-                }
-                if w.units[ui].stance == .Stand && dist_ref(w, ui, t_ref) > reach_for(w, ui, t_ref) - unit_ref_r(w, t_ref) + 0.3 {
-                    next_order(mut w, ui); return
-                }
-                let next_opt = turn_to(mut w, ui, t_ref)
-                let same = match next_opt { .Some(nr) => unit_ref_id(w, nr) == unit_ref_id(w, t_ref), .None => false }
-                if !same {
-                    if next_opt is .Some(nr) { o.id = unit_ref_id(w, nr); w.units[ui].ord = .Some(.Attack(o)) } else { next_order(mut w, ui) }
-                    return
-                }
-                if (w.tick + u_id) % 30i32 == 0i32 && t_ref is .Building(_) {
-                    if acquire(w, ui, d_los) is .Some(.Unit(ni)) {
-                        o.id = w.units[ni].id; w.units[ui].ord = .Some(.Attack(o)); w.units[ui].path = .None
-                    } else if w.units[ui].spot is .Value(sp) && sp.far {
-                        o.id = unit_ref_id(w, instead(mut w, ui, t_ref)); w.units[ui].ord = .Some(.Attack(o))
-                    }
-                }
-            }
-            if fight(mut w, ui, t_ref) is .Stuck { w.units[ui].skip = .Some(unit_ref_id(w, t_ref)); next_order(mut w, ui) }
-        }
+        .None => idle(mut w, ui)
+        .Some(.Move(_)) => update_unit_move(mut w, ui)
+        .Some(.Attack(ao)) => update_unit_attack(mut w, ui, ao)
         .Some(.Gather(go_ord)) => gather(mut w, ui, go_ord)
-        .Some(.Convert(co_ord)) => {
-            let o = co_ord; let t_opt = w.unit_idx(o.id)
-            let .Some(ti) = t_opt else { next_order(mut w, ui); return }
-            if w.units[ti].dead || w.units[ti].inside != 0i32 || !w.foe(u_owner, w.units[ti].owner) { next_order(mut w, ui); return }
-            match go_to(mut w, ui, .Unit(ti), w.players[p_u].u_range[tidx]) {
-                .At => {
-                    w.units[ui].busy = .Some(true)
-                    w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(w.units[ti].x - w.units[ui].x, w.units[ti].z - w.units[ui].z), 0.3)
-                    if w.tick % 14i32 == 0i32 {
-                        w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true)
-                        w.ev.push(.Chant { x: w.units[ti].x, z: w.units[ti].z, id: w.units[ti].id, from: u_id })
-                    }
-                    let ttags = unit_tags(w.units[ti].type_id)
-                    let div: f64 = if (ttags & TAG_HEAVY) != 0u8 { 11.0 } else if (ttags & TAG_UNIQUE) != 0u8 { 9.0 } else { 6.5 }
-                    o.p = o.p + (DT * w.players[p_u].m.convert) / div
-                    if o.p >= 1.0 { convert(mut w, ti, u_owner); next_order(mut w, ui) } else { w.units[ui].ord = .Some(.Convert(o)) }
-                }
-                .Stuck => { o.p = fmax(0.0, o.p - DT * 0.1); next_order(mut w, ui) }
-                .Go => { o.p = fmax(0.0, o.p - DT * 0.1); w.units[ui].ord = .Some(.Convert(o)) }
-            }
-        }
-        .Some(.Unload(uo)) => {
-            let a = go(mut w, ui, Rect { x0: uo.x, z0: uo.z, x1: uo.x, z1: uo.z }, 2.4)
-            let ux = w.units[ui].x; let uz = w.units[ui].z
-            let near = w.nav.touches(Rect { x0: ux, z0: uz, x1: ux, z1: uz }, 0u8, w.nav.comp_at(uo.x, uo.z, 0u8), 2i32)
-            if !(a is .Go) || (near && w.units[ui].sn > 0.0) {
-                if near { let _ = eject_unit(mut w, ui) }
-                next_order(mut w, ui)
-            }
-        }
-        .Some(.Target(tg)) => match tg.kind {
-            .Deposit => {
-                let .Some(bi) = w.bld_idx(tg.id) else { next_order(mut w, ui); return }
-                if w.blds[bi].dead || !w.blds[bi].done || !(w.units[ui].carry is .Value(_)) { next_order(mut w, ui); return }
-                match go_to(mut w, ui, .Building(bi), 0.9) { .At => { unload_res(mut w, ui); next_order(mut w, ui) }, .Stuck => next_order(mut w, ui), .Go => () }
-            }
-            .Build | .Repair => construct(mut w, ui, tg)
-            .Garrison => {
-                let .Some(t_ref) = fighter_ref(w, tg.id) else { next_order(mut w, ui); return }
-                let bad = match t_ref { .Building(bi) => w.blds[bi].dead || !w.blds[bi].done, .Unit(ti) => w.units[ti].dead, .Resource(_) => true }
-                if bad { next_order(mut w, ui); return }
-                match go_to(mut w, ui, t_ref, if t_ref is .Unit(_) { 2.2 } else { 0.95 }) {
-                    .At => {
-                        if (w.units[ui].relic ?? 0u8) != 0u8 && t_ref is .Building(bi) && w.blds[bi].type_id == .Shrine {
-                            w.blds[bi].relics += 1i32; w.units[ui].relic = .Some(0u8); next_order(mut w, ui)
-                            w.ev.push(.Relic { p: u_owner, x: w.blds[bi].x, z: w.blds[bi].z })
-                        } else if !garrison_into(mut w, ui, t_ref) { next_order(mut w, ui) }
-                    }
-                    .Stuck => next_order(mut w, ui), .Go => ()
-                }
-            }
-            .Heal => {
-                let .Some(ti) = w.unit_idx(tg.id) else { next_order(mut w, ui); return }
-                if w.units[ti].dead || w.units[ti].inside != 0i32 || w.units[ti].hp >= w.units[ti].max { next_order(mut w, ui); return }
-                match go_to(mut w, ui, .Unit(ti), 3.5) {
-                    .At => {
-                        w.units[ui].busy = .Some(true)
-                        w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(w.units[ti].x - w.units[ui].x, w.units[ti].z - w.units[ui].z), 0.3)
-                        w.units[ti].hp = fmin(w.units[ti].max, w.units[ti].hp + 3.0 * DT)
-                        if w.tick % 16i32 == 0i32 {
-                            w.units[ui].sw = 0.0; w.units[ui].hit_done = .Some(true)
-                            w.ev.push(.Heal { x: w.units[ti].x, z: w.units[ti].z, id: w.units[ti].id })
-                        }
-                    }
-                    .Stuck => next_order(mut w, ui), .Go => ()
-                }
-            }
-            .Relic => {
-                let .Some(ri) = w.res_idx(tg.id) else { next_order(mut w, ui); return }
-                if w.ress[ri].dead { next_order(mut w, ui); return }
-                match go_to(mut w, ui, .Resource(ri), 0.7) {
-                    .At => {
-                        w.units[ui].relic = .Some(1u8); remove_res(mut w, ri); next_order(mut w, ui)
-                        let ux = w.units[ui].x; let uz = w.units[ui].z; let best_s: Option<i32> = .None; let best_d: f64 = 1.0e9
-                        for bi in 0..w.blds.len() {
-                            if w.blds[bi].owner == u_owner && w.blds[bi].type_id == .Shrine && w.blds[bi].done {
-                                let bd = hypot(w.blds[bi].x - ux, w.blds[bi].z - uz)
-                                if bd < best_d { best_d = bd; best_s = .Some(w.blds[bi].id) }
-                            }
-                        }
-                        if best_s is .Some(sid) && w.units[ui].ord is .None {
-                            give(mut w, ui, .Some(.Target(TargetOrder { kind: .Garrison, id: sid })))
-                        }
-                    }
-                    .Stuck => next_order(mut w, ui), .Go => ()
-                }
-            }
-        }
-        _ => next_order(mut w, ui)
+        .Some(.Convert(co_ord)) => update_unit_convert(mut w, ui, co_ord)
+        .Some(.Unload(uo)) => update_unit_unload(mut w, ui, uo)
+        .Some(.Target(tg)) => update_unit_target(mut w, ui, tg)
     }
 }
 
@@ -256,10 +280,8 @@ pub fn convert(mut w: World, ti: u64, owner: i32) {
     let old = w.units[ti].owner
     drop_order(mut w, ti)
     w.units[ti].owner = owner; w.units[ti].ord = .None; w.units[ti].q = []; w.units[ti].path = .None; w.units[ti].tgt = .Some(0i32)
-    let d_hp = w.players[owner.to_u64()].u_hp[w.units[ti].type_id.index()]
-    let f = w.units[ti].hp / w.units[ti].max
-    w.units[ti].max = d_hp; w.units[ti].hp = fmax(1.0, d_hp * f)
-    w.players[owner.to_u64()].stat.converted += 1i32
+    let d_hp = w.players[owner.to_u64()].u_hp[w.units[ti].type_id.index()]; let f = w.units[ti].hp / w.units[ti].max
+    w.units[ti].max = d_hp; w.units[ti].hp = fmax(1.0, d_hp * f); w.players[owner.to_u64()].stat.converted += 1i32
     w.ev.push(.Converted { x: w.units[ti].x, z: w.units[ti].z, p: owner, old, id: w.units[ti].id })
 }
 
@@ -293,7 +315,283 @@ pub fn look_for_foe(mut w: World, ui: u64) {
     if unit_cat(u_type) == .Villager || w.players[p_u].u_atk[tidx] == 0.0 || w.units[ui].stance == .Passive { return }
     if acquire(w, ui, look_of(w, ui, w.players[p_u].u_los[tidx])) is .Some(t_ref) {
         if w.units[ui].home is .None { w.units[ui].home = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }) }
-        w.units[ui].ord = .Some(.Attack(AttackOrder { id: unit_ref_id(w, t_ref), auto: .Some(true) }))
-        w.units[ui].path = .None; w.units[ui].sn = 0.0
+        w.units[ui].ord = .Some(.Attack(AttackOrder { id: ref_id(w, t_ref), auto: .Some(true) })); w.units[ui].path = .None; w.units[ui].sn = 0.0
     }
+}
+
+// ---- Movement (`movement.ts`) ----
+
+@derive(Copy, Eq, Show)
+pub enum Progress { At, Go, Stuck }
+
+@cold
+priv fn ang_wrap_far(d_in: f64) -> f64 {
+    let d = d_in % TAU
+    if d > PI { d - TAU } else if d < -PI { d + TAU } else { d }
+}
+
+@inline(always)
+pub fn ang_lerp(a: f64, b: f64, t: f64) -> f64 {
+    let d = b - a
+    if d > PI {
+        d = if d < TAU * 2.0 { d - TAU } else { ang_wrap_far(d) }
+        if d > PI { d -= TAU }
+    } else if d < -PI {
+        d = if d > -TAU * 2.0 { d + TAU } else { ang_wrap_far(d) }
+        if d < -PI { d += TAU }
+    }
+    a + d * (if t < 1.0 { t } else { 1.0 })
+}
+
+pub fn toward(mut w: World, ui: u64, x: f64, z: f64, sp: f64) {
+    let dx = x - w.units[ui].x; let dz = z - w.units[ui].z; let l = hypot(dx, dz)
+    if l < 1.0e-3 { return }
+    let st = fmin(l, sp * DT); w.units[ui].dir = ang_lerp(w.units[ui].dir, atan2(dx, dz), if w.units[ui].r > 0.7 { 0.16 } else { 0.3 })
+    shift(mut w, ui, (dx / l) * st, (dz / l) * st)
+    w.units[ui].want = .Some(st); w.units[ui].mv = .Some(1u8)
+}
+
+priv fn shore_towards(w: World, ui: u64, rect: Rect, reach: f64, dom: u8) -> Option<Rect> {
+    let c = w.nav.comp_at(w.units[ui].x, w.units[ui].z, dom); if c == 0i32 { return .None }
+    let z = std.f64.floor(rect.z0 - reach); let z_end = rect.z1 + reach
+    let x_start = std.f64.floor(rect.x0 - reach); let x_end = rect.x1 + reach
+    while z <= z_end {
+        let x = x_start
+        while x <= x_end {
+            if w.nav.comp_at(x, z, dom) == c && rect_dist(x + 0.5, z + 0.5, rect) <= reach { return .None }
+            x += 1.0
+        }
+        z += 1.0
+    }
+    let mx = (rect.x0 + rect.x1) / 2.0; let mz = (rect.z0 + rect.z1) / 2.0; let team = w.players[w.units[ui].owner.to_u64()].team
+    let q_opt: Option<PointF> = match w.nav.nearest(mx, mz, dom, c, team) { .Some(pt) => .Some(pt), .None => w.nav.closest(mx, mz, dom, c, team) }
+    match q_opt { .Some(q) => .Some(Rect { x0: q.x, z0: q.z, x1: q.x, z1: q.z }), .None => .None }
+}
+
+pub fn go(mut w: World, ui: u64, rect: Rect, reach: f64) -> Progress {
+    let owner = w.units[ui].owner.to_u64(); let u_type = w.units[ui].type_id; let d_speed = w.players[owner].u_speed[u_type.index()]
+    let ux = w.units[ui].x; let uz = w.units[ui].z; let dist = rect_dist(ux, uz, rect)
+    if dist <= reach { w.units[ui].path = .None; return .At }
+    let vcap = w.units[ui].vcap ?? 0.0; let sp = if vcap != 0.0 { fmin(vcap, d_speed) } else { d_speed }
+    let nx = fmax(rect.x0, fmin(rect.x1, ux)); let nz = fmax(rect.z0, fmin(rect.z1, uz))
+    let .Some(dom) = domain_index(u_type) else { toward(mut w, ui, nx, nz, sp); return .Go }
+    let team = w.players[owner].team; let cx = (rect.x0 + rect.x1) / 2.0; let cz = (rect.z0 + rect.z1) / 2.0
+    if w.units[ui].stuck > 0.7 {
+        w.units[ui].path = .None; w.units[ui].stuck = 0.0; w.units[ui].sn = w.units[ui].sn + 1.0; w.units[ui].rp = .Some(0i32)
+        if w.units[ui].sn > 4.0 { w.units[ui].sn = 0.0; return .Stuck }
+    }
+    let has_path = w.units[ui].path is .Some(_); let drift_lim = if dist > 8.0 { 1.5 } else { 0.5 }
+    if !has_path || hypot((w.units[ui].gx ?? 0.0) - cx, (w.units[ui].gz ?? 0.0) - cz) > drift_lim {
+        if (w.units[ui].rp ?? 0i32) <= w.tick {
+            if w.budget <= 0i32 { return .Go }
+            w.units[ui].gx = .Some(cx); w.units[ui].gz = .Some(cz); w.units[ui].pi = .Some(0i32)
+            if dist < 16.0 && w.nav.pass(nx, nz, dom, team) && w.nav.clear(ux, uz, nx, nz, dom, team) {
+                w.units[ui].path = .Some([PointF { x: nx, z: nz }]); w.units[ui].part = .Some(false); w.budget -= 20i32
+            } else {
+                let shore: Option<Rect> = if w.limits.wide { shore_towards(w, ui, rect, fmax(reach, 0.72), dom) } else { .None }
+                let way = find_way(mut w, ui, shore ?? rect, if shore is .Some(_) { 0.72 } else { fmax(reach, 0.72) }, dom, team)
+                match way {
+                    .Wait => { w.budget = 0i32; w.units[ui].path = .None; return .Go }
+                    .Found(pts) => { w.units[ui].path = .Some(move pts); w.units[ui].part = .Some(w.nav.partial || shore is .Some(_)); w.budget -= w.nav.exp + 40i32 }
+                    .None => { w.units[ui].path = .Some([]); w.units[ui].part = .Some(w.nav.partial || shore is .Some(_)); w.budget -= w.nav.exp + 40i32 }
+                }
+            }
+            w.units[ui].rp = .Some(w.tick + if w.units[ui].part ?? false { 30i32 } else { 7i32 })
+        } else if w.units[ui].path is .None { return .Go }
+    }
+    let path: Vec<PointF> = std.mem.replace(mut w.units[ui].path, .None) ?? []; let i = w.units[ui].pi ?? 0i32; let p_len = path.len()
+    while i >= 0i32 && i.to_u64() < p_len {
+        let iu = i.to_u64()
+        if hypot(path[iu].x - ux, path[iu].z - uz) < (if iu == p_len - 1u64 { 0.12 } else { 0.4 }) { i += 1i32 } else { break }
+    }
+    w.units[ui].pi = .Some(i)
+    if i < 0i32 || i.to_u64() >= p_len {
+        w.units[ui].path = .Some(move path)
+        if w.units[ui].part ?? false { w.units[ui].path = .None; return .Stuck }
+        toward(mut w, ui, nx, nz, sp); return .Go
+    }
+    let wp = path[i.to_u64()]; w.units[ui].path = .Some(move path); toward(mut w, ui, wp.x, wp.z, sp); .Go
+}
+
+pub fn dist_unit_unit(u: Unit, t: Unit) -> f64 { hypot(u.x - t.x, u.z - t.z) - t.r }
+pub fn dist_unit_bld(u: Unit, b: Building) -> f64 { rect_dist(u.x, u.z, rect_of_bld(b)) }
+
+pub fn dist_ref(w: World, ui: u64, er: EntityRef) -> f64 {
+    let ux = w.units[ui].x; let uz = w.units[ui].z
+    match er {
+        .Unit(ti) => hypot(ux - w.units[ti].x, uz - w.units[ti].z) - w.units[ti].r
+        .Resource(ri) => {
+            let rx = w.ress[ri].x; let rz = w.ress[ri].z
+            if w.ress[ri].type_id == .Carcass { hypot(ux - rx, uz - rz) - w.ress[ri].r }
+            else if w.ress[ri].type_id == .Relic { hypot(ux - rx, uz - rz) }
+            else { rect_dist(ux, uz, Rect { x0: rx - 0.5, z0: rz - 0.5, x1: rx + 0.5, z1: rz + 0.5 }) }
+        }
+        .Building(bi) => rect_dist(ux, uz, rect_of_bld(w.blds[bi]))
+    }
+}
+
+pub fn reach_for(w: World, ui: u64, er: EntityRef) -> f64 {
+    let owner = w.units[ui].owner.to_u64(); let u_type = w.units[ui].type_id
+    let d_range = w.players[owner].u_range[u_type.index()]; let ur = w.units[ui].r
+    if d_range != 0.0 && unit_cat(u_type) != .Villager { d_range + match er { .Unit(ti) => w.units[ti].r, _ => 0.0 } } else {
+        match er { .Unit(ti) => ur + w.units[ti].r + 0.22, _ => fmax(0.82, ur + 0.4) }
+    }
+}
+
+pub fn go_to(mut w: World, ui: u64, er: EntityRef, reach: f64) -> Progress { go(mut w, ui, rect_of_ref(w, er), reach) }
+
+pub fn reachable(w: World, ui: u64, er: EntityRef) -> bool {
+    let .Some(dom) = domain_index(w.units[ui].type_id) else { return true }
+    let c = w.nav.comp_at(w.units[ui].x, w.units[ui].z, dom); if c == 0i32 { return true }
+    w.nav.touches(rect_of_ref(w, er), dom, c, imax(1i32, js_to_i32(std.f64.floor(unit_range_base(w.units[ui].type_id)))))
+}
+
+// ---- Standing Spots (`stand.ts`) ----
+
+priv const AT_REST: i32 = 3i32
+priv const STAND_NEAR: f64 = 6.0
+priv const STAND_LOOK: i32 = 20i32
+priv const STAND_STEP: f64 = 0.3
+priv const STAND_SMALL: f64 = 0.5
+
+pub fn stands(u: Unit) -> bool { (u.still ?? 0i32) >= AT_REST }
+pub fn target_of(u: Unit) -> i32 { match u.ord { .Some(.Attack(a)) => a.id, _ => u.tgt ?? 0i32 } }
+priv fn stands_ui(w: World, ui: u64) -> bool { (w.units[ui].still ?? 0i32) >= AT_REST }
+priv fn target_of_ui(w: World, ui: u64) -> i32 { match w.units[ui].ord { .Some(.Attack(a)) => a.id, _ => w.units[ui].tgt ?? 0i32 } }
+
+priv fn claimants(w: World, ui: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for vi in 0..w.units.len() { if vi != ui && !w.units[vi].dead && w.units[vi].spot is .Value(s) && s.id == target_of_ui(w, vi) { out.push(vi) } }
+    out
+}
+
+priv fn crowd(w: World, ui: u64, x: f64, z: f64, gap: f64, claims: [u64], close: f64 = 0.95) -> f64 {
+    let air = unit_domain(w.units[ui].type_id) == .Air; let ur = w.units[ui].r; let u_owner = w.units[ui].owner; let pushes = ur > STAND_SMALL
+    for ci in 0..claims.len() {
+        let vi = claims[ci]
+        if w.units[vi].spot is .Value(s) && hypot(s.x - x, s.z - z) < (ur + w.units[vi].r) * close + gap { return std.f64.INFINITY }
+    }
+    let n: f64 = 0.0
+    for_near(w, x, z, ur + 1.3 + gap, { vi =>
+        if vi == ui || (unit_domain(w.units[vi].type_id) == .Air) != air || !stands_ui(w, vi) { return }
+        let d = hypot(w.units[vi].x - x, w.units[vi].z - z); let vr = w.units[vi].r; let vo = w.units[vi].owner
+        if pushes && vr <= STAND_SMALL && vo != 0i32 && !w.foe(u_owner, vo) { if d < (ur + vr) * 0.8 { n += 1.0 } }
+        else if d < (ur + vr) * close + gap { n = std.f64.INFINITY }
+    })
+    n
+}
+
+priv fn around(r: Rect, d: f64, f: (f64, f64) -> ()) {
+    let w = r.x1 - r.x0; let h = r.z1 - r.z0
+    let nw = imax(1i32, js_to_i32(js_round(w / STAND_STEP))); let nh = imax(1i32, js_to_i32(js_round(h / STAND_STEP)))
+    for i in 0i32..(nw + 1i32) { let x = r.x0 + (w * i.to_f64()) / nw.to_f64(); f(x, r.z0 - d); f(x, r.z1 + d) }
+    for j in 0i32..(nh + 1i32) { let z = r.z0 + (h * j.to_f64()) / nh.to_f64(); f(r.x0 - d, z); f(r.x1 + d, z) }
+    let na = imax(1i32, js_to_i32(js_round((HALF_PI * d) / STAND_STEP)))
+    for k in 1i32..na {
+        let a = (HALF_PI * k.to_f64()) / na.to_f64(); let c = cos(a) * d; let s = sin(a) * d
+        f(r.x0 - c, r.z0 - s); f(r.x1 + c, r.z0 - s); f(r.x0 - c, r.z1 + s); f(r.x1 + c, r.z1 + s)
+    }
+}
+
+priv fn choose(w: World, ui: u64, rect: Rect, dists: [f64], gap: f64, claims: [u64], close: f64 = 0.95) -> (Option<PointF>, i32) {
+    let dom_opt = domain_index(w.units[ui].type_id); let team = w.players[w.units[ui].owner.to_u64()].team
+    let ux = w.units[ui].x; let uz = w.units[ui].z
+    let c = match dom_opt { .Some(dom) => w.nav.comp_at(ux, uz, dom), .None => 0i32 }
+    let ground: i32 = 0i32; let spot: Option<PointF> = .None; let best: f64 = 1.0e9
+    for di in 0..dists.len() {
+        around(rect, dists[di], { x, z =>
+            if dom_opt is .Some(dom) { if !w.nav.pass(x, z, dom, team) || (c != 0i32 && w.nav.comp_at(x, z, dom) != c) { return } }
+            ground += 1i32; let s = hypot(x - ux, z - uz); if s >= best { return }
+            s += crowd(w, ui, x, z, gap, claims, close) * 0.7; if s >= best { return }
+            if dom_opt is .Some(dom) && !w.nav.clear(ux, uz, x, z, dom, team) { s += 5.0; if s >= best { return } }
+            best = s; spot = .Some(PointF { x, z })
+        })
+    }
+    (spot, ground)
+}
+
+priv fn place_at(w: World, ui: u64, bi: u64, reach: f64, waiting: bool) -> Option<Stand> {
+    let owner = w.units[ui].owner.to_u64(); let u_type = w.units[ui].type_id; let tidx = u_type.index()
+    let d_cat = unit_cat(u_type); let d_range = w.players[owner].u_range[tidx]; let d_min_range = w.players[owner].us[tidx].min_range
+    let ur = w.units[ui].r; let b_id = w.blds[bi].id; let rect = rect_of_ref(w, .Building(bi))
+    let gap = if d_cat == .Siege && d_range > 1.5 { 0.35 } else { 0.0 }; let row = ur * 2.0 + gap; let claims = claimants(w, ui)
+    let edge = reach - 0.15; let rows: Vec<f64> = [edge]
+    if d_range > 1.5 { let k = edge - row; let lim = fmax(d_min_range, ur + 0.3); while rows.len() < 4u64 && k > lim { rows.push(k); k -= row } }
+    else { rows.push(fmin(edge, 0.5)) }
+    let at = choose(w, ui, rect, rows.view_of(), gap, claims.view_of())
+    if at.0 is .Some(pt) { return .Some(Stand { x: pt.x, z: pt.z, id: b_id, far: false, at: false }) }
+    if d_range <= 1.5 && at.1 != 0i32 {
+        let line = choose(w, ui, rect, [edge], 0.0, claims.view_of(), 0.6); let used = 0.0
+        for ci in 0..claims.len() { let vi = claims[ci]; if w.units[vi].spot is .Value(s) && s.id == b_id && !s.far { used += w.units[vi].r * 1.9 } }
+        if line.0 is .Some(lpt) && used + ur * 1.9 < line.1.to_f64() * STAND_STEP * 0.97 { return .Some(Stand { x: lpt.x, z: lpt.z, id: b_id, far: false, at: false }) }
+    }
+    if at.1 == 0i32 || !waiting { return .None }
+    for k in 1i32..5i32 {
+        if choose(w, ui, rect, [edge + row * k.to_f64() + 0.4], gap, claims.view_of()).0 is .Some(pt) { return .Some(Stand { x: pt.x, z: pt.z, id: b_id, far: true, at: false }) }
+    }
+    .Some(Stand { x: w.units[ui].x, z: w.units[ui].z, id: b_id, far: true, at: false })
+}
+
+priv fn head_stand(mut w: World, ui: u64, s: Stand) {
+    w.units[ui].spot = .Value(s); w.units[ui].path = .None; w.units[ui].rp = .Some(0i32); w.units[ui].stuck = 0.0; w.units[ui].sn = 0.0
+}
+
+pub fn take_stand(mut w: World, ui: u64, bi: u64, reach: f64) -> Progress {
+    let b_id = w.blds[bi].id; let ux = w.units[ui].x; let uz = w.units[ui].z; let near = rect_dist(ux, uz, rect_of_ref(w, .Building(bi)))
+    let s_opt: Option<Stand> = match w.units[ui].spot { .Value(st) => if st.id == b_id { .Some(st) } else { .None }, _ => .None }
+    if s_opt is .Some(st) && st.at {
+        if near <= reach { let ns = st; ns.x = ux; ns.z = uz; w.units[ui].spot = .Value(ns); return .At }
+        s_opt = .None
+    }
+    if s_opt is .None {
+        if near > reach + STAND_NEAR {
+            w.units[ui].spot = .Absent; let a = go_to(mut w, ui, .Building(bi), reach)
+            return if a is .Stuck && !(w.units[ui].part ?? false) { .Go } else { a }
+        }
+        let claims = claimants(w, ui)
+        if near <= reach && crowd(w, ui, ux, uz, 0.0, claims.view_of()) == 0.0 {
+            w.units[ui].path = .None; w.units[ui].spot = .Value(Stand { x: ux, z: uz, id: b_id, far: false, at: true }); return .At
+        }
+        s_opt = place_at(w, ui, bi, reach, true)
+        if s_opt is .Some(st) { head_stand(mut w, ui, st) } else { w.units[ui].spot = .Absent; return go_to(mut w, ui, .Building(bi), reach) }
+    } else if (w.tick + w.units[ui].id) % STAND_LOOK == 0i32 && s_opt is .Some(st) {
+        let claims = claimants(w, ui)
+        let taken = !st.far && crowd(w, ui, st.x, st.z, 0.0, claims.view_of(), 0.55) == std.f64.INFINITY && !stands_ui(w, ui)
+        if (st.far || taken) && place_at(w, ui, bi, reach, taken) is .Some(better) { s_opt = .Some(better); head_stand(mut w, ui, better) }
+    }
+    let .Some(s) = s_opt else { return .Go }
+    if s.far && stands_ui(w, ui) && hypot(ux - s.x, uz - s.z) < 1.0 { return .Go }
+    match go(mut w, ui, Rect { x0: s.x, z0: s.z, x1: s.x, z1: s.z }, 0.15) {
+        .At => if !s.far { let ns = s; ns.at = true; w.units[ui].spot = .Value(ns); if near <= reach { .At } else { .Go } } else { .Go }
+        .Stuck => if near <= reach { w.units[ui].spot = .Value(Stand { x: ux, z: uz, id: b_id, far: false, at: true }); .At }
+            else { w.units[ui].spot = .Absent; if w.units[ui].part ?? false { .Stuck } else { .Go } }
+        .Go => .Go
+    }
+}
+
+pub fn is_taken(w: World, ui: u64, x: f64, z: f64) -> bool {
+    let air = unit_domain(w.units[ui].type_id) == .Air; let ur = w.units[ui].r; let taken = false
+    for_near(w, x, z, ur + 1.3, { vi =>
+        let vt = w.units[vi].type_id
+        if vi != ui && (unit_domain(vt) == .Air) == air && unit_cat(vt) != .Animal && stands_ui(w, vi) && hypot(w.units[vi].x - x, w.units[vi].z - z) < (ur + w.units[vi].r) * 0.8 { taken = true }
+    })
+    taken
+}
+
+pub fn besides(w: World, ui: u64, x: f64, z: f64) -> Option<PointF> {
+    let dom_opt = domain_index(w.units[ui].type_id); let team = w.players[w.units[ui].owner.to_u64()].team
+    let ur = w.units[ui].r; let ux = w.units[ui].x; let uz = w.units[ui].z; let n_max = w.n.to_f64() - 0.5
+    let best: Option<PointF> = .None; let bd: f64 = 1.0e9; let step = fmax(0.25, ur * 0.7); let r = ur; let empty_claims: Vec<u64> = []
+    while r < 7.0 && best is .None {
+        let n = imax(6i32, js_to_i32(std.f64.ceil((TAU * r) / step)))
+        for i in 0i32..n {
+            let a = (TAU * i.to_f64()) / n.to_f64(); let p = x + sin(a) * r; let q = z + cos(a) * r; let d = hypot(p - ux, q - uz)
+            if d < bd && p >= 0.5 && q >= 0.5 && p <= n_max && q <= n_max {
+                let pass_ok = match dom_opt { .Some(dom) => w.nav.pass(p, q, dom, team) && w.nav.clear(x, z, p, q, dom, team, 0.0), .None => true }
+                if pass_ok && crowd(w, ui, p, q, 0.0, empty_claims.view_of()) == 0.0 { bd = d; best = .Some(PointF { x: p, z: q }) }
+            }
+        }
+        r += step
+    }
+    best
 }

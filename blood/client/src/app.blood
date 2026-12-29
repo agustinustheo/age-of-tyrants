@@ -1,21 +1,10 @@
-/// Native GPU window host, CLI launcher, and headless Metal PNG screenshot renderer.
+/// Executable entry point, CLI parser, native GPU window host, and headless PNG renderer.
 namespace tyrants.client
 
 pub struct LaunchOptions {
-    pub skirmish: bool
-    pub watch: bool
-    pub load_path: Option<str>
-    pub server_url: Option<str>
-    pub host_room: bool
-    pub join_code: Option<str>
-    pub watch_room: Option<str>
-    pub mute: bool
-    pub headless_out: Option<str>
-    pub screen: str
-    pub ticks: u32
-    pub width: u32
-    pub height: u32
-    pub show_help: bool
+    pub skirmish: bool, pub watch: bool, pub load_path: Option<str>, pub server_url: Option<str>
+    pub host_room: bool, pub join_code: Option<str>, pub watch_room: Option<str>, pub mute: bool
+    pub headless_out: Option<str>, pub screen: str, pub ticks: u32, pub width: u32, pub height: u32, pub show_help: bool
 }
 
 pub fn LaunchOptions.default() -> LaunchOptions {
@@ -26,45 +15,43 @@ pub fn LaunchOptions.default() -> LaunchOptions {
     }
 }
 
-priv fn parse_u32_simple(s: str, fallback: u32) -> u32 {
-    if s.len() == 0u64 { return fallback }
+priv fn parse_u32_simple(s: str, fb: u32) -> u32 {
+    if s.len() == 0u64 { return fb }
     let acc: u64 = 0u64
     for i in 0..s.len() {
         let b = std.text.byte(s, i)
-        if b < 48u8 || b > 57u8 { return fallback }
+        if b < 48u8 || b > 57u8 { return fb }
         acc = acc * 10u64 + (b - 48u8).to_u64()
         if acc > 65535u64 { return 65535u32 }
     }
     acc.to_u32()
 }
 
+priv fn is_screen_name(s: str) -> bool {
+    s == "title" || s == "setup" || s == "watch_setup" || s == "saves" || s == "online" || s == "battle" || s == "watch"
+}
+
 pub fn parse_cli_args(args: [str]) -> LaunchOptions {
-    let o = LaunchOptions.default()
-    let i: u64 = 0u64
+    let o = LaunchOptions.default(); let i: u64 = 0u64
     while i < args.len() {
-        let a = args[i]
-        let has_next = i + 1u64 < args.len()
+        let a = args[i]; let has1 = i + 1u64 < args.len(); let has2 = i + 2u64 < args.len()
         if a == "--skirmish" { o.skirmish = true }
         else if a == "--watch" { o.watch = true }
         else if a == "--host" { o.host_room = true }
         else if a == "--mute" { o.mute = true }
         else if a == "--help" || a == "-h" { o.show_help = true }
-        else if a == "--load" && has_next { i += 1u64; o.load_path = .Some(args[i].clone()) }
-        else if a == "--server" && has_next { i += 1u64; o.server_url = .Some(args[i].clone()) }
-        else if a == "--join" && has_next { i += 1u64; o.join_code = .Some(args[i].clone()) }
-        else if a == "--watch-room" && has_next { i += 1u64; o.watch_room = .Some(args[i].clone()) }
-        else if a == "--headless-render" && has_next { i += 1u64; o.headless_out = .Some(args[i].clone()) }
-        else if a == "--screen" && has_next { i += 1u64; o.screen = args[i].clone() }
-        else if a == "--ticks" && has_next { i += 1u64; o.ticks = parse_u32_simple(args[i], 0u32) }
-        else if a == "--width" && has_next {
-            i += 1u64
-            let w = parse_u32_simple(args[i], 1280u32)
-            o.width = if w < 640u32 { 640u32 } else { w }
-        } else if a == "--height" && has_next {
-            i += 1u64
-            let h = parse_u32_simple(args[i], 800u32)
-            o.height = if h < 480u32 { 480u32 } else { h }
-        }
+        else if a == "--load" && has1 { i += 1u64; o.load_path = .Some(args[i].clone()) }
+        else if a == "--server" && has1 { i += 1u64; o.server_url = .Some(args[i].clone()) }
+        else if a == "--join" && has1 { i += 1u64; o.join_code = .Some(args[i].clone()) }
+        else if a == "--watch-room" && has1 { i += 1u64; o.watch_room = .Some(args[i].clone()) }
+        else if a == "--headless-render" && has1 {
+            if has2 && is_screen_name(args[i + 1u64]) && !std.text.starts_with(args[i + 2u64], "--") {
+                o.screen = args[i + 1u64].clone(); o.headless_out = .Some(args[i + 2u64].clone()); i += 2u64
+            } else { i += 1u64; o.headless_out = .Some(args[i].clone()) }
+        } else if a == "--screen" && has1 { i += 1u64; o.screen = args[i].clone() }
+        else if a == "--ticks" && has1 { i += 1u64; o.ticks = parse_u32_simple(args[i], 0u32) }
+        else if a == "--width" && has1 { i += 1u64; let w = parse_u32_simple(args[i], 1280u32); o.width = if w < 640u32 { 640u32 } else { w } }
+        else if a == "--height" && has1 { i += 1u64; let h = parse_u32_simple(args[i], 800u32); o.height = if h < 480u32 { 480u32 } else { h } }
         i += 1u64
     }
     o
@@ -82,45 +69,29 @@ pub fn draw_root(vm: AppViewModel, mut v: ui.View<UiMsg>) {
     draw_dialog_overlay(vm.ui, mut v)
 }
 
-priv struct UiHostState {
-    priv vm: AppViewModel
-    priv queue: Vec<UiMsg>
-    priv quit_requested: bool
-}
-
+priv struct UiHostState { vm: AppViewModel, queue: Vec<UiMsg>, quit_requested: bool }
 priv fn draw_host(host: UiHostState, mut v: ui.View<UiMsg>) { draw_root(host.vm, mut v) }
-
 priv fn on_host_msg(mut host: UiHostState, move msg: UiMsg, move cmds: ui.Cmds<UiMsg>) -> ui.Cmds<UiMsg> {
-    if msg is .Quit {
-        host.quit_requested = true
-        cmds.quit()
-        return move cmds
-    }
-    host.queue.push(move msg)
-    move cmds
+    if msg is .Quit { host.quit_requested = true; cmds.quit(); return move cmds }
+    host.queue.push(move msg); move cmds
 }
 
-priv fn compute_battle_viewport(win_w: u32, win_h: u32, is_watch: bool) -> (u64, u64, u64) {
-    let top_h: u32 = if is_watch { 72u32 } else { 40u32 }
+priv fn compute_battle_viewport(win_w: u32, win_h: u32, is_w: bool) -> (u64, u64, u64) {
+    let top_h: u32 = if is_w { 72u32 } else { 40u32 }
     let vp_h = if win_h > top_h + 304u32 { win_h - top_h - 184u32 } else { 200u32 }
-    let vp_w = if win_w > 320u32 { win_w } else { 640u32 }
-    (vp_w.to_u64(), vp_h.to_u64(), DEFAULT_MINIMAP_SIZE)
+    (if win_w > 320u32 { win_w.to_u64() } else { 640u64 }, vp_h.to_u64(), DEFAULT_MINIMAP_SIZE)
 }
 
 priv fn upload_static_art(mut sh: ui.Window, mut g: GameController) needs { ui.WindowHost } {
     if g.assets.title is .Some(timg) {
-        let fitted = resize_cover(timg, 920u32, 720u32)
-        if fitted.is_valid() {
-            g.ui.images.title_img = sh.upload_image(fitted.pixels.view_of(), fitted.w.to_u64(), fitted.h.to_u64())
-        }
+        let f = resize_cover(timg, 920u32, 720u32)
+        if f.is_valid() { g.ui.images.title_img = sh.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64()) }
     }
     for i in 0..tyrants.sim.FACTION_COUNT {
         if i < g.assets.portraits.len() && i < g.ui.images.faction_imgs.len() {
             if g.assets.portraits[i] is .Some(pimg) {
-                let fitted = resize_cover(pimg, 208u32, 208u32)
-                if fitted.is_valid() {
-                    g.ui.images.faction_imgs[i] = sh.upload_image(fitted.pixels.view_of(), fitted.w.to_u64(), fitted.h.to_u64())
-                }
+                let f = resize_cover(pimg, 208u32, 208u32)
+                if f.is_valid() { g.ui.images.faction_imgs[i] = sh.upload_image(f.pixels.view_of(), f.w.to_u64(), f.h.to_u64()) }
             }
         }
     }
@@ -129,184 +100,185 @@ priv fn upload_static_art(mut sh: ui.Window, mut g: GameController) needs { ui.W
 priv fn sync_dynamic_textures(mut sh: ui.Window, mut g: GameController) needs { ui.WindowHost } {
     if g.ui.place != .Battle && g.ui.place != .WatchBattle { return }
     let fb = g.renderer.fb
-    if fb.w > 0u64 && fb.h > 0u64 && fb.px.len() == fb.w * fb.h * 4u64 {
-        g.ui.images.battle_img = sh.replace_image(g.ui.images.battle_img, fb.px.view_of(), fb.w, fb.h)
-    }
+    if fb.w > 0u64 && fb.h > 0u64 && fb.px.len() == fb.w * fb.h * 4u64 { g.ui.images.battle_img = sh.replace_image(g.ui.images.battle_img, fb.px.view_of(), fb.w, fb.h) }
     if g.minimap_buf.w > 0u64 && g.minimap_buf.h > 0u64 && g.minimap_buf.px.len() == g.minimap_buf.w * g.minimap_buf.h * 4u64 {
         g.ui.images.minimap_img = sh.replace_image(g.ui.images.minimap_img, g.minimap_buf.px.view_of(), g.minimap_buf.w, g.minimap_buf.h)
     }
 }
 
 priv fn release_all_images(mut sh: ui.Window, mut g: GameController) needs { ui.WindowHost } {
-    sh.release_image(g.ui.images.title_img)
-    g.ui.images.title_img = ui.ImageId.none()
-    for img in mut g.ui.images.faction_imgs {
-        sh.release_image(img)
-        img = ui.ImageId.none()
-    }
-    sh.release_image(g.ui.images.battle_img)
-    g.ui.images.battle_img = ui.ImageId.none()
-    sh.release_image(g.ui.images.minimap_img)
-    g.ui.images.minimap_img = ui.ImageId.none()
+    sh.release_image(g.ui.images.title_img); g.ui.images.title_img = ui.ImageId.none()
+    for img in mut g.ui.images.faction_imgs { sh.release_image(img); img = ui.ImageId.none() }
+    sh.release_image(g.ui.images.battle_img); g.ui.images.battle_img = ui.ImageId.none()
+    sh.release_image(g.ui.images.minimap_img); g.ui.images.minimap_img = ui.ImageId.none()
 }
 
-priv fn apply_launch_options(
-    mut g: GameController, opts: LaunchOptions,
-) needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    if opts.mute { g.ui.muted = true; g.audio.muted = true }
-    if opts.server_url is .Some(url) { g.ui.online.server_url = url.clone() }
-    if opts.load_path is .Some(path) { let _ = g.load_save(path); return }
-    if opts.host_room { let _ = g.handle_msg_online(.OnlineOpenRoom); return }
-    if opts.join_code is .Some(code) { let _ = g.handle_msg_online(.OnlineJoinRoom(code.clone())); return }
-    if opts.watch_room is .Some(code) { let _ = g.handle_msg_online(.OnlineWatchRoom(code.clone())); return }
-    if opts.watch {
-        g.ui.setup = SetupDraft.default_watch()
-        let vp = compute_battle_viewport(opts.width, opts.height, true)
-        g.set_viewport(vp.0, vp.1, vp.2)
-        g.start_watch()
-    } else if opts.skirmish {
-        let vp = compute_battle_viewport(opts.width, opts.height, false)
-        g.set_viewport(vp.0, vp.1, vp.2)
-        g.start_skirmish()
+priv fn populate_showcase_town(mut g: GameController) {
+    let .Some(w) = std.mem.replace(mut g.world, .None) else { return }
+    let sx = w.map.starts[0].x; let sz = w.map.starts[0].z
+    let tc_id = for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == 1i32 && w.blds[i].type_id == .Tc { break w.blds[i].id } } else { 0i32 }
+    // Give Ivory Sultanate resources & raise a bustling Feather-age town with varied buildings, dinosaurs & units
+    w.players[1].age = 1u8; w.players[1].res.f = 480.0; w.players[1].res.w = 620.0; w.players[1].res.g = 540.0; w.players[1].res.s = 320.0
+    let plan: [(tyrants.sim.BuildingId, i32, i32); 9] = [
+        (.House, -5i32, -3i32), (.House, -5i32, 0i32), (.House, 4i32, -4i32),
+        (.Mill, -4i32, 3i32), (.Farm, -1i32, 4i32), (.Barracks, 4i32, 2i32),
+        (.Market, 2i32, -6i32), (.Tower, -6i32, -6i32), (.Aerie, -6i32, 4i32),
+    ]
+    for pi in 0..9u64 {
+        let bid = plan[pi].0; let tx0 = sx + plan[pi].1; let tz0 = sz + plan[pi].2
+        let placed = false
+        for r in 0..4i32 {
+            if placed { break }
+            let dz = -r
+            while dz <= r && !placed {
+                let dx = -r
+                while dx <= r && !placed {
+                    if w.can_place(bid, tx0 + dx, tz0 + dz, 0u8, 1i32) {
+                        let _ = tyrants.sim.add_building(mut w, bid, 1i32, tx0 + dx, tz0 + dz, true, 0u8)
+                        placed = true
+                    }
+                    dx += 1i32
+                }
+                dz += 1i32
+            }
+        }
     }
+    let sx_f = sx.to_f64(); let sz_f = sz.to_f64()
+    let units_p: [(tyrants.sim.UnitId, f64, f64); 10] = [
+        (.Archer, 2.5, 3.2), (.Archer, 3.3, 3.6), (.Spearman, 4.2, 2.5), (.Spearman, 4.8, 3.1),
+        (.Flanker, -2.5, 3.5), (.DuneRunner, -3.2, 4.0), (.TyrantRider, 1.5, -3.4), (.Skyback, -3.5, -2.0), (.Skybomber, 1.0, -5.0), (.Shaman, 0.2, 3.6),
+    ]
+    for ui in 0..10u64 { let _ = tyrants.sim.add_unit(mut w, units_p[ui].0, 1i32, sx_f + units_p[ui].1, sz_f + units_p[ui].2) }
+    // Also place a Dock + Galley + MarshRanger if a water shore is nearby (like docs/sea.jpg!)
+    let dock_ok = false
+    let dz_d: i32 = -14i32
+    while dz_d <= 14i32 && !dock_ok {
+        let dx_d: i32 = -14i32
+        while dx_d <= 14i32 && !dock_ok {
+            if w.can_place(.Dock, sx + dx_d, sz + dz_d, 0u8, 1i32) {
+                let _ = tyrants.sim.add_building(mut w, .Dock, 1i32, sx + dx_d, sz + dz_d, true, 0u8)
+                let _ = tyrants.sim.add_unit(mut w, .Galley, 1i32, (sx + dx_d).to_f64() + 1.5, (sz + dz_d).to_f64() - 1.5)
+                let _ = tyrants.sim.add_unit(mut w, .MarshRanger, 1i32, (sx + dx_d).to_f64() - 1.5, (sz + dz_d).to_f64() - 1.0)
+                dock_ok = true
+            }
+            dx_d += 1i32
+        }
+        dz_d += 1i32
+    }
+    w.projs.push(tyrants.sim.Projectile {
+        kind: .Arrow, sx: sx_f + 3.0, sz: sz_f + 3.2, x: sx_f + 7.5, z: sz_f + 1.2, t: 0.24, total_t: 0.5, id: 0i32,
+        dmg: tyrants.sim.Damage { atk: 4.0, bonus: tyrants.sim.Bonus.empty(), owner: 1i32, by: 1i32, h: 0.0 },
+        splash: 0.0, from: 1i32, fb: false, air: false, fa: false, n: 1i32,
+    })
+    tyrants.sim.update_sight(mut w, 1i32)
+    g.world = .Some(move w)
+    if tc_id != 0i32 { g.selected_ids = [tc_id] }
 }
 
 priv fn write_png_fallback(path: str, buf: CanvasBuf) -> bool needs { std.sys.Fs } {
     if buf.w == 0u64 || buf.h == 0u64 { return false }
     let img = image.Image { w: buf.w.to_u32(), h: buf.h.to_u32(), pixels: buf.px.clone() }
-    let png_bytes = try { image.png.encode(img)? } catch {
-        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return false
-    }
-    try { std.sys.Fs.write(path, png_bytes)?; true } catch { std.sys.IoError { .. } => false }
+    let png = try { image.png.encode(img)? } catch { image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => return false }
+    try { std.sys.Fs.write(path, png)?; true } catch { std.sys.IoError { .. } => false }
 }
 
-pub fn run_headless_render(
-    opts: LaunchOptions,
-) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, ui.WindowHost } {
-    let .Some(out_path) = opts.headless_out else {
-        std.sys.Stdio.eprintln("error: --headless-render requires an output PNG path")
-        return 1u8
-    }
-    let w_pt = opts.width.to_f32()
-    let h_pt = opts.height.to_f32()
+pub fn run_headless_render(opts: LaunchOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, ui.WindowHost } {
+    let .Some(out_path) = opts.headless_out else { std.sys.Stdio.eprintln("error: --headless-render requires an output PNG path"); return 1u8 }
+    let w_pt = opts.width.to_f32(); let h_pt = opts.height.to_f32()
     let g = GameController.new()
     if opts.mute { g.ui.muted = true }
-
     let scr = opts.screen
     if scr == "setup" { g.ui.place = .Setup }
     else if scr == "watch_setup" { g.ui.setup = SetupDraft.default_watch(); g.ui.place = .WatchSetup }
     else if scr == "saves" { g.ui.place = .Saves }
     else if scr == "online" { g.ui.place = .OnlineFind }
     else if scr == "battle" || opts.skirmish {
-        let vp = compute_battle_viewport(opts.width, opts.height, false)
-        g.set_viewport(vp.0, vp.1, vp.2)
+        if opts.ticks == 0u32 && opts.load_path is .None {
+            g.ui.setup.map = .River; g.ui.setup.seed = 42i32; g.ui.setup.seats[0].faction = .Ivory
+        }
+        let vp = compute_battle_viewport(opts.width, opts.height, false); g.set_viewport(vp.0, vp.1, vp.2)
         g.start_skirmish()
+        if opts.ticks == 0u32 && opts.load_path is .None { populate_showcase_town(mut g); g.advance_ticks(12u32) }
     } else if scr == "watch" || opts.watch {
         g.ui.setup = SetupDraft.default_watch()
-        let vp = compute_battle_viewport(opts.width, opts.height, true)
-        g.set_viewport(vp.0, vp.1, vp.2)
+        let vp = compute_battle_viewport(opts.width, opts.height, true); g.set_viewport(vp.0, vp.1, vp.2)
         g.start_watch()
+        g.advance_ticks(if opts.ticks > 0u32 { opts.ticks } else { 360u32 })
     } else if opts.load_path is .Some(lp) {
-        let vp = compute_battle_viewport(opts.width, opts.height, false)
-        g.set_viewport(vp.0, vp.1, vp.2)
-        let _ = g.load_save(lp)
+        let vp = compute_battle_viewport(opts.width, opts.height, false); g.set_viewport(vp.0, vp.1, vp.2); let _ = g.load_save(lp)
     } else { g.ui.place = .Title }
 
     if g.ui.place == .Battle || g.ui.place == .WatchBattle {
-        if opts.ticks > 0u32 { g.advance_ticks(opts.ticks) }
-        g.refresh_hud()
-        g.render_now()
+        if opts.ticks > 0u32 && scr != "watch" { g.advance_ticks(opts.ticks) }
+        g.refresh_hud(); g.render_now()
     }
-
     let sh = ui.Window.open(w_pt, h_pt, "Age of Tyrants", ui.tokens.Theme.Dark, ui.SurfaceMode.Headless { scale: ui.BackingScale.Scale1x })
     if !sh.is_open() {
-        let fb_ok = (g.ui.place == .Battle || g.ui.place == .WatchBattle) && write_png_fallback(out_path, g.renderer.fb)
-        g.shutdown()
-        if fb_ok { return 0u8 }
-        std.sys.Stdio.eprintln("error: could not open headless GPU window for ${out_path}")
-        return 1u8
+        let ok = (g.ui.place == .Battle || g.ui.place == .WatchBattle) && write_png_fallback(out_path, g.renderer.fb)
+        g.shutdown(); if ok { return 0u8 }
+        std.sys.Stdio.eprintln("error: could not open headless GPU window for ${out_path}"); return 1u8
     }
     defer sh.close()
-    upload_static_art(mut sh, mut g)
-    sync_dynamic_textures(mut sh, mut g)
-
+    upload_static_art(mut sh, mut g); sync_dynamic_textures(mut sh, mut g)
     let scene = ui.Scene.new<UiMsg>(w_pt, h_pt)
-    let vm = AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }
-    let kind = scene.step_host_with(vm, mut sh, draw_root)
-    let _us = sh.present(mut scene, kind, false)
+    let kind = scene.step_host_with(AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }, mut sh, draw_root)
+    let _ = sh.present(mut scene, kind, false)
     let ok = sh.screenshot(out_path)
-    release_all_images(mut sh, mut g)
-    g.shutdown()
-    if !ok {
-        std.sys.Stdio.eprintln("error: Window.screenshot failed for ${out_path}")
-        return 1u8
-    }
+    release_all_images(mut sh, mut g); g.shutdown()
+    if !ok { std.sys.Stdio.eprintln("error: Window.screenshot failed for ${out_path}"); return 1u8 }
     0u8
 }
 
-pub fn run_window(
-    opts: LaunchOptions,
-) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio, ui.WindowHost, TyrantsHostAudio, TyrantsHostInput } {
-    let w_pt = opts.width.to_f32()
-    let h_pt = opts.height.to_f32()
+pub fn run_window(opts: LaunchOptions) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio, ui.WindowHost, TyrantsHostAudio, TyrantsHostInput } {
+    let w_pt = opts.width.to_f32(); let h_pt = opts.height.to_f32()
     let sh = ui.Window.open(w_pt, h_pt, "Age of Tyrants", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { min_w_pt: 1024.0, min_h_pt: 680.0 })
-    if !sh.is_open() {
-        std.sys.Stdio.eprintln("error: failed to open native GPU window")
-        return 2u8
-    }
+    if !sh.is_open() { std.sys.Stdio.eprintln("error: failed to open native GPU window"); return 2u8 }
     let g = GameController.new()
     upload_static_art(mut sh, mut g)
-    apply_launch_options(mut g, opts)
-    sync_dynamic_textures(mut sh, mut g)
-    g.flush_audio()
+    if opts.mute { g.ui.muted = true; g.audio.muted = true }
+    if opts.server_url is .Some(u) { g.ui.online.server_url = u.clone() }
+    if opts.load_path is .Some(lp) { let _ = g.load_save(lp) }
+    else if opts.host_room { let _ = g.handle_msg_online(.OnlineOpenRoom) }
+    else if opts.join_code is .Some(c) { let _ = g.handle_msg_online(.OnlineJoinRoom(c.clone())) }
+    else if opts.watch_room is .Some(c) { let _ = g.handle_msg_online(.OnlineWatchRoom(c.clone())) }
+    else if opts.watch { g.ui.setup = SetupDraft.default_watch(); let vp = compute_battle_viewport(opts.width, opts.height, true); g.set_viewport(vp.0, vp.1, vp.2); g.start_watch() }
+    else if opts.skirmish { let vp = compute_battle_viewport(opts.width, opts.height, false); g.set_viewport(vp.0, vp.1, vp.2); g.start_skirmish() }
+    sync_dynamic_textures(mut sh, mut g); g.flush_audio()
 
     let host = UiHostState { vm: AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }, queue: [], quit_requested: false }
     let scene = ui.Scene.new<UiMsg>(w_pt, h_pt)
     let ev_buf: [ui.engine.HostEvent; 64] = [ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }; 64]
     let last_ns = std.sys.Clock.now()
-
-    let k0 = scene.step_host_with(host, mut sh, draw_host)
-    let _ = sh.present(mut scene, k0, true)
-
+    let kind = scene.step_host_with(host, mut sh, draw_host); let _ = sh.present(mut scene, kind, true)
     loop {
         let t0 = std.sys.Clock.now()
-        let raw_dt = if t0 > last_ns { (t0 - last_ns).to_f64() / 1_000_000_000.0 } else { 0.016 }
+        let dt_sec = std.f64.clamp(if t0 > last_ns { (t0 - last_ns).to_f64() / 1_000_000_000.0 } else { 0.016 }, 0.0, 0.1)
         last_ns = t0
-        let dt_sec = std.f64.clamp(raw_dt, 0.0, 0.1)
-
-        if !sh.poll_inputs_with(0u64, mut ev_buf, mut scene, mut host, ui.OutlineText {}, draw_host, on_host_msg) || host.quit_requested || g.quit_requested {
-            break
-        }
+        if !sh.poll_inputs_with(0u64, mut ev_buf, mut scene, mut host, ui.OutlineText {}, draw_host, on_host_msg) || host.quit_requested || g.quit_requested { break }
         let pending = std.mem.replace(mut host.queue, [])
-        for i in 0..pending.len() {
-            if g.handle_msg_online(pending[i].clone()) { g.quit_requested = true; break }
-        }
+        for i in 0..pending.len() { if g.handle_msg_online(pending[i].clone()) { g.quit_requested = true; break } }
         if g.quit_requested { break }
-
         g.apply_mouse_extras(poll_mouse_extras())
-        let ps = sh.pixel_size()
-        let ui_sc = sh.ui_scale()
-        if ps.w > 0u32 && ps.h > 0u32 && ui_sc > 0.1 {
-            let vp = compute_battle_viewport((ps.w.to_f32() / ui_sc).to_u32(), (ps.h.to_f32() / ui_sc).to_u32(), g.ui.place == .WatchBattle)
-            g.set_viewport(vp.0, vp.1, vp.2)
-        }
-
-        g.step_frame(dt_sec)
-        g.flush_audio()
+        let ps = sh.pixel_size(); let usc = sh.ui_scale()
+        if ps.w > 0u32 && ps.h > 0u32 && usc > 0.1 { let vp = compute_battle_viewport((ps.w.to_f32() / usc).to_u32(), (ps.h.to_f32() / usc).to_u32(), g.ui.place == .WatchBattle); g.set_viewport(vp.0, vp.1, vp.2) }
+        g.step_frame(dt_sec); g.flush_audio()
         if g.ui.place == .Battle || g.ui.place == .WatchBattle { sync_dynamic_textures(mut sh, mut g) }
-
         host.vm = AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }
-        let kind = scene.step_host_with(host, mut sh, draw_host)
-        let _ = sh.present(mut scene, kind, true)
-
-        let end_ns = std.sys.Clock.now()
-        let spent_ms = if end_ns > t0 { (end_ns - t0) / 1_000_000u64 } else { 0u64 }
+        let kind = scene.step_host_with(host, mut sh, draw_host); let _ = sh.present(mut scene, kind, true)
+        let spent_ms = (std.sys.Clock.now() - t0) / 1_000_000u64
         if spent_ms < 16u64 { std.sys.Clock.sleep(std.time.millis((16u64 - spent_ms).to_i64())) }
     }
+    g.audio.stop_music(); release_all_images(mut sh, mut g); g.shutdown(); sh.close(); 0u8
+}
 
-    g.audio.stop_music()
-    release_all_images(mut sh, mut g)
-    g.shutdown()
-    sh.close()
-    0u8
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio } {
+    provide { http.DnsLookup, tyrants.client.TyrantsHostAudio, tyrants.client.TyrantsHostInput, ui.WindowHost } {
+        let opts = parse_cli_args(std.os.args().view_of())
+        if opts.show_help {
+            std.sys.Stdio.eprintln("Age of Tyrants — Native GPU Client\nUsage: tyrants-client [--skirmish|--watch|--load <path>|--server <url>|--host|--join <code>|--watch-room <code>|--mute|--headless-render [screen] <png>|--screen <name>|--ticks <N>|--width <W>|--height <H>]")
+            return 0u8
+        }
+        if opts.headless_out is .Some(_) { return run_headless_render(opts) }
+        run_window(opts)
+    }
 }

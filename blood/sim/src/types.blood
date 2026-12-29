@@ -1,6 +1,7 @@
 /// Core simulation state types matching `packages/sim/src/types.ts` and `ways.ts`/`path.ts`/`finds.ts`.
 namespace tyrants.sim
 
+@derive(Copy)
 pub enum Nullable<T> { Absent, Null, Value(T) }
 pub fn Nullable.is_value<T>(n: Nullable<T>) -> bool { n is .Value(_) }
 pub fn Nullable.is_absent<T>(n: Nullable<T>) -> bool { n is .Absent }
@@ -38,8 +39,10 @@ pub struct MoveOrder {
 pub struct AttackOrder { pub id: i32, pub force: Option<bool> = .None, pub auto: Option<bool> = .None }
 @derive(Copy, Eq, Show)
 pub struct GatherOrder {
-    pub id: i32, pub res: GatherType, pub ph: Option<GatherPhase> = .None, pub site: Option<i32> = .None,
-    pub lx: Option<f64> = .None, pub lz: Option<f64> = .None, pub fl: Option<i32> = .None, pub fx: Option<f64> = .None, pub fz: Option<f64> = .None,
+    pub id: i32, pub res: GatherType, pub ph: u8 = 0u8, pub site: i32 = -2147483648i32,
+    pub fl: i32 = -2147483648i32,
+    pub lx: f64 = std.f64.NAN, pub lz: f64 = std.f64.NAN,
+    pub fx: f64 = std.f64.NAN, pub fz: f64 = std.f64.NAN,
 }
 @derive(Copy, Eq, Show)
 pub struct ConvertOrder { pub id: i32, pub p: f64 }
@@ -61,11 +64,12 @@ pub struct Unit {
     pub ord: Option<Order> = .None, pub q: Vec<Order> = [],
     pub cd: f64 = 0.0, pub sw: f64 = -1.0, pub stance: StanceId = .Aggressive,
     pub path: Option<Vec<PointF>> = .None,
-    pub inside: i32 = 0, pub stuck: f64 = 0.0, pub sn: f64 = 0.0, pub born: i32 = 0, pub vx: f64 = 0.0, pub vz: f64 = 0.0,
+    pub inside: i32 = 0, pub stuck: f64 = 0.0, pub sn: f64 = 0.0, pub born: i32 = 0,
     pub life: Option<f64> = .None, pub busy: Option<bool> = .None, pub mv: Option<u8> = .None,
     pub want: Option<f64> = .None, pub vcap: Option<f64> = .None, pub tgt: Option<i32> = .None,
     pub spot: Nullable<Stand> = .Absent, pub still: Option<i32> = .None, pub skip: Option<i32> = .None,
-    pub carry: Nullable<Load> = .Absent, pub relic: Option<u8> = .None, pub prev: Nullable<Order> = .Absent,
+    pub carry: Nullable<Load> = .Absent, pub relic: Option<u8> = .None,
+    pub prev_tag: u8 = 0u8, pub prev_ord: Vec<Order> = [],
     pub gar: Option<Vec<i32>> = .None, pub pass: Nullable<TimedPoint> = .Absent,
     pub wander: Nullable<PointF> = .Absent, pub run: Nullable<TimedPoint> = .Absent,
     pub foe: Option<i32> = .None, pub hid: Option<bool> = .None,
@@ -76,6 +80,7 @@ pub struct Unit {
     pub auto: Option<i32> = .None, pub stay: Option<i32> = .None, pub dead: bool = false,
 }
 
+@derive(Copy)
 pub enum Job { Unit { id: UnitId, t: f64, c: Cost }, Tech { id: TechId, t: f64, c: Cost } }
 
 @derive(Copy, Eq, Show)
@@ -123,7 +128,7 @@ pub struct Ferry { pub ship: i32, pub crew: Vec<i32>, pub x: f64, pub z: f64, pu
 pub enum AttackStep { Feint, Round }
 pub fn AttackStep.as_str(s: AttackStep) -> str { match s { .Feint => "feint", .Round => "round" } }
 pub fn AttackStep.from_str(s: str) -> Option<AttackStep> { if s == "feint" { .Some(.Feint) } else if s == "round" { .Some(.Round) } else { .None } }
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub struct AttackPlan { pub kind: AttackKind, pub size: f64, pub step: Option<AttackStep> = .None, pub x: Option<f64> = .None, pub z: Option<f64> = .None, pub until: Option<f64> = .None, pub ask: Option<u8> = .None, pub asked: Option<f64> = .None }
 
 @derive(Copy, Eq, Show)
@@ -198,6 +203,7 @@ pub struct Player {
     pub u_m_ar: [f64; 35] = [0.0; 35], pub u_p_ar: [f64; 35] = [0.0; 35], pub u_time: [f64; 35] = [0.0; 35],
     pub b_los: [f64; 22] = [0.0; 22], pub b_pop: [f64; 22] = [0.0; 22],
     pub b_time: [f64; 22] = [0.0; 22], pub b_m_ar: [f64; 22] = [0.0; 22], pub b_p_ar: [f64; 22] = [0.0; 22],
+    pub bld_vis_cache: Vec<u8> = [], pub bld_vis_sig: u64 = 0u64,
 }
 pub fn Player.has_tech(p: Player, id: TechId) -> bool { for i in 0..p.techs.len() { if p.techs[i] == id { return true } }; false }
 pub fn Player.add_tech(mut p: Player, id: TechId) { if !p.has_tech(id) { p.techs.push(id) } }
@@ -250,21 +256,28 @@ pub struct FieldCopy { pub goal: i32, pub dom: u8, pub team: i32, pub born: i32,
 pub struct Field { pub goal: i32, pub dom: u8, pub team: i32, pub born: i32, pub shut: i32, pub n: i32, pub cost: Vec<i32>, pub next: Vec<i32>, pub done: Vec<u8>, pub rows: Vec<Vec<i32>>, pub level: i32, pub waiting: i32 }
 
 @derive(Copy)
-pub struct NavCell { pub g: f32, pub from: i32, pub seen: u32, pub done: u32 }
+pub struct NavCell { pub g: f32, pub meta: u32 }
+
+pub struct NavCacheEntry {
+    pub rev: u32, pub s: i32, pub x0: f64, pub z0: f64, pub x1: f64, pub z1: f64,
+    pub reach: f64, pub dom: u8, pub team: i32, pub limit: i32,
+    pub exp: i32, pub partial: bool, pub pts: Vec<PointF>,
+}
 
 pub struct Nav {
-    pub n: i32, pub ter: Vec<u8>, pub block: Vec<u8>, pub gate: Vec<u8>,
+    pub n: i32, pub ter: Vec<u8>, pub block: Vec<u8>, pub gate: Vec<u8>, pub flags: Vec<u8>,
     pub comp0: Vec<i32>, pub comp1: Vec<i32>, pub comp2: Vec<i32>,
     pub size0: Vec<i32>, pub size1: Vec<i32>, pub size2: Vec<i32>,
     pub dirty: bool, pub shut: i32, pub fields: Vec<Field>,
     pub changed: bool, pub opened: Vec<i32>, pub exp: i32, pub partial: bool, pub gen: u32,
-    pub dirty_dom: u8 = 7u8,
-    pub f: Vec<f32>, pub cells: Vec<NavCell>,
-    pub heap: Vec<i32>, pub stack: Vec<i32>,
+    pub dirty_dom: u8 = 7u8, pub rev: u32 = 1u32, pub amph_used: bool = true, pub amph_stale: bool = false,
+    pub cells: Vec<NavCell>,
+    pub heap: Vec<u64>, pub stack: Vec<i32>,
+    pub path_cache: Vec<NavCacheEntry> = [],
 }
 
 @derive(Copy, Eq, Show)
-pub struct SepEntry { pub x: f64, pub z: f64, pub r: f64, pub fl: u8 }
+pub struct SepEntry { pub x: f64, pub z: f64, pub r: f64, pub cx: u16, pub cz: u16, pub fl: u8 }
 pub struct CircleCacheEntry { pub key: i32, pub rows: Vec<(i32, i32)> }
 
 pub struct World {
@@ -276,6 +289,9 @@ pub struct World {
     pub hc: i32, pub head: Vec<i32>, pub nxt: Vec<i32>, pub players: Vec<Player>, pub circles: Vec<CircleCacheEntry>,
     priv ent_kind: Vec<u8> = [], priv ent_idx: Vec<u32> = [],
     pub bld_scratch: Vec<i32> = [], pub sep_buf: Vec<SepEntry> = [],
+    pub dirty_cells: Vec<u32> = [], pub row_bits: Vec<u64> = [], pub row_words: u64 = 0u64,
+    pub unit_cell: Vec<u32> = [],
+    pub projs_scratch: Vec<Projectile> = [],
 }
 
 pub fn World.ent_set(mut w: World, id: i32, er: EntityRef) {
@@ -288,24 +304,26 @@ pub fn World.ent_set(mut w: World, id: i32, er: EntityRef) {
         .Resource(idx) => { w.ent_kind[iu] = 3u8; w.ent_idx[iu] = idx.to_u32() }
     }
 }
-pub fn World.ent_clear(mut w: World, id: i32) {
-    if id >= 0i32 && id.to_u64() < w.ent_kind.len() { w.ent_kind[id.to_u64()] = 0u8 }
-}
-pub fn World.ent_reset(mut w: World) { for i in 0..w.ent_kind.len() { w.ent_kind[i] = 0u8 } }
+pub fn World.ent_clear(mut w: World, id: i32) { if id >= 0i32 && id.to_u64() < w.ent_kind.len() { w.ent_kind[id.to_u64()] = 0u8 } }
+pub fn World.ent_reset(mut w: World) { for k in mut w.ent_kind { k = 0u8 } }
+@inline(always)
 pub fn World.get_ref(w: World, id: i32) -> Option<EntityRef> {
     if w.ent_kind.len() == 0u64 { return w.ents.lookup(id) }
     if id < 0i32 || id.to_u64() >= w.ent_kind.len() { return .None }
     let iu = id.to_u64()
     match w.ent_kind[iu] { 1u8 => .Some(.Unit(w.ent_idx[iu].to_u64())), 2u8 => .Some(.Building(w.ent_idx[iu].to_u64())), 3u8 => .Some(.Resource(w.ent_idx[iu].to_u64())), _ => .None }
 }
+@inline(always)
 pub fn World.unit_idx(w: World, id: i32) -> Option<u64> {
     if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Unit(idx)) => .Some(idx), _ => .None } }
     if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 1u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
 }
+@inline(always)
 pub fn World.bld_idx(w: World, id: i32) -> Option<u64> {
     if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Building(idx)) => .Some(idx), _ => .None } }
     if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 2u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
 }
+@inline(always)
 pub fn World.res_idx(w: World, id: i32) -> Option<u64> {
     if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Resource(idx)) => .Some(idx), _ => .None } }
     if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 3u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
@@ -326,6 +344,7 @@ pub fn World.reindex_units(mut w: World) {
     }
 }
 
+@inline(always)
 pub fn World.foe(w: World, a: i32, b: i32) -> bool { w.players[a.to_u64()].team != w.players[b.to_u64()].team }
 pub fn World.u_stats(w: World, owner: i32, type_id: UnitId) -> UnitStats { w.players[owner.to_u64()].us[type_id.index()].clone() }
 pub fn World.b_stats(w: World, owner: i32, type_id: BuildingId) -> BuildingStats { w.players[owner.to_u64()].bs[type_id.index()].clone() }

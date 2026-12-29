@@ -5,9 +5,7 @@ namespace tyrants.sim
 priv fn tile_vis(vis: [u8], n: i32, x_in: f64, z_in: f64) -> bool {
     let nf = n.to_f64()
     if !(x_in > -1.0 && x_in < nf && z_in > -1.0 && z_in < nf) { return false }
-    let x = x_in.to_i32()
-    let z = z_in.to_i32()
-    vis[(z * n + x).to_u64()] != 0u8
+    vis[(z_in.to_i32() * n + x_in.to_i32()).to_u64()] != 0u8
 }
 
 pub fn sees_unit(w: World, pid: i32, u: Unit) -> bool {
@@ -20,14 +18,9 @@ pub fn sees_unit(w: World, pid: i32, u: Unit) -> bool {
 @overflow(wrap)
 priv fn sees_bld_rect(vis: [u8], n: i32, tx: i32, tz: i32, bw: i32, bd: i32) -> bool {
     if vis.len() == 0u64 { return true }
-    let z0 = imax(0i32, tz)
-    let z1 = imin(n, tz + bd)
-    let x0 = imax(0i32, tx)
-    let x1 = imin(n, tx + bw)
-    let z = z0
+    let z0 = imax(0i32, tz); let z1 = imin(n, tz + bd); let x0 = imax(0i32, tx); let x1 = imin(n, tx + bw); let z = z0
     while z < z1 {
-        let base = z * n
-        let x = x0
+        let base = z * n; let x = x0
         while x < x1 {
             if vis[(base + x).to_u64()] != 0u8 { return true }
             x += 1i32
@@ -37,9 +30,7 @@ priv fn sees_bld_rect(vis: [u8], n: i32, tx: i32, tz: i32, bw: i32, bd: i32) -> 
     false
 }
 
-pub fn sees_bld(w: World, pid: i32, b: Building) -> bool {
-    sees_bld_rect(w.players[pid.to_u64()].vis.view_of(), w.n, b.tx, b.tz, b.w, b.d)
-}
+pub fn sees_bld(w: World, pid: i32, b: Building) -> bool { sees_bld_rect(w.players[pid.to_u64()].vis.view_of(), w.n, b.tx, b.tz, b.w, b.d) }
 
 pub fn sees_res(w: World, pid: i32, r: Resource) -> bool {
     let p_u = pid.to_u64()
@@ -48,8 +39,7 @@ pub fn sees_res(w: World, pid: i32, r: Resource) -> bool {
 }
 
 pub fn sees_ref(w: World, pid: i32, er: EntityRef) -> bool {
-    let p_u = pid.to_u64()
-    let vis = w.players[p_u].vis.view_of()
+    let p_u = pid.to_u64(); let vis = w.players[p_u].vis.view_of()
     if vis.len() == 0u64 { return true }
     match er {
         .Unit(i) => {
@@ -63,61 +53,79 @@ pub fn sees_ref(w: World, pid: i32, er: EntityRef) -> bool {
 
 priv fn ensure_circle(mut w: World, key: i32) -> u64 {
     let ku = key.to_u64()
-    while w.circles.len() <= ku {
-        w.circles.push(CircleCacheEntry { key: -1i32, rows: [] })
+    if w.circles.len() <= ku {
+        w.circles.reserve(ku + 1u64 - w.circles.len())
+        while w.circles.len() <= ku { w.circles.push(CircleCacheEntry { key: -1i32, rows: [] }) }
     }
-    if w.circles[ku].key == key {
-        return ku
-    }
-    let r = key.to_f64() / 2.0
-    let rows: Vec<(i32, i32)> = []
-    let b = -std.f64.ceil(r)
+    if w.circles[ku].key == key { return ku }
+    let r = key.to_f64() / 2.0; let rows: Vec<(i32, i32)> = []; let b = -std.f64.ceil(r)
     while b <= r {
-        let half = std.f64.floor(std.f64.sqrt(fmax(0.0, r * r - b * b)))
-        rows.push((js_to_i32(b), js_to_i32(half)))
-        b = b + 1.0
+        let half = std.f64.floor(std.f64.sqrt(fmax(0.0, r * r - b * b))); rows.push((js_to_i32(b), js_to_i32(half))); b = b + 1.0
     }
     w.circles[ku] = CircleCacheEntry { key, rows }
     ku
 }
 
+priv fn clear_u8_slice(mut v: [u8]) { std.slice.fill(mut v, 0u8) }
+
 @overflow(wrap)
-priv fn clear_u8_vec(mut v: Vec<u8>) {
-    for x in mut v { x = 0u8 }
+priv fn or_u8_vec(mut dst: Vec<u8>, src: [u8]) {
+    let len = dst.len(); let i: u64 = 0u64
+    while i + 8u64 <= len {
+        let b = std.bytes.load_u64_le(src, i)
+        if b != 0u64 {
+            let a = std.bytes.load_u64_le(dst.view_of(), i)
+            if (b & ~a) != 0u64 { dst.put_u64_le(i, a | b) }
+        }
+        i += 8u64
+    }
+    while i < len {
+        let sv = src[i]
+        if sv != 0u8 && dst[i] == 0u8 { dst[i] = sv }
+        i += 1u64
+    }
 }
 
 @overflow(wrap)
-priv fn stamp_disc(mut vis: Vec<u8>, mut exp: Vec<u8>, rows: [(i32, i32)], n: i32, x: i32, z: i32) {
-    let rlen = rows.len()
-    let ri: u64 = 0u64
+priv fn stamp_disc_one_slice(mut dst: [u8], rows: [(i32, i32)], n: i32, x: i32, z: i32) {
+    let rlen = rows.len(); let ri: u64 = 0u64; let n1 = n - 1i32; let ones16 = std.simd.u8x16.splat(1u8)
     while ri < rlen {
-        let row = rows[ri]
-        let q = z + row.0
+        let row = rows[ri]; let q = z + row.0
         if q >= 0i32 && q < n {
-            let a0 = x - row.1
-            let a1 = x + row.1
-            let lo = if a0 < 0i32 { 0i32 } else { a0 }
-            let hi = if a1 >= n { n - 1i32 } else { a1 }
+            let a0 = x - row.1; let a1 = x + row.1; let lo = if a0 < 0i32 { 0i32 } else { a0 }
+            let hi = if a1 > n1 { n1 } else { a1 }
             if lo <= hi {
-                let base = q * n
-                let idx = (base + lo).to_u64()
-                let end = (base + hi).to_u64()
-                while idx + 3u64 <= end {
-                    vis[idx] = 1u8
-                    vis[idx + 1u64] = 1u8
-                    vis[idx + 2u64] = 1u8
-                    vis[idx + 3u64] = 1u8
-                    exp[idx] = 1u8
-                    exp[idx + 1u64] = 1u8
-                    exp[idx + 2u64] = 1u8
-                    exp[idx + 3u64] = 1u8
-                    idx += 4u64
-                }
-                while idx <= end {
-                    vis[idx] = 1u8
-                    exp[idx] = 1u8
-                    idx += 1u64
-                }
+                let idx = (q * n + lo).to_u64(); let end_ex = (q * n + hi + 1i32).to_u64()
+                if end_ex - idx >= 16u64 {
+                    while idx + 16u64 < end_ex { std.simd.u8x16.store(ones16, mut dst, idx); idx += 16u64 }
+                    std.simd.u8x16.store(ones16, mut dst, end_ex - 16u64)
+                } else { while idx < end_ex { dst[idx] = 1u8; idx += 1u64 } }
+            }
+        }
+        ri += 1u64
+    }
+}
+
+@overflow(wrap)
+priv fn stamp_disc_both_slice(mut vis: [u8], mut exp: [u8], rows: [(i32, i32)], n: i32, x: i32, z: i32) {
+    let rlen = rows.len(); let ri: u64 = 0u64; let n1 = n - 1i32; let ones16 = std.simd.u8x16.splat(1u8)
+    while ri < rlen {
+        let row = rows[ri]; let q = z + row.0
+        if q >= 0i32 && q < n {
+            let a0 = x - row.1; let a1 = x + row.1; let lo = if a0 < 0i32 { 0i32 } else { a0 }
+            let hi = if a1 > n1 { n1 } else { a1 }
+            if lo <= hi {
+                let idx = (q * n + lo).to_u64(); let end_ex = (q * n + hi + 1i32).to_u64()
+                if end_ex - idx >= 16u64 {
+                    while idx + 16u64 < end_ex {
+                        std.simd.u8x16.store(ones16, mut vis, idx)
+                        std.simd.u8x16.store(ones16, mut exp, idx)
+                        idx += 16u64
+                    }
+                    let tail = end_ex - 16u64
+                    std.simd.u8x16.store(ones16, mut vis, tail)
+                    std.simd.u8x16.store(ones16, mut exp, tail)
+                } else { while idx < end_ex { vis[idx] = 1u8; exp[idx] = 1u8; idx += 1u64 } }
             }
         }
         ri += 1u64
@@ -128,26 +136,55 @@ priv fn stamp_disc(mut vis: Vec<u8>, mut exp: Vec<u8>, rows: [(i32, i32)], n: i3
 pub fn update_sight(mut w: World, pid: i32) {
     let p_u = pid.to_u64()
     if w.players[p_u].vis.len() == 0u64 { return }
-    let team = w.players[p_u].team
-    let n = w.n
-    let vis = std.mem.replace(mut w.players[p_u].vis, [])
-    let exp = std.mem.replace(mut w.players[p_u].exp, [])
-    clear_u8_vec(mut vis)
-    let seen_disc: [u32; 256] = [0u32; 256]
-    let u_len = w.units.len()
+    let team = w.players[p_u].team; let n = w.n
+    let vis = std.mem.replace(mut w.players[p_u].vis, []); let exp = std.mem.replace(mut w.players[p_u].exp, []); let vlen = vis.len()
+    // Fingerprint team buildings so static building vision is stamped only when buildings/LOS change.
+    let bsig: u64 = 0x9e3779b97f4a7c15u64
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead { continue }
+        let bo = w.blds[bi].owner.to_u64()
+        if w.players[bo].team == team {
+            let r = if w.blds[bi].done { w.players[bo].b_los[w.blds[bi].type_id.index()] + w.blds[bi].w.to_f64() * 0.5 } else { 2.0 }
+            let key = imax(0i32, js_to_i32(js_round(r * 2.0))).to_u64()
+            let hb = (w.blds[bi].id.to_u64() << 16u64) ^ (key << 1u64) ^ (if w.blds[bi].done { 1u64 } else { 0u64 })
+            bsig = (bsig ^ hb) * 0x100000001b3u64
+        }
+    }
+    if bsig == 0u64 { bsig = 1u64 }
+    let cache = std.mem.replace(mut w.players[p_u].bld_vis_cache, [])
+    if w.players[p_u].bld_vis_sig != bsig || cache.len() != vlen {
+        if cache.len() != vlen { cache = Vec.filled<u8>(vlen, 0u8) } else { clear_u8_slice(mut cache) }
+        let b_seen: [u32; 128] = [0u32; 128]
+        for bi in 0..w.blds.len() {
+            if w.blds[bi].dead { continue }
+            let bo = w.blds[bi].owner.to_u64()
+            if w.players[bo].team == team {
+                let r = if w.blds[bi].done { w.players[bo].b_los[w.blds[bi].type_id.index()] + w.blds[bi].w.to_f64() * 0.5 } else { 2.0 }
+                let key = imax(0i32, js_to_i32(js_round(r * 2.0))); let tx = w.blds[bi].x.to_i32()
+                let tz = w.blds[bi].z.to_i32(); let skip = false
+                if tx >= 0i32 && tx < 1024i32 && tz >= 0i32 && tz < 1024i32 && key < 1024i32 {
+                    let tag: u32 = (tx.to_u32() << 20u32) | (tz.to_u32() << 10u32) | key.to_u32() | 0x40000000u32
+                    let slot = ((tag * 2654435761u32) >> 25u32).to_u64()
+                    if b_seen[slot] == tag { skip = true } else { b_seen[slot] = tag }
+                }
+                if !skip {
+                    let ci = ensure_circle(mut w, key)
+                    stamp_disc_one_slice(mut cache, w.circles[ci].rows.view_of(), n, tx, tz)
+                }
+            }
+        }
+        w.players[p_u].bld_vis_sig = bsig
+        or_u8_vec(mut exp, cache.view_of())
+    }
+    vis.copy_from_slice(0u64, cache.view_of(), 0u64, vlen)
+    w.players[p_u].bld_vis_cache = move cache; let seen_disc: [u32; 256] = [0u32; 256]; let u_len = w.units.len()
     for ui in 0..u_len {
         let u_owner = w.units[ui].owner
         if u_owner == 0i32 || w.units[ui].dead || w.units[ui].inside != 0i32 { continue }
         let uo = u_owner.to_u64()
         if w.players[uo].team != team { continue }
-        let ux = w.units[ui].x
-        let uz = w.units[ui].z
-        let u_type = w.units[ui].type_id
-        let u_los = w.players[uo].u_los[u_type.index()]
-        let key = imax(0i32, js_to_i32(js_round(u_los * 2.0)))
-        let tx = ux.to_i32()
-        let tz = uz.to_i32()
-        let skip = false
+        let ux = w.units[ui].x; let uz = w.units[ui].z; let u_type = w.units[ui].type_id; let u_los = w.players[uo].u_los[u_type.index()]
+        let key = imax(0i32, js_to_i32(js_round(u_los * 2.0))); let tx = ux.to_i32(); let tz = uz.to_i32(); let skip = false
         if tx >= 0i32 && tx < 1024i32 && tz >= 0i32 && tz < 1024i32 && key < 1024i32 {
             let tag: u32 = (tx.to_u32() << 20u32) | (tz.to_u32() << 10u32) | key.to_u32() | 0x40000000u32
             let slot = ((tag * 2654435761u32) >> 24u32).to_u64()
@@ -155,11 +192,10 @@ pub fn update_sight(mut w: World, pid: i32) {
         }
         if !skip {
             let ci = ensure_circle(mut w, key)
-            stamp_disc(mut vis, mut exp, w.circles[ci].rows.view_of(), n, tx, tz)
+            stamp_disc_both_slice(mut vis, mut exp, w.circles[ci].rows.view_of(), n, tx, tz)
         }
         if u_owner == pid && unit_is_stealth(u_type) {
-            let last_atk = w.units[ui].last_atk ?? -999.0
-            let seen = (w.tick.to_f64() - last_atk) < 70.0
+            let last_atk = w.units[ui].last_atk ?? -999.0; let seen = (w.tick.to_f64() - last_atk) < 70.0
             if !seen {
                 let foe_near = false
                 for_near(w, ux, uz, 2.4, { wi =>
@@ -175,44 +211,16 @@ pub fn update_sight(mut w: World, pid: i32) {
                         && w.foe(w.blds[bi].owner, u_owner)
                         && hypot(w.blds[bi].x - ux, w.blds[bi].z - uz) < 5.0
                     {
-                        seen = true
-                        break
+                        seen = true; break
                     }
                 }
             }
             w.units[ui].hid = .Some(!seen)
         }
     }
-    for bi in 0..w.blds.len() {
-        if w.blds[bi].dead { continue }
-        let bo = w.blds[bi].owner.to_u64()
-        if w.players[bo].team == team {
-            let r = if w.blds[bi].done {
-                w.players[bo].b_los[w.blds[bi].type_id.index()] + w.blds[bi].w.to_f64() * 0.5
-            } else {
-                2.0
-            }
-            let key = imax(0i32, js_to_i32(js_round(r * 2.0)))
-            let tx = w.blds[bi].x.to_i32()
-            let tz = w.blds[bi].z.to_i32()
-            let skip = false
-            if tx >= 0i32 && tx < 1024i32 && tz >= 0i32 && tz < 1024i32 && key < 1024i32 {
-                let tag: u32 = (tx.to_u32() << 20u32) | (tz.to_u32() << 10u32) | key.to_u32() | 0x40000000u32
-                let slot = ((tag * 2654435761u32) >> 24u32).to_u64()
-                if seen_disc[slot] == tag { skip = true } else { seen_disc[slot] = tag }
-            }
-            if !skip {
-                let ci = ensure_circle(mut w, key)
-                stamp_disc(mut vis, mut exp, w.circles[ci].rows.view_of(), n, tx, tz)
-            }
-        }
-    }
-    w.players[p_u].vis = move vis
-    w.players[p_u].exp = move exp
-    let seat_idx = (pid - 1i32).to_u64()
+    w.players[p_u].vis = move vis; w.players[p_u].exp = move exp; let seat_idx = (pid - 1i32).to_u64()
     if seat_idx < w.cfg.players.len() && w.cfg.players[seat_idx].ai is .None {
-        let bit = 1i32 << pid
-        let vis_v = w.players[p_u].vis.view_of()
+        let bit = 1i32 << pid; let vis_v = w.players[p_u].vis.view_of()
         for bi in 0..w.blds.len() {
             if !w.blds[bi].dead && sees_bld_rect(vis_v, n, w.blds[bi].tx, w.blds[bi].tz, w.blds[bi].w, w.blds[bi].d) {
                 w.blds[bi].known = .Some((w.blds[bi].known ?? 0i32) | bit)

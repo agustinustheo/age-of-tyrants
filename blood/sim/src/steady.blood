@@ -22,13 +22,9 @@ priv const STEADY_FARMS: i32 = 3i32
 
 pub const FOCUSES: [Focus; 5] = [.Balanced, .F, .W, .G, .S]
 
-pub fn farm_leaves(focus: Focus) -> Option<f64> {
-    match focus { .Balanced => .Some(150.0), .F => .Some(40.0), _ => .None }
-}
+pub fn farm_leaves(focus: Focus) -> Option<f64> { match focus { .Balanced => .Some(150.0), .F => .Some(40.0), _ => .None } }
 
-priv fn sown_leaves(focus: Focus) -> f64 {
-    match focus { .Balanced => 40.0, .F => 0.0, _ => 150.0 }
-}
+priv fn sown_leaves(focus: Focus) -> f64 { match focus { .Balanced => 40.0, .F => 0.0, _ => 150.0 } }
 
 priv fn is_worker_id(t: UnitId) -> bool { t == .Villager || t == .FishingShip }
 
@@ -41,8 +37,7 @@ pub fn plan_told_set(mut pl: Plan, key: str, val: i32) {
     if pl.told is .None { pl.told = .Some([]) }
     let taken = std.mem.replace(mut pl.told, .None)
     if taken is .Some(ts) {
-        let updated = false
-        for i in 0..ts.len() { if ts[i].0 == key { ts[i] = (key.clone(), val); updated = true; break } }
+        let updated = for i in 0..ts.len() { if ts[i].0 == key { ts[i] = (key.clone(), val); break true } } else { false }
         if !updated { ts.push((key.clone(), val)) }
         pl.told = .Some(move ts)
     }
@@ -66,24 +61,20 @@ pub fn ordered(mut w: World, pid: i32, ids: [i32]) {
         let has_ord = w.units[ui].ord is .Some(_)
         let last: Option<Order> = if w.units[ui].q.len() > 0u64 { .Some(w.units[ui].q[w.units[ui].q.len() - 1u64].clone()) } else { w.units[ui].ord.clone() }
         let stands = match last { .None | .Some(.Move(_)) => true, _ => false }
-        w.units[ui].auto = .None
-        w.units[ui].stay = if !stands { .None } else if has_ord { .Some(1i32) } else { .Some(w.tick + STEADY_REST) }
+        w.units[ui].auto = .None; w.units[ui].stay = if !stands { .None } else if has_ord { .Some(1i32) } else { .Some(w.tick + STEADY_REST) }
     }
 }
 
 pub fn set_focus(mut w: World, pid: i32, focus: Option<Focus>) {
-    let p_u = pid.to_u64()
-    let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
-    pl.focus = focus
-    w.players[p_u].plan = .Some(move pl)
+    let p_u = pid.to_u64(); let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
+    pl.focus = focus; w.players[p_u].plan = .Some(move pl)
     for ui in 0..w.units.len() {
         if w.units[ui].dead || w.units[ui].owner != pid { continue }
         if !(w.units[ui].auto is .Some(_) || (focus is .None && w.units[ui].type_id == .Villager)) { continue }
         if focus is .Some(_) { w.units[ui].auto = .Some(1i32); continue }
-        w.units[ui].auto = .None
-        w.units[ui].stay = .None
+        w.units[ui].auto = .None; w.units[ui].stay = .None
         let is_gar = match w.units[ui].ord { .Some(.Target(tg)) => tg.kind == .Garrison, _ => false }
-        if w.units[ui].inside != 0i32 || is_gar { w.units[ui].prev = .Null } else { give(mut w, ui, .None) }
+        if w.units[ui].inside != 0i32 || is_gar { w.units[ui].prev_tag = 1u8; w.units[ui].prev_ord = [] } else { give(mut w, ui, .None) }
     }
 }
 
@@ -93,8 +84,7 @@ pub fn note_danger(mut w: World, pid: i32, x: f64, z: f64) {
     if std.mem.replace(mut w.players[p_u].plan, .None) is .Some(pl) {
         let spots: Vec<Blow> = []
         if pl.danger is .Some(old) { for i in 0..old.len() { if w.tick - old[i].t < STEADY_DANGER_FOR { spots.push(old[i]) } } }
-        let found = false
-        for i in 0..spots.len() { if hypot(spots[i].x - x, spots[i].z - z) < 4.0 { spots[i].t = w.tick; found = true; break } }
+        let found = for i in 0..spots.len() { if hypot(spots[i].x - x, spots[i].z - z) < 4.0 { spots[i].t = w.tick; break true } } else { false }
         if !found { spots.push(Blow { x, z, t: w.tick }) }
         if spots.len() > STEADY_DANGER_PLACES {
             let trimmed: Vec<Blow> = []
@@ -108,15 +98,13 @@ pub fn note_danger(mut w: World, pid: i32, x: f64, z: f64) {
 pub fn hint(mut w: World, pid: i32, what: HintKind, k: Option<ResourceKey> = .None) {
     let p_u = pid.to_u64()
     let k_str = match k { .Some(rk) => rk.as_str(), .None => "" }
-    let key = "${what.as_str()}${k_str}"
-    let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
-    if w.tick - (plan_told_get(pl, key.clone()) ?? -HINT_AGAIN) < HINT_AGAIN || w.tick - (plan_told_get(pl, "any") ?? -HINT_QUIET) < HINT_QUIET {
+    let key = "${what.as_str()}${k_str}"; let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
+    if w.tick - (plan_told_get(pl, key) ?? -HINT_AGAIN) < HINT_AGAIN || w.tick - (plan_told_get(pl, "any") ?? -HINT_QUIET) < HINT_QUIET {
         w.players[p_u].plan = .Some(move pl); return
     }
     plan_told_set(mut pl, key, w.tick)
     plan_told_set(mut pl, "any", w.tick)
-    w.players[p_u].plan = .Some(move pl)
-    w.ev.push(.Hint { p: pid, what, k })
+    w.players[p_u].plan = .Some(move pl); w.ev.push(.Hint { p: pid, what, k })
 }
 
 @derive(Copy, Show)
@@ -147,16 +135,13 @@ priv fn look_quiet(w: World, mut l: SteadyLook, at: PointF) -> bool {
         }
     }
     if l.foes is .None {
-        let fs: Vec<PointF> = []
-        let n = w.n
+        let fs: Vec<PointF> = []; let n = w.n
         for ui in 0..w.units.len() {
             if w.units[ui].dead || w.units[ui].inside != 0i32 || (w.units[ui].hid ?? false) { continue }
-            let ut = w.units[ui].type_id
-            let uo = w.units[ui].owner
+            let ut = w.units[ui].type_id; let uo = w.units[ui].owner
             let bad = if uo != 0i32 { w.foe(l.pid, uo) && unit_cat(ut) != .Villager } else { unit_is_hostile(ut) }
             if bad && unit_has_atk(ut) {
-                let ux = w.units[ui].x
-                let uz = w.units[ui].z
+                let ux = w.units[ui].x; let uz = w.units[ui].z
                 if w.players[p_u].vis[(js_to_i32(uz) * n + js_to_i32(ux)).to_u64()] != 0u8 { fs.push(PointF { x: ux, z: uz }) }
             }
         }
@@ -168,9 +153,7 @@ priv fn look_quiet(w: World, mut l: SteadyLook, at: PointF) -> bool {
         }
         l.foes = .Some(move fs)
     }
-    if l.foes is .Some(fs) {
-        for i in 0..fs.len() { if hypot(fs[i].x - at.x, fs[i].z - at.z) < STEADY_FOE { return false } }
-    }
+    if l.foes is .Some(fs) { for i in 0..fs.len() { if hypot(fs[i].x - at.x, fs[i].z - at.z) < STEADY_FOE { return false } } }
     true
 }
 
@@ -181,13 +164,9 @@ priv fn look_safe(w: World, mut l: SteadyLook, at: PointF) -> bool {
 }
 
 priv fn look_sows(w: World, l: SteadyLook, leaves: f64) -> bool {
-    let p_u = l.pid.to_u64()
-    let price = b_cost(w.players[p_u], .Farm).amount(.W)
-    let due: i32 = 0i32
+    let p_u = l.pid.to_u64(); let price = b_cost(w.players[p_u], .Farm).amount(.W); let due: i32 = 0i32
     for i in 0..l.blds.len() {
-        if w.bld_idx(l.blds[i]) is .Some(bi) {
-            if is_empty_farm_bi(w, bi) && look_sent_get(l, w.blds[bi].id) != 0i32 { due += 1i32 }
-        }
+        if w.bld_idx(l.blds[i]) is .Some(bi) { if is_empty_farm_bi(w, bi) && look_sent_get(l, w.blds[bi].id) != 0i32 { due += 1i32 } }
     }
     w.players[p_u].res.w >= price * (due + 1i32).to_f64() + leaves
 }
@@ -209,10 +188,7 @@ priv fn look_within(w: World, mut l: SteadyLook, k: ResourceKey, most: f64) -> V
     let out: Vec<Work> = []
     for ri in 0..w.ress.len() {
         if w.ress[ri].dead { continue }
-        let rt = w.ress[ri].type_id
-        let rid = w.ress[ri].id
-        let rx = w.ress[ri].x
-        let rz = w.ress[ri].z
+        let rt = w.ress[ri].type_id; let rid = w.ress[ri].id; let rx = w.ress[ri].x; let rz = w.ress[ri].z
         if k != .F {
             if rt == match k { .W => .Tree, .G => .Gold, .S => .Stone, .F => .Berry } {
                 let gt: GatherType = match rt { .Tree => .Tree, .Gold => .Gold, .Stone => .Stone, .Berry => .Berry, .Carcass => .Carcass, .Fish => .Fish, .Relic => .Berry }
@@ -222,15 +198,12 @@ priv fn look_within(w: World, mut l: SteadyLook, k: ResourceKey, most: f64) -> V
             try_add_work(w, mut l, drops.view_of(), mut out, .Resource(ri), rid, rx, rz, .Berry, 0.0, most)
         } else if rt == .Carcass {
             try_add_work(w, mut l, drops.view_of(), mut out, .Resource(ri), rid, rx, rz, .Carcass, -4.0, most)
-        } else if rt == .Fish {
-            try_add_work(w, mut l, drops.view_of(), mut out, .Resource(ri), rid, rx, rz, .Fish, 2.0, 10.0)
-        }
+        } else if rt == .Fish { try_add_work(w, mut l, drops.view_of(), mut out, .Resource(ri), rid, rx, rz, .Fish, 2.0, 10.0) }
     }
     if k == .F {
         for ui in 0..w.units.len() {
             if w.units[ui].dead || w.units[ui].inside != 0i32 { continue }
-            let ut = w.units[ui].type_id
-            let uo = w.units[ui].owner
+            let ut = w.units[ui].type_id; let uo = w.units[ui].owner
             if unit_food_base(ut) != 0.0 && (uo == l.pid || (uo == 0i32 && !unit_has_atk(ut))) {
                 try_add_work(w, mut l, drops.view_of(), mut out, .Unit(ui), w.units[ui].id, w.units[ui].x, w.units[ui].z, .Carcass, 5.0, 12.0)
             }
@@ -260,9 +233,7 @@ pub fn steady_shares(p: Player, focus: Focus, villagers: i32) -> Purse {
     let price = match next_age(p.age) { .Some(nid) => t_cost(p, nid), .None => Cost.empty() }
     let saving = match p.plan { .Some(pl) => pl.save, .None => false }
     for i in 0..4u64 {
-        let k = KEYS[i]
-        let due = price.amount(k)
-        let full = p.res.get(k) / (260.0 + p.age.to_f64() * 160.0 + due)
+        let k = KEYS[i]; let due = price.amount(k); let full = p.res.get(k) / (260.0 + p.age.to_f64() * 160.0 + due)
         let mul = if full < 1.0 { 1.5 - full } else { fmax(0.1, 0.5 - (full - 1.0) * 0.3) }
         s.set(k, s.get(k) * mul)
         if saving && p.res.get(k) < due {
@@ -297,7 +268,7 @@ pub fn steady_work(mut w: World, pid: i32) {
         if w.units[ui].dead || w.units[ui].owner != pid || !is_worker_id(w.units[ui].type_id) { continue }
         let is_gar = match w.units[ui].ord { .Some(.Target(tg)) => tg.kind == .Garrison, _ => false }
         if w.units[ui].inside != 0i32 || is_gar {
-            if w.units[ui].prev is .Value(_) { l.bell = true }
+            if w.units[ui].prev_tag == 2u8 { l.bell = true }
             continue
         }
         if w.units[ui].type_id == .Villager { l.crew.push(w.units[ui].id) } else { l.boats.push(w.units[ui].id) }
@@ -312,19 +283,13 @@ pub fn steady_work(mut w: World, pid: i32) {
             if is_free(mut w, ui) { if led { l.led.push(id) }; free.push(id) }
         }
     }
-    for i in 0..l.boats.len() {
-        if w.unit_idx(l.boats[i]) is .Some(ui) { if is_free(mut w, ui) { fish_on(mut w, mut l, l.boats[i]) } }
-    }
-    let left = help_build(mut w, mut l, free.view_of())
-    let n = (l.crew.len() + l.boats.len()).to_i32()
-    let share = steady_shares(w.players[p_u], focus, n)
-    let denom = fmax(n.to_f64(), 6.0)
+    for i in 0..l.boats.len() { if w.unit_idx(l.boats[i]) is .Some(ui) { if is_free(mut w, ui) { fish_on(mut w, mut l, l.boats[i]) } } }
+    let left = help_build(mut w, mut l, free.view_of()); let n = (l.crew.len() + l.boats.len()).to_i32()
+    let share = steady_shares(w.players[p_u], focus, n); let denom = fmax(n.to_f64(), 6.0)
     if left.len() == 0u64 {
         move_one(mut w, mut l, [share.f * denom - l.by.f, share.w * denom - l.by.w, share.g * denom - l.by.g, share.s * denom - l.by.s])
     }
-    if !can_pay(w.players[p_u], b_cost(w.players[p_u], .Farm)) {
-        for i in 0..l.crew.len() { if waits(w, l.crew[i]) { left.push(l.crew[i]) } }
-    }
+    if !can_pay(w.players[p_u], b_cost(w.players[p_u], .Farm)) { for i in 0..l.crew.len() { if waits(w, l.crew[i]) { left.push(l.crew[i]) } } }
     let lim = if left.len() < 8u64 { left.len() } else { 8u64 }
     for i in 0..lim {
         employ(mut w, mut l, left[i], share, [share.f * denom - l.by.f, share.w * denom - l.by.w, share.g * denom - l.by.g, share.s * denom - l.by.s])
@@ -376,21 +341,14 @@ priv fn help_build(mut w: World, mut l: SteadyLook, free: [i32]) -> Vec<i32> {
     let left: Vec<i32> = []
     for i in 0..free.len() { left.push(free[i]) }
     for bi_i in 0..l.blds.len() {
-        let bid = l.blds[bi_i]
-        let .Some(bi) = w.bld_idx(bid) else { continue }
+        let bid = l.blds[bi_i]; let .Some(bi) = w.bld_idx(bid) else { continue }
         if w.blds[bi].done { continue }
-        let btype = w.blds[bi].type_id
-        let bx = w.blds[bi].x
-        let bz = w.blds[bi].z
-        let brect = rect_of_ref(w, .Building(bi))
-        let b_born = w.blds[bi].born
-        let b_wt = w.blds[bi].wt ?? 0i32
-        let there: i32 = 0i32
+        let btype = w.blds[bi].type_id; let bx = w.blds[bi].x; let bz = w.blds[bi].z; let brect = rect_of_ref(w, .Building(bi))
+        let b_born = w.blds[bi].born; let b_wt = w.blds[bi].wt ?? 0i32; let there: i32 = 0i32
         for ci in 0..l.crew.len() { if w.unit_idx(l.crew[ci]) is .Some(ui) { if builds_id(w.units[ui].ord.clone(), bid) { there += 1i32 } } }
         let wanted = imin(6i32, js_to_i32(std.f64.ceil(w.players[l.pid.to_u64()].b_time[btype.index()] / 40.0)))
         while there < wanted && left.len() > 0u64 && look_safe(w, mut l, PointF { x: bx, z: bz }) {
-            let best_idx: Option<u64> = .None
-            let best_d: f64 = 1.0e308
+            let best_idx: Option<u64> = .None; let best_d: f64 = 1.0e308
             for li in 0..left.len() {
                 if w.unit_idx(left[li]) is .Some(ui) {
                     let d = hypot(w.units[ui].x - bx, w.units[ui].z - bz)
@@ -403,8 +361,7 @@ priv fn help_build(mut w: World, mut l: SteadyLook, free: [i32]) -> Vec<i32> {
             there += 1i32
         }
         if there == 0i32 && w.tick - imax(b_born, b_wt) > 100i32 {
-            let any_queued = false
-            let auto_builders: i32 = 0i32
+            let any_queued = false; let auto_builders: i32 = 0i32
             for ci in 0..l.crew.len() {
                 if w.unit_idx(l.crew[ci]) is .Some(ui) {
                     for qi in 0..w.units[ui].q.len() { if builds_id(.Some(w.units[ui].q[qi].clone()), bid) { any_queued = true } }
@@ -412,8 +369,7 @@ priv fn help_build(mut w: World, mut l: SteadyLook, free: [i32]) -> Vec<i32> {
                 }
             }
             if !any_queued && auto_builders < 3i32 && look_safe(w, mut l, PointF { x: bx, z: bz }) {
-                let best_u: Option<i32> = .None
-                let best_d: f64 = 1.0e308
+                let best_u: Option<i32> = .None; let best_d: f64 = 1.0e308
                 for ci in 0..l.crew.len() {
                     let cid = l.crew[ci]
                     if w.unit_idx(cid) is .Some(ui) {
@@ -432,24 +388,15 @@ priv fn help_build(mut w: World, mut l: SteadyLook, free: [i32]) -> Vec<i32> {
     left
 }
 
-priv fn leave(w: World, mut l: SteadyLook, ui: u64) {
-    if w.units[ui].ord is .Some(.Gather(g)) { look_count(mut l, g.id, good_of(g), -1i32) }
-}
+priv fn leave(w: World, mut l: SteadyLook, ui: u64) { if w.units[ui].ord is .Some(.Gather(g)) { look_count(mut l, g.id, good_of(g), -1i32) } }
 
 priv fn best_work(w: World, mut l: SteadyLook, vid: i32, k: ResourceKey, leaves: f64, around: f64) -> Option<Work> {
     let .Some(vui) = w.unit_idx(vid) else { return .None }
-    let vx = w.units[vui].x
-    let vz = w.units[vui].z
-    let land = land_of(w, vui)
-    let sows = k == .F && look_sows(w, l, leaves)
-    let works = look_work(w, mut l, k)
-    let found: Option<Work> = .None
-    let m: f64 = 1.0e9
+    let vx = w.units[vui].x; let vz = w.units[vui].z; let land = land_of(w, vui); let sows = k == .F && look_sows(w, l, leaves)
+    let works = look_work(w, mut l, k); let found: Option<Work> = .None; let m: f64 = 1.0e9
     for i in 0..works.len() {
-        let wk = works[i]
-        let away = hypot(wk.x - vx, wk.z - vz)
-        let sent_n = look_sent_get(l, wk.id).to_f64()
-        let r = 2.0 * wk.trip + 0.6 * away + wk.extra + 1.6 * sent_n
+        let wk = works[i]; let away = hypot(wk.x - vx, wk.z - vz)
+        let sent_n = look_sent_get(l, wk.id).to_f64(); let r = 2.0 * wk.trip + 0.6 * away + wk.extra + 1.6 * sent_n
         if r >= m || away >= around { continue }
         if wk.res == .Farm && (sent_n != 0.0 || (is_empty_farm(w, wk.e) && !sows)) { continue }
         let ok = if wk.res == .Fish { reachable(w, vui, wk.e) } else { w.nav.touches(rect_of_ref(w, wk.e), DOM_LAND, land) }
@@ -462,24 +409,17 @@ priv fn employ(mut w: World, mut l: SteadyLook, vid: i32, share: Purse, lacks: [
     let .Some(vui) = w.unit_idx(vid) else { return }
     if w.nav.pocket(w.units[vui].x, w.units[vui].z, DOM_LAND) { let one: [i32; 1] = [vid]; unpen(mut w, l.pid, one) }
     if l.led.contains(vid) && work_here(mut w, mut l, vid) { return }
-    let ks: Vec<ResourceKey> = [.F, .W, .G, .S]
-    let i: u64 = 1u64
+    let ks: Vec<ResourceKey> = [.F, .W, .G, .S]; let i: u64 = 1u64
     while i < ks.len() {
-        let key = ks[i]
-        let k_pos = if share.get(key) > 0.0 { 1i32 } else { 0i32 }
-        let k_lack = lacks[key_idx(key)]
-        let j = i
+        let key = ks[i]; let k_pos = if share.get(key) > 0.0 { 1i32 } else { 0i32 }
+        let k_lack = lacks[key_idx(key)]; let j = i
         while j > 0u64 {
-            let prev = ks[j - 1u64]
-            let p_pos = if share.get(prev) > 0.0 { 1i32 } else { 0i32 }
+            let prev = ks[j - 1u64]; let p_pos = if share.get(prev) > 0.0 { 1i32 } else { 0i32 }
             if k_pos > p_pos || (k_pos == p_pos && k_lack > lacks[key_idx(prev)]) { ks[j] = prev; j -= 1u64 } else { break }
         }
-        ks[j] = key
-        i += 1u64
+        ks[j] = key; i += 1u64
     }
-    let hungry = false
-    let busy = false
-    let leaves = sown_leaves(l.focus)
+    let hungry = false; let busy = false; let leaves = sown_leaves(l.focus)
     for ki in 0..ks.len() {
         let k = ks[ki]
         if best_work(w, mut l, vid, k, leaves, STEADY_WALK) is .Some(wk) {
@@ -496,17 +436,13 @@ priv fn employ(mut w: World, mut l: SteadyLook, vid: i32, share: Purse, lacks: [
     if !busy && !has_ord {
         if best_work(w, mut l, vid, .F, 0.0, STEADY_WALK) is .Some(farm) { start_work(mut w, mut l, vid, farm, .F); has_ord = true }
     }
-    let has_farm = false
-    for bi_i in 0..l.blds.len() { if w.bld_idx(l.blds[bi_i]) is .Some(bi) { if w.blds[bi].type_id == .Farm { has_farm = true; break } } }
+    let has_farm = for bi_i in 0..l.blds.len() { if w.bld_idx(l.blds[bi_i]) is .Some(bi) && w.blds[bi].type_id == .Farm { break true } } else { false }
     if hungry && !l.unsafe_flag && (!has_ord || !has_farm) { hint(mut w, l.pid, .Food) }
 }
 
 priv fn work_here(mut w: World, mut l: SteadyLook, vid: i32) -> bool {
     let .Some(vui) = w.unit_idx(vid) else { return false }
-    let vx = w.units[vui].x
-    let vz = w.units[vui].z
-    let leaves = sown_leaves(l.focus)
-    let found: Option<(Work, ResourceKey)> = .None
+    let vx = w.units[vui].x; let vz = w.units[vui].z; let leaves = sown_leaves(l.focus); let found: Option<(Work, ResourceKey)> = .None
     let m: f64 = 1.0e9
     for i in 0..4u64 {
         if best_work(w, mut l, vid, KEYS[i], leaves, STEADY_HERE) is .Some(wk) {
@@ -534,17 +470,12 @@ priv fn start_work(mut w: World, mut l: SteadyLook, vid: i32, wk: Work, k: Resou
 }
 
 priv fn near_drop(w: World, l: SteadyLook, ui: u64, k: ResourceKey) -> Option<i32> {
-    let land = land_of(w, ui)
-    let ux = w.units[ui].x
-    let uz = w.units[ui].z
-    let found: Option<i32> = .None
-    let m: f64 = STEADY_TRIP
+    let land = land_of(w, ui); let ux = w.units[ui].x; let uz = w.units[ui].z; let found: Option<i32> = .None; let m: f64 = STEADY_TRIP
     for i in 0..l.blds.len() {
         let bid = l.blds[i]
         if w.bld_idx(bid) is .Some(bi) {
             if w.blds[bi].done && bld_accepts_drop(w.blds[bi].type_id, k) {
-                let rect = rect_of_ref(w, .Building(bi))
-                let d = rect_dist(ux, uz, rect)
+                let rect = rect_of_ref(w, .Building(bi)); let d = rect_dist(ux, uz, rect)
                 if d < m && w.nav.touches(rect, DOM_LAND, land) { m = d; found = .Some(bid) }
             }
         }
@@ -553,20 +484,13 @@ priv fn near_drop(w: World, l: SteadyLook, ui: u64, k: ResourceKey) -> Option<i3
 }
 
 priv fn move_one(mut w: World, mut l: SteadyLook, lacks: [f64; 4]) {
-    let ks: Vec<ResourceKey> = [.F, .W, .G, .S]
-    let i: u64 = 1u64
+    let ks: Vec<ResourceKey> = [.F, .W, .G, .S]; let i: u64 = 1u64
     while i < ks.len() {
-        let key = ks[i]
-        let kv = lacks[key_idx(key)]
-        let j = i
+        let key = ks[i]; let kv = lacks[key_idx(key)]; let j = i
         while j > 0u64 && kv > lacks[key_idx(ks[j - 1u64])] { ks[j] = ks[j - 1u64]; j -= 1u64 }
-        ks[j] = key
-        i += 1u64
+        ks[j] = key; i += 1u64
     }
-    let most = ks[0u64]
-    let least = ks[3u64]
-    let over = lacks[key_idx(least)]
-    let pool: Vec<i32> = []
+    let most = ks[0u64]; let least = ks[3u64]; let over = lacks[key_idx(least)]; let pool: Vec<i32> = []
     for ci in 0..l.crew.len() {
         let id = l.crew[ci]
         if w.unit_idx(id) is .Some(ui) {
@@ -627,8 +551,7 @@ priv fn near_drop_to(w: World, l: SteadyLook, at: PointF, k: ResourceKey) -> f64
 }
 
 priv fn lay_farm(mut w: World, mut l: SteadyLook, vid: i32) -> u8 {
-    let p_u = l.pid.to_u64()
-    let .Some(leaves) = farm_leaves(l.focus) else { return 2u8 }
+    let p_u = l.pid.to_u64(); let .Some(leaves) = farm_leaves(l.focus) else { return 2u8 }
     let cost = b_cost(w.players[p_u], .Farm)
     if bld_ok(w, l.pid, .Farm) is .Some(_) || w.players[p_u].res.w < cost.amount(.W) + leaves { return 2u8 }
     let next_farm = match w.players[p_u].plan { .Some(pl) => pl.farm ?? 0i32, .None => 0i32 }
@@ -636,10 +559,7 @@ priv fn lay_farm(mut w: World, mut l: SteadyLook, vid: i32) -> u8 {
     for i in 0..l.blds.len() { if w.bld_idx(l.blds[i]) is .Some(bi) { if w.blds[bi].type_id == .Farm && !w.blds[bi].done { unfinished_farms += 1i32 } } }
     if next_farm > w.tick || unfinished_farms >= STEADY_FARMS { return 0u8 }
     let .Some(vui) = w.unit_idx(vid) else { return 0u8 }
-    let vx = w.units[vui].x
-    let vz = w.units[vui].z
-    let land = land_of(w, vui)
-    let homes: Vec<i32> = []
+    let vx = w.units[vui].x; let vz = w.units[vui].z; let land = land_of(w, vui); let homes: Vec<i32> = []
     for i in 0..l.blds.len() {
         let bid = l.blds[i]
         if w.bld_idx(bid) is .Some(bi) {
@@ -658,8 +578,7 @@ priv fn lay_farm(mut w: World, mut l: SteadyLook, vid: i32) -> u8 {
             let p_tc = match w.bld_idx(homes[j - 1u64]) { .Some(bi) => w.blds[bi].type_id == .Tc, .None => false }
             if k_tc && !p_tc { homes[j] = homes[j - 1u64]; j -= 1u64 } else { break }
         }
-        homes[j] = key
-        i += 1u64
+        homes[j] = key; i += 1u64
     }
     for hi in 0..homes.len() {
         let .Some(bi) = w.bld_idx(homes[hi]) else { continue }
@@ -668,18 +587,15 @@ priv fn lay_farm(mut w: World, mut l: SteadyLook, vid: i32) -> u8 {
         if look_safe(w, mut l, bpt) {
             if find_place(w, l.pid, .Farm, bpt, bw / 2.0 + 1.0, bw / 2.0 + 6.0, 0i32, .Some(vid)) is .Some((qx, qz)) {
                 if place(mut w, l.pid, .Farm, qx, qz) is .Some(fbi) {
-                    let fid = w.blds[fbi].id
-                    l.blds.push(fid)
+                    let fid = w.blds[fbi].id; l.blds.push(fid)
                     if w.unit_idx(vid) is .Some(ui) { assign(mut w, ui, .Target(TargetOrder { kind: .Build, id: fid })) }
-                    l.by.f = l.by.f + 1.0
-                    return 1u8
+                    l.by.f = l.by.f + 1.0; return 1u8
                 }
             }
         }
     }
     if std.mem.replace(mut w.players[p_u].plan, .None) is .Some(pl) {
-        pl.farm = .Some(w.tick + 400i32)
-        w.players[p_u].plan = .Some(move pl)
+        pl.farm = .Some(w.tick + 400i32); w.players[p_u].plan = .Some(move pl)
     }
     0u8
 }

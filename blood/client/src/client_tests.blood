@@ -1,0 +1,215 @@
+/// Comprehensive client test suite: assets, audio, input, projection, palettes, painterly 3D renderer,
+/// fog, picking, minimap, steady/panning benchmarks, screens & `ui.lint_layout`, skirmish/watch/saves.
+namespace tyrants.client
+
+priv fn make_test_world(seed: i32) -> tyrants.sim.World {
+    let w = tyrants.sim.World.new(tyrants.sim.BattleConfig {
+        map: .River, size: 80i32, land: .Some(3u8), seed,
+        players: [
+            tyrants.sim.SeatConfig { name: "Ivory", faction: .Ivory, color: "#199687", team: .Some(1i32) },
+            tyrants.sim.SeatConfig { name: "Sapphire", faction: .Sapphire, color: "#2c5fd0", team: .Some(2i32) },
+        ],
+    })
+    let sx = w.map.starts[0].x.to_f64(); let sz = w.map.starts[0].z.to_f64()
+    let _ = tyrants.sim.add_unit(mut w, .Archer, 1i32, sx + 3.5, sz + 1.5)
+    let _ = tyrants.sim.add_unit(mut w, .Flanker, 1i32, sx - 2.0, sz + 3.5)
+    let _ = tyrants.sim.add_unit(mut w, .TyrantRider, 1i32, sx + 1.5, sz - 3.0)
+    let _ = tyrants.sim.add_unit(mut w, .Skyback, 1i32, sx - 1.0, sz - 2.0)
+    let _ = tyrants.sim.add_unit(mut w, .Shaman, 1i32, sx - 3.5, sz + 1.0)
+    let _ = tyrants.sim.add_unit(mut w, .SiegeWarden, 1i32, sx + 6.0, sz + 4.0)
+    w.projs.push(tyrants.sim.Projectile {
+        kind: .Arrow, sx: sx + 3.5, sz: sz + 1.5, x: sx + 7.0, z: sz + 3.5, t: 0.2, total_t: 0.5, id: 0i32,
+        dmg: tyrants.sim.Damage { atk: 4.0, bonus: tyrants.sim.Bonus.empty(), owner: 1i32, by: 1i32, h: 0.0 },
+        splash: 0.0, from: 1i32, fb: false, air: false, fa: false, n: 1i32,
+    })
+    w
+}
+
+priv fn canvas_get_px(c: CanvasBuf, x: u64, y: u64) -> Rgba {
+    if x >= c.w || y >= c.h { return Rgba.rgba(0u8, 0u8, 0u8, 0u8) }
+    let i = (y * c.w + x) * 4u64; Rgba { r: c.px[i], g: c.px[i + 1u64], b: c.px[i + 2u64], a: c.px[i + 3u64] }
+}
+
+priv fn count_distinct_samples(fb: CanvasBuf) -> u64 {
+    let seen: Vec<u32> = []; let sy = if fb.h > 40u64 { fb.h / 40u64 } else { 1u64 }; let sx = if fb.w > 40u64 { fb.w / 40u64 } else { 1u64 }
+    let y = 0u64
+    while y < fb.h {
+        let x = 0u64
+        while x < fb.w {
+            let p = canvas_get_px(fb, x, y); let pk = (p.r.to_u32() << 16u32) | (p.g.to_u32() << 8u32) | p.b.to_u32()
+            if !(for i in 0..seen.len() { if seen[i] == pk { break true } } else { false }) { seen.push(pk) }
+            x += sx
+        }
+        y += sy
+    }
+    seen.len()
+}
+
+priv fn avg_brightness(fb: CanvasBuf) -> f64 {
+    let sum = 0u64; let cnt = 0u64; let sy = if fb.h > 32u64 { fb.h / 32u64 } else { 1u64 }; let sx = if fb.w > 32u64 { fb.w / 32u64 } else { 1u64 }
+    let y = 0u64
+    while y < fb.h {
+        let x = 0u64
+        while x < fb.w { let p = canvas_get_px(fb, x, y); sum += p.r.to_u64() + p.g.to_u64() + p.b.to_u64(); cnt += 3u64; x += sx }
+        y += sy
+    }
+    if cnt == 0u64 { 0.0 } else { sum.to_f64() / cnt.to_f64() }
+}
+
+test "assets audio input projection and biome palettes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let root = find_assets_dir() ?? ""
+        assert root.len() > 0u64
+        let bank = AssetBank.load(root)
+        let title = bank.title ?? RgbaImage.empty()
+        assert title.is_valid() && title.w == 1582u32 && title.h == 890u32 && resize_cover(title, 96u32, 96u32).is_valid()
+        assert bank.portraits.len() == tyrants.sim.FACTION_COUNT
+        for i in 0..tyrants.sim.FACTION_COUNT { if bank.portraits[i] is .Some(img) { assert img.is_valid() } else { assert false } }
+    }
+    assert event_clip_name(.Clash { x: 10.0, z: 10.0, big: false, b: false }, 1i32, 1i32) == .Some("clash")
+    assert event_clip_name(.Over { team: 1i32, why: .Conquest }, 1i32, 1i32) == .Some("win")
+    let ap = AudioPlayer.new("../packages/assets")
+    assert ap.resolve_sfx_clip("clash", 1.0) is .Some(_) && ap.resolve_sfx_clip("clash", 1.01) is .None && ap.resolve_sfx_clip("clash", 1.2) is .Some(_)
+    let m = decode_mouse_extras(true, 120.5, 240.0, BTN_RIGHT_DOWN | BTN_RIGHT_CLICK | BTN_SHIFT, -18.0)
+    assert m.active && m.right_down && m.right_clicked && m.shift && m.wheel_dy == -18.0
+    let cam = Camera.new(40.0, 42.0, 1.0, 800.0, 600.0)
+    let sp = screen_at(cam, 43.25, 0.0, 39.75); let bk = flat(cam, sp.0, sp.1, 0.0)
+    assert std.f64.abs(bk.0 - 43.25) < 0.01 && std.f64.abs(bk.1 - 39.75) < 0.01 && in_view(cam, 43.25, 39.75, 1.0)
+    assert biome_palette(.Steppe).g == Rgba.rgb(0x65u8, 0x7au8, 0x37u8) && parse_hex_rgba("#fff") == Rgba.rgb(255u8, 255u8, 255u8)
+}
+
+test "3d painterly renderer fog picking minimap and cli args" {
+    let w = make_test_world(42i32); let sx = w.map.starts[0].x.to_f64(); let sz = w.map.starts[0].z.to_f64()
+    let cam = Camera.new(sx, sz, 0.85, 640.0, 360.0); let r = BattleRenderer.new(640u64, 360u64)
+    let tc_id = for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == 1i32 && w.blds[i].type_id == .Tc { break w.blds[i].id } } else { 0i32 }
+    let vil = w.units[for i in 0..w.units.len() { if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager { break i } } else { 0u64 }]
+    let sel: Vec<i32> = [vil.id, tc_id]
+    let gh: Vec<GhostPlacement> = [GhostPlacement { type_id: .Tower, tx: w.map.starts[0].x + 6i32, tz: w.map.starts[0].z + 1i32, rot: 0u8, ok: true }]
+    let mk: Vec<OrderMark> = [OrderMark { x: sx + 3.0, z: sz + 3.0, color: Rgba.rgb(120u8, 255u8, 120u8), age: 0.1 }]
+
+    let fcam = Camera.new(sx, sz, 0.45, 640.0, 360.0)
+    r.render(w, fcam, 1i32, false, sel, -1i32, gh, mk, .None, 1.25)
+    let fog_lum = avg_brightness(r.fb)
+    assert count_distinct_samples(r.fb) > 20u64
+    r.render(w, fcam, 1i32, true, sel, -1i32, gh, mk, .None, 1.25)
+    assert avg_brightness(r.fb) > fog_lum && count_distinct_samples(r.fb) > 20u64
+
+    let vsp = screen_at(cam, vil.x, height_at(w.map, vil.x, vil.z) + 0.36, vil.z)
+    assert pick_entity(w, cam, vsp.0, vsp.1, 1i32, false) == .Some(vil.id)
+    assert pick_box(w, cam, 0.0, 0.0, 640.0, 360.0, 1i32, false).len() >= 5u64
+
+    let mini = CanvasBuf.new(180u64, 180u64); let mc = MinimapCache.new()
+    render_minimap_cached(mut mc, mut mini, w, cam, 1i32, false, [AlertPing { x: sx, z: sz, age: 0.25 }], [])
+    assert canvas_get_px(mini, 0u64, 0u64) == Rgba.rgb(14u8, 18u8, 22u8) && count_distinct_samples(mini) > 6u64
+    assert minimap_to_world(90.0, 90.0, 180.0, w.n) is .Some(_) && minimap_to_world(2.0, 2.0, 180.0, w.n) is .None
+
+    let o1 = parse_cli_args(["--headless-render", "out.png", "--screen", "battle", "--ticks", "45", "--width", "1440", "--height", "900", "--mute"])
+    assert o1.headless_out == .Some("out.png") && o1.screen == "battle" && o1.ticks == 45u32 && o1.width == 1440u32 && o1.mute
+    let o2 = parse_cli_args(["--headless-render", "watch", "shot.png"])
+    assert o2.screen == "watch" && o2.headless_out == .Some("shot.png")
+}
+
+test "skirmish gameplay save reload checksum and watch director determinism" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let g = GameController.new_with_assets(false)
+        let _ = g.handle_msg(.LaunchSkirmish)
+        assert g.ui.place == .Battle && g.world is .Some(_)
+        let tc_id = 0i32; let vil_id = 0i32
+        if g.world is .Some(w) {
+            for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == 1i32 && w.blds[i].type_id == .Tc { tc_id = w.blds[i].id; break } }
+            for i in 0..w.units.len() { if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager { vil_id = w.units[i].id; break } }
+        }
+        assert tc_id != 0i32 && vil_id != 0i32
+        g.selected_ids = [vil_id]; g.refresh_hud(); assert g.hud.sel.has_villagers && g.hud.sel.build_btns.len() > 0u64
+        g.selected_ids = [tc_id]; let _ = g.handle_msg(.TrainUnit(.Villager)); g.refresh_hud(); assert g.hud.sel.queue.len() >= 1u64
+        g.advance_ticks(60u32)
+        let saved = ""; let sum0 = 0u32
+        if g.world is .Some(w) { assert w.tick == 60i32; saved = w.save_json(); sum0 = w.sum() }
+        let tmp = try { std.test.TempDir.with_prefix("tyrants-cli-")? } catch { std.sys.IoError { .. } => { g.shutdown(); assert false; return } }
+        defer std.test.TempDir.close_quiet(move tmp)
+        let patch = try { std.sys.EnvPatch.new().set("TYRANTS_SAVES_DIR", tmp.path())? } catch { std.Malformed { .. } => { g.shutdown(); assert false; return } }
+        provide { std.sys.Env.Overlay(move patch) } {
+            let p1 = try { write_save_file("Test Clash", saved)? } catch { std.sys.IoError { .. } => { g.shutdown(); assert false; return } }
+            assert list_saves().len() == 1u64
+            let g2 = GameController.new_with_assets(false)
+            assert g2.load_save(p1) && (match g2.world { .Some(w2) => w2.sum(), .None => 0u32 }) == sum0
+            assert delete_save_file(p1) && list_saves().len() == 0u64
+            g2.shutdown()
+        }
+        g.shutdown()
+
+        let gw = GameController.new_with_assets(false); gw.ui.setup = SetupDraft.default_watch()
+        let _ = gw.handle_msg(.LaunchWatch)
+        let w_ref = tyrants.sim.World.new(gw.ui.setup.to_battle_config())
+        for _t in 0..60u64 { w_ref.step() }
+        gw.advance_ticks(60u32)
+        if gw.world is .Some(w) { assert w.sum() == w_ref.sum() }
+        gw.shutdown()
+    }
+}
+
+test "all screens dialogs and battle/watch HUD pass ui.lint_layout with zero warnings" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Random.Live } {
+        let g = GameController.new_with_assets(false)
+        g.ui.saves = [SaveEntry { path: "/tmp/s.json", name: "River", map_name: "The Long River", tick: 1200i32, time_sec: 60.0, players: 2i32 }]
+        g.ui.online.open_rooms = [tyrants.net.OpenRoom { code: "F7K3M", host: "Varric", map: "plains", n: 2i32, now: .Open, run: false }]
+        g.ui.online.room_code = "F7K3M"; g.ui.online.is_host = true
+        g.ui.online.seats_display = [tyrants.net.Seat { k: .Human, p: .Some("p1"), g: .Some("g1"), x: .None, n: .Some("Varric"), f: .Iron, m: 1i64, d: .None, r: true, v: .Some(5i64), ai: false, told: false }]
+        g.ui.end_summary = .Some(EndSummary { verdict_title: "Victory", reason_text: "Won.", duration_text: "5:00", rows: [EndStatsRow { name: "You", faction_name: "Iron Dominion", color: "#c62f1f", team: 1i32, won: true, dead: false, kills: 10i32, lost: 2i32, razed: 1i32, gathered: 900i32, trained: 12i32, converted: 0i32, score: 500i32 }], is_watch: false })
+
+        let scene = ui.Scene.open<UiMsg>(4096, 1280.0, 800.0); let sh = ui.FakeShell {}
+        let cfg = ui.LayoutLintConfig { viewport: ui.Rect { x: 0.0, y: 0.0, w: 1280.0, h: 800.0 } }
+        let places: [Place; 6] = [.Title, .Setup, .WatchSetup, .Saves, .OnlineFind, .OnlineRoom]
+        for i in 0..6u64 {
+            g.ui.place = places[i]; g.ui.dialog = .None
+            let _ = scene.step_with(AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }, mut sh, ui.OutlineText {}, draw_root)
+            assert ui.lint_layout(scene, cfg).len() == 0u64
+        }
+        g.set_viewport(1280u64, 576u64, 132u64); let _ = g.handle_msg(.LaunchSkirmish)
+        if g.world is .Some(w) { for i in 0..w.units.len() { if !w.units[i].dead && w.units[i].owner == 1i32 && w.units[i].type_id == .Villager { g.selected_ids = [w.units[i].id]; break } } }
+        g.refresh_hud()
+        let dialogs: [Dialog; 5] = [.None, .Menu, .TechTree, .Help, .End]
+        for i in 0..5u64 {
+            g.ui.dialog = dialogs[i]
+            let _ = scene.step_with(AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }, mut sh, ui.OutlineText {}, draw_root)
+            assert ui.lint_layout(scene, cfg).len() == 0u64
+        }
+        g.ui.dialog = .None; g.ui.setup = SetupDraft.default_watch(); g.set_viewport(1280u64, 544u64, 132u64); let _ = g.handle_msg(.LaunchWatch); g.refresh_hud()
+        let _ = scene.step_with(AppViewModel { ui: g.ui.clone(), hud: g.hud.clone() }, mut sh, ui.OutlineText {}, draw_root)
+        assert ui.lint_layout(scene, cfg).len() == 0u64
+        g.shutdown()
+    }
+}
+
+test "benchmark 1280x800 steady and panning battle rendering" {
+    provide { std.sys.Clock.Live, std.sys.SystemStdio } {
+        let w = tyrants.sim.World.new(SetupDraft.default().to_battle_config())
+        for _t in 0..40u64 { w.step() }
+        let sx = w.map.starts[0].x.to_f64(); let sz = w.map.starts[0].z.to_f64()
+        let cam = Camera.new(sx, sz, 0.85, 1280.0, 800.0)
+        let r = BattleRenderer.new(1280u64, 800u64)
+        let mc = MinimapCache.new(); let mfb = CanvasBuf.new(132u64, 132u64)
+        let sel: Vec<i32> = []; let gh: Vec<GhostPlacement> = []; let mk: Vec<OrderMark> = []; let pg: Vec<AlertPing> = []
+        r.render(w, cam, 1i32, true, sel, -1i32, gh, mk, .None, 0.0)
+        render_minimap_cached(mut mc, mut mfb, w, cam, 1i32, true, pg, sel)
+
+        let t0 = std.sys.Clock.now()
+        for f in 0..60u64 {
+            r.render(w, cam, 1i32, true, sel, -1i32, gh, mk, .None, f.to_f64() * 0.05)
+            render_minimap_cached(mut mc, mut mfb, w, cam, 1i32, true, pg, sel)
+        }
+        let t1 = std.sys.Clock.now()
+        let steady_ms = (t1 - t0).to_f64() / 60_000_000.0
+
+        let t2 = std.sys.Clock.now()
+        for f in 0..20u64 {
+            cam.tx = sx + (f.to_f64() - 10.0) * 0.35; clamp_camera(mut cam, w.n)
+            r.render(w, cam, 1i32, true, sel, -1i32, gh, mk, .None, f.to_f64() * 0.05)
+            render_minimap_cached(mut mc, mut mfb, w, cam, 1i32, true, pg, sel)
+        }
+        let t3 = std.sys.Clock.now()
+        let pan_ms = (t3 - t2).to_f64() / 20_000_000.0
+        std.sys.Stdio.eprintln("BENCH 1280x800: steady=${steady_ms}ms/frame, panning=${pan_ms}ms/frame")
+        assert r.fb.px.len() == 1280u64 * 800u64 * 4u64
+    }
+}

@@ -1,235 +1,84 @@
-/// Cached rotated isometric minimap renderer and click-to-pan inverse
-/// matching `apps/web/src/hud/minimap.ts`.
+/// Cached rotated isometric minimap renderer and click-to-pan inverse.
 namespace tyrants.client
 
 @derive(Copy, Show)
-pub struct AlertPing {
-    pub x: f64
-    pub z: f64
-    pub age: f64
-}
-
+pub struct AlertPing { pub x: f64, pub z: f64, pub age: f64 }
 pub const MINIMAP_PING_SEC: f64 = 3.5
 
-/// Precomputed static terrain LUT for zero-allocation minimap rendering.
 pub struct MinimapCache {
-    priv valid: bool
-    priv seed: i32
-    priv n: i32
-    priv kind: tyrants.sim.MapId
-    priv size: u64
-    priv px_tile: Vec<i32>
-    priv px_col: Vec<u32>
-    priv px_dim: Vec<u32>
-    priv base_px: Vec<u8>
+    priv valid: bool, priv seed: i32, priv n: i32, priv kind: tyrants.sim.MapId, priv size: u64
+    priv px_tile: Vec<i32>, priv px_col: Vec<u32>, priv px_dim: Vec<u32>, priv base_px: Vec<u8>
 }
+pub fn MinimapCache.new() -> MinimapCache { MinimapCache { valid: false, seed: 0i32, n: 0i32, kind: .Plains, size: 0u64, px_tile: [], px_col: [], px_dim: [], base_px: [] } }
 
-pub fn MinimapCache.new() -> MinimapCache {
-    MinimapCache {
-        valid: false, seed: 0i32, n: 0i32, kind: .Plains, size: 0u64,
-        px_tile: [], px_col: [], px_dim: [], base_px: [],
-    }
-}
-
-/// Inverse mapping from minimap pixel `(mx, my)` inside `size x size` to world `(x, z)`.
 pub fn minimap_to_world(mx: f64, my: f64, size: f64, map_n: i32) -> Option<(f64, f64)> {
     if size <= 0.0 || map_n <= 0i32 { return .None }
-    let a = (mx / size) * 2.0 - 1.0
-    let b = (my / size) * 2.0
-    let n = map_n.to_f64()
-    let wx = (b + a) * n * 0.5
-    let wz = (b - a) * n * 0.5
+    let a = (mx / size) * 2.0 - 1.0; let b = (my / size) * 2.0; let n = map_n.to_f64(); let wx = (b + a) * n * 0.5; let wz = (b - a) * n * 0.5
     if wx < 0.0 || wz < 0.0 || wx > n || wz > n { .None } else { .Some((wx, wz)) }
 }
+priv fn world_to_minimap(wx: f64, wz: f64, size: f64, n: f64) -> (f64, f64) { (size * 0.5 + ((wx - wz) * size) / (2.0 * n), ((wx + wz) * size) / (2.0 * n)) }
 
-priv fn world_to_minimap(wx: f64, wz: f64, size: f64, map_n: f64) -> (f64, f64) {
-    (size * 0.5 + ((wx - wz) * size) / (2.0 * map_n), ((wx + wz) * size) / (2.0 * map_n))
-}
-
-priv fn draw_clipped_line(mut fb: CanvasBuf, ax: f64, ay: f64, bx: f64, by: f64, sz_f: f64, n: i32, col: Rgba) {
-    let dx = bx - ax
-    let dy = by - ay
-    let steps = std.f64.max(1.0, std.f64.ceil(std.f64.max(std.f64.abs(dx), std.f64.abs(dy)))).to_i64()
-    let sx = dx / steps.to_f64()
-    let sy = dy / steps.to_f64()
-    let px = ax
-    let py = ay
-    for _s in 0..=steps {
-        if minimap_to_world(px, py, sz_f, n) is .Some(_) {
-            fb.put_px(tyrants.sim.js_round(px).to_i64(), tyrants.sim.js_round(py).to_i64(), col)
-        }
-        px = px + sx
-        py = py + sy
-    }
+priv fn draw_clipped_line(mut fb: CanvasBuf, ax: f64, ay: f64, bx: f64, by: f64, sz: f64, n: i32, col: Rgba) {
+    let dx = bx - ax; let dy = by - ay; let steps = std.f64.max(1.0, std.f64.ceil(std.f64.max(std.f64.abs(dx), std.f64.abs(dy)))).to_i64()
+    let sx = dx / steps.to_f64(); let sy = dy / steps.to_f64(); let px = ax; let py = ay
+    for _s in 0..=steps { if minimap_to_world(px, py, sz, n) is .Some(_) { fb.put_px(tyrants.sim.js_round(px).to_i64(), tyrants.sim.js_round(py).to_i64(), col) }; px += sx; py += sy }
 }
 
 priv fn MinimapCache.ensure(mut mc: MinimapCache, w: tyrants.sim.World, size: u64) {
-    if mc.valid && mc.seed == w.map.seed && mc.n == w.n && mc.kind == w.map.kind && mc.size == size {
-        return
-    }
-    mc.valid = true
-    mc.seed = w.map.seed
-    mc.n = w.n
-    mc.kind = w.map.kind
-    mc.size = size
-    let total = size * size
-    mc.px_tile = Vec.filled<i32>(total, -1i32)
-    mc.px_col = Vec.filled<u32>(total, 0xff000000u32)
-    mc.px_dim = Vec.filled<u32>(total, 0xff000000u32)
-
-    let base = CanvasBuf.new(size, size)
-    base.clear(Rgba.rgb(14u8, 18u8, 22u8))
+    if mc.valid && mc.seed == w.map.seed && mc.n == w.n && mc.kind == w.map.kind && mc.size == size { return }
+    mc.valid = true; mc.seed = w.map.seed; mc.n = w.n; mc.kind = w.map.kind; mc.size = size; let total = size * size
+    mc.px_tile = Vec.filled<i32>(total, -1i32); mc.px_col = Vec.filled<u32>(total, 0xff000000u32); mc.px_dim = Vec.filled<u32>(total, 0xff000000u32)
+    let base = CanvasBuf.new(size, size); base.clear(Rgba.rgb(14u8, 18u8, 22u8))
     if size > 0u64 && w.n > 0i32 {
-        let sz_f = size.to_f64()
-        let n = w.n
-        let v = (n + 1i32).to_u64()
-        let pal = biome_palette(tyrants.sim.map_def(w.map.kind).biome)
+        let sz_f = size.to_f64(); let n = w.n; let v = (n + 1i32).to_u64(); let pal = biome_palette(tyrants.sim.map_def(w.map.kind).biome)
         for py in 0..size {
             for px in 0..size {
                 if minimap_to_world(px.to_f64() + 0.5, py.to_f64() + 0.5, sz_f, n) is .Some(pt) {
-                    let tx = tyrants.sim.js_to_i32(std.f64.floor(pt.0))
-                    let tz = tyrants.sim.js_to_i32(std.f64.floor(pt.1))
-                    let cx = if tx < 0i32 { 0i32 } else if tx >= n { n - 1i32 } else { tx }
-                    let cz = if tz < 0i32 { 0i32 } else if tz >= n { n - 1i32 } else { tz }
-                    let tidx = cz * n + cx
-                    let pi = py * size + px
-                    let h = w.map.hgt[cz.to_u64() * v + cx.to_u64()].to_f64()
-                    let col = warm_tone(terrain_base_color(pal, w.map.ter[tidx.to_u64()]), std.f64.clamp(0.88 + h * 0.22, 0.72, 1.18))
-                    let p32 = pack_rgba(col)
-                    mc.px_tile[pi] = tidx
-                    mc.px_col[pi] = p32
-                    mc.px_dim[pi] = scale_packed(p32, 159u32)
-                    base.px.put_u32_le(pi * 4u64, p32)
+                    let cx = clamp_i64(std.f64.floor(pt.0).to_i64(), 0i64, (n - 1i32).to_i64()).to_i32(); let cz = clamp_i64(std.f64.floor(pt.1).to_i64(), 0i64, (n - 1i32).to_i64()).to_i32()
+                    let tidx = cz * n + cx; let pi = py * size + px; let ter = w.map.ter[tidx.to_u64()]
+                    let c0 = if ter == tyrants.sim.TER_WATER { pal.deep } else if ter == tyrants.sim.TER_SHALLOW { pal.shal } else { terrain_base_color(pal, ter) }
+                    let p32 = pack_rgba(Rgba.scale(c0, std.f64.clamp(0.88 + w.map.hgt[cz.to_u64() * v + cx.to_u64()].to_f64() * 0.22, 0.72, 1.18)))
+                    mc.px_tile[pi] = tidx; mc.px_col[pi] = p32; mc.px_dim[pi] = scale_packed(p32, 148u32); base.px.put_u32_le(pi * 4u64, p32)
                 }
             }
         }
-        let mid = sz_f * 0.5
-        stroke_diamond(mut base, mid, mid, mid - 1.0, mid - 1.0, 1.2, hex_rgb(0x464e56u32))
+        stroke_diamond(mut base, sz_f * 0.5, sz_f * 0.5, sz_f * 0.5 - 1.0, sz_f * 0.5 - 1.0, 1.2, hex_rgb(0x6e5e48u32))
     }
     mc.base_px = move base.px
 }
 
-/// Renders the minimap into `fb` using `cache` (zero terrain recomputation per frame).
-pub fn render_minimap_cached(
-    mut cache: MinimapCache,
-    mut fb: CanvasBuf,
-    w: tyrants.sim.World,
-    cam: Camera,
-    me: i32,
-    reveal: bool,
-    pings: Vec<AlertPing>,
-    sel: Vec<i32>,
-) {
-    let size = fb.w
-    if size == 0u64 || fb.h != size || w.n <= 0i32 { return }
-    cache.ensure(w, size)
-    fb.px.copy_from_slice(0u64, cache.base_px.view_of(), 0u64, cache.base_px.len())
-
-    let sz_f = size.to_f64()
-    let n = w.n
-    let n_f = n.to_f64()
-    let has_player = me >= 0i32 && me.to_u64() < w.players.len()
-    let me_u = if has_player { me.to_u64() } else { 0u64 }
-
-    // 1. Apply 3-state Fog of War only when fog is active (when reveal=true, base_px already has lit terrain!)
-    if !reveal && has_player {
-        let vis_len = w.players[me_u].vis.len()
-        let exp_len = w.players[me_u].exp.len()
-        let total = size * size
-        for pi in 0..total {
-            let tidx = cache.px_tile[pi]
-            if tidx >= 0i32 {
-                let tu = tidx.to_u64()
-                if tu >= vis_len || w.players[me_u].vis[tu] == 0u8 {
-                    let col = if tu < exp_len && w.players[me_u].exp[tu] != 0u8 { cache.px_dim[pi] } else { 0xff000000u32 }
-                    fb.px.put_u32_le(pi * 4u64, col)
-                }
-            }
-        }
+pub fn render_minimap_cached(mut cache: MinimapCache, mut fb: CanvasBuf, w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool, pings: Vec<AlertPing>, sel: Vec<i32>) {
+    let size = fb.w; if size == 0u64 || fb.h != size || w.n <= 0i32 { return }
+    cache.ensure(w, size); fb.px.copy_from_slice(0u64, cache.base_px.view_of(), 0u64, cache.base_px.len())
+    let sz_f = size.to_f64(); let n = w.n; let n_f = n.to_f64(); let has_p = me >= 0i32 && me.to_u64() < w.players.len(); let me_u = if has_p { me.to_u64() } else { 0u64 }
+    if !reveal && has_p {
+        let vl = w.players[me_u].vis.len(); let el = w.players[me_u].exp.len()
+        for pi in 0..(size * size) { let tidx = cache.px_tile[pi]; if tidx >= 0i32 { let tu = tidx.to_u64(); if tu >= vl || w.players[me_u].vis[tu] == 0u8 { fb.px.put_u32_le(pi * 4u64, if tu < el && w.players[me_u].exp[tu] != 0u8 { cache.px_dim[pi] } else { 0xff000000u32 }) } } }
     }
-
-    // Pre-parse player colors once
-    let pcols: Vec<Rgba> = []
-    for i in 0..w.players.len() {
-        pcols.push(parse_hex_rgba(w.players[i].color))
-    }
-
-    // 2. Highlighted resources
+    let pcols: Vec<Rgba> = []; for i in 0..w.players.len() { pcols.push(parse_hex_rgba(w.players[i].color)) }
     for i in 0..w.ress.len() {
-        let r = w.ress[i]
-        if r.dead { continue }
+        let r = w.ress[i]; if r.dead { continue }
         if resource_minimap_color(r.type_id) is .Some(rc) {
-            let tx = tyrants.sim.js_to_i32(std.f64.floor(r.x))
-            let tz = tyrants.sim.js_to_i32(std.f64.floor(r.z))
-            if tx >= 0i32 && tz >= 0i32 && tx < n && tz < n {
-                let tidx = (tz * n + tx).to_u64()
-                if reveal || !has_player || (tidx < w.players[me_u].exp.len() && w.players[me_u].exp[tidx] != 0u8) {
-                    let p = world_to_minimap(r.x, r.z, sz_f, n_f)
-                    fill_rect(mut fb, p.0.to_i64() - 1i64, p.1.to_i64() - 1i64, 2i64, 2i64, rc)
-                }
+            let tx = tyrants.sim.js_to_i32(std.f64.floor(r.x)); let tz = tyrants.sim.js_to_i32(std.f64.floor(r.z))
+            if tx >= 0i32 && tz >= 0i32 && tx < n && tz < n && (reveal || !has_p || ((tz * n + tx).to_u64() < w.players[me_u].exp.len() && w.players[me_u].exp[(tz * n + tx).to_u64()] != 0u8)) {
+                let p = world_to_minimap(r.x, r.z, sz_f, n_f); fill_rect(mut fb, p.0.to_i64() - 1i64, p.1.to_i64() - 1i64, 2i64, 2i64, rc)
             }
         }
     }
-
-    // 3. Buildings
     for i in 0..w.blds.len() {
-        let b = w.blds[i]
-        if b.dead { continue }
-        let seen = reveal || !has_player || b.owner == me || known_by(b, me) || world_fog_at(w, me, b.x, b.z) == 2u8
-        if seen {
-            let p = world_to_minimap(b.x, b.z, sz_f, n_f)
-            let is_wall = b.type_id == .Wall || b.type_id == .Palisade || b.type_id == .Gate
-            let s = if is_wall { 2i64 } else { 4i64 }
-            let col = if b.owner.to_u64() < pcols.len() { pcols[b.owner.to_u64()] } else { Rgba.rgb(255u8, 255u8, 255u8) }
-            fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, col)
+        let b = w.blds[i]; if !b.dead && (reveal || !has_p || b.owner == me || known_by(b, me) || world_fog_at(w, me, b.x, b.z) == 2u8) {
+            let p = world_to_minimap(b.x, b.z, sz_f, n_f); let s: i64 = if b.type_id is .Wall | .Palisade | .Gate { 2i64 } else { 4i64 }
+            fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, if b.owner.to_u64() < pcols.len() { pcols[b.owner.to_u64()] } else { Rgba.rgb(255u8, 255u8, 255u8) })
         }
     }
-
-    // 4. Units
-    let gaia_col = hex_rgb(0xb9a27au32)
-    let white = Rgba.rgb(255u8, 255u8, 255u8)
+    let gaia = hex_rgb(0xb9a27au32); let white = Rgba.rgb(255u8, 255u8, 255u8)
     for i in 0..w.units.len() {
-        let u = w.units[i]
-        if u.dead || u.inside != 0i32 { continue }
-        if u.owner == 0i32 && u.type_id == .WildRaptor { continue }
-        if !reveal && has_player && u.owner != me && world_fog_at(w, me, u.x, u.z) != 2u8 { continue }
-        let p = world_to_minimap(u.x, u.z, sz_f, n_f)
-        let col = if is_selected(sel, u.id) { white }
-            else if u.owner != 0i32 && u.owner.to_u64() < pcols.len() { pcols[u.owner.to_u64()] }
-            else { gaia_col }
-        let s = if u.owner != 0i32 { 3i64 } else { 2i64 }
-        fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, col)
+        let u = w.units[i]; if u.dead || u.inside != 0i32 || (u.owner == 0i32 && u.type_id == .WildRaptor) || (!reveal && has_p && u.owner != me && world_fog_at(w, me, u.x, u.z) != 2u8) { continue }
+        let p = world_to_minimap(u.x, u.z, sz_f, n_f); let s: i64 = if u.owner != 0i32 { 3i64 } else { 2i64 }
+        fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, if is_selected(sel, u.id) { white } else if u.owner != 0i32 && u.owner.to_u64() < pcols.len() { pcols[u.owner.to_u64()] } else { gaia })
     }
-
-    // 5. Camera viewport trapezoid
-    let q0 = world_to_minimap(cam.c0x, cam.c0z, sz_f, n_f)
-    let q1 = world_to_minimap(cam.c1x, cam.c1z, sz_f, n_f)
-    let q2 = world_to_minimap(cam.c2x, cam.c2z, sz_f, n_f)
-    let q3 = world_to_minimap(cam.c3x, cam.c3z, sz_f, n_f)
-    draw_clipped_line(mut fb, q0.0, q0.1, q1.0, q1.1, sz_f, n, white)
-    draw_clipped_line(mut fb, q1.0, q1.1, q2.0, q2.1, sz_f, n, white)
-    draw_clipped_line(mut fb, q2.0, q2.1, q3.0, q3.1, sz_f, n, white)
-    draw_clipped_line(mut fb, q3.0, q3.1, q0.0, q0.1, sz_f, n, white)
-
-    // 6. Expanding red alarm pings
+    let q0 = world_to_minimap(cam.c0x, cam.c0z, sz_f, n_f); let q1 = world_to_minimap(cam.c1x, cam.c1z, sz_f, n_f); let q2 = world_to_minimap(cam.c2x, cam.c2z, sz_f, n_f); let q3 = world_to_minimap(cam.c3x, cam.c3z, sz_f, n_f)
+    draw_clipped_line(mut fb, q0.0, q0.1, q1.0, q1.1, sz_f, n, white); draw_clipped_line(mut fb, q1.0, q1.1, q2.0, q2.1, sz_f, n, white); draw_clipped_line(mut fb, q2.0, q2.1, q3.0, q3.1, sz_f, n, white); draw_clipped_line(mut fb, q3.0, q3.1, q0.0, q0.1, sz_f, n, white)
     let red = hex_rgb(0xff4a35u32)
-    for i in 0..pings.len() {
-        let ping = pings[i]
-        if ping.age >= 0.0 && ping.age < MINIMAP_PING_SEC {
-            let p = world_to_minimap(ping.x, ping.z, sz_f, n_f)
-            let rad = 3.0 + 14.0 * (1.0 - (ping.age % 0.9) / 0.9)
-            stroke_ellipse(mut fb, p.0, p.1, rad, rad, 2.0, red)
-        }
-    }
-}
-
-/// Convenience allocating minimap renderer for unit tests.
-priv fn render_minimap(
-    w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool,
-    pings: Vec<AlertPing>, sel: Vec<i32>, size: u64,
-) -> CanvasBuf {
-    let fb = CanvasBuf.new(size, size)
-    let cache = MinimapCache.new()
-    render_minimap_cached(mut cache, mut fb, w, cam, me, reveal, pings, sel)
-    fb
+    for i in 0..pings.len() { if pings[i].age >= 0.0 && pings[i].age < MINIMAP_PING_SEC { let p = world_to_minimap(pings[i].x, pings[i].z, sz_f, n_f); let rad = 3.0 + 14.0 * (1.0 - (pings[i].age % 0.9) / 0.9); stroke_ellipse(mut fb, p.0, p.1, rad, rad, 2.0, red) } }
 }

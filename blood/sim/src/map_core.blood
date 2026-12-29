@@ -1,0 +1,470 @@
+/// Map types, generation entry, land pieces, spot search, sites, open ways, and thing placement.
+/// Consolidates `packages/sim/src/map/{types,generate,spots,sites,things}.ts`.
+namespace tyrants.sim
+
+pub const TER_GRASS: u8 = 0u8
+pub const TER_DIRT: u8 = 1u8
+pub const TER_SAND: u8 = 2u8
+pub const TER_SHALLOW: u8 = 3u8
+pub const TER_WATER: u8 = 4u8
+pub const TER_FOREST: u8 = 5u8
+pub const WATER_Y: f64 = -0.2
+
+@derive(Copy, Eq, Show)
+pub struct Point { pub x: i32, pub z: i32 }
+@derive(Copy, Eq, Show)
+pub struct PointF { pub x: f64, pub z: f64 }
+@derive(Copy, Eq, Show)
+pub struct Spot { pub x: i32, pub z: i32 }
+@derive(Copy, Eq, Show)
+pub struct Disc { pub x: f64, pub z: f64, pub r: f64 }
+@derive(Copy, Eq, Show)
+pub struct TakenSpot { pub x: i32, pub z: i32, pub p: i32 }
+@derive(Copy, Eq, Show)
+pub struct NearestStart { pub p: i32, pub d: f64, pub margin: f64 }
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ThingKind { Tree, Berry, Gold, Stone, Fish, Relic, Proto, Pachy, Dryo, WildRaptor }
+
+pub fn ThingKind.as_str(k: ThingKind) -> str {
+    match k {
+        .Tree => "tree", .Berry => "berry", .Gold => "gold", .Stone => "stone", .Fish => "fish",
+        .Relic => "relic", .Proto => "proto", .Pachy => "pachy", .Dryo => "dryo", .WildRaptor => "wildRaptor",
+    }
+}
+@inline(always)
+pub fn ThingKind.is_solid(k: ThingKind) -> bool { k is .Tree | .Gold | .Stone | .Berry }
+@inline(always)
+pub fn ThingKind.is_animal(k: ThingKind) -> bool { k is .Proto | .Pachy | .Dryo | .WildRaptor }
+
+@derive(Copy, Eq, Show)
+pub struct Thing { pub t: ThingKind, pub x: i32, pub z: i32, pub owner: Option<i32> = .None }
+
+pub struct GameMap {
+    pub kind: MapId, pub seed: i32, pub n: i32,
+    pub ter: Vec<u8>, pub hgt: Vec<f32>, pub starts: Vec<Point>, pub things: Vec<Thing>,
+}
+
+pub struct Draft {
+    pub kind: MapId, pub seed: i32, pub n: i32, pub players: i32, pub spin: f64,
+    pub r: Rng, pub f: Noise, pub g: Noise,
+    pub ter: Vec<u8>, pub used: Vec<u8>, pub starts: Vec<Point>, pub things: Vec<Thing>,
+    pub extra: Vec<Disc>, pub oases: Vec<Disc>, pub homes: Vec<Disc>,
+    pub wide: bool, pub fish: bool, pub vast: bool,
+}
+
+@inline(always)
+pub fn fmin(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+@inline(always)
+pub fn fmax(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+@inline(always)
+pub fn imin(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+@inline(always)
+pub fn imax(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+@inline(always)
+pub fn inside(m: Draft, x: i32, z: i32) -> bool { x >= 0 && z >= 0 && x < m.n && z < m.n }
+@inline(always)
+pub fn is_land(m: Draft, idx: u64) -> bool { m.ter[idx] != TER_WATER && m.ter[idx] != TER_SHALLOW }
+
+pub fn start_distance(m: Draft, x: f64, z: f64) -> f64 {
+    let d: f64 = 1e9
+    for i in 0..m.starts.len() { let s = m.starts[i]; d = fmin(d, hypot(x - s.x.to_f64(), z - s.z.to_f64())) }
+    d
+}
+
+pub fn nearest_start(m: Draft, x: f64, z: f64) -> NearestStart {
+    let p: i32 = 0; let d: f64 = 1e9; let next: f64 = 1e9
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]; let e = hypot(x - s.x.to_f64(), z - s.z.to_f64())
+        if e < d { next = d; d = e; p = i.to_i32() } else { next = fmin(next, e) }
+    }
+    NearestStart { p, d, margin: next - d }
+}
+
+// ---- Entry (`generate.ts`) ----
+
+@overflow(wrap)
+pub fn generate_map(kind: MapId, n: i32, players: i32, seed: i32, land: Option<u8>) -> GameMap {
+    let r = Rng.new(seed); let spin = r.next() * TAU; let total = (n * n).to_u64(); let rules = land_rules(land)
+    let m = Draft {
+        kind, seed, n, players, spin, r,
+        f: Noise.new(seed & 0xffffi32), g: Noise.new(js_add32((seed.to_u32() >> 3u32).to_i32(), 77i32)),
+        ter: Vec.filled<u8>(total, 0u8), used: Vec.filled<u8>(total, 0u8),
+        starts: [], things: [], extra: [], oases: [], homes: [],
+        wide: rules.wide, fish: rules.fish, vast: rules.vast,
+    }
+    if m.vast {
+        let hgt = lay_vast(mut m); return GameMap { kind: m.kind, seed: m.seed, n: m.n, ter: m.ter, hgt, starts: m.starts, things: m.things }
+    }
+    place_starts(mut m)
+    if m.fish { place_home_ponds(mut m) }
+    place_landmarks(mut m); lay_ground(mut m); dig_home_ponds(mut m)
+    let hgt = raise_hills(m) { _x, _z => 0.0 }
+    keep_ways_free(mut m)
+    place_bases(mut m) { _p, _x, _z => true }
+    if m.wide {
+        place_islands(mut m)
+        let sites = place_sites(mut m)
+        place_forests(mut m)
+        for ei in 0..m.extra.len() { sites.push(Point { x: js_round(m.extra[ei].x).to_i32(), z: js_round(m.extra[ei].z).to_i32() }) }
+        open_ways(mut m, sites)
+    } else { place_neutral(mut m); place_forests(mut m) }
+    if m.fish { stock_waters(mut m) } else { place_fish(mut m) }
+    GameMap { kind: m.kind, seed: m.seed, n: m.n, ter: m.ter, hgt, starts: m.starts, things: m.things }
+}
+
+// ---- Land pieces & spots (`spots.ts`) ----
+
+priv const SPOTS_APART: f64 = 9.0
+priv const SPOTS_TRIES: i32 = 260
+
+@overflow(wrap)
+pub fn map_pieces(m: Draft) -> Vec<i32> {
+    let n = m.n; let n1 = n - 1; let total_i = n * n; let total = total_i.to_u64(); let ter = m.ter.view_of(); let c = Vec.filled<i32>(total, 0)
+    let open = Vec.filled<i32>(total, 0); let ox = Vec.filled<i32>(total, 0); let count: i32 = 0; let sx: i32 = 0
+    for s in 0..total_i {
+        let cur_x = sx; sx += 1; if sx == n { sx = 0 }
+        let su = s.to_u64()
+        if c[su] != 0 || ter[su] == TER_WATER { continue }
+        count += 1; c[su] = count; open[0u64] = s; ox[0u64] = cur_x; let sp: u64 = 1u64
+        while sp > 0u64 {
+            sp -= 1u64; let i = open[sp]; let x = ox[sp]
+            if x > 0 { let ju = (i - 1).to_u64(); if c[ju] == 0 && ter[ju] != TER_WATER { c[ju] = count; open[sp] = i - 1; ox[sp] = x - 1; sp += 1u64 } }
+            if x < n1 { let ju = (i + 1).to_u64(); if c[ju] == 0 && ter[ju] != TER_WATER { c[ju] = count; open[sp] = i + 1; ox[sp] = x + 1; sp += 1u64 } }
+            if i >= n { let ju = (i - n).to_u64(); if c[ju] == 0 && ter[ju] != TER_WATER { c[ju] = count; open[sp] = i - n; ox[sp] = x; sp += 1u64 } }
+            if i + n < total_i { let ju = (i + n).to_u64(); if c[ju] == 0 && ter[ju] != TER_WATER { c[ju] = count; open[sp] = i + n; ox[sp] = x; sp += 1u64 } }
+        }
+    }
+    c
+}
+
+pub struct SpotSearch { pub land: Vec<i32>, pub taken: Vec<TakenSpot> }
+
+priv fn spot_apart(taken: Vec<TakenSpot>, x: i32, z: i32, d: f64) -> bool {
+    let xf = x.to_f64(); let zf = z.to_f64()
+    for i in 0..taken.len() { if hypot(taken[i].x.to_f64() - xf, taken[i].z.to_f64() - zf) < d { return false } }
+    true
+}
+
+priv fn spot_fits(m: Draft, s: SpotSearch, p: i32, x: i32, z: i32, k: i32) -> bool {
+    if !inside(m, x - 3, z - 3) || !inside(m, x + 3, z + 3) || !map_free(m, x, z, if k < 160 { 2 } else { 1 }) { return false }
+    let home = m.starts[p.to_u64()]
+    s.land[(z * m.n + x).to_u64()] == s.land[(home.z * m.n + home.x).to_u64()]
+        && spot_apart(s.taken, x, z, if k < 180 { SPOTS_APART } else { SPOTS_APART / 2.0 })
+}
+
+pub fn own_place(mut m: Draft, mut s: SpotSearch, p: i32, d: f64) -> Option<Spot> {
+    let home = m.starts[p.to_u64()]
+    for k in 0..SPOTS_TRIES {
+        let a = m.r.next() * TAU; let r = fmax(12.0, d + (m.r.next() - 0.5) * (3.0 + k.to_f64() * 0.14))
+        let x = js_round(home.x.to_f64() + cos(a) * r).to_i32(); let z = js_round(home.z.to_f64() + sin(a) * r).to_i32()
+        if spot_fits(m, s, p, x, z, k) && nearest_start(m, x.to_f64(), z.to_f64()).p == p {
+            s.taken.push(TakenSpot { x, z, p }); return .Some(Spot { x, z })
+        }
+    }
+    let best: Option<Spot> = .None; let off: f64 = 1e9
+    for z in 3..(m.n - 3) {
+        for x in 3..(m.n - 3) {
+            let e = std.f64.abs(hypot((x - home.x).to_f64(), (z - home.z).to_f64()) - d)
+            if e < off && nearest_start(m, x.to_f64(), z.to_f64()).p == p && spot_fits(m, s, p, x, z, SPOTS_TRIES) { off = e; best = .Some(Spot { x, z }) }
+        }
+    }
+    if best is .Some(pt) { s.taken.push(TakenSpot { x: pt.x, z: pt.z, p }) }
+    best
+}
+
+pub fn border_place(mut m: Draft, mut s: SpotSearch, p: i32) -> Option<Spot> {
+    let nf = m.n.to_f64(); let span = (m.n - 8).to_f64()
+    for k in 0..(SPOTS_TRIES * 4) {
+        let x = 4 + std.f64.floor(m.r.next() * span).to_i32(); let z = 4 + std.f64.floor(m.r.next() * span).to_i32()
+        let at = nearest_start(m, x.to_f64(), z.to_f64())
+        if at.p == p && at.margin < 5.0 + k.to_f64() * 0.01 && at.d > 22.0 && at.d < nf * 0.48
+            && spot_apart(s.taken, x, z, if k < SPOTS_TRIES * 2 { 18.0 } else { SPOTS_APART }) && spot_fits(m, s, p, x, z, 0)
+        { s.taken.push(TakenSpot { x, z, p }); return .Some(Spot { x, z }) }
+    }
+    .None
+}
+
+pub fn map_herd(mut m: Draft, t: ThingKind, at: Spot, n: i32) {
+    for k in 0..n { m.things.push(Thing { t, x: at.x + (k % 2), z: at.z + (k >> 1), owner: .None }) }
+}
+
+pub fn map_clearing(mut m: Draft, at: Spot, r: i32) {
+    let r2 = r * r + 1
+    for b in (-r)..(r + 1) {
+        for a in (-r)..(r + 1) {
+            if inside(m, at.x + a, at.z + b) && (a * a + b * b) <= r2 { m.used[((at.z + b) * m.n + (at.x + a)).to_u64()] = 1u8 }
+        }
+    }
+}
+
+// ---- Sites & open ways (`sites.ts`) ----
+
+priv fn sites_rounds(mut m: Draft, mut s: SpotSearch, n: i32, count: i32, from: f64, to: f64, action: (mut Draft, Spot) -> ()) {
+    for i in 0..count {
+        let d = from + m.r.next() * (to - from)
+        for k in 0..n { if own_place(mut m, mut s, (k + i) % n, d) is .Some(pt) { action(mut m, pt) } }
+    }
+}
+
+pub fn place_hoard(mut m: Draft, at: Spot) {
+    map_blob(mut m, .Gold, at, 8)
+    let dirs: [Spot; 4] = [Spot { x: 3, z: 0 }, Spot { x: 0, z: 3 }, Spot { x: -3, z: 0 }, Spot { x: 0, z: -3 }]
+    for i in 0..4u64 {
+        let nx = at.x + dirs[i].x; let nz = at.z + dirs[i].z
+        if map_free(m, nx, nz, 0) { map_blob(mut m, .Stone, Spot { x: nx, z: nz }, 5); break }
+    }
+    map_clearing(mut m, at, 4); map_herd(mut m, .WildRaptor, Spot { x: at.x + 2, z: at.z - 3 }, 3)
+}
+
+pub fn place_relic_clearing(mut m: Draft, at: Spot) {
+    m.things.push(Thing { t: .Relic, x: at.x, z: at.z, owner: .None }); map_clearing(mut m, at, 3)
+}
+
+pub fn place_sites(mut m: Draft) -> Vec<Point> {
+    let s = SpotSearch { land: map_pieces(m), taken: [] }
+    let n = m.starts.len().to_i32(); let isles = m.kind is .Isles; let nf = m.n.to_f64(); let area = sq(nf / 96.0)
+    let ring = hypot(m.starts[0].x.to_f64() - nf / 2.0, m.starts[0].z.to_f64() - nf / 2.0); let near_d = if isles { 13.0 } else { 22.0 }
+    let far_d = if isles { nf * 0.2 } else { fmax(34.0, ring * (if n == 2 { 1.15 } else { 0.9 })) }
+    if !isles {
+        for p in 0..n { if border_place(mut m, mut s, p) is .Some(pt) { place_hoard(mut m, pt) } }
+        for _k in 0..3 { if border_place(mut m, mut s, std.f64.floor(m.r.next() * n.to_f64()).to_i32()) is .Some(pt) { place_relic_clearing(mut m, pt) } }
+        sites_rounds(mut m, mut s, n, 1, (near_d + far_d) / 2.0, far_d) { mut md, at => place_relic_clearing(mut md, at) }
+    }
+    let gu = if m.kind is .Dunes { 8.0 } else if isles { 6.0 } else { 4.0 }
+    let gold_each = imax(1, std.f64.ceil((gu * area) / n.to_f64() - 0.15).to_i32())
+    let other_each = imax(1, std.f64.ceil((3.0 * area) / n.to_f64() - 0.15).to_i32())
+    let raptor_each = imax(1, std.f64.ceil((4.0 * area) / n.to_f64() - 0.15).to_i32())
+    sites_rounds(mut m, mut s, n, gold_each, near_d, far_d) { mut md, at => map_blob(mut md, .Gold, at, 5) }
+    sites_rounds(mut m, mut s, n, other_each, near_d, far_d) { mut md, at => map_blob(mut md, .Stone, at, 4) }
+    sites_rounds(mut m, mut s, n, other_each, near_d, far_d) { mut md, at => map_blob(mut md, .Berry, at, 5) }
+    sites_rounds(mut m, mut s, n, other_each, near_d, far_d) { mut md, at => map_herd(mut md, .Dryo, at, 4); map_clearing(mut md, at, 2) }
+    if !isles {
+        sites_rounds(mut m, mut s, n, 1, (near_d + far_d) / 2.0, far_d) { mut md, at => map_herd(mut md, .Proto, at, 3); map_clearing(mut md, at, 2) }
+        sites_rounds(mut m, mut s, n, 1, near_d, far_d) { mut md, at => map_herd(mut md, .Pachy, at, 1); map_clearing(mut md, at, 2) }
+        sites_rounds(mut m, mut s, n, raptor_each, 26.0, far_d) { mut md, at => map_herd(mut md, .WildRaptor, at, 2); map_clearing(mut md, at, 1) }
+    }
+    let out: Vec<Point> = []
+    for i in 0..s.taken.len() { out.push(Point { x: s.taken[i].x, z: s.taken[i].z }) }
+    out
+}
+
+@overflow(wrap)
+priv fn open_ways_search(m: Draft, trees: [u8], solid: [u8], mut from: Vec<i32>, mut cost: Vec<i32>, mut now: Vec<i32>, mut later: Vec<i32>, start: i32) {
+    let n = m.n; let n1 = n - 1; let total = n * n; let ter = m.ter.view_of()
+    now.truncate(0u64); later.truncate(0u64); now.push(start); cost[start.to_u64()] = 0
+    while now.len() > 0u64 {
+        let q: u64 = 0u64
+        while q < now.len() {
+            let i = now[q]; let x = i - (i / n) * n; let ci = cost[i.to_u64()]
+            if x > 0 { let j = i - 1; let ju = j.to_u64(); if ter[ju] != TER_WATER { let tr = trees[ju] != 0u8; let c = ci + (if tr { 1 } else { 0 }); if c < cost[ju] { cost[ju] = c; from[ju] = i; if solid[ju] == 0u8 { if tr { later.push(j) } else { now.push(j) } } } } }
+            if x < n1 { let j = i + 1; let ju = j.to_u64(); if ter[ju] != TER_WATER { let tr = trees[ju] != 0u8; let c = ci + (if tr { 1 } else { 0 }); if c < cost[ju] { cost[ju] = c; from[ju] = i; if solid[ju] == 0u8 { if tr { later.push(j) } else { now.push(j) } } } } }
+            if i >= n { let j = i - n; let ju = j.to_u64(); if ter[ju] != TER_WATER { let tr = trees[ju] != 0u8; let c = ci + (if tr { 1 } else { 0 }); if c < cost[ju] { cost[ju] = c; from[ju] = i; if solid[ju] == 0u8 { if tr { later.push(j) } else { now.push(j) } } } } }
+            if i + n < total { let j = i + n; let ju = j.to_u64(); if ter[ju] != TER_WATER { let tr = trees[ju] != 0u8; let c = ci + (if tr { 1 } else { 0 }); if c < cost[ju] { cost[ju] = c; from[ju] = i; if solid[ju] == 0u8 { if tr { later.push(j) } else { now.push(j) } } } } }
+            q += 1u64
+        }
+        now.truncate(0u64)
+        let tmp = std.mem.replace(mut now, []); now = std.mem.replace(mut later, move tmp)
+    }
+}
+
+@overflow(wrap)
+pub fn open_ways(mut m: Draft, sites: Vec<Point>) {
+    let n = m.n; let total = (n * n).to_u64(); let trees = Vec.filled<u8>(total, 0u8); let solid = Vec.filled<u8>(total, 0u8)
+    for i in 0..m.things.len() {
+        let t = m.things[i]; let idx = (t.z * n + t.x).to_u64()
+        if t.t is .Tree { trees[idx] = 1u8 } else if t.t is .Gold | .Stone | .Berry { solid[idx] = 1u8 }
+    }
+    let inf: i32 = 1_000_000_000; let from = Vec.filled<i32>(total, -1); let cost = Vec.filled<i32>(total, inf)
+    let now = Vec.with_capacity<i32>((n * 8).to_u64()); let later = Vec.with_capacity<i32>((n * 8).to_u64())
+    open_ways_search(m, trees.view_of(), solid.view_of(), mut from, mut cost, mut now, mut later, m.starts[0].z * n + m.starts[0].x)
+    let targets: Vec<Point> = []
+    for i in 0..m.starts.len() { targets.push(m.starts[i]) }
+    for i in 0..sites.len() { targets.push(sites[i]) }
+    for k in 0..targets.len() {
+        let i = targets[k].z * n + targets[k].x; let iu = i.to_u64()
+        if cost[iu] == inf && is_land(m, iu) && solid[iu] == 0u8 { open_ways_search(m, trees.view_of(), solid.view_of(), mut from, mut cost, mut now, mut later, i) }
+    }
+    let cut = Vec.filled<u8>(total, 0u8); let any_cut = false
+    for k in 0..targets.len() {
+        let at = targets[k]; let end = at.z * n + at.x
+        if cost[end.to_u64()] == inf {
+            let best = inf
+            for b in (-3i32)..4i32 {
+                for a in (-3i32)..4i32 {
+                    if inside(m, at.x + a, at.z + b) {
+                        let j = (at.z + b) * n + at.x + a; let ju = j.to_u64()
+                        if solid[ju] != 0u8 && cost[ju] < best { best = cost[ju]; end = j }
+                    }
+                }
+            }
+        }
+        let cur = end
+        while cur >= 0 { let cu = cur.to_u64(); if trees[cu] != 0u8 { cut[cu] = 1u8; any_cut = true }; cur = from[cu] }
+    }
+    if any_cut { m.things.retain { t => !(t.t is .Tree) || cut[(t.z * n + t.x).to_u64()] == 0u8 } }
+}
+
+// ---- Bases, resources, forests and fish (`things.ts`) ----
+
+@overflow(wrap)
+pub fn map_free(m: Draft, x: i32, z: i32, gap: i32 = 0) -> bool {
+    let n = m.n
+    if x - gap < 0 || z - gap < 0 || x + gap >= n || z + gap >= n { return false }
+    for b in (-gap)..(gap + 1) {
+        let base = (z + b) * n
+        for a in (-gap)..(gap + 1) {
+            let i = (base + x + a).to_u64()
+            if m.used[i] != 0u8 || !is_land(m, i) { return false }
+        }
+    }
+    true
+}
+
+priv fn put_thing(mut m: Draft, t: ThingKind, x: i32, z: i32) {
+    m.used[(z * m.n + x).to_u64()] = 1u8; m.things.push(Thing { t, x, z, owner: .None })
+}
+pub fn map_plant(mut m: Draft, x: i32, z: i32) { put_thing(mut m, .Tree, x, z) }
+
+pub fn map_blob(mut m: Draft, t: ThingKind, at: Spot, n: i32) {
+    let open: Vec<Spot> = [at]; let k: i32 = 0
+    while open.len() > 0u64 && k < n {
+        let cap = if open.len() < 3u64 { open.len() } else { 3u64 }
+        let idx = std.f64.floor(m.r.next() * cap.to_f64()).to_u64(); let cur = open.remove_copy(idx) ?? at
+        if !inside(m, cur.x, cur.z) || !map_free(m, cur.x, cur.z, 0) { continue }
+        put_thing(mut m, t, cur.x, cur.z); k += 1; open.push(Spot { x: cur.x + 1, z: cur.z }); open.push(Spot { x: cur.x, z: cur.z + 1 })
+        open.push(Spot { x: cur.x - 1, z: cur.z }); open.push(Spot { x: cur.x, z: cur.z - 1 })
+    }
+}
+
+pub fn map_near(mut m: Draft, s: Point, r0: f64, r1: f64, gap: i32, good: (i32, i32) -> bool) -> Option<Spot> {
+    for k in 0..220 {
+        let a = m.r.next() * TAU; let r = r0 + m.r.next() * (r1 - r0) + k.to_f64() * 0.012
+        let x = js_round(s.x.to_f64() + cos(a) * r).to_i32(); let z = js_round(s.z.to_f64() + sin(a) * r).to_i32()
+        if map_free(m, x, z, gap) && inside(m, x - 3, z - 3) && inside(m, x + 3, z + 3) && good(x, z) { return .Some(Spot { x, z }) }
+    }
+    .None
+}
+
+priv fn map_anywhere(mut m: Draft, min_d: f64) -> Option<Spot> {
+    let span = (m.n - 6).to_f64()
+    for _k in 0..120 {
+        let x = 3 + std.f64.floor(m.r.next() * span).to_i32(); let z = 3 + std.f64.floor(m.r.next() * span).to_i32()
+        if start_distance(m, x.to_f64(), z.to_f64()) > min_d && map_free(m, x, z, 1) { return .Some(Spot { x, z }) }
+    }
+    .None
+}
+priv fn area_of(m: Draft) -> f64 { sq(m.n.to_f64() / 96.0) }
+
+pub fn place_bases(mut m: Draft, good_for: (i32, i32, i32) -> bool) {
+    for p in 0..m.starts.len() {
+        let s = m.starts[p]; let pi = p.to_i32()
+        for b in (-5i32)..6i32 { for a in (-5i32)..6i32 { if inside(m, s.x + a, s.z + b) { m.used[((s.z + b) * m.n + (s.x + a)).to_u64()] = 1u8 } } }
+        if map_near(mut m, s, 8.0, 9.5, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Berry, q, 6) }
+        if map_near(mut m, s, 10.0, 13.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Gold, q, 7) }
+        if map_near(mut m, s, 11.0, 14.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Stone, q, 5) }
+        if map_near(mut m, s, 16.0, 20.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Gold, q, 4) }
+        if map_near(mut m, s, 17.0, 21.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Stone, q, 4) }
+        for _i in 0..4 { if map_near(mut m, s, 6.2, 7.2, 0, { x, z => good_for(pi, x, z) }) is .Some(q) { m.things.push(Thing { t: .Proto, x: q.x, z: q.z, owner: .Some(pi + 1) }) } }
+        for _i in 0..2 { if map_near(mut m, s, 14.0, 19.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { for k in 0i32..2i32 { m.things.push(Thing { t: .Proto, x: q.x + k, z: q.z, owner: .None }) } } }
+        for _i in 0..2 { if map_near(mut m, s, 13.0, 16.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { m.things.push(Thing { t: .Pachy, x: q.x, z: q.z, owner: .None }) } }
+        if map_near(mut m, s, 14.0, 18.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { for k in 0i32..4i32 { m.things.push(Thing { t: .Dryo, x: q.x + (k % 2), z: q.z + (k >> 1), owner: .None }) } }
+        let tree_n = if m.kind is .Dunes { 26 } else { 34 }
+        for _i in 0..3 { if map_near(mut m, s, 10.0, 13.0, 1, { x, z => good_for(pi, x, z) }) is .Some(q) { map_blob(mut m, .Tree, q, tree_n) } }
+        for _i in 0..5 { if map_near(mut m, s, 6.5, 8.5, 0, { x, z => good_for(pi, x, z) }) is .Some(q) { put_thing(mut m, .Tree, q.x, q.z) } }
+    }
+}
+
+pub fn place_islands(mut m: Draft) {
+    let wt: [ThingKind; 5] = [.Gold, .Gold, .Stone, .Berry, .Tree]; let wn: [i32; 5] = [9, 8, 8, 6, 20]; let wr: [f64; 5] = [4.0, 5.0, 5.0, 5.0, 6.0]
+    for i in 0..m.extra.len() {
+        let s = Point { x: js_round(m.extra[i].x).to_i32(), z: js_round(m.extra[i].z).to_i32() }
+        if m.kind is .Isles {
+            if map_near(mut m, s, 0.0, 3.0, 1, { _x, _z => true }) is .Some(q) {
+                m.things.push(Thing { t: .Relic, x: q.x, z: q.z, owner: .None }); m.used[(q.z * m.n + q.x).to_u64()] = 1u8
+                if i == 0u64 { for k in 0i32..3i32 { m.things.push(Thing { t: .WildRaptor, x: q.x + 1 + (k % 2), z: q.z + 1 + (k >> 1), owner: .None }) } }
+            }
+        }
+        for wi in 0..5u64 { if map_near(mut m, s, 0.0, wr[wi], 1, { _x, _z => true }) is .Some(q) { map_blob(mut m, wt[wi], q, wn[wi]) } }
+    }
+}
+
+pub fn place_neutral(mut m: Draft) {
+    let area = area_of(m)
+    for ei in 0..m.extra.len() {
+        let s = Point { x: js_round(m.extra[ei].x).to_i32(), z: js_round(m.extra[ei].z).to_i32() }
+        for _i in 0..2 { if map_near(mut m, s, 0.0, 4.0, 1, { _x, _z => true }) is .Some(q) { map_blob(mut m, .Gold, q, 6) } }
+        if map_near(mut m, s, 0.0, 5.0, 1, { _x, _z => true }) is .Some(q) { map_blob(mut m, .Stone, q, 5) }
+        if map_near(mut m, s, 0.0, 5.0, 1, { _x, _z => true }) is .Some(q) { map_blob(mut m, .Tree, q, 18) }
+    }
+    for _i in 0..js_round((if m.kind is .Dunes { 8.0 } else { 4.0 }) * area).to_i32() { if map_anywhere(mut m, 20.0) is .Some(q) { map_blob(mut m, .Gold, q, 5) } }
+    for _i in 0..js_round(3.0 * area).to_i32() { if map_anywhere(mut m, 20.0) is .Some(q) { map_blob(mut m, .Stone, q, 4) } }
+    for _i in 0..js_round(2.5 * area).to_i32() { if map_anywhere(mut m, 20.0) is .Some(q) { map_blob(mut m, .Berry, q, 5) } }
+    for _i in 0i32..js_round(3.0 * area).to_i32() { if map_anywhere(mut m, 20.0) is .Some(q) { for k in 0i32..4i32 { m.things.push(Thing { t: .Dryo, x: q.x + (k % 2), z: q.z + (k >> 1), owner: .None }) } } }
+    if !(m.kind is .Isles) {
+        for _i in 0i32..js_round(4.0 * area).to_i32() { if map_anywhere(mut m, 24.0) is .Some(q) { for k in 0i32..2i32 { m.things.push(Thing { t: .WildRaptor, x: q.x + k, z: q.z, owner: .None }) } } }
+    }
+    let relic_d = if m.kind is .Isles { 8.0 } else { 17.0 }
+    for _k in 0..imin(5, 2 + m.players) { if map_anywhere(mut m, relic_d) is .Some(q) { m.things.push(Thing { t: .Relic, x: q.x, z: q.z, owner: .None }) } }
+}
+
+@overflow(wrap)
+pub fn mark_forest(mut m: Draft) {
+    let n = m.n
+    for ti in 0..m.things.len() {
+        let t = m.things[ti]
+        if t.t is .Tree {
+            for b in (-1i32)..2i32 {
+                let zb = t.z + b; if zb < 0 || zb >= n { continue }
+                for a in (-1i32)..2i32 {
+                    let xa = t.x + a
+                    if xa >= 0 && xa < n { let i = (zb * n + xa).to_u64(); if m.ter[i] == TER_GRASS || m.ter[i] == TER_DIRT { m.ter[i] = TER_FOREST } }
+                }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn place_forests(mut m: Draft) {
+    let isles_t0 = if m.wide { if isles_joined(m) { 0.48 } else { 0.5 } } else { 0.56 }
+    let t0 = match m.kind { .Plains => 0.625, .River => 0.585, .Isles => isles_t0, .Dunes => 0.7, .Fjord => 0.565 }
+    let dunes = m.kind is .Dunes; let n = m.n
+    for z in 1..(n - 1) {
+        let zf = z.to_f64(); let base = z * n
+        for x in 1..(n - 1) {
+            let i = (base + x).to_u64()
+            if m.used[i] != 0u8 || !is_land(m, i) || (m.ter[i] == TER_SAND && !dunes) { continue }
+            let xf = x.to_f64(); let sd = start_distance(m, xf, zf)
+            if sd < 13.0 {
+                for oi in 0..m.oases.len() {
+                    let d = hypot(xf - m.oases[oi].x, zf - m.oases[oi].z) - m.oases[oi].r
+                    if d > 0.0 && d < 4.0 { let _ = m.r.next() }
+                }
+                continue
+            }
+            let nv = m.g.eval(xf * 0.1 + 50.0, zf * 0.1 + 50.0, 3u64)
+            for oi in 0..m.oases.len() {
+                let d = hypot(xf - m.oases[oi].x, zf - m.oases[oi].z) - m.oases[oi].r
+                if d > 0.0 && d < 4.0 { nv += 0.1 + m.r.next() * 0.12 }
+            }
+            if sd < 18.0 { nv -= (18.0 - sd) * 0.025 }
+            if (nv > t0 && m.r.next() < 0.93) || m.r.next() < 0.006 { put_thing(mut m, .Tree, x, z) }
+        }
+    }
+    mark_forest(mut m)
+}
+
+pub fn place_fish(mut m: Draft) {
+    let n = m.n; let deep: Vec<Spot> = []
+    for z in 2..(n - 2) { for x in 2..(n - 2) { if m.ter[(z * n + x).to_u64()] == TER_WATER { deep.push(Spot { x, z }) } } }
+    if deep.len() == 0u64 { return }
+    let lim = fmin(deep.len().to_f64() / 26.0, 60.0 * area_of(m)); let k: i32 = 0
+    while k.to_f64() < lim {
+        let at = deep[std.f64.floor(m.r.next() * deep.len().to_f64()).to_u64()]
+        let adj = m.used[(at.z * n + at.x + 1).to_u64()] != 0u8 || m.used[((at.z + 1) * n + at.x).to_u64()] != 0u8
+            || m.used[(at.z * n + at.x - 1).to_u64()] != 0u8 || m.used[((at.z - 1) * n + at.x).to_u64()] != 0u8
+        if m.used[(at.z * n + at.x).to_u64()] == 0u8 && !adj { put_thing(mut m, .Fish, at.x, at.z) }
+        k += 1
+    }
+}

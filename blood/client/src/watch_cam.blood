@@ -1,426 +1,155 @@
-/// Pure read-only automated Watch Mode camera director (`apps/web/src/watch/`).
-/// Scouts fights, sieges, raids, marches, fleets, events, and towns; picks non-whiplash
-/// shots with history bias; smoothly glides the crane. NEVER mutates `tyrants.sim.World`.
+/// Pure read-only Watch Mode camera director (`apps/web/src/watch/`). NEVER mutates `World`.
 namespace tyrants.client
 
 @derive(Copy, Eq, Show)
-pub enum StoryKind {
-    Fight, Siege, Raid, Stand, March, Sail,
-    Fall, Defeat, End, Age, Built, First, Hold, Relic, Build, Muster, Work, Town,
-}
+pub enum StoryKind { Fight, Siege, Raid, March, Sail, Fall, Defeat, End, Age, Built, Hold, Town }
+pub struct Story { pub key: str, pub kind: StoryKind, pub x: f64, pub z: f64, pub r: f64, pub who: Vec<i32>, pub score: f64, pub text: str, pub heat: u8, pub n: i32 }
+pub struct Shot { pub story: Story, pub start: f64, pub n: i32, pub text: str }
 
-pub struct Story {
-    pub key: str
-    pub kind: StoryKind
-    pub x: f64
-    pub z: f64
-    pub r: f64
-    pub who: Vec<i32>
-    pub score: f64
-    pub text: str
-    pub heat: u8
-    pub n: i32
-    pub eta: Option<f64> = .None
-}
-
-pub struct Shot {
-    pub story: Story
-    pub start: f64
-    pub n: i32
-    pub text: str
-}
-
-/// Score matching `apps/web/src/watch/history.ts`.
 pub fn player_score(p: tyrants.sim.Player) -> i32 {
-    let raw = p.stat.gathered * 0.1 + p.stat.trained.to_f64() * 4.0 + p.stat.kills.to_f64() * 15.0
-        + p.stat.razed.to_f64() * 30.0 + p.stat.converted.to_f64() * 20.0
-        + p.age.to_f64() * 250.0 + p.techs.len().to_f64() * 20.0
-    tyrants.sim.js_round(raw).to_i32()
+    tyrants.sim.js_round(p.stat.gathered * 0.1 + p.stat.trained.to_f64() * 4.0 + p.stat.kills.to_f64() * 15.0 + p.stat.razed.to_f64() * 30.0 + p.stat.converted.to_f64() * 20.0 + p.age.to_f64() * 250.0 + p.techs.len().to_f64() * 20.0).to_i32()
 }
-
-priv fn shot_bounds(k: StoryKind) -> (f64, f64) {
-    match k {
-        .Fight | .Raid => (7.0, 1e9)
-        .Siege | .Stand => (8.0, 1e9)
-        .March => (6.0, 16.0)
-        .Sail => (6.0, 12.0)
-        .End => (1e9, 1e9)
-        .Fall | .Defeat | .Age | .Built | .First => (5.0, 7.5)
-        .Hold | .Relic | .Muster | .Town => (5.5, 9.0)
-        .Build | .Work => (6.0, 10.0)
-    }
-}
-
-priv fn is_moment(k: StoryKind) -> bool { k is .Age | .Built | .First | .Fall | .Defeat | .End }
-
-const CRANE_TILT: f64 = ISO_SP
+priv fn shot_bounds(k: StoryKind) -> (f64, f64) { match k { .Fight | .Raid => (7.0, 1e9), .Siege => (8.0, 1e9), .March => (6.0, 16.0), .Sail => (6.0, 12.0), .End => (1e9, 1e9), .Fall | .Defeat | .Age | .Built => (5.0, 7.5), .Hold | .Town => (5.5, 9.0) } }
+priv fn is_moment(k: StoryKind) -> bool { k is .Age | .Built | .Fall | .Defeat | .End }
 pub const CRANE_LEVELS: [f64; 4] = [0.5, 0.75, 1.0, 1.25]
-
-pub fn to_plane(x: f64, z: f64) -> (f64, f64) { ((x - z) * SQRT1_2, -(x + z) * SQRT1_2 * CRANE_TILT) }
-
-pub fn to_ground(a: f64, b: f64) -> (f64, f64) {
-    let d = a / SQRT1_2
-    let s = -b / (SQRT1_2 * CRANE_TILT)
-    ((s + d) * 0.5, (s - d) * 0.5)
-}
-
+pub fn to_plane(x: f64, z: f64) -> (f64, f64) { ((x - z) * SQRT1_2, -(x + z) * SQRT1_2 * ISO_SP) }
+pub fn to_ground(a: f64, b: f64) -> (f64, f64) { let d = a / SQRT1_2; let s = -b / (SQRT1_2 * ISO_SP); ((s + d) * 0.5, (s - d) * 0.5) }
 priv fn zoom_for_story(s: Story, fw: f64, fh: f64) -> f64 {
-    let wide = (fw * 0.30) / ((s.r + 1.2) * PPU)
-    let high = (std.f64.min(fh, fw * 1.25) * 0.30) / ((s.r * CRANE_TILT + 1.4) * PPU)
-    let cap = if s.n >= 16i32 { 0.75 } else if std.f64.min(fw, fh) >= 560.0 { 1.0 } else { 0.75 }
-    let want = std.f64.min(std.f64.min(wide, high), cap) + 1e-6
-    let best: f64 = CRANE_LEVELS[0]
-    for i in 0..4u64 { if CRANE_LEVELS[i] <= want { best = CRANE_LEVELS[i] } }
-    best
+    let want = std.f64.min(std.f64.min((fw * 0.30) / ((s.r + 1.2) * PPU), (std.f64.min(fh, fw * 1.25) * 0.30) / ((s.r * ISO_SP + 1.4) * PPU)), if s.n >= 16i32 { 0.75 } else if std.f64.min(fw, fh) >= 560.0 { 1.0 } else { 0.75 }) + 1e-6
+    let best = CRANE_LEVELS[0]; for i in 0..4u64 { if CRANE_LEVELS[i] <= want { best = CRANE_LEVELS[i] } }; best
 }
 
 @derive(Copy, Show)
-priv struct Spot { priv x: f64, priv z: f64, priv w: f64, priv p: i32, priv flags: u8 }
-
-priv struct Cluster { priv x: f64, priv z: f64, priv r: f64, priv w: f64, priv count: i32, priv who: Vec<i32>, priv flags: u8 }
+priv struct Spot { x: f64, z: f64, w: f64, p: i32, flags: u8 }
+priv struct Cluster { x: f64, z: f64, r: f64, w: f64, count: i32, who: Vec<i32>, flags: u8 }
 
 priv fn cluster_spots(spots: [Spot], cell: f64) -> Vec<Cluster> {
     if spots.len() == 0u64 || cell <= 0.0 { return [] }
-    let used = Vec.filled<u8>(spots.len(), 0u8)
-    let out: Vec<Cluster> = []
-    let reach = cell * 1.5
+    let used = Vec.filled<u8>(spots.len(), 0u8); let out: Vec<Cluster> = []; let reach = cell * 1.5
     for i in 0..spots.len() {
-        if used[i] != 0u8 { continue }
-        used[i] = 1u8
-        let stack: Vec<u64> = [i]
-        let mems: Vec<u64> = []
-        while stack.len() > 0u64 {
-            let last = stack.len() - 1u64
-            let cur = stack[last]
-            stack.truncate(last)
-            mems.push(cur)
-            for j in 0..spots.len() {
-                if used[j] == 0u8 && std.f64.hypot(spots[j].x - spots[cur].x, spots[j].z - spots[cur].z) <= reach {
-                    used[j] = 1u8
-                    stack.push(j)
-                }
-            }
+        if used[i] != 0u8 { continue }; used[i] = 1u8; let st: Vec<u64> = [i]; let ms: Vec<u64> = []
+        while st.len() > 0u64 {
+            let cur = st[st.len() - 1u64]; st.truncate(st.len() - 1u64); ms.push(cur)
+            for j in 0..spots.len() { if used[j] == 0u8 && std.f64.hypot(spots[j].x - spots[cur].x, spots[j].z - spots[cur].z) <= reach { used[j] = 1u8; st.push(j) } }
         }
-        let sx = 0.0; let sz = 0.0; let sw = 0.0; let fl: u8 = 0u8
-        let who: Vec<i32> = []
-        for mi in 0..mems.len() {
-            let sp = spots[mems[mi]]
-            sx += sp.x * sp.w; sz += sp.z * sp.w; sw += sp.w; fl = fl | sp.flags
-            if sp.p > 0i32 {
-                let has = for wi in 0..who.len() { if who[wi] == sp.p { break true } } else { false }
-                if !has { who.push(sp.p) }
-            }
-        }
-        let mx = if sw > 0.0 { sx / sw } else { 0.0 }
-        let mz = if sw > 0.0 { sz / sw } else { 0.0 }
-        let max_r = 3.0
-        for mi in 0..mems.len() {
-            let d = std.f64.hypot(spots[mems[mi]].x - mx, spots[mems[mi]].z - mz)
-            if d > max_r && d <= 16.0 { max_r = d }
-        }
-        out.push(Cluster { x: mx, z: mz, r: max_r, w: sw, count: mems.len().to_i32(), who: move who, flags: fl })
+        let sx = 0.0; let sz = 0.0; let sw = 0.0; let fl = 0u8; let who: Vec<i32> = []
+        for mi in 0..ms.len() { let sp = spots[ms[mi]]; sx += sp.x * sp.w; sz += sp.z * sp.w; sw += sp.w; fl = fl | sp.flags; if sp.p > 0i32 && !(for wi in 0..who.len() { if who[wi] == sp.p { break true } } else { false }) { who.push(sp.p) } }
+        let mx = if sw > 0.0 { sx / sw } else { 0.0 }; let mz = if sw > 0.0 { sz / sw } else { 0.0 }; let mr = 3.0
+        for mi in 0..ms.len() { let d = std.f64.hypot(spots[ms[mi]].x - mx, spots[ms[mi]].z - mz); if d > mr && d <= 16.0 { mr = d } }
+        out.push(Cluster { x: mx, z: mz, r: mr, w: sw, count: ms.len().to_i32(), who: move who, flags: fl })
     }
-    out.sort_by_key { c => -(c.w * 100.0).to_i64() }
-    out
+    out.sort_by_key { c => -(c.w * 100.0).to_i64() }; out
 }
 
-priv fn player_name(w: tyrants.sim.World, pid: i32) -> str {
-    if pid > 0i32 && pid.to_u64() < w.players.len() { w.players[pid.to_u64()].name.clone() } else { "Empire" }
-}
-
-priv fn unit_worth(id: tyrants.sim.UnitId) -> f64 {
-    match id {
-        .TyrantRider | .BoneTyrant | .RiverReaper | .SiegeWarden | .StormQuetzal => 6.0
-        .Breacher | .Spinethrower | .Powderback | .CannonGalleon | .Skybomber => 4.0
-        .RoyalGuard | .Frostclaw | .JadeCrest | .TideRider | .Galley | .FireShip => 2.5
-        .Villager => 0.8
-        _ => 1.5
-    }
-}
-
-priv fn town_pos(w: tyrants.sim.World, pid: i32) -> (f64, f64) {
+pub fn player_name(w: tyrants.sim.World, pid: i32) -> str { if pid > 0i32 && pid.to_u64() < w.players.len() { w.players[pid.to_u64()].name.clone() } else { "Empire" } }
+pub fn town_pos(w: tyrants.sim.World, pid: i32) -> (f64, f64) {
     for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == pid && w.blds[i].type_id == .Tc { return (w.blds[i].x, w.blds[i].z) } }
     for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == pid { return (w.blds[i].x, w.blds[i].z) } }
     for i in 0..w.units.len() { if !w.units[i].dead && w.units[i].owner == pid { return (w.units[i].x, w.units[i].z) } }
     (w.n.to_f64() * 0.5, w.n.to_f64() * 0.5)
 }
+priv fn unit_worth(id: tyrants.sim.UnitId) -> f64 { match id { .TyrantRider | .BoneTyrant | .RiverReaper | .SiegeWarden | .StormQuetzal => 6.0, .Breacher | .Spinethrower | .Powderback | .CannonGalleon | .Skybomber => 4.0, .RoyalGuard | .Frostclaw | .JadeCrest | .TideRider | .Galley | .FireShip => 2.5, .Villager => 0.8, _ => 1.5 } }
 
-priv struct EventMoment { priv expires: f64, priv story: Story }
-
+priv struct EventMoment { expires: f64, story: Story }
 pub struct Scout { priv moments: Vec<EventMoment>, priv seen_tick: i32, priv seen_ev_len: u64 }
-
 pub fn Scout.new(w: tyrants.sim.World) -> Scout { Scout { moments: [], seen_tick: w.tick, seen_ev_len: w.ev.len() } }
 
 pub fn Scout.hear(mut s: Scout, w: tyrants.sim.World, events: [tyrants.sim.GameEvent]) {
     let now = w.time
     for i in 0..events.len() {
         match events[i] {
-            .Over { team, .. } => {
-                let wp = for pi in 1..w.players.len() { if w.players[pi].team == team { break w.players[pi].id } } else { 1i32 }
-                let pos = town_pos(w, wp)
-                s.moments.push(EventMoment { expires: now + 60.0, story: Story { key: "end:${team}", kind: .End, x: pos.0, z: pos.1, r: 8.0, who: [wp], score: 200.0, text: "${player_name(w, wp)} claims victory", heat: 2u8, n: 1i32 } })
-            }
-            .Defeat { p, town } => {
-                let pos = town_pos(w, p)
-                let txt = if town { "${player_name(w, p)}'s last Town Center falls" } else { "${player_name(w, p)} is defeated" }
-                s.moments.push(EventMoment { expires: now + 10.0, story: Story { key: "defeat:${p}", kind: .Defeat, x: pos.0, z: pos.1, r: 8.0, who: [p], score: 130.0, text: txt, heat: 2u8, n: 1i32 } })
-            }
-            .Age { p, id } => {
-                let pos = town_pos(w, p)
-                let an = tyrants.sim.tech_def(id).name
-                s.moments.push(EventMoment { expires: now + 10.0, story: Story { key: "age:${p}:${an}", kind: .Age, x: pos.0, z: pos.1, r: 7.0, who: [p], score: 72.0, text: "${player_name(w, p)} enters the ${an}", heat: 1u8, n: 1i32 } })
-            }
-            .Built { p, type_id, x, z } => if type_id is .Wonder | .Castle | .Tc {
-                let bn = tyrants.sim.building_def(type_id).name
-                s.moments.push(EventMoment { expires: now + 9.0, story: Story { key: "built:${p}:${bn}:${w.tick}", kind: .Built, x, z, r: 6.0, who: [p], score: if type_id == .Wonder { 110.0 } else { 64.0 }, text: "${player_name(w, p)} raises a ${bn}", heat: 1u8, n: 1i32 } })
-            }
-            .Ruin { x, z, owner, type_id } => if type_id is .Tc | .Castle | .Wonder {
-                let bn = tyrants.sim.building_def(type_id).name
-                s.moments.push(EventMoment { expires: now + 9.0, story: Story { key: "fall:${owner}:${w.tick}", kind: .Fall, x, z, r: 7.0, who: [owner], score: 95.0, text: "${player_name(w, owner)}'s ${bn} falls", heat: 2u8, n: 1i32 } })
-            }
+            .Over { team, .. } => { let wp = for pi in 1..w.players.len() { if w.players[pi].team == team { break w.players[pi].id } } else { 1i32 }; let p = town_pos(w, wp); s.moments.push(EventMoment { expires: now + 60.0, story: Story { key: "end:${team}", kind: .End, x: p.0, z: p.1, r: 8.0, who: [wp], score: 200.0, text: "${player_name(w, wp)} claims victory", heat: 2u8, n: 1i32 } }) }
+            .Defeat { p, town } => { let pos = town_pos(w, p); s.moments.push(EventMoment { expires: now + 10.0, story: Story { key: "defeat:${p}", kind: .Defeat, x: pos.0, z: pos.1, r: 8.0, who: [p], score: 130.0, text: if town { "${player_name(w, p)}'s last Town Center falls" } else { "${player_name(w, p)} is defeated" }, heat: 2u8, n: 1i32 } }) }
+            .Age { p, id } => { let pos = town_pos(w, p); let an = tyrants.sim.tech_def(id).name; s.moments.push(EventMoment { expires: now + 10.0, story: Story { key: "age:${p}:${an}", kind: .Age, x: pos.0, z: pos.1, r: 7.0, who: [p], score: 72.0, text: "${player_name(w, p)} enters the ${an}", heat: 1u8, n: 1i32 } }) }
+            .Built { p, type_id, x, z } => if type_id is .Wonder | .Castle | .Tc { let bn = tyrants.sim.building_def(type_id).name; s.moments.push(EventMoment { expires: now + 9.0, story: Story { key: "built:${p}:${bn}:${w.tick}", kind: .Built, x, z, r: 6.0, who: [p], score: if type_id == .Wonder { 110.0 } else { 64.0 }, text: "${player_name(w, p)} raises a ${bn}", heat: 1u8, n: 1i32 } }) }
+            .Ruin { x, z, owner, type_id } => if type_id is .Tc | .Castle | .Wonder { let bn = tyrants.sim.building_def(type_id).name; s.moments.push(EventMoment { expires: now + 9.0, story: Story { key: "fall:${owner}:${w.tick}", kind: .Fall, x, z, r: 7.0, who: [owner], score: 95.0, text: "${player_name(w, owner)}'s ${bn} falls", heat: 2u8, n: 1i32 } }) }
             _ => {}
         }
     }
-    s.seen_tick = w.tick
-    s.seen_ev_len = w.ev.len()
+    s.seen_tick = w.tick; s.seen_ev_len = w.ev.len()
 }
 
-priv fn scout_scenes(w: tyrants.sim.World) -> Vec<Story> {
-    let out: Vec<Story> = []
-    let now_tick = w.tick.to_f64()
-    let fight_spots: Vec<Spot> = []
-    let march_spots: Vec<Spot> = []
-    let ship_spots: Vec<Spot> = []
-
+pub fn scout_scenes(w: tyrants.sim.World) -> Vec<Story> {
+    let out: Vec<Story> = []; let nt = w.tick.to_f64(); let fs: Vec<Spot> = []; let ms: Vec<Spot> = []; let ss: Vec<Spot> = []
     for i in 0..w.units.len() {
-        let u = w.units[i]
-        if u.dead || u.inside != 0i32 || u.owner <= 0i32 { continue }
+        let u = w.units[i]; if u.dead || u.inside != 0i32 || u.owner <= 0i32 { continue }
         let combat = !(u.type_id is .Villager | .FishingShip | .Transport | .Proto | .Dryo | .Pachy | .WildRaptor)
-        let hit = if u.last_hit is .Some(t) { now_tick - t <= 60.0 } else { false }
-        if hit || (u.tgt is .Some(_) && combat) {
-            fight_spots.push(Spot { x: u.x, z: u.z, w: unit_worth(u.type_id), p: u.owner, flags: if u.type_id == .Villager { 2u8 } else { 0u8 } })
-        } else if combat && u.mv is .Some(m) && m != 0u8 {
-            let sp = Spot { x: u.x, z: u.z, w: unit_worth(u.type_id), p: u.owner, flags: 0u8 }
-            if u.type_id is .Galley | .FireShip | .CannonGalleon | .TideRider | .Transport { ship_spots.push(sp) } else { march_spots.push(sp) }
-        }
+        if (if u.last_hit is .Some(t) { nt - t <= 60.0 } else { false }) || (u.tgt is .Some(_) && combat) { fs.push(Spot { x: u.x, z: u.z, w: unit_worth(u.type_id), p: u.owner, flags: if u.type_id == .Villager { 2u8 } else { 0u8 } }) }
+        else if combat && u.mv is .Some(m) && m != 0u8 { let sp = Spot { x: u.x, z: u.z, w: unit_worth(u.type_id), p: u.owner, flags: 0u8 }; if u.type_id is .Galley | .FireShip | .CannonGalleon | .TideRider | .Transport { ss.push(sp) } else { ms.push(sp) } }
     }
     for i in 0..w.blds.len() {
-        let b = w.blds[i]
-        if b.dead || b.owner <= 0i32 { continue }
-        if b.last_hit is .Some(t) && now_tick - t <= 60.0 {
-            let maj = b.type_id is .Tc | .Castle | .Wonder
-            fight_spots.push(Spot { x: b.x, z: b.z, w: if maj { 8.0 } else { 3.0 }, p: b.owner, flags: if maj { 1u8 } else { 0u8 } })
-        } else if b.type_id == .Wonder && b.done {
-            out.push(Story { key: "hold:wonder:${b.owner}", kind: .Hold, x: b.x, z: b.z, r: 7.0, who: [b.owner], score: 62.0, text: "${player_name(w, b.owner)} guards the Wonder", heat: 1u8, n: 1i32 })
-        }
+        let b = w.blds[i]; if b.dead || b.owner <= 0i32 { continue }
+        if b.last_hit is .Some(t) && nt - t <= 60.0 { let mj = b.type_id is .Tc | .Castle | .Wonder; fs.push(Spot { x: b.x, z: b.z, w: if mj { 8.0 } else { 3.0 }, p: b.owner, flags: if mj { 1u8 } else { 0u8 } }) }
+        else if b.type_id == .Wonder && b.done { out.push(Story { key: "hold:wonder:${b.owner}", kind: .Hold, x: b.x, z: b.z, r: 7.0, who: [b.owner], score: 62.0, text: "${player_name(w, b.owner)} guards the Wonder", heat: 1u8, n: 1i32 }) }
     }
-
-    let fights = cluster_spots(fight_spots.view_of(), 9.0)
+    let fights = cluster_spots(fs.view_of(), 9.0)
     for i in 0..fights.len() {
-        let c = fights[i]
-        if c.who.len() < 2u64 && (c.flags & 1u8) == 0u8 { continue }
-        let is_siege = (c.flags & 1u8) != 0u8
-        let is_raid = !is_siege && (c.flags & 2u8) != 0u8
-        let p0 = if c.who.len() > 0u64 { c.who[0] } else { 1i32 }
-        let p1 = if c.who.len() > 1u64 { c.who[1] } else { p0 }
-        let txt = if is_siege { "${player_name(w, p0)} fights in a siege against ${player_name(w, p1)}" }
-            else if is_raid { "${player_name(w, p0)} fights in a raid on ${player_name(w, p1)}" }
-            else { "${player_name(w, p0)} fights ${player_name(w, p1)}" }
-        out.push(Story {
-            key: "fight:${p0}:${p1}:${(c.x / 12.0).to_i32()}:${(c.z / 12.0).to_i32()}",
-            kind: if is_siege { .Siege } else if is_raid { .Raid } else { .Fight },
-            x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.0, 5.0, 14.0), who: c.who.clone(),
-            score: 58.0 + std.f64.min(75.0, c.w * 3.2) + (if is_siege { 16.0 } else { 0.0 }),
-            text: txt, heat: 2u8, n: c.count,
-        })
+        let c = fights[i]; if c.who.len() < 2u64 && (c.flags & 1u8) == 0u8 { continue }
+        let sg = (c.flags & 1u8) != 0u8; let rd = !sg && (c.flags & 2u8) != 0u8
+        let p0 = if c.who.len() > 0u64 { c.who[0] } else { 1i32 }; let p1 = if c.who.len() > 1u64 { c.who[1] } else { p0 }
+        let txt = if sg { "${player_name(w, p0)} fights in a siege against ${player_name(w, p1)}" } else if rd { "${player_name(w, p0)} fights in a raid on ${player_name(w, p1)}" } else { "${player_name(w, p0)} fights ${player_name(w, p1)}" }
+        out.push(Story { key: "fight:${p0}:${p1}:${(c.x / 12.0).to_i32()}:${(c.z / 12.0).to_i32()}", kind: if sg { .Siege } else if rd { .Raid } else { .Fight }, x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.0, 5.0, 14.0), who: c.who.clone(), score: 58.0 + std.f64.min(75.0, c.w * 3.2) + (if sg { 16.0 } else { 0.0 }), text: txt, heat: 2u8, n: c.count })
     }
-    let marches = cluster_spots(march_spots.view_of(), 8.0)
-    for i in 0..marches.len() {
-        let c = marches[i]
-        if c.count >= 4i32 && c.who.len() > 0u64 {
-            let home = town_pos(w, c.who[0])
-            if std.f64.hypot(c.x - home.0, c.z - home.1) >= 12.0 {
-                out.push(Story { key: "march:${c.who[0]}", kind: .March, x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.0, 5.0, 12.0), who: [c.who[0]], score: 36.0 + std.f64.min(28.0, c.w * 1.4), text: "${player_name(w, c.who[0])} marches out", heat: 1u8, n: c.count })
-            }
-        }
-    }
-    let fleets = cluster_spots(ship_spots.view_of(), 10.0)
-    for i in 0..fleets.len() {
-        let c = fleets[i]
-        if c.count >= 2i32 && c.who.len() > 0u64 {
-            out.push(Story { key: "sail:${c.who[0]}", kind: .Sail, x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.5, 6.0, 13.0), who: [c.who[0]], score: 34.0 + std.f64.min(22.0, c.w * 1.5), text: "${player_name(w, c.who[0])}'s fleet sets sail", heat: 1u8, n: c.count })
-        }
-    }
-    for pi in 1..w.players.len() {
-        let p = w.players[pi]
-        if p.dead { continue }
-        let pos = town_pos(w, p.id)
-        let txt = if w.time < 45.0 { "${tyrants.sim.faction_def(p.faction).name}, led by ${tyrants.sim.leader_name(p.faction)}" } else { "${p.name} builds up" }
-        out.push(Story { key: "${p.id}:town", kind: .Town, x: pos.0, z: pos.1, r: 7.5, who: [p.id], score: 22.0 + p.age.to_f64() * 2.0, text: txt, heat: 0u8, n: 1i32 })
-    }
-    out.sort_by_key { st => -(st.score * 100.0).to_i64() }
-    out
+    let marches = cluster_spots(ms.view_of(), 8.0)
+    for i in 0..marches.len() { let c = marches[i]; if c.count >= 4i32 && c.who.len() > 0u64 && std.f64.hypot(c.x - town_pos(w, c.who[0]).0, c.z - town_pos(w, c.who[0]).1) >= 12.0 { out.push(Story { key: "march:${c.who[0]}", kind: .March, x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.0, 5.0, 12.0), who: [c.who[0]], score: 36.0 + std.f64.min(28.0, c.w * 1.4), text: "${player_name(w, c.who[0])} marches out", heat: 1u8, n: c.count }) } }
+    let fleets = cluster_spots(ss.view_of(), 10.0)
+    for i in 0..fleets.len() { let c = fleets[i]; if c.count >= 2i32 && c.who.len() > 0u64 { out.push(Story { key: "sail:${c.who[0]}", kind: .Sail, x: c.x, z: c.z, r: std.f64.clamp(c.r + 2.5, 6.0, 13.0), who: [c.who[0]], score: 34.0 + std.f64.min(22.0, c.w * 1.5), text: "${player_name(w, c.who[0])}'s fleet sets sail", heat: 1u8, n: c.count }) } }
+    for pi in 1..w.players.len() { let p = w.players[pi]; if !p.dead { let pos = town_pos(w, p.id); out.push(Story { key: "${p.id}:town", kind: .Town, x: pos.0, z: pos.1, r: 7.5, who: [p.id], score: 22.0 + p.age.to_f64() * 2.0, text: if w.time < 45.0 { "${tyrants.sim.faction_def(p.faction).name}, led by ${tyrants.sim.leader_name(p.faction)}" } else { "${p.name} builds up" }, heat: 0u8, n: 1i32 }) } }
+    out.sort_by_key { st => -(st.score * 100.0).to_i64() }; out
 }
 
 pub fn Scout.look(mut s: Scout, w: tyrants.sim.World) -> Vec<Story> {
-    let out = scout_scenes(w)
-    let keep: Vec<EventMoment> = []
-    for i in 0..s.moments.len() {
-        if s.moments[i].expires > w.time {
-            out.push(s.moments[i].story.clone())
-            keep.push(s.moments[i].clone())
-        }
-    }
-    s.moments = move keep
-    out.sort_by_key { st => -(st.score * 100.0).to_i64() }
-    out
+    let out = scout_scenes(w); let kp: Vec<EventMoment> = []
+    for i in 0..s.moments.len() { if s.moments[i].expires > w.time { out.push(s.moments[i].story.clone()); kp.push(s.moments[i].clone()) } }
+    s.moments = move kp; out.sort_by_key { st => -(st.score * 100.0).to_i64() }; out
 }
 
-pub struct Director {
-    pub now: f64
-    pub shot: Option<Shot>
-    pub shot_n: i32
-    priv seen_player: Vec<(i32, f64)>
-}
-
-pub fn Director.new() -> Director { Director { now: 0.0, shot: .None, shot_n: 0i32, seen_player: [] } }
+pub struct Director { pub now: f64, pub shot: Option<Shot>, pub shot_n: i32, priv seen: Vec<(i32, f64)> }
+pub fn Director.new() -> Director { Director { now: 0.0, shot: .None, shot_n: 0i32, seen: [] } }
 pub fn Director.drop(mut d: Director) { d.shot = .None }
-
 priv fn Director.mark_seen(mut d: Director, who: [i32]) {
-    for wi in 0..who.len() {
-        let pid = who[wi]
-        let found = for i in 0..d.seen_player.len() {
-            if d.seen_player[i].0 == pid { d.seen_player[i] = (pid, d.now); break true }
-        } else { false }
-        if !found { d.seen_player.push((pid, d.now)) }
-    }
+    for wi in 0..who.len() { let p = who[wi]; if !(for i in 0..d.seen.len() { if d.seen[i].0 == p { d.seen[i] = (p, d.now); break true } } else { false }) { d.seen.push((p, d.now)) } }
 }
-
 priv fn Director.worth(d: Director, s: Story) -> f64 {
-    let freshest = 0.0
-    for i in 0..s.who.len() {
-        let last = for j in 0..d.seen_player.len() { if d.seen_player[j].0 == s.who[i] { break d.seen_player[j].1 } } else { -1000.0 }
-        let away = std.f64.min(60.0, d.now - last)
-        if away > freshest { freshest = away }
-    }
-    s.score + freshest * 0.45
+    let fr = 0.0; for i in 0..s.who.len() { let aw = std.f64.min(60.0, d.now - (for j in 0..d.seen.len() { if d.seen[j].0 == s.who[i] { break d.seen[j].1 } } else { -1000.0 })); if aw > fr { fr = aw } }; s.score + fr * 0.45
 }
-
-priv fn Director.best_index(d: Director, all: [Story], exclude_key: str) -> u64 {
-    let best_i = 0u64
-    let best_w = -1e9
-    for i in 0..all.len() {
-        if exclude_key.len() > 0u64 && all[i].key == exclude_key { continue }
-        let w = d.worth(all[i])
-        if w > best_w { best_w = w; best_i = i }
-    }
-    best_i
+priv fn Director.best_idx(d: Director, all: [Story], excl: str) -> u64 {
+    let bi = 0u64; let bw = -1e9; for i in 0..all.len() { if excl.len() == 0u64 || all[i].key != excl { let w = d.worth(all[i]); if w > bw { bw = w; bi = i } } }; bi
 }
-
 pub fn Director.update(mut d: Director, dt: f64, all: [Story]) -> Option<Shot> {
-    d.now += dt
-    if all.len() == 0u64 { return d.shot.clone() }
+    d.now += dt; if all.len() == 0u64 { return d.shot.clone() }
     if d.shot is .Some(cur) {
-        let matched: Option<Story> = for i in 0..all.len() {
-            if all[i].key == cur.story.key { break .Some(all[i].clone()) }
-        } else { .None }
-        let age = d.now - cur.start
-        let bounds = shot_bounds(cur.story.kind)
-        let best_i = d.best_index(all, "")
-        let top = all[best_i]
-        let urgent = (top.heat == 2u8 && cur.story.heat < 2u8 && top.score > cur.story.score + 20.0)
-            || (is_moment(top.kind) && !is_moment(cur.story.kind) && top.score > cur.story.score + 25.0)
-        let expired = age >= bounds.1 || matched is .None
-        let ready = age >= bounds.0 && top.key != cur.story.key && d.worth(top) > d.worth(cur.story) + 8.0
+        let matched: Option<Story> = for i in 0..all.len() { if all[i].key == cur.story.key { break .Some(all[i].clone()) } } else { .None }
+        let age = d.now - cur.start; let bnd = shot_bounds(cur.story.kind); let bi = d.best_idx(all, ""); let top = all[bi]
+        let urgent = (top.heat == 2u8 && cur.story.heat < 2u8 && top.score > cur.story.score + 20.0) || (is_moment(top.kind) && !is_moment(cur.story.kind) && top.score > cur.story.score + 25.0)
+        let expired = age >= bnd.1 || matched is .None; let ready = age >= bnd.0 && top.key != cur.story.key && d.worth(top) > d.worth(cur.story) + 8.0
         if !urgent && !expired && !ready {
-            if matched is .Some(ms) {
-                let updated = Shot { story: ms.clone(), start: cur.start, n: cur.n, text: ms.text.clone() }
-                d.mark_seen(ms.who.view_of())
-                d.shot = .Some(updated.clone())
-                return .Some(updated)
-            }
+            if matched is .Some(ms) { let u = Shot { story: ms.clone(), start: cur.start, n: cur.n, text: ms.text.clone() }; d.mark_seen(ms.who.view_of()); d.shot = .Some(u.clone()); return .Some(u) }
             return .Some(cur.clone())
         }
-        let pick_i = if expired && all.len() > 1u64 && all[best_i].key == cur.story.key { d.best_index(all, cur.story.key) } else { best_i }
-        let pick = all[pick_i]
-        d.shot_n += 1i32
-        d.mark_seen(pick.who.view_of())
-        let next = Shot { story: pick.clone(), start: d.now, n: d.shot_n, text: pick.text.clone() }
-        d.shot = .Some(next.clone())
-        return .Some(next)
+        let pk = all[if expired && all.len() > 1u64 && all[bi].key == cur.story.key { d.best_idx(all, cur.story.key) } else { bi }]
+        d.shot_n += 1i32; d.mark_seen(pk.who.view_of()); let nx = Shot { story: pk.clone(), start: d.now, n: d.shot_n, text: pk.text.clone() }; d.shot = .Some(nx.clone()); return .Some(nx)
     }
-    let pick = all[d.best_index(all, "")]
-    d.shot_n += 1i32
-    d.mark_seen(pick.who.view_of())
-    let first = Shot { story: pick.clone(), start: d.now, n: d.shot_n, text: pick.text.clone() }
-    d.shot = .Some(first.clone())
-    .Some(first)
+    let pk = all[d.best_idx(all, "")]; d.shot_n += 1i32; d.mark_seen(pk.who.view_of()); let f = Shot { story: pk.clone(), start: d.now, n: d.shot_n, text: pk.text.clone() }; d.shot = .Some(f.clone()); .Some(f)
 }
 
-pub struct WatchDirector {
-    pub scout: Scout
-    pub director: Director
-    pub caption: str
-    pub pause_sec: f64
-    priv look_acc: f64
-    priv last_shot_n: i32
-    priv cx: f64
-    priv cz: f64
-    priv czoom: f64
-    priv active_stories: Vec<Story>
-}
-
-pub fn WatchDirector.new(w: tyrants.sim.World, cam: Camera) -> WatchDirector {
-    WatchDirector {
-        scout: Scout.new(w), director: Director.new(), caption: "", pause_sec: 0.0,
-        look_acc: 0.5, last_shot_n: 0i32, cx: cam.tx, cz: cam.tz, czoom: cam.zoom, active_stories: [],
-    }
-}
-
-pub fn WatchDirector.hear_events(mut d: WatchDirector, w: tyrants.sim.World, events: [tyrants.sim.GameEvent]) { d.scout.hear(w, events) }
-
-pub fn WatchDirector.manual_override(mut d: WatchDirector, cam: Camera, sec: f64) {
-    d.pause_sec = std.f64.max(0.0, sec); d.cx = cam.tx; d.cz = cam.tz; d.czoom = cam.zoom
-}
-
+pub struct WatchDirector { pub scout: Scout, pub director: Director, pub caption: str, pub pause_sec: f64, priv look_acc: f64, priv last_shot_n: i32, priv cx: f64, priv cz: f64, priv czoom: f64, priv active: Vec<Story> }
+pub fn WatchDirector.new(w: tyrants.sim.World, cam: Camera) -> WatchDirector { WatchDirector { scout: Scout.new(w), director: Director.new(), caption: "", pause_sec: 0.0, look_acc: 0.5, last_shot_n: 0i32, cx: cam.tx, cz: cam.tz, czoom: cam.zoom, active: [] } }
+pub fn WatchDirector.hear_events(mut d: WatchDirector, w: tyrants.sim.World, evs: [tyrants.sim.GameEvent]) { d.scout.hear(w, evs) }
+pub fn WatchDirector.manual_override(mut d: WatchDirector, cam: Camera, sec: f64) { d.pause_sec = std.f64.max(0.0, sec); d.cx = cam.tx; d.cz = cam.tz; d.czoom = cam.zoom }
 pub fn WatchDirector.resume(mut d: WatchDirector) { d.pause_sec = 0.0; d.director.drop() }
 
 pub fn WatchDirector.update(mut d: WatchDirector, w: tyrants.sim.World, mut cam: Camera, dt: f64) {
     if dt <= 0.0 { return }
-    if w.tick != d.scout.seen_tick {
-        if w.ev.len() > 0u64 { d.scout.hear(w, w.ev.view_of()) }
-        else { d.scout.seen_tick = w.tick; d.scout.seen_ev_len = 0u64 }
-    } else if w.ev.len() > d.scout.seen_ev_len {
-        let evs = w.ev.view_of()
-        d.scout.hear(w, evs[d.scout.seen_ev_len..w.ev.len()])
-    }
-    if d.pause_sec > 0.0 {
-        d.pause_sec = std.f64.max(0.0, d.pause_sec - dt)
-        d.cx = cam.tx; d.cz = cam.tz; d.czoom = cam.zoom
-        if d.pause_sec == 0.0 { d.director.drop() }
-        return
-    }
-    d.look_acc += dt
-    if d.director.shot is .None || d.look_acc >= 0.5 {
-        d.look_acc = 0.0
-        d.active_stories = d.scout.look(w)
-    }
-    if d.director.update(dt, d.active_stories.view_of()) is .Some(shot) {
-        d.caption = shot.text.clone()
-        let tz = zoom_for_story(shot.story, cam.w, cam.h)
-        if shot.n != d.last_shot_n {
-            d.last_shot_n = shot.n
-            if std.f64.hypot(shot.story.x - d.cx, shot.story.z - d.cz) > 38.0 {
-                d.cx = shot.story.x; d.cz = shot.story.z; d.czoom = tz
-            }
-        }
-        let alpha = std.f64.min(1.0, dt * 3.6)
-        let p_cur = to_plane(d.cx, d.cz)
-        let p_tgt = to_plane(shot.story.x, shot.story.z)
-        let g_next = to_ground(p_cur.0 + (p_tgt.0 - p_cur.0) * alpha, p_cur.1 + (p_tgt.1 - p_cur.1) * alpha)
-        d.cx = g_next.0; d.cz = g_next.1
-        d.czoom += (tz - d.czoom) * std.f64.min(1.0, dt * 2.2)
-        cam.tx = d.cx; cam.tz = d.cz; cam.zoom = d.czoom
-        clamp_camera(mut cam, w.n)
+    if w.tick != d.scout.seen_tick { if w.ev.len() > 0u64 { d.scout.hear(w, w.ev.view_of()) } else { d.scout.seen_tick = w.tick; d.scout.seen_ev_len = 0u64 } }
+    else if w.ev.len() > d.scout.seen_ev_len { d.scout.hear(w, w.ev.view_of()[d.scout.seen_ev_len..w.ev.len()]) }
+    if d.pause_sec > 0.0 { d.pause_sec = std.f64.max(0.0, d.pause_sec - dt); d.cx = cam.tx; d.cz = cam.tz; d.czoom = cam.zoom; if d.pause_sec == 0.0 { d.director.drop() }; return }
+    d.look_acc += dt; if d.director.shot is .None || d.look_acc >= 0.5 { d.look_acc = 0.0; d.active = d.scout.look(w) }
+    if d.director.update(dt, d.active.view_of()) is .Some(shot) {
+        d.caption = shot.text.clone(); let tz = zoom_for_story(shot.story, cam.w, cam.h)
+        if shot.n != d.last_shot_n { d.last_shot_n = shot.n; if std.f64.hypot(shot.story.x - d.cx, shot.story.z - d.cz) > 38.0 { d.cx = shot.story.x; d.cz = shot.story.z; d.czoom = tz } }
+        let a = std.f64.min(1.0, dt * 3.6); let pc = to_plane(d.cx, d.cz); let pt = to_plane(shot.story.x, shot.story.z)
+        let gn = to_ground(pc.0 + (pt.0 - pc.0) * a, pc.1 + (pt.1 - pc.1) * a)
+        d.cx = gn.0; d.cz = gn.1; d.czoom += (tz - d.czoom) * std.f64.min(1.0, dt * 2.2); cam.tx = d.cx; cam.tz = d.cz; cam.zoom = d.czoom; clamp_camera(mut cam, w.n)
     }
 }

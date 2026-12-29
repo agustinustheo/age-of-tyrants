@@ -1,411 +1,192 @@
-/// Native GPU `pkg/ui` screens and dialog overlays for Age of Tyrants:
-/// Title, Skirmish/Watch Setup, Saved Battles, Online Rooms & Lobby, Menu, Tech Tree, Guide, End.
+/// Native GPU screens (Title, Setup, Saves, Online) and dialog overlays (Menu, Tech Tree, Guide, End).
 namespace tyrants.client
 
 priv fn start_label(st: tyrants.sim.StartId) -> str { match st { .Standard => "Standard", .High => "High", .Tyrant => "Tyrant" } }
-priv fn start_desc(st: tyrants.sim.StartId) -> str {
-    match st { .Standard => "Standard opening resources.", .High => "Extra resources for faster armies.", .Tyrant => "Huge stockpiles from the first second." }
-}
+priv fn start_desc(st: tyrants.sim.StartId) -> str { match st { .Standard => "Standard opening resources.", .High => "Extra resources for faster armies.", .Tyrant => "Huge stockpiles from the first second." } }
 priv fn speed_label(spd: f64) -> str { if spd <= 1.05 { "1×" } else if spd <= 1.75 { "1.5×" } else if spd <= 2.5 { "2×" } else { "3×" } }
-priv fn room_map_name(raw: str) -> str {
-    if tyrants.sim.MapId.from_str(raw) is .Some(id) { tyrants.sim.map_def(id).name } else if raw.len() > 0u64 { raw.clone() } else { "Unknown" }
-}
-priv fn room_now_label(now: tyrants.net.RoomNow, run: bool) -> str {
-    match now { .Open => "Open", .Full => "Full", .Begun => if run { "In battle" } else { "Paused" } }
-}
+priv fn room_map_name(raw: str) -> str { if tyrants.sim.MapId.from_str(raw) is .Some(id) { tyrants.sim.map_def(id).name } else if raw.len() > 0u64 { raw.clone() } else { "Unknown" } }
+priv fn room_now_label(now: tyrants.net.RoomNow, run: bool) -> str { match now { .Open => "Open", .Full => "Full", .Begun => if run { "In battle" } else { "Paused" } } }
 priv fn active_setup_faction(s: ClientUiState) -> tyrants.sim.FactionId { if s.setup.seats.len() > 0u64 { s.setup.seats[0].faction } else { .Iron } }
 priv fn active_theme_palette(s: ClientUiState) -> UiPalette { ui_palette_for(match s.place { .Setup => active_setup_faction(s), _ => s.tech_tree_faction }) }
-
-priv fn draw_map_buttons(cur: tyrants.sim.MapId, prefix: str, active_st: ui.StyleId, ghost_st: ui.StyleId, mut v: ui.View<UiMsg>) {
-    let maps: [tyrants.sim.MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]
-    for i in 0..5u64 {
-        let mid = maps[i]
-        v.button_styled("${prefix}${i}", tyrants.sim.map_def(mid).name, if cur == mid { active_st } else { ghost_st }, .SetMap(mid))
-    }
+priv fn draw_map_buttons(cur: tyrants.sim.MapId, pre: str, on: ui.StyleId, off: ui.StyleId, mut v: ui.View<UiMsg>) {
+    let ms: [tyrants.sim.MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]; for i in 0..5u64 { v.button_styled("${pre}${i}", tyrants.sim.map_def(ms[i]).name, if cur == ms[i] { on } else { off }, .SetMap(ms[i])) }
 }
 
-// ---- Title Screen
 pub fn draw_title_screen(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    let p = active_theme_palette(s)
-    let muted_st = v.style(muted_style(p, 12.0))
-    let sec_st = v.style(btn_secondary_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-
+    let p = active_theme_palette(s); let ms = v.style(muted_style(p, 12.0)); let s2 = v.style(btn_secondary_style(p)); let gh = v.style(btn_ghost_style(p))
     v.col("title", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(root_screen_style(p, 24.0)) }) { mut v =>
         v.row("hero", ui.Box { w: .Fill, max_w: 1040.0, gap: 28.0, align: .Center, justify: .Center }) { mut v =>
             v.col("art_panel", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fixed { pt: 360.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.accent_dim), border_w: 1.5, radius: 10.0, clip_children: true }) }) { mut v =>
                 if !s.images.title_img.is_none() { v.image("title_art", ui.Size { w: 460.0, h: 360.0 }, s.images.title_img) }
-                else {
-                    v.col("art_fallback", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, pad: ui.Insets.all(24.0) }) { mut v =>
-                        v.text("crest", "AGE OF TYRANTS", v.style(heading_style(p, 26.0)))
-                        v.text("crest_sub", "Four Ages · Eight Banners · War Beasts", muted_st)
-                    }
-                }
+                else { v.col("art_fallback", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 10.0, pad: ui.Insets.all(24.0) }) { mut v => v.text("crest", "AGE OF TYRANTS", v.style(heading_style(p, 26.0))); v.text("crest_sub", "Four Ages · Eight Banners · War Beasts", ms) } }
             }
             v.col("menu_card", ui.Box { w: .Fixed { pt: 420.0 }, gap: 14.0, style: v.style(panel_style(p)) }) { mut v =>
-                v.text("heading", "Age of Tyrants", v.style(heading_style(p, 40.0)))
-                v.describe_heading()
+                v.text("heading", "Age of Tyrants", v.style(heading_style(p, 40.0))); v.describe_heading()
                 v.text("tagline", "Raise a walled town through four ages and lead armoured dinosaurs to war.", v.style(body_style(p, 15.0)))
                 if s.status_banner.len() > 0u64 { v.text("status_banner", s.status_banner.clone(), v.style(badge_style(p.warn_bg, p.warn, p.accent_dim))) }
-                v.col("primary_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_styled("skirmish", "Skirmish", v.style(btn_primary_style(p)), .GoPlace(.Setup))
-                    v.button_styled("watch", "Watch a Battle", sec_st, .GoPlace(.WatchSetup))
-                    v.button_styled("online", "Play with Friends", sec_st, .GoPlace(.OnlineFind))
-                    v.button_styled("saves", "Saved Battles", sec_st, .GoPlace(.Saves))
-                }
-                v.row("utility_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.button_styled("tree", "Tech Tree", ghost_st, .OpenDialog(.TechTree))
-                    v.button_styled("help", "Guide", ghost_st, .OpenDialog(.Help))
-                    v.button_styled("mute", if s.muted { "Unmute" } else { "Mute" }, ghost_st, .ToggleMute)
-                    v.button_styled("quit", "Quit", ghost_st, .Quit)
-                }
-                v.text("foot", "Native GPU Client · Deterministic Lockstep", muted_st)
+                v.col("primary_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v => v.button_styled("skirmish", "Skirmish", v.style(btn_primary_style(p)), .GoPlace(.Setup)); v.button_styled("watch", "Watch a Battle", s2, .GoPlace(.WatchSetup)); v.button_styled("online", "Play with Friends", s2, .GoPlace(.OnlineFind)); v.button_styled("saves", "Saved Battles", s2, .GoPlace(.Saves)) }
+                v.row("utility_actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v => v.button_styled("tree", "Tech Tree", gh, .OpenDialog(.TechTree)); v.button_styled("help", "Guide", gh, .OpenDialog(.Help)); v.button_styled("mute", if s.muted { "Unmute" } else { "Mute" }, gh, .ToggleMute); v.button_styled("quit", "Quit", gh, .Quit) }
+                v.text("foot", "Native GPU Client · Deterministic Lockstep", ms)
             }
         }
     }
 }
 
-// ---- Skirmish & Watch Setup Screen
 pub fn draw_setup_screen(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    let is_watch = s.place == .WatchSetup || s.setup.watch_mode
-    let p = active_theme_palette(s)
-    let card_st = v.style(card_style(p))
-    let sec_st = v.style(heading_style(p, 15.0))
-    let body_st = v.style(body_style(p, 13.0))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let primary_st = v.style(btn_primary_style(p))
-    let secondary_st = v.style(btn_secondary_style(p))
-    let active_st = v.style(btn_active_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-    let danger_st = v.style(btn_danger_style(p))
-    let chosen_fid = active_setup_faction(s)
-    let fdef = tyrants.sim.faction_def(chosen_fid)
-    let fcol = color_from_hex(fdef.color)
-    let udef = tyrants.sim.unit_def(fdef.unique)
-    let fimg = s.images.faction_img(chosen_fid)
-
+    let is_w = s.place == .WatchSetup || s.setup.watch_mode; let p = active_theme_palette(s); let card = v.style(card_style(p)); let sec = v.style(heading_style(p, 15.0)); let body = v.style(body_style(p, 13.0)); let mut_s = v.style(muted_style(p, 12.0))
+    let pri = v.style(btn_primary_style(p)); let s2 = v.style(btn_secondary_style(p)); let on = v.style(btn_active_style(p)); let off = v.style(btn_ghost_style(p)); let del = v.style(btn_danger_style(p))
+    let fid = active_setup_faction(s); let fd = tyrants.sim.faction_def(fid); let fcol = color_from_hex(fd.color); let ud = tyrants.sim.unit_def(fd.unique); let fimg = s.images.faction_img(fid)
     v.col("setup", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: v.style(root_screen_style(p, 20.0)) }) { mut v =>
         v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-            v.text("heading", if is_watch { "Watch a Battle" } else { "Choose Your Banner" }, v.style(heading_style(p, 24.0)))
-            v.describe_heading()
-            v.row("mode_tabs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                v.button_styled("mode_play", "Play", if !is_watch { active_st } else { ghost_st }, .GoPlace(.Setup))
-                v.button_styled("mode_watch", "Watch", if is_watch { active_st } else { ghost_st }, .GoPlace(.WatchSetup))
-                v.button_styled("back", "Back", ghost_st, .GoPlace(.Title))
-            }
+            v.text("heading", if is_w { "Watch a Battle" } else { "Choose Your Banner" }, v.style(heading_style(p, 24.0))); v.describe_heading()
+            v.row("mode_tabs", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => v.button_styled("mode_play", "Play", if !is_w { on } else { off }, .GoPlace(.Setup)); v.button_styled("mode_watch", "Watch", if is_w { on } else { off }, .GoPlace(.WatchSetup)); v.button_styled("back", "Back", off, .GoPlace(.Title)) }
         }
         v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-            v.scroll("left_col", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fill, gap: 12.0, style: card_st }) { mut v =>
-                v.text("fac_title", "Banners", sec_st)
+            v.scroll("left_col", ui.Box { w: .Fixed { pt: 460.0 }, h: .Fill, gap: 12.0, style: card }) { mut v =>
+                v.text("fac_title", "Banners", sec)
                 v.grid("fac_grid", ui.Box { w: .Fill, gap: 8.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
                     for i in 0..tyrants.sim.FACTION_COUNT {
-                        if tyrants.sim.FactionId.from_index(i) is .Some(fid) {
-                            let fd = tyrants.sim.faction_def(fid)
-                            let tcol = color_from_hex(fd.color)
-                            let tst = if fid == chosen_fid { card_selected_style(p, tcol) }
-                                else { ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.surface_alt), border: .Some(p.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) } }
-                            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0, style: v.style(tst) }) { mut v =>
-                                v.on_click(.PickPlayerFaction(fid))
-                                v.rect("swatch", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(faction_swatch_style(tcol, p.border_strong)) })
-                                v.text("name", fd.name, body_st)
-                            }
+                        if tyrants.sim.FactionId.from_index(i) is .Some(cf) {
+                            let cfd = tyrants.sim.faction_def(cf); let tc = color_from_hex(cfd.color)
+                            let tst = if cf == fid { card_selected_style(p, tc) } else { ui.Style { bg: .Some(p.bg), hover_bg: .Some(p.surface_alt), border: .Some(p.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) } }
+                            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0, style: v.style(tst) }) { mut v => v.on_click(.PickPlayerFaction(cf)); v.rect("swatch", ui.Box { w: .Fixed { pt: 14.0 }, h: .Fixed { pt: 14.0 }, style: v.style(faction_swatch_style(tc, p.border_strong)) }); v.text("name", cfd.name, body) }
                         }
                     }
                 }
                 v.col("fac_lore", ui.Box { w: .Fill, gap: 10.0, style: v.style(ui.Style { bg: .Some(p.bg), border: .Some(fcol), border_w: 1.5, radius: 8.0, pad: ui.Insets.all(12.0) }) }) { mut v =>
                     v.row("lore_top", ui.Box { w: .Fill, gap: 12.0, align: .Center }) { mut v =>
                         v.col("portrait_wrap", ui.Box { w: .Fixed { pt: 104.0 }, h: .Fixed { pt: 104.0 }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(fcol), border_w: 1.0, radius: 6.0, clip_children: true }) }) { mut v =>
-                            if !fimg.is_none() { v.image("faction_art", ui.Size { w: 104.0, h: 104.0 }, fimg) }
-                            else { v.rect("portrait_swatch", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: v.style(faction_swatch_style(fcol, p.text)) }) }
+                            if !fimg.is_none() { v.image("faction_art", ui.Size { w: 104.0, h: 104.0 }, fimg) } else { v.rect("portrait_swatch", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 }, style: v.style(faction_swatch_style(fcol, p.text)) }) }
                         }
-                        v.col("lore_meta", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                            v.text("fac_name", fdef.name, v.style(heading_style(p, 19.0)))
-                            v.text("fac_leader", "Led by ${tyrants.sim.leader_name(chosen_fid)}", muted_st)
-                            v.text("fac_motto", "\"${fdef.motto}\"", body_st)
-                        }
+                        v.col("lore_meta", ui.Box { w: .Fill, gap: 4.0 }) { mut v => v.text("fac_name", fd.name, v.style(heading_style(p, 19.0))); v.text("fac_leader", "Led by ${tyrants.sim.leader_name(fid)}", mut_s); v.text("fac_motto", "\"${fd.motto}\"", body) }
                     }
-                    v.col("perks", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                        v.text("perks_hdr", "Strengths", sec_st)
-                        for i in 0..fdef.perks.len() { v.text("perk_${i}", "• ${fdef.perks[i]}", body_st) }
-                    }
-                    v.col("unique_unit", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                        v.text("uu_hdr", "Unique Unit: ${udef.name}", sec_st)
-                        v.text("uu_desc", udef.desc, body_st)
-                        v.text("uu_stats", "HP ${udef.hp.to_i32()} · Atk ${udef.atk.to_i32()} · Range ${udef.range.to_i32()} · Cost ${format_cost_str(udef.cost)}", muted_st)
-                    }
-                    v.col("unique_tech", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                        v.text("ut_hdr", "Banner Tech: ${fdef.tech.name}", sec_st)
-                        v.text("ut_desc", fdef.tech.desc, muted_st)
-                    }
+                    v.col("perks", ui.Box { w: .Fill, gap: 3.0 }) { mut v => v.text("perks_hdr", "Strengths", sec); for i in 0..fd.perks.len() { v.text("perk_${i}", "• ${fd.perks[i]}", body) } }
+                    v.col("unique_unit", ui.Box { w: .Fill, gap: 3.0 }) { mut v => v.text("uu_hdr", "Unique Unit: ${ud.name}", sec); v.text("uu_desc", ud.desc, body); v.text("uu_stats", "HP ${ud.hp.to_i32()} · Atk ${ud.atk.to_i32()} · Range ${ud.range.to_i32()} · Cost ${format_cost_str(ud.cost)}", mut_s) }
+                    v.col("unique_tech", ui.Box { w: .Fill, gap: 2.0 }) { mut v => v.text("ut_hdr", "Banner Tech: ${fd.tech.name}", sec); v.text("ut_desc", fd.tech.desc, mut_s) }
                 }
             }
-            v.scroll("right_col", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: card_st }) { mut v =>
-                v.text("map_hdr", "Map", sec_st)
-                v.row("map_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v => draw_map_buttons(s.setup.map, "map_", active_st, ghost_st, mut v) }
-                v.text("map_desc", tyrants.sim.map_def(s.setup.map).desc, muted_st)
+            v.scroll("right_col", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: card }) { mut v =>
+                v.text("map_hdr", "Map", sec); v.row("map_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v => draw_map_buttons(s.setup.map, "map_", on, off, mut v) }; v.text("map_desc", tyrants.sim.map_def(s.setup.map).desc, mut_s)
                 v.row("opts_row", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
                     v.col("size_col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                        v.text("size_hdr", "Map Size", sec_st)
-                        v.row("size_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            let sizes: [tyrants.sim.MapSizeId; 3] = [.Small, .Standard, .Large]
-                            for i in 0..3u64 { v.button_styled("sz_${i}", tyrants.sim.map_size_def(sizes[i]).name, if s.setup.size == sizes[i] { active_st } else { ghost_st }, .SetSize(sizes[i])) }
-                        }
-                        v.text("size_desc", tyrants.sim.map_size_def(s.setup.size).desc, muted_st)
+                        v.text("size_hdr", "Map Size", sec); v.row("size_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v => let szs: [tyrants.sim.MapSizeId; 3] = [.Small, .Standard, .Large]; for i in 0..3u64 { v.button_styled("sz_${i}", tyrants.sim.map_size_def(szs[i]).name, if s.setup.size == szs[i] { on } else { off }, .SetSize(szs[i])) } }
+                        v.text("size_desc", tyrants.sim.map_size_def(s.setup.size).desc, mut_s)
                     }
                     v.col("start_col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                        v.text("start_hdr", "Starting Resources", sec_st)
-                        v.row("start_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                            let starts: [tyrants.sim.StartId; 3] = [.Standard, .High, .Tyrant]
-                            for i in 0..3u64 { v.button_styled("st_${i}", start_label(starts[i]), if s.setup.start == starts[i] { active_st } else { ghost_st }, .SetStart(starts[i])) }
-                        }
-                        v.text("start_desc", start_desc(s.setup.start), muted_st)
+                        v.text("start_hdr", "Starting Resources", sec); v.row("start_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v => let sts: [tyrants.sim.StartId; 3] = [.Standard, .High, .Tyrant]; for i in 0..3u64 { v.button_styled("st_${i}", start_label(sts[i]), if s.setup.start == sts[i] { on } else { off }, .SetStart(sts[i])) } }
+                        v.text("start_desc", start_desc(s.setup.start), mut_s)
                     }
                 }
                 v.row("seed_speed_row", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
-                    v.row("seed_box", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-                        v.text("seed_lbl", "Seed: ${s.setup.seed}", body_st)
-                        v.button_styled("roll_seed", "Roll", secondary_st, .RollSeed)
-                    }
-                    v.row("speed_box", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
-                        v.text("speed_lbl", "Speed", sec_st)
-                        let speeds: [f64; 4] = [1.0, 1.5, 2.0, 3.0]
-                        for i in 0..4u64 { v.button_styled("spd_${i}", speed_label(speeds[i]), if std.f64.abs(s.setup.speed - speeds[i]) < 0.05 { active_st } else { ghost_st }, .SetSpeed(speeds[i])) }
-                    }
+                    v.row("seed_box", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v => v.text("seed_lbl", "Seed: ${s.setup.seed}", body); v.button_styled("roll_seed", "Roll", s2, .RollSeed) }
+                    v.row("speed_box", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v => v.text("speed_lbl", "Speed", sec); let spds: [f64; 4] = [1.0, 1.5, 2.0, 3.0]; for i in 0..4u64 { v.button_styled("spd_${i}", speed_label(spds[i]), if std.f64.abs(s.setup.speed - spds[i]) < 0.05 { on } else { off }, .SetSpeed(spds[i])) } }
                 }
-                v.row("seats_hdr_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                    v.text("seats_hdr", "Players (${s.setup.seats.len()} / 6)", sec_st)
-                    if s.setup.seats.len() < 6u64 { v.button_styled("add_seat", "Add Player", secondary_st, .AddSeat) }
-                }
+                v.row("seats_hdr_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v => v.text("seats_hdr", "Players (${s.setup.seats.len()} / 6)", sec); if s.setup.seats.len() < 6u64 { v.button_styled("add_seat", "Add Player", s2, .AddSeat) } }
                 let row_st = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(10.0, 6.0)))
                 v.col("seats_list", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                     for i in 0..s.setup.seats.len() {
-                        let seat = s.setup.seats[i]
-                        let sd = tyrants.sim.faction_def(seat.faction)
+                        let seat = s.setup.seats[i]; let sd = tyrants.sim.faction_def(seat.faction)
                         v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0, style: row_st }) { mut v =>
-                            v.row("who", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                                v.rect("sw", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(faction_swatch_style(color_from_hex(sd.color), p.border_strong)) })
-                                v.text("nm", seat.name.clone(), body_st)
-                                if seat.is_human { v.text("you_badge", "You", v.style(badge_style(p.accent_soft, p.accent, p.accent))) }
-                            }
-                            v.row("ctrls", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                                v.button_styled("fac", sd.name, ghost_st, .CycleSeatFaction(i))
-                                v.button_styled("team", "Side ${seat.team}", ghost_st, .CycleSeatTeam(i))
-                                if !seat.is_human { v.button_styled("ai", tyrants.sim.difficulty_def(seat.ai).name, secondary_st, .CycleSeatAi(i)) }
-                                if !seat.is_human && s.setup.seats.len() > 2u64 { v.button_styled("remove", "Remove", danger_st, .RemoveSeat(i)) }
-                            }
+                            v.row("who", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v => v.rect("sw", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(faction_swatch_style(color_from_hex(sd.color), p.border_strong)) }); v.text("nm", seat.name.clone(), body); if seat.is_human { v.text("you_badge", "You", v.style(badge_style(p.accent_soft, p.accent, p.accent))) } }
+                            v.row("ctrls", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v => v.button_styled("fac", sd.name, off, .CycleSeatFaction(i)); v.button_styled("team", "Side ${seat.team}", off, .CycleSeatTeam(i)); if !seat.is_human { v.button_styled("ai", tyrants.sim.difficulty_def(seat.ai).name, s2, .CycleSeatAi(i)) }; if !seat.is_human && s.setup.seats.len() > 2u64 { v.button_styled("remove", "Remove", del, .RemoveSeat(i)) } }
                         }
                     }
                 }
                 if !s.setup.has_opposing_teams() { v.text("foe_warn", "Put the players on at least two sides.", v.style(badge_style(p.warn_bg, p.warn, p.warn))) }
-                v.row("cta_row", ui.Box { w: .Fill, justify: .End, align: .Center, gap: 10.0 }) { mut v =>
-                    if is_watch { v.button_styled("launch_watch", "Watch Battle", primary_st, .LaunchWatch) }
-                    else { v.button_styled("launch_skirmish", "Begin Battle", primary_st, .LaunchSkirmish) }
-                }
+                v.row("cta_row", ui.Box { w: .Fill, justify: .End, align: .Center, gap: 10.0 }) { mut v => if is_w { v.button_styled("launch_watch", "Watch Battle", pri, .LaunchWatch) } else { v.button_styled("launch_skirmish", "Begin Battle", pri, .LaunchSkirmish) } }
             }
         }
     }
 }
 
-// ---- Saved Battles Screen
 pub fn draw_saves_screen(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    let p = active_theme_palette(s)
-    let body_st = v.style(body_style(p, 13.5))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let primary_st = v.style(btn_primary_style(p))
-    let danger_st = v.style(btn_danger_style(p))
-    let row_st = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(14.0, 10.0)))
-
+    let p = active_theme_palette(s); let body = v.style(body_style(p, 13.5)); let mut_s = v.style(muted_style(p, 12.0)); let pri = v.style(btn_primary_style(p)); let del = v.style(btn_danger_style(p)); let row_st = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(14.0, 10.0)))
     v.col("saves", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: v.style(root_screen_style(p, 24.0)) }) { mut v =>
-        v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.text("heading", "Saved Battles", v.style(heading_style(p, 26.0)))
-            v.describe_heading()
-            v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                v.button_styled("refresh", "Refresh", v.style(btn_secondary_style(p)), .RefreshSaves)
-                v.button_styled("back", "Back", v.style(btn_ghost_style(p)), .GoPlace(.Title))
-            }
-        }
+        v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v => v.text("heading", "Saved Battles", v.style(heading_style(p, 26.0))); v.describe_heading(); v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v => v.button_styled("refresh", "Refresh", v.style(btn_secondary_style(p)), .RefreshSaves); v.button_styled("back", "Back", v.style(btn_ghost_style(p)), .GoPlace(.Title)) } }
         if s.status_banner.len() > 0u64 { v.text("banner", s.status_banner.clone(), v.style(badge_style(p.warn_bg, p.warn, p.accent_dim))) }
         v.scroll("list_wrap", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: v.style(card_style(p)) }) { mut v =>
-            if s.saves.len() == 0u64 { v.text("empty", "No saved battles yet. During a battle, open the game menu and choose Save Battle.", muted_st) }
-            else {
-                for i in 0..s.saves.len() {
-                    let e = s.saves[i]
-                    v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
-                        v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                            v.text("name", e.name.clone(), body_st)
-                            v.text("detail", "${e.map_name} · ${fmt_clock(e.time_sec, false)} · ${e.players} players", muted_st)
-                        }
-                        v.row("btns", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                            v.button_styled("load", "Load", primary_st, .LoadSavePath(e.path.clone()))
-                            v.button_styled("delete", "Delete", danger_st, .DeleteSavePath(e.path.clone()))
-                        }
-                    }
-                }
-            }
+            if s.saves.len() == 0u64 { v.text("empty", "No saved battles yet. During a battle, open the game menu and choose Save Battle.", mut_s) }
+            else { for i in 0..s.saves.len() { let e = s.saves[i]; v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v => v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v => v.text("name", e.name.clone(), body); v.text("detail", "${e.map_name} · ${fmt_clock(e.time_sec, false)} · ${e.players} players", mut_s) }; v.row("btns", ui.Box { w: .Hug, gap: 8.0 }) { mut v => v.button_styled("load", "Load", pri, .LoadSavePath(e.path.clone())); v.button_styled("delete", "Delete", del, .DeleteSavePath(e.path.clone())) } } } }
         }
     }
 }
 
-// ---- Online Find Rooms Screen
 pub fn draw_online_find_screen(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    let p = active_theme_palette(s)
-    let card_st = v.style(card_style(p))
-    let sec_st = v.style(heading_style(p, 15.0))
-    let body_st = v.style(body_style(p, 13.0))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let primary_st = v.style(btn_primary_style(p))
-    let secondary_st = v.style(btn_secondary_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-    let f_st = v.style(field_style(p))
-    let row_st = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(12.0, 8.0)))
-
+    let p = active_theme_palette(s); let card = v.style(card_style(p)); let sec = v.style(heading_style(p, 15.0)); let body = v.style(body_style(p, 13.0)); let mut_s = v.style(muted_style(p, 12.0)); let pri = v.style(btn_primary_style(p)); let s2 = v.style(btn_secondary_style(p)); let off = v.style(btn_ghost_style(p)); let fst = v.style(field_style(p)); let row = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(12.0, 8.0)))
     v.col("online_find", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: v.style(root_screen_style(p, 24.0)) }) { mut v =>
-        v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.text("heading", "Play with Friends", v.style(heading_style(p, 26.0)))
-            v.describe_heading()
-            v.button_styled("back", "Back", ghost_st, .GoPlace(.Title))
-        }
-        v.col("controls_card", ui.Box { w: .Fill, gap: 10.0, style: card_st }) { mut v =>
+        v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v => v.text("heading", "Play with Friends", v.style(heading_style(p, 26.0))); v.describe_heading(); v.button_styled("back", "Back", off, .GoPlace(.Title)) }
+        v.col("controls_card", ui.Box { w: .Fill, gap: 10.0, style: card }) { mut v =>
             v.row("conn_row", ui.Box { w: .Fill, gap: 12.0, align: .End }) { mut v =>
-                v.col("server_col", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
-                    v.text("server_lbl", "Server Address", muted_st)
-                    v.field("server_url", "Server address", s.online.server_url.clone(), ui.FieldSpec { w: .Fill, style: f_st }, { move txt => .SetServerUrl(move txt) })
-                }
-                v.col("name_col", ui.Box { w: .Fixed { pt: 220.0 }, gap: 4.0 }) { mut v =>
-                    v.text("name_lbl", "Your Name", muted_st)
-                    v.field("player_name", "Your name", s.online.player_name.clone(), ui.FieldSpec { w: .Fill, style: f_st }, { move txt => .SetPlayerName(move txt) })
-                }
-                v.button_styled("open_room", "Open a Room", primary_st, .OnlineOpenRoom)
-                v.button_styled("refresh_rooms", "Refresh Rooms", secondary_st, .OnlineConnect)
+                v.col("server_col", ui.Box { w: .Fill, gap: 4.0 }) { mut v => v.text("server_lbl", "Server Address", mut_s); v.field("server_url", "Server address", s.online.server_url.clone(), ui.FieldSpec { w: .Fill, style: fst }, { move t => .SetServerUrl(move t) }) }
+                v.col("name_col", ui.Box { w: .Fixed { pt: 220.0 }, gap: 4.0 }) { mut v => v.text("name_lbl", "Your Name", mut_s); v.field("player_name", "Your name", s.online.player_name.clone(), ui.FieldSpec { w: .Fill, style: fst }, { move t => .SetPlayerName(move t) }) }
+                v.button_styled("open_room", "Open a Room", pri, .OnlineOpenRoom); v.button_styled("refresh_rooms", "Refresh Rooms", s2, .OnlineConnect)
             }
             v.row("code_row", ui.Box { w: .Fill, gap: 10.0, align: .End }) { mut v =>
-                v.col("code_col", ui.Box { w: .Fixed { pt: 220.0 }, gap: 4.0 }) { mut v =>
-                    v.text("code_lbl", "Room Code", muted_st)
-                    v.field("join_code", "Room code", s.online.join_code.clone(), ui.FieldSpec { w: .Fill, style: f_st }, { move txt => .SetJoinCode(move txt) })
-                }
-                v.button_styled("join_code_btn", "Join", secondary_st, .OnlineJoinRoom(s.online.join_code.clone()))
-                v.button_styled("watch_code_btn", "Watch", ghost_st, .OnlineWatchRoom(s.online.join_code.clone()))
+                v.col("code_col", ui.Box { w: .Fixed { pt: 220.0 }, gap: 4.0 }) { mut v => v.text("code_lbl", "Room Code", mut_s); v.field("join_code", "Room code", s.online.join_code.clone(), ui.FieldSpec { w: .Fill, style: fst }, { move t => .SetJoinCode(move t) }) }
+                v.button_styled("join_code_btn", "Join", s2, .OnlineJoinRoom(s.online.join_code.clone())); v.button_styled("watch_code_btn", "Watch", off, .OnlineWatchRoom(s.online.join_code.clone()))
             }
-            if s.online.error_text.len() > 0u64 { v.text("err", s.online.error_text.clone(), v.style(badge_style(p.danger_bg, p.danger, p.danger))) }
-            else if s.online.status_text.len() > 0u64 { v.text("status", s.online.status_text.clone(), v.style(badge_style(p.ok_bg, p.ok, p.ok))) }
+            if s.online.error_text.len() > 0u64 { v.text("err", s.online.error_text.clone(), v.style(badge_style(p.danger_bg, p.danger, p.danger))) } else if s.online.status_text.len() > 0u64 { v.text("status", s.online.status_text.clone(), v.style(badge_style(p.ok_bg, p.ok, p.ok))) }
         }
-        v.col("rooms_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
-            v.text("rooms_hdr", "Open Rooms (${s.online.open_rooms.len()})", sec_st)
+        v.col("rooms_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card }) { mut v =>
+            v.text("rooms_hdr", "Open Rooms (${s.online.open_rooms.len()})", sec)
             v.scroll("rooms_list", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
-                if s.online.open_rooms.len() == 0u64 { v.text("empty", "No rooms listed yet. Press Refresh Rooms, or open a new room and share its code.", muted_st) }
-                else {
-                    for i in 0..s.online.open_rooms.len() {
-                        let r = s.online.open_rooms[i]
-                        let b_st = match r.now { .Open => badge_style(p.ok_bg, p.ok, p.ok), .Full => badge_style(p.warn_bg, p.warn, p.warn), .Begun => badge_style(p.accent_soft, p.accent, p.accent_dim) }
-                        v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, style: row_st }) { mut v =>
-                            v.row("room_meta", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                                v.text("code", r.code.clone(), sec_st); v.text("host", r.host.clone(), body_st)
-                                v.text("map", room_map_name(r.map), muted_st); v.text("seats", "${r.n} / 6 seats", muted_st)
-                                v.text("state", room_now_label(r.now, r.run), v.style(b_st))
-                            }
-                            v.row("room_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
-                                if r.now == .Open { v.button_styled("join", "Join", primary_st, .OnlineJoinRoom(r.code.clone())) }
-                                v.button_styled("watch", "Watch", ghost_st, .OnlineWatchRoom(r.code.clone()))
-                            }
-                        }
-                    }
-                }
+                if s.online.open_rooms.len() == 0u64 { v.text("empty", "No rooms listed yet. Press Refresh Rooms, or open a new room and share its code.", mut_s) }
+                else { for i in 0..s.online.open_rooms.len() { let r = s.online.open_rooms[i]; let bs = match r.now { .Open => badge_style(p.ok_bg, p.ok, p.ok), .Full => badge_style(p.warn_bg, p.warn, p.warn), .Begun => badge_style(p.accent_soft, p.accent, p.accent_dim) }; v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, style: row }) { mut v => v.row("room_meta", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v => v.text("code", r.code.clone(), sec); v.text("host", r.host.clone(), body); v.text("map", room_map_name(r.map), mut_s); v.text("seats", "${r.n} / 6 seats", mut_s); v.text("state", room_now_label(r.now, r.run), v.style(bs)) }; v.row("room_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v => if r.now == .Open { v.button_styled("join", "Join", pri, .OnlineJoinRoom(r.code.clone())) }; v.button_styled("watch", "Watch", off, .OnlineWatchRoom(r.code.clone())) } } } }
             }
         }
     }
 }
 
-// ---- Online Battle Room / Lobby Screen
 pub fn draw_online_room_screen(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    let p = active_theme_palette(s)
-    let card_st = v.style(card_style(p))
-    let body_st = v.style(body_style(p, 13.0))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let primary_st = v.style(btn_primary_style(p))
-    let secondary_st = v.style(btn_secondary_style(p))
-    let active_st = v.style(btn_active_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-    let danger_st = v.style(btn_danger_style(p))
-    let ok_st = v.style(badge_style(p.ok_bg, p.ok, p.ok))
-    let warn_st = v.style(badge_style(p.warn_bg, p.warn, p.warn))
-    let row_st = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(12.0, 8.0)))
-
+    let p = active_theme_palette(s); let card = v.style(card_style(p)); let body = v.style(body_style(p, 13.0)); let mut_s = v.style(muted_style(p, 12.0)); let pri = v.style(btn_primary_style(p)); let s2 = v.style(btn_secondary_style(p)); let on = v.style(btn_active_style(p)); let off = v.style(btn_ghost_style(p)); let del = v.style(btn_danger_style(p)); let ok = v.style(badge_style(p.ok_bg, p.ok, p.ok)); let warn = v.style(badge_style(p.warn_bg, p.warn, p.warn)); let row = v.style(box_style(p.bg, p.border, 8.0, ui.Insets.xy(12.0, 8.0)))
     v.col("online_room", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: v.style(root_screen_style(p, 24.0)) }) { mut v =>
         v.row("header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-            v.row("title_group", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v =>
-                v.text("heading", "Battle Room", v.style(heading_style(p, 26.0)))
-                v.describe_heading()
-                v.text("code_badge", "Code: ${if s.online.room_code.len() > 0u64 { s.online.room_code.clone() } else { "-----" }}", v.style(badge_style(p.accent_soft, p.accent, p.accent)))
-                if s.online.is_watching { v.text("watch_badge", "Watching", warn_st) }
-            }
-            v.button_styled("leave", "Leave Room", danger_st, .OnlineLeaveRoom)
+            v.row("title_group", ui.Box { w: .Hug, align: .Center, gap: 12.0 }) { mut v => v.text("heading", "Battle Room", v.style(heading_style(p, 26.0))); v.describe_heading(); v.text("code_badge", "Code: ${if s.online.room_code.len() > 0u64 { s.online.room_code.clone() } else { "-----" }}", v.style(badge_style(p.accent_soft, p.accent, p.accent))); if s.online.is_watching { v.text("watch_badge", "Watching", warn) } }
+            v.button_styled("leave", "Leave Room", del, .OnlineLeaveRoom)
         }
-        if s.online.error_text.len() > 0u64 { v.text("err", s.online.error_text.clone(), v.style(badge_style(p.danger_bg, p.danger, p.danger))) }
-        else if s.online.status_text.len() > 0u64 { v.text("status", s.online.status_text.clone(), muted_st) }
-
-        v.row("settings_card", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0, style: card_st }) { mut v =>
-            v.row("summary", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
-                v.text("s_map", "Map: ${tyrants.sim.map_def(s.online.map).name}", body_st)
-                v.text("s_size", "Size: ${tyrants.sim.map_size_def(s.online.size).name}", body_st)
-                v.text("s_start", "Start: ${start_label(s.online.start)}", body_st)
-                v.text("s_speed", "Speed: ${speed_label(s.online.speed)}", body_st)
-                v.text("s_seed", "Seed: ${s.online.seed}", muted_st)
-            }
-            if s.online.is_host { v.row("host_pickers", ui.Box { w: .Hug, gap: 6.0 }) { mut v => draw_map_buttons(s.online.map, "hm_", active_st, ghost_st, mut v) } }
+        if s.online.error_text.len() > 0u64 { v.text("err", s.online.error_text.clone(), v.style(badge_style(p.danger_bg, p.danger, p.danger))) } else if s.online.status_text.len() > 0u64 { v.text("status", s.online.status_text.clone(), mut_s) }
+        v.row("settings_card", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0, style: card }) { mut v =>
+            v.row("summary", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v => v.text("s_map", "Map: ${tyrants.sim.map_def(s.online.map).name}", body); v.text("s_size", "Size: ${tyrants.sim.map_size_def(s.online.size).name}", body); v.text("s_start", "Start: ${start_label(s.online.start)}", body); v.text("s_speed", "Speed: ${speed_label(s.online.speed)}", body); v.text("s_seed", "Seed: ${s.online.seed}", mut_s) }
+            if s.online.is_host { v.row("host_pickers", ui.Box { w: .Hug, gap: 6.0 }) { mut v => draw_map_buttons(s.online.map, "hm_", on, off, mut v) } }
         }
-        v.col("seats_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card_st }) { mut v =>
+        v.col("seats_card", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: card }) { mut v =>
             v.row("seats_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
                 v.text("seats_hdr", "Players (${s.online.seats_display.len()} / 6)", v.style(heading_style(p, 15.0)))
-                v.row("seat_actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                    if !s.online.is_watching { v.button_styled("my_fac", "Change Banner", secondary_st, .OnlineCycleFaction); v.button_styled("my_team", "Change Side", secondary_st, .OnlineCycleTeam) }
-                    if s.online.is_host && s.online.seats_display.len() < 6u64 { v.button_styled("add_cpu", "Add Computer", secondary_st, .OnlineAddComputer) }
-                }
+                v.row("seat_actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v => if !s.online.is_watching { v.button_styled("my_fac", "Change Banner", s2, .OnlineCycleFaction); v.button_styled("my_team", "Change Side", s2, .OnlineCycleTeam) }; if s.online.is_host && s.online.seats_display.len() < 6u64 { v.button_styled("add_cpu", "Add Computer", s2, .OnlineAddComputer) } }
             }
             v.scroll("seats_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
                 for i in 0..s.online.seats_display.len() {
-                    let seat = s.online.seats_display[i]
-                    let fd = tyrants.sim.faction_def(seat.f)
+                    let seat = s.online.seats_display[i]; let fd = tyrants.sim.faction_def(seat.f)
                     let nm = match seat.k { .Cpu => "Computer", .Human => match seat.n { .Some(x) => if x.len() > 0u64 { x.clone() } else { "Player" }, .None => "Player" } }
-                    v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, style: row_st }) { mut v =>
-                        v.row("who", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                            v.rect("sw", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(faction_swatch_style(color_from_hex(fd.color), p.border_strong)) })
-                            v.text("nm", nm, body_st); v.text("fac", fd.name, muted_st); v.text("side", "Side ${seat.m}", muted_st)
-                            match seat.k {
-                                .Cpu => v.text("diff", tyrants.sim.difficulty_def(seat.d ?? .Normal).name, warn_st)
-                                .Human => v.text("rdy", if seat.r { "Ready" } else { "Choosing" }, if seat.r { ok_st } else { warn_st })
-                            }
-                        }
-                        if s.online.is_host && i > 0u64 { v.button_styled("rm", "Remove", danger_st, .OnlineRemoveSeat(i)) }
+                    v.row_ix(i, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, style: row }) { mut v =>
+                        v.row("who", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v => v.rect("sw", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: v.style(faction_swatch_style(color_from_hex(fd.color), p.border_strong)) }); v.text("nm", nm, body); v.text("fac", fd.name, mut_s); v.text("side", "Side ${seat.m}", mut_s); match seat.k { .Cpu => v.text("diff", tyrants.sim.difficulty_def(seat.d ?? .Normal).name, warn), .Human => v.text("rdy", if seat.r { "Ready" } else { "Choosing" }, if seat.r { ok } else { warn }) } }
+                        if s.online.is_host && i > 0u64 { v.button_styled("rm", "Remove", del, .OnlineRemoveSeat(i)) }
                     }
                 }
             }
-            if s.online.viewers_display.len() > 0u64 {
-                let names: str = ""
-                for i in 0..s.online.viewers_display.len() {
-                    if i > 0u64 { names.push(", ") }
-                    names.push(if s.online.viewers_display[i].n.len() > 0u64 { s.online.viewers_display[i].n.clone() } else { "Viewer" })
-                }
-                v.text("watchers", "Watching: ${names}", muted_st)
-            }
+            if s.online.viewers_display.len() > 0u64 { let nms: str = ""; for i in 0..s.online.viewers_display.len() { if i > 0u64 { nms.push(", ") }; nms.push(if s.online.viewers_display[i].n.len() > 0u64 { s.online.viewers_display[i].n.clone() } else { "Viewer" }) }; v.text("watchers", "Watching: ${nms}", mut_s) }
         }
         v.row("footer", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-            if s.online.why_not_start.len() > 0u64 { v.text("why_not", s.online.why_not_start.clone(), warn_st) } else { v.space() }
-            v.row("cta", ui.Box { w: .Hug, gap: 10.0 }) { mut v =>
-                if !s.online.is_watching && !s.online.is_host { v.button_styled("toggle_ready", if s.online.ready { "Not Ready" } else { "Ready" }, if s.online.ready { secondary_st } else { primary_st }, .OnlineToggleReady) }
-                if s.online.is_host { v.button_styled("start_match", "Start Battle", if s.online.can_start { primary_st } else { ghost_st }, .OnlineStartMatch) }
-            }
+            if s.online.why_not_start.len() > 0u64 { v.text("why_not", s.online.why_not_start.clone(), warn) } else { v.space() }
+            v.row("cta", ui.Box { w: .Hug, gap: 10.0 }) { mut v => if !s.online.is_watching && !s.online.is_host { v.button_styled("toggle_ready", if s.online.ready { "Not Ready" } else { "Ready" }, if s.online.ready { s2 } else { pri }, .OnlineToggleReady) }; if s.online.is_host { v.button_styled("start_match", "Start Battle", if s.online.can_start { pri } else { off }, .OnlineStartMatch) } }
         }
     }
 }
 
-// ---- Dialog Overlays (Menu, TechTree, Help, End)
 pub fn draw_dialog_overlay(s: ClientUiState, mut v: ui.View<UiMsg>) {
-    if s.dialog == .None { return }
-    let p = active_theme_palette(s)
+    if s.dialog == .None { return }; let p = active_theme_palette(s)
     v.stack("dialog_overlay", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.backdrop), overlay: true, blocks_input: true, pad: ui.Insets.all(24.0) }) }) { mut v =>
         v.describe_dialog()
         match s.dialog {
-            .Menu => draw_menu_dialog(s, p, mut v)
+            .Menu => {
+                let s2 = v.style(btn_secondary_style(p)); let gh = v.style(btn_ghost_style(p))
+                v.col("menu_dialog", ui.Box { w: .Fixed { pt: 420.0 }, gap: 10.0, style: v.style(panel_style(p)) }) { mut v =>
+                    v.text("heading", "Game Menu", v.style(heading_style(p, 24.0))); v.describe_heading(); v.button_styled("resume", "Resume", v.style(btn_primary_style(p)), .CloseDialog)
+                    v.col("save_box", ui.Box { w: .Fill, gap: 6.0 }) { mut v => v.text("save_lbl", "Save Battle", v.style(muted_style(p, 12.0))); v.row("save_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => v.field("save_name", "Save name", s.save_name_input.clone(), ui.FieldSpec { w: .Fill, style: v.style(field_style(p)) }, { move t => .SetSaveName(move t) }); v.button_styled("save_btn", "Save", s2, .SaveCurrentBattle) } }
+                    v.button_styled("saves", "Saved Battles", s2, .GoPlace(.Saves)); v.button_styled("tree", "Tech Tree", s2, .OpenDialog(.TechTree)); v.button_styled("help", "Guide", s2, .OpenDialog(.Help))
+                    v.button_styled("mute", if s.muted { "Unmute Sound" } else { "Mute Sound" }, gh, .ToggleMute); v.button_styled("resign", "Resign", v.style(btn_danger_style(p)), .ResignBattle); v.button_styled("title", "Return to Title", gh, .GoPlace(.Title))
+                }
+            }
             .TechTree => draw_tech_tree_dialog(s, p, mut v)
             .Help => draw_help_dialog(s, p, mut v)
             .End => draw_end_dialog(s, p, mut v)
@@ -415,80 +196,28 @@ pub fn draw_dialog_overlay(s: ClientUiState, mut v: ui.View<UiMsg>) {
     if s.dialog != .End { v.key(ui.KeyIn.Escape, ui.Mods {}, .CloseDialog) }
 }
 
-priv fn draw_menu_dialog(s: ClientUiState, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let sec_st = v.style(btn_secondary_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-    v.col("menu_dialog", ui.Box { w: .Fixed { pt: 420.0 }, gap: 10.0, style: v.style(panel_style(p)) }) { mut v =>
-        v.text("heading", "Game Menu", v.style(heading_style(p, 24.0))); v.describe_heading()
-        v.button_styled("resume", "Resume", v.style(btn_primary_style(p)), .CloseDialog)
-        v.col("save_box", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            v.text("save_lbl", "Save Battle", v.style(muted_style(p, 12.0)))
-            v.row("save_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                v.field("save_name", "Save name", s.save_name_input.clone(), ui.FieldSpec { w: .Fill, style: v.style(field_style(p)) }, { move txt => .SetSaveName(move txt) })
-                v.button_styled("save_btn", "Save", sec_st, .SaveCurrentBattle)
-            }
-        }
-        v.button_styled("saves", "Saved Battles", sec_st, .GoPlace(.Saves))
-        v.button_styled("tree", "Tech Tree", sec_st, .OpenDialog(.TechTree))
-        v.button_styled("help", "Guide", sec_st, .OpenDialog(.Help))
-        v.button_styled("mute", if s.muted { "Unmute Sound" } else { "Mute Sound" }, ghost_st, .ToggleMute)
-        v.button_styled("resign", "Resign", v.style(btn_danger_style(p)), .ResignBattle)
-        v.button_styled("title", "Return to Title", ghost_st, .GoPlace(.Title))
-    }
-}
-
 priv fn draw_tech_tree_dialog(s: ClientUiState, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let age_st = v.style(heading_style(p, 13.5))
-    let bld_st = v.style(body_style(p, 12.5))
-    let item_st = v.style(body_style(p, 11.5))
-    let muted_st = v.style(muted_style(p, 11.0))
-    let active_st = v.style(btn_active_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
-    let cell_st = v.style(box_style(p.bg, p.border, 6.0, ui.Insets.all(6.0)))
-    let fid = s.tech_tree_faction
-    let fdef = tyrants.sim.faction_def(fid)
+    let age_st = v.style(heading_style(p, 13.5)); let bld_st = v.style(body_style(p, 12.5)); let item_st = v.style(body_style(p, 11.5)); let mut_s = v.style(muted_style(p, 11.0))
+    let on = v.style(btn_active_style(p)); let off = v.style(btn_ghost_style(p)); let cell = v.style(box_style(p.bg, p.border, 6.0, ui.Insets.all(6.0)))
+    let fid = s.tech_tree_faction; let fd = tyrants.sim.faction_def(fid); let techs = tyrants.sim.all_tech_defs()
     let blds: [tyrants.sim.BuildingId; 18] = [.Tc, .Barracks, .Range, .Stable, .Aerie, .Siege, .Dock, .Castle, .Shrine, .Blacksmith, .University, .Lumber, .Mill, .Mining, .Market, .Tower, .Wall, .Wonder]
-    let techs = tyrants.sim.all_tech_defs()
     let cols: [ui.GridTrack; 5] = [.Fixed { pt: 120.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-
     v.col("tech_tree", ui.Box { w: .Fill, max_w: 1120.0, h: .Fill, gap: 10.0, style: v.style(panel_style(p)) }) { mut v =>
-        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.text("heading", "Tech Tree — ${fdef.name}", v.style(heading_style(p, 24.0))); v.describe_heading()
-            v.button_styled("close", "Close", v.style(btn_primary_style(p)), .CloseDialog)
-        }
-        v.row("fac_tabs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            for i in 0..tyrants.sim.FACTION_COUNT {
-                if tyrants.sim.FactionId.from_index(i) is .Some(tab_f) { v.button_styled("tab_${i}", tyrants.sim.faction_def(tab_f).name, if tab_f == fid { active_st } else { ghost_st }, .SelectTechFaction(tab_f)) }
-            }
-        }
-        let perks_line = "${fdef.motto}  "
-        for i in 0..fdef.perks.len() { if i > 0u64 { perks_line.push(" · ") }; perks_line.push(fdef.perks[i]) }
-        v.text("perks", perks_line, muted_st)
-        v.grid("age_headers", ui.Box { w: .Fill, gap: 6.0 }, cols) { mut v =>
-            v.text("col_bld", "Building", age_st)
-            for a in 0..4u64 { v.text("col_age_${a}", tyrants.sim.AGES[a], age_st) }
-        }
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v => v.text("heading", "Tech Tree — ${fd.name}", v.style(heading_style(p, 24.0))); v.describe_heading(); v.button_styled("close", "Close", v.style(btn_primary_style(p)), .CloseDialog) }
+        v.row("fac_tabs", ui.Box { w: .Fill, gap: 6.0 }) { mut v => for i in 0..tyrants.sim.FACTION_COUNT { if tyrants.sim.FactionId.from_index(i) is .Some(tf) { v.button_styled("tab_${i}", tyrants.sim.faction_def(tf).name, if tf == fid { on } else { off }, .SelectTechFaction(tf)) } } }
+        let pl = "${fd.motto}  "; for i in 0..fd.perks.len() { if i > 0u64 { pl.push(" · ") }; pl.push(fd.perks[i]) }; v.text("perks", pl, mut_s)
+        v.grid("age_headers", ui.Box { w: .Fill, gap: 6.0 }, cols) { mut v => v.text("col_bld", "Building", age_st); for a in 0..4u64 { v.text("col_age_${a}", tyrants.sim.AGES[a], age_st) } }
         v.scroll("matrix_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
             for bi in 0..18u64 {
-                let bid = blds[bi]
-                let bdef = tyrants.sim.building_def(bid)
-                let units = tyrants.sim.unlocked_units(fid, bid)
+                let bid = blds[bi]; let bd = tyrants.sim.building_def(bid); let units = tyrants.sim.unlocked_units(fid, bid)
                 v.grid("row_${bi}", ui.Box { w: .Fill, gap: 6.0 }, cols) { mut v =>
-                    v.text("bld_name", bdef.name, bld_st)
-                    for age_idx in 0..4u64 {
-                        let age_u8 = age_idx.to_u8()
-                        v.col("age_${age_idx}", ui.Box { w: .Fill, gap: 3.0, style: cell_st }) { mut v =>
-                            if bdef.age == age_u8 || (bid == .Tc && age_u8 == 0u8) { v.text("b_${bi}_${age_idx}", "[Building] ${bdef.name} (${format_cost_str(bdef.cost)})", item_st) }
-                            for ui_idx in 0..units.len() {
-                                let ud = tyrants.sim.unit_def(units[ui_idx])
-                                if ud.age == age_u8 { v.text("u_${ui_idx}", "[${if ud.id == fdef.unique { "Champion" } else { "Unit" }}] ${ud.name} (${format_cost_str(ud.cost)})", item_st) }
-                            }
-                            for ti in 0..techs.len() {
-                                let td = techs[ti]
-                                if td.at == bid && td.age == age_u8 && match td.faction { .None => true, .Some(tf) => tf == fid } {
-                                    v.text("t_${ti}", "[Tech] ${td.name} (${format_cost_str(td.cost)})", muted_st)
-                                }
-                            }
+                    v.text("bld_name", bd.name, bld_st)
+                    for ai in 0..4u64 {
+                        let au = ai.to_u8()
+                        v.col("age_${ai}", ui.Box { w: .Fill, gap: 3.0, style: cell }) { mut v =>
+                            if bd.age == au || (bid == .Tc && au == 0u8) { v.text("b_${bi}_${ai}", "[Building] ${bd.name} (${format_cost_str(bd.cost)})", item_st) }
+                            for ui_i in 0..units.len() { let ud = tyrants.sim.unit_def(units[ui_i]); if ud.age == au { v.text("u_${ui_i}", "[${if ud.id == fd.unique { "Champion" } else { "Unit" }}] ${ud.name} (${format_cost_str(ud.cost)})", item_st) } }
+                            for ti in 0..techs.len() { let td = techs[ti]; if td.at == bid && td.age == au && match td.faction { .None => true, .Some(tf) => tf == fid } { v.text("t_${ti}", "[Tech] ${td.name} (${format_cost_str(td.cost)})", mut_s) } }
                         }
                     }
                 }
@@ -498,94 +227,42 @@ priv fn draw_tech_tree_dialog(s: ClientUiState, p: UiPalette, mut v: ui.View<UiM
 }
 
 priv fn draw_help_dialog(s: ClientUiState, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let sec_st = v.style(heading_style(p, 15.0))
-    let body_st = v.style(body_style(p, 13.0))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let active_st = v.style(btn_active_style(p))
-    let ghost_st = v.style(btn_ghost_style(p))
+    let sec = v.style(heading_style(p, 15.0)); let body = v.style(body_style(p, 13.0)); let mut_s = v.style(muted_style(p, 12.0)); let on = v.style(btn_active_style(p)); let off = v.style(btn_ghost_style(p))
     let tabs: [str; 5] = ["Basics & Controls", "Four Ages & Economy", "Combat & Counters", "Naval & Air", "Multiplayer & Watch"]
-
     v.col("help_dialog", ui.Box { w: .Fill, max_w: 880.0, h: .Fill, max_h: 640.0, gap: 12.0, style: v.style(panel_style(p)) }) { mut v =>
-        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-            v.text("heading", "How to Play", v.style(heading_style(p, 24.0))); v.describe_heading()
-            v.button_styled("close", "Got it", v.style(btn_primary_style(p)), .CloseDialog)
-        }
-        v.row("tabs", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            for i in 0..5u64 { v.button_styled("tab_${i}", tabs[i].clone(), if s.help_tab == i.to_u8() { active_st } else { ghost_st }, .SelectHelpTab(i.to_u8())) }
-        }
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v => v.text("heading", "How to Play", v.style(heading_style(p, 24.0))); v.describe_heading(); v.button_styled("close", "Got it", v.style(btn_primary_style(p)), .CloseDialog) }
+        v.row("tabs", ui.Box { w: .Fill, gap: 6.0 }) { mut v => for i in 0..5u64 { v.button_styled("tab_${i}", tabs[i].clone(), if s.help_tab == i.to_u8() { on } else { off }, .SelectHelpTab(i.to_u8())) } }
         v.scroll("content", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
-            if s.help_tab == 0u8 {
-                v.text("h0", "Selection and Orders", sec_st)
-                v.text("p0", "Left-click or drag to select units. Double-click to select every unit of that kind on screen. Right-click to move, gather, build, or attack.", body_st)
-                v.text("k0", "• Shift + right-click: queue orders · Alt + right-click: enter building/transport", muted_st)
-                v.text("k1", "• W A S D or arrows: pan camera · Scroll wheel: zoom in and out", muted_st)
-                v.text("k2", "• H: Town Center · . / ,: idle villager or soldier · M: whole army · N: call allies", muted_st)
-                v.text("k3", "• P / Space: pause · + / -: speed · R: rotate building/gate · Esc: menu", muted_st)
-            } else if s.help_tab == 1u8 {
-                v.text("h1", "Four Ages & Gathering", sec_st)
-                v.text("p1", "Advance from Nesting through Feather, Fang, and Tyrant Ages at your Town Center to unlock stronger buildings, war beasts, and upgrades.", body_st)
-                v.text("p1b", "Villagers gather Food, Wood, Gold, and Stone and raise buildings. Idle villagers find work by themselves, and any order you give always goes first.", body_st)
-                v.text("p1c", "Win by defeating every enemy, holding a Wonder for 200 seconds, or keeping every relic in your shrines for 200 seconds. Losing your last Town Center before the Fang Age defeats you at once.", body_st)
-            } else if s.help_tab == 2u8 {
-                v.text("h2", "Counters & Formations", sec_st)
-                v.text("p2", "• Spearmen stop mounts and heavy beasts · Skirmishers beat archers and flyers.", body_st)
-                v.text("p2b", "• Mounts run down archers and siege · Siege beasts, bombers, and cannon break walls.", body_st)
-                v.text("p2c", "• Shamans heal allies, gather relics, and convert enemy units.", body_st)
-                v.text("p2d", "Use Spread against bombs and rocks, Box to guard archers and siege, and Stand Ground to hold position.", muted_st)
-            } else if s.help_tab == 3u8 {
-                v.text("h3", "Boats and Sky Beasts", sec_st)
-                v.text("p3", "Fishing boats gather food from shoals. Transports carry land troops across water. Galleys, Fire Ships, and Cannon Galleons control seas and shores.", body_st)
-                v.text("p3b", "Only ranged units, towers, castles, and other flyers can hit airborne units. Amphibious beasts fight on both land and water.", body_st)
-            } else {
-                v.text("h4", "Playing with Friends & Watching Battles", sec_st)
-                v.text("p4", "Open a room and share its five-character code. Everyone chooses a banner and side, then presses Ready. The host starts the battle when ready.", body_st)
-                v.text("p4b", "In Watch mode, computer players fight while the camera director follows the action. Press V for vision, Space to pause, or pan/zoom freely to look around.", body_st)
-            }
+            if s.help_tab == 0u8 { v.text("h0", "Selection and Orders", sec); v.text("p0", "Left-click or drag to select units. Right-click to move, gather, build, or attack.", body); v.text("k0", "• Shift + right-click: queue orders · Alt + right-click: enter building/transport", mut_s); v.text("k1", "• W A S D or arrows: pan camera · Scroll wheel: zoom · H: Town Center · . : idle villager", mut_s); v.text("k2", "• P / Space: pause · + / -: speed · R: rotate building/gate · Esc: menu", mut_s) }
+            else if s.help_tab == 1u8 { v.text("h1", "Four Ages & Gathering", sec); v.text("p1", "Advance from Nesting through Feather, Fang, and Tyrant Ages at your Town Center to unlock stronger buildings, war beasts, and upgrades.", body); v.text("p1b", "Win by defeating every enemy, holding a Wonder for 200 seconds, or keeping every relic in your shrines for 200 seconds.", body) }
+            else if s.help_tab == 2u8 { v.text("h2", "Counters & Formations", sec); v.text("p2", "• Spearmen stop mounts and heavy beasts · Skirmishers beat archers and flyers · Mounts run down archers and siege.", body); v.text("p2b", "• Shamans heal allies, gather relics, and convert enemy units. Use Spread against bombs and Box to guard archers.", mut_s) }
+            else if s.help_tab == 3u8 { v.text("h3", "Boats and Sky Beasts", sec); v.text("p3", "Fishing boats gather food; Transports carry troops across water; Galleys, Fire Ships, and Cannon Galleons rule the seas.", body); v.text("p3b", "Only ranged units, towers, castles, and flyers can hit airborne beasts. Amphibious beasts fight on both land and water.", body) }
+            else { v.text("h4", "Playing with Friends & Watching Battles", sec); v.text("p4", "Open a room and share its five-character code. Everyone picks a banner and side, presses Ready, and the host starts.", body); v.text("p4b", "In Watch mode, computer players fight while the director follows the action. Press V for vision or Space to pause.", body) }
         }
     }
 }
 
 priv fn draw_end_dialog(s: ClientUiState, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let head_st = v.style(heading_style(p, 30.0))
-    let body_st = v.style(body_style(p, 13.0))
-    let muted_st = v.style(muted_style(p, 12.0))
-    let ok_st = v.style(badge_style(p.ok_bg, p.ok, p.ok))
-    let lose_st = v.style(badge_style(p.danger_bg, p.danger, p.danger))
-    let verdict = match s.end_summary { .Some(es) => es.verdict_title.clone(), .None => "Battle Complete" }
-    let reason = match s.end_summary { .Some(es) => es.reason_text.clone(), .None => "The battle has ended." }
-    let duration = match s.end_summary { .Some(es) => es.duration_text.clone(), .None => "0:00" }
-    let is_watch = match s.end_summary { .Some(es) => es.is_watch, .None => s.place == .WatchBattle }
+    let hd = v.style(heading_style(p, 30.0)); let body = v.style(body_style(p, 13.0)); let mut_s = v.style(muted_style(p, 12.0)); let ok = v.style(badge_style(p.ok_bg, p.ok, p.ok)); let lose = v.style(badge_style(p.danger_bg, p.danger, p.danger))
+    let verdict = match s.end_summary { .Some(e) => e.verdict_title.clone(), .None => "Battle Complete" }
+    let reason = match s.end_summary { .Some(e) => e.reason_text.clone(), .None => "The battle has ended." }
+    let dur = match s.end_summary { .Some(e) => e.duration_text.clone(), .None => "0:00" }
+    let is_w = match s.end_summary { .Some(e) => e.is_watch, .None => s.place == .WatchBattle }
     let cols: [ui.GridTrack; 9] = [.Fr { n: 2.2 }, .Fr { n: 1.4 }, .Fixed { pt: 64.0 }, .Fixed { pt: 54.0 }, .Fixed { pt: 54.0 }, .Fixed { pt: 54.0 }, .Fixed { pt: 68.0 }, .Fixed { pt: 68.0 }, .Fixed { pt: 64.0 }]
-
     v.col("end_dialog", ui.Box { w: .Fill, max_w: 920.0, gap: 12.0, style: v.style(panel_style(p)) }) { mut v =>
-        v.text("verdict", verdict, head_st); v.describe_heading()
-        v.text("reason", "${reason} · ${duration} played.", body_st)
-        v.grid("score_hdr", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }, cols) { mut v =>
-            v.text("h_player", "Player", muted_st); v.text("h_fac", "Banner", muted_st); v.text("h_trained", "Trained", muted_st)
-            v.text("h_kills", "Kills", muted_st); v.text("h_lost", "Lost", muted_st); v.text("h_razed", "Razed", muted_st)
-            v.text("h_gath", "Gathered", muted_st); v.text("h_conv", "Converted", muted_st); v.text("h_score", "Score", muted_st)
-        }
+        v.text("verdict", verdict, hd); v.describe_heading(); v.text("reason", "${reason} · ${dur} played.", body)
+        v.grid("score_hdr", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(8.0, 4.0) }, cols) { mut v => v.text("h_player", "Player", mut_s); v.text("h_fac", "Banner", mut_s); v.text("h_trained", "Trained", mut_s); v.text("h_kills", "Kills", mut_s); v.text("h_lost", "Lost", mut_s); v.text("h_razed", "Razed", mut_s); v.text("h_gath", "Gathered", mut_s); v.text("h_conv", "Converted", mut_s); v.text("h_score", "Score", mut_s) }
         if s.end_summary is .Some(es) {
             v.col("score_rows", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 for i in 0..es.rows.len() {
                     let r = es.rows[i]
                     v.grid("row_${i}", ui.Box { w: .Fill, gap: 6.0, align: .Center, style: v.style(box_style(p.bg, if r.won { p.accent } else { p.border }, 6.0, ui.Insets.xy(8.0, 6.0))) }, cols) { mut v =>
-                        v.row("p_cell", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                            v.rect("sw", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: v.style(faction_swatch_style(color_from_hex(r.color), p.border_strong)) })
-                            v.text("nm", r.name.clone(), body_st)
-                            if r.won { v.text("tag", "Won", ok_st) } else if r.dead { v.text("tag", "Out", lose_st) }
-                        }
-                        v.text("fac", r.faction_name.clone(), muted_st); v.text("trained", "${r.trained}", body_st); v.text("kills", "${r.kills}", body_st)
-                        v.text("lost", "${r.lost}", body_st); v.text("razed", "${r.razed}", body_st); v.text("gath", "${r.gathered}", body_st)
-                        v.text("conv", "${r.converted}", body_st); v.text("score", "${r.score}", head_st)
+                        v.row("p_cell", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v => v.rect("sw", ui.Box { w: .Fixed { pt: 10.0 }, h: .Fixed { pt: 10.0 }, style: v.style(faction_swatch_style(color_from_hex(r.color), p.border_strong)) }); v.text("nm", r.name.clone(), body); if r.won { v.text("tag", "Won", ok) } else if r.dead { v.text("tag", "Out", lose) } }
+                        v.text("fac", r.faction_name.clone(), mut_s); v.text("trained", "${r.trained}", body); v.text("kills", "${r.kills}", body); v.text("lost", "${r.lost}", body); v.text("razed", "${r.razed}", body); v.text("gath", "${r.gathered}", body); v.text("conv", "${r.converted}", body); v.text("score", "${r.score}", hd)
                     }
                 }
             }
         }
-        v.row("footer", ui.Box { w: .Fill, justify: .End, gap: 10.0 }) { mut v =>
-            v.button_styled("again", "Play Again", v.style(btn_primary_style(p)), .GoPlace(if is_watch { .WatchSetup } else { .Setup }))
-            v.button_styled("title", "Return to Title", v.style(btn_secondary_style(p)), .GoPlace(.Title))
-            v.button_styled("close", "Close", v.style(btn_ghost_style(p)), .CloseDialog)
-        }
+        v.row("footer", ui.Box { w: .Fill, justify: .End, gap: 10.0 }) { mut v => v.button_styled("again", "Play Again", v.style(btn_primary_style(p)), .GoPlace(if is_w { .WatchSetup } else { .Setup })); v.button_styled("title", "Return to Title", v.style(btn_secondary_style(p)), .GoPlace(.Title)); v.button_styled("close", "Close", v.style(btn_ghost_style(p)), .CloseDialog) }
     }
 }

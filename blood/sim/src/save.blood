@@ -9,11 +9,19 @@ pub fn format_of(land: Option<u8>) -> i32 {
     match land { .None => 2i32, .Some(l) => if l == 0u8 { 2i32 } else if l == 2u8 { 3i32 } else if l < 5u8 { 4i32 } else { 5i32 } }
 }
 
+@overflow(wrap)
 pub fn pack_runs(a: [u8]) -> Vec<i32> {
-    if a.len() == 0u64 { return [] }
-    let c = a[0u64]; let n: i32 = 0i32; let o: Vec<i32> = [c.to_i32()]
-    for i in 0..a.len() {
-        if a[i] == c { n += 1i32 } else { o.push(n); c = a[i]; n = 1i32 }
+    let len = a.len()
+    if len == 0u64 { return [] }
+    let c = a[0u64]; let n: i32 = 0i32; let o: Vec<i32> = [c.to_i32()]; let i: u64 = 0u64
+    let pat: u64 = if c == 0u8 { 0u64 } else { 0x0101010101010101u64 }
+    while i < len {
+        while i + 8u64 <= len && std.bytes.load_u64_le(a, i) == pat { n += 8i32; i += 8u64 }
+        if i >= len { break }
+        if a[i] == c { n += 1i32; i += 1u64 }
+        else {
+            o.push(n); c = a[i]; n = 1i32; i += 1u64; pat = if c == 0u8 { 0u64 } else { 0x0101010101010101u64 }
+        }
     }
     o.push(n); o
 }
@@ -109,10 +117,16 @@ priv fn j_order(mut out: str, ord: Order) {
         }
         .Attack(a) => { j_obool(mut out, mut f, "auto", a.auto); j_obool(mut out, mut f, "force", a.force); j_i32(mut out, mut f, "id", a.id); j_str(mut out, mut f, "t", "attack") }
         .Gather(g) => {
-            j_oi32(mut out, mut f, "fl", g.fl); j_of64(mut out, mut f, "fx", g.fx); j_of64(mut out, mut f, "fz", g.fz)
-            j_i32(mut out, mut f, "id", g.id); j_of64(mut out, mut f, "lx", g.lx); j_of64(mut out, mut f, "lz", g.lz)
-            if g.ph is .Some(ph) { match ph { .Drop => j_str(mut out, mut f, "ph", "drop"), .Zero => j_i32(mut out, mut f, "ph", 0i32) } }
-            j_str(mut out, mut f, "res", g.res.as_str()); j_oi32(mut out, mut f, "site", g.site); j_str(mut out, mut f, "t", "gather")
+            if g.fl != -2147483648i32 { j_i32(mut out, mut f, "fl", g.fl) }
+            if !std.f64.is_nan(g.fx) { j_f64(mut out, mut f, "fx", g.fx) }
+            if !std.f64.is_nan(g.fz) { j_f64(mut out, mut f, "fz", g.fz) }
+            j_i32(mut out, mut f, "id", g.id)
+            if !std.f64.is_nan(g.lx) { j_f64(mut out, mut f, "lx", g.lx) }
+            if !std.f64.is_nan(g.lz) { j_f64(mut out, mut f, "lz", g.lz) }
+            if g.ph == 1u8 { j_str(mut out, mut f, "ph", "drop") } else if g.ph == 2u8 { j_i32(mut out, mut f, "ph", 0i32) }
+            j_str(mut out, mut f, "res", g.res.as_str())
+            if g.site != -2147483648i32 { j_i32(mut out, mut f, "site", g.site) }
+            j_str(mut out, mut f, "t", "gather")
         }
         .Convert(c) => { j_i32(mut out, mut f, "id", c.id); j_f64(mut out, mut f, "p", c.p); j_str(mut out, mut f, "t", "convert") }
         .Unload(u) => { j_str(mut out, mut f, "t", "unload"); j_f64(mut out, mut f, "x", u.x); j_f64(mut out, mut f, "z", u.z) }
@@ -146,7 +160,8 @@ priv fn j_unit(mut out: str, u: Unit) {
     j_i32(mut out, mut f, "owner", u.owner); j_obool(mut out, mut f, "part", u.part)
     match u.pass { .Absent => (), .Null => { j_key(mut out, mut f, "pass"); out.push("null") }, .Value(tp) => { j_key(mut out, mut f, "pass"); j_tpt(mut out, tp) } }
     j_oi32(mut out, mut f, "pi", u.pi)
-    match u.prev { .Absent => (), .Null => { j_key(mut out, mut f, "prev"); out.push("null") }, .Value(o) => { j_key(mut out, mut f, "prev"); j_order(mut out, o) } }
+    if u.prev_tag == 1u8 { j_key(mut out, mut f, "prev"); out.push("null") }
+    else if u.prev_tag == 2u8 && u.prev_ord.len() > 0u64 { j_key(mut out, mut f, "prev"); j_order(mut out, u.prev_ord[0u64]) }
     j_f64(mut out, mut f, "px", u.px); j_f64(mut out, mut f, "pz", u.pz)
     j_key(mut out, mut f, "q"); out.push("[")
     for i in 0..u.q.len() { if i > 0u64 { out.push(",") }; j_order(mut out, u.q[i]) }
@@ -164,7 +179,7 @@ priv fn j_unit(mut out: str, u: Unit) {
     j_str(mut out, mut f, "stance", u.stance.as_str()); j_oi32(mut out, mut f, "stay", u.stay); j_oi32(mut out, mut f, "still", u.still)
     j_f64(mut out, mut f, "stuck", u.stuck); j_f64(mut out, mut f, "sw", u.sw); j_oi32(mut out, mut f, "tgt", u.tgt)
     j_str(mut out, mut f, "type", u.type_id.as_str()); j_of64(mut out, mut f, "vcap", u.vcap)
-    j_f64(mut out, mut f, "vx", u.vx); j_f64(mut out, mut f, "vz", u.vz)
+    j_i32(mut out, mut f, "vx", 0i32); j_i32(mut out, mut f, "vz", 0i32)
     match u.wander { .Absent => (), .Null => { j_key(mut out, mut f, "wander"); out.push("null") }, .Value(pt) => { j_key(mut out, mut f, "wander"); j_pt(mut out, pt) } }
     j_of64(mut out, mut f, "want", u.want); j_f64(mut out, mut f, "x", u.x); j_f64(mut out, mut f, "z", u.z); out.push("}")
 }
@@ -208,8 +223,7 @@ priv fn j_res(mut out: str, r: Resource, exact: bool) {
     out.push("["); std.text.push_i64(mut out, r.id.to_i64()); out.push(",\""); out.push(r.type_id.as_str()); out.push("\",")
     if exact { push_js_f64(mut out, r.x) } else { push_js_f64_r2(mut out, r.x) }; out.push(",")
     if exact { push_js_f64(mut out, r.z) } else { push_js_f64_r2(mut out, r.z) }; out.push(",")
-    push_js_f64(mut out, if exact { r.amt } else { js_round(r.amt) }); out.push(",")
-    push_js_f64(mut out, r.max); out.push(",")
+    push_js_f64(mut out, if exact { r.amt } else { js_round(r.amt) }); out.push(","); push_js_f64(mut out, r.max); out.push(",")
     match r.a { .Some(a) => { out.push("\""); out.push(a.as_str()); out.push("\"") }, .None => out.push("null") }
     out.push(",")
     match r.dir { .Some(d) => push_js_f64(mut out, d), .None => out.push("null") }
@@ -390,7 +404,7 @@ priv fn j_player(mut out: str, p: Player, is_nature: bool) {
     out.push("]}")
 }
 
-pub fn push_save_world_json(mut out: str, w: World, include_dead: bool, exact_ress: bool, more_raw: Option<str> = .None) {
+pub fn push_save_world_json(mut out: str, w: World, for_copy: bool = false, more_raw: Option<str> = .None) {
     out.push("{\"blds\":[")
     for i in 0..w.blds.len() { if i > 0u64 { out.push(",") }; j_bld(mut out, w.blds[i]) }
     out.push("],\"cfg\":"); j_cfg(mut out, w.cfg); out.push(",\"hold\":"); j_str_i32_map(mut out, w.hold.view_of())
@@ -410,17 +424,19 @@ pub fn push_save_world_json(mut out: str, w: World, include_dead: bool, exact_re
         out.push("["); std.text.push_i64(mut out, w.remap[i].0.to_i64()); out.push(","); std.text.push_i64(mut out, w.remap[i].1.to_i64()); out.push("]")
     }
     out.push("],\"ress\":[")
-    for i in 0..w.ress.len() { if i > 0u64 { out.push(",") }; j_res(mut out, w.ress[i], exact_ress) }
+    for i in 0..w.ress.len() { if i > 0u64 { out.push(",") }; j_res(mut out, w.ress[i], for_copy) }
     out.push("],\"rng\":"); std.text.push_i64(mut out, w.r.at()); out.push(",\"tick\":"); std.text.push_i64(mut out, w.tick.to_i64())
     out.push(",\"time\":"); push_js_f64(mut out, w.time); out.push(",\"units\":[")
     let u_first = true
-    for i in 0..w.units.len() {
-        if include_dead || !w.units[i].dead { if !u_first { out.push(",") }; u_first = false; j_unit(mut out, w.units[i]) }
-    }
+    for i in 0..w.units.len() { if for_copy || !w.units[i].dead { if !u_first { out.push(",") }; u_first = false; j_unit(mut out, w.units[i]) } }
     out.push("],\"v\":"); std.text.push_i64(mut out, format_of(w.cfg.land).to_i64()); out.push("}")
 }
 
-pub fn save_world_json(w: World) -> str { let out: str = ""; push_save_world_json(mut out, w, false, false); out }
+pub fn save_world_json(w: World) -> str {
+    let est = 8192u64 + w.ress.len() * 52u64 + w.units.len() * 480u64 + w.blds.len() * 384u64; let out = std.text.with_capacity(est)
+    push_save_world_json(mut out, w, false)
+    out
+}
 
 // ---- Deserialization helpers (`std.json.DocNode` -> simulation types)
 
@@ -488,11 +504,17 @@ priv fn parse_order(n: std.json.DocNode) -> Order fails { SaveParseError } {
     if t == "attack" { return .Attack(AttackOrder { id: ri(n, "id")?, force: opt_bool(n, "force")?, auto: opt_bool(n, "auto")? }) }
     if t == "gather" {
         let res_s = rs(n, "res")?; let .Some(res) = GatherType.from_str(res_s) else { fail save_err("gather $res_s") }
-        let ph: Option<GatherPhase> = match n.get("ph") {
-            .Some(pn) => if pn.is_null() { .None } else if pn.is_str() { if (pn.as_str() ?? "") == "drop" { .Some(.Drop) } else { .None } } else if pn.is_number() { .Some(.Zero) } else { .None }
-            .None => .None
+        let ph: u8 = match n.get("ph") {
+            .Some(pn) => if pn.is_null() { 0u8 } else if pn.is_str() { if (pn.as_str() ?? "") == "drop" { 1u8 } else { 0u8 } } else if pn.is_number() { 2u8 } else { 0u8 }
+            .None => 0u8
         }
-        return .Gather(GatherOrder { id: ri(n, "id")?, res, ph, site: opt_i32(n, "site")?, lx: opt_f64(n, "lx")?, lz: opt_f64(n, "lz")?, fl: opt_i32(n, "fl")?, fx: opt_f64(n, "fx")?, fz: opt_f64(n, "fz")? })
+        return .Gather(GatherOrder {
+            id: ri(n, "id")?, res, ph,
+            site: opt_i32(n, "site")? ?? -2147483648i32,
+            fl: opt_i32(n, "fl")? ?? -2147483648i32,
+            lx: opt_f64(n, "lx")? ?? std.f64.NAN, lz: opt_f64(n, "lz")? ?? std.f64.NAN,
+            fx: opt_f64(n, "fx")? ?? std.f64.NAN, fz: opt_f64(n, "fz")? ?? std.f64.NAN,
+        })
     }
     if t == "convert" { return .Convert(ConvertOrder { id: ri(n, "id")?, p: rf(n, "p")? }) }
     if t == "unload" { return .Unload(UnloadOrder { x: rf(n, "x")?, z: rf(n, "z")? }) }
@@ -644,7 +666,8 @@ priv fn parse_unit(n: std.json.DocNode) -> Unit fails { SaveParseError } {
         }
         .None => .Absent
     }
-    let prev: Nullable<Order> = match n.get("prev") { .Some(pn) => if pn.is_null() { .Null } else { .Value(parse_order(pn)?) }, .None => .Absent }
+    let prev_tag: u8 = 0u8; let prev_ord: Vec<Order> = []
+    if n.get("prev") is .Some(pn) { if pn.is_null() { prev_tag = 1u8 } else { prev_tag = 2u8; prev_ord.push(parse_order(pn)?) } }
     let gar: Option<Vec<i32>> = match n.get("gar") { .Some(gn) => if gn.is_null() { .None } else { .Some(parse_i32_vec(gn, "gar")?) }, .None => .None }
     let pass: Nullable<TimedPoint> = match n.get("pass") { .Some(pn) => if pn.is_null() { .Null } else { .Value(parse_tpt(pn)?) }, .None => .Absent }
     let wander: Nullable<PointF> = match n.get("wander") { .Some(wn) => if wn.is_null() { .Null } else { .Value(parse_pt(wn)?) }, .None => .Absent }
@@ -655,10 +678,10 @@ priv fn parse_unit(n: std.json.DocNode) -> Unit fails { SaveParseError } {
         dir: rf(n, "dir")?, r: rf(n, "r")?, hp: rf(n, "hp")?, max: rf(n, "max")?, ord, q,
         cd: opt_f64(n, "cd")? ?? 0.0, sw: opt_f64(n, "sw")? ?? -1.0, stance, path: .None,
         inside: opt_i32(n, "inside")? ?? 0i32, stuck: opt_f64(n, "stuck")? ?? 0.0, sn: opt_f64(n, "sn")? ?? 0.0,
-        born: opt_i32(n, "born")? ?? 0i32, vx: opt_f64(n, "vx")? ?? 0.0, vz: opt_f64(n, "vz")? ?? 0.0,
+        born: opt_i32(n, "born")? ?? 0i32,
         life: opt_f64(n, "life")?, busy: opt_bool(n, "busy")?, mv: opt_u8f(n, "mv")?, want: opt_f64(n, "want")?,
         vcap: opt_f64(n, "vcap")?, tgt: opt_i32(n, "tgt")?, spot, still: opt_i32(n, "still")?, skip: opt_i32(n, "skip")?,
-        carry, relic: opt_u8f(n, "relic")?, prev, gar, pass, wander, run, foe: opt_i32(n, "foe")?, hid: opt_bool(n, "hid")?,
+        carry, relic: opt_u8f(n, "relic")?, prev_tag, prev_ord, gar, pass, wander, run, foe: opt_i32(n, "foe")?, hid: opt_bool(n, "hid")?,
         last_atk: opt_f64(n, "lastAtk")?, last_hit: opt_f64(n, "lastHit")?, home, face: opt_f64(n, "face")?,
         hit_done: opt_bool(n, "hitDone")?, aim: opt_i32(n, "aim")?, gx: opt_f64(n, "gx")?, gz: opt_f64(n, "gz")?,
         pi: opt_i32(n, "pi")?, part: opt_bool(n, "part")?, rp: opt_i32(n, "rp")?, auto: opt_i32(n, "auto")?,
@@ -735,8 +758,7 @@ pub fn parse_battle_config(c: std.json.Cursor) -> BattleConfig fails { SaveParse
 
 pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParseError } {
     if !root.is_object() { fail save_err("save root") }
-    let v = opt_i32(root, "v")? ?? 0i32
-    w.tick = ri(root, "tick")?; w.time = rf(root, "time")?
+    let v = opt_i32(root, "v")? ?? 0i32; w.tick = ri(root, "tick")?; w.time = rf(root, "time")?
     let hold: Vec<(str, i32)> = []
     if root.get("hold") is .Some(hn) && hn.is_object() { let it = hn.fields(); while it.next(hn) is .Some(f) { hold.push((f.key_str(), node_i32(f.value, "hold")?)) } }
     w.hold = move hold
@@ -752,19 +774,16 @@ pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParse
         let it = rn.elems()
         while it.next(rn) is .Some(p) { remap.push((node_i32(p.at(0u64) ?? p, "r0")?, node_i32(p.at(1u64) ?? p, "r1")?)) }
     }
-    w.remap = move remap
-    let projs: Vec<Projectile> = []
+    w.remap = move remap; let projs: Vec<Projectile> = []
     if root.get("projs") is .Some(pn) && pn.is_array() { let it = pn.elems(); while it.next(pn) is .Some(el) { projs.push(parse_proj(el)?) } }
-    w.projs = move projs
-    let ps = req(root, "players")?; if !ps.is_array() { fail save_err("players") }
+    w.projs = move projs; let ps = req(root, "players")?; if !ps.is_array() { fail save_err("players") }
     let pi: u64 = 0u64; let pit = ps.elems()
     while pit.next(ps) is .Some(q) {
         if pi >= w.players.len() || !q.is_object() { fail save_err("player") }
         if q.get("res") is .Some(rn) && rn.is_object() {
             w.players[pi].res = Purse { f: opt_f64(rn, "f")? ?? 0.0, w: opt_f64(rn, "w")? ?? 0.0, g: opt_f64(rn, "g")? ?? 0.0, s: opt_f64(rn, "s")? ?? 0.0 }
         }
-        w.players[pi].age = ri(q, "age")?.to_u8()
-        let techs: Vec<TechId> = []
+        w.players[pi].age = ri(q, "age")?.to_u8(); let techs: Vec<TechId> = []
         if q.get("techs") is .Some(tn) && tn.is_array() {
             let tit = tn.elems()
             while tit.next(tn) is .Some(tel) {
@@ -793,6 +812,7 @@ pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParse
         if q.get("exp") is .Some(en) && !en.is_null() && en.is_array() {
             w.players[pi].exp = unpack_runs(parse_i32_vec(en, "exp")?.view_of(), (w.n * w.n).to_u64())
         }
+        w.players[pi].bld_vis_sig = 0u64
         if pi > 0u64 { compute_stats(mut w, pi.to_i32()) }
         pi += 1u64
     }
@@ -807,8 +827,7 @@ pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParse
         let a_opt: Option<UnitId> = match el.at(6u64) { .Some(an) => if an.is_null() { .None } else { let s = node_str(an, "r6")?; match UnitId.from_str(s) { .Some(u) => .Some(u), .None => fail save_err("carcass $s") } }, .None => .None }
         let dir_opt: Option<f64> = match el.at(7u64) { .Some(dn) => if dn.is_null() { .None } else { .Some(node_f64(dn, "r7")?) }, .None => .None }
         let rv = node_f64(el.at(8u64) ?? el, "r8")?
-        w.nid = id
-        let ri = add_res(mut w, rt, js_to_i32(x), js_to_i32(z), amt, .Some(x), .Some(z))
+        w.nid = id; let ri = add_res(mut w, rt, js_to_i32(x), js_to_i32(z), amt, .Some(x), .Some(z))
         w.ress[ri].max = max; w.ress[ri].a = a_opt; w.ress[ri].dir = dir_opt; w.ress[ri].v = rv
         if a_opt is .Some(uid) { w.ress[ri].r = w.players[0u64].us[uid.index()].r }
     }
@@ -821,9 +840,7 @@ pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParse
     }
     let units_node = req(root, "units")?; if !units_node.is_array() { fail save_err("units") }
     let uit = units_node.elems()
-    while uit.next(units_node) is .Some(el) {
-        let u = parse_unit(el)?; let ui = w.units.len(); w.ent_set(u.id, .Unit(ui)); w.units.push(move u)
-    }
+    while uit.next(units_node) is .Some(el) { let u = parse_unit(el)?; let ui = w.units.len(); w.ent_set(u.id, .Unit(ui)); w.units.push(move u) }
     w.nid = ri(root, "nid")?
     if root.get("rng") is .Some(rng_n) && !rng_n.is_null() { w.r.set_at(node_i64(rng_n, "rng")?) }
 }
@@ -838,17 +855,16 @@ pub fn World.from_save_json(json: str) -> World fails { SaveParseError } {
     let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
     let root = doc.root(); if !root.is_object() { fail save_err("save root") }
     let cfg = parse_battle_config_node(req(root, "cfg")?)?
-    let n = cfg.size; let limits = limits_of(n, cfg.land)
-    let r = Rng.new(cfg.seed ^ 0x5bd1e995i32)
+    let n = cfg.size; let limits = limits_of(n, cfg.land); let r = Rng.new(cfg.seed ^ 0x5bd1e995i32)
     let map = generate_map(cfg.map, n, cfg.players.len().to_i32(), cfg.seed, cfg.land)
-    let nav = Nav.new(n, map.ter.clone()); let finds = Finds.new(n)
-    let occ = Vec.filled<i32>((n * n).to_u64(), 0i32)
+    let nav = Nav.new(n, map.ter.clone()); nav.amph_used = false; let finds = Finds.new(n); let occ = Vec.filled<i32>((n * n).to_u64(), 0i32)
     let hc = std.f64.ceil(n.to_f64() / 2.0).to_i32(); let head = Vec.filled<i32>((hc * hc).to_u64(), -1i32)
     let players: Vec<Player> = [nature_player()]
     for i in 0..cfg.players.len() { players.push(new_player(cfg, cfg.players[i], i.to_i32() + 1i32)) }
     let w = World { cfg, n, limits, r, map, nav, occ, ents: Map.new(), units: [], blds: [], ress: [], finds, projs: [], ev: [], nid: 1i32, tick: 0i32, time: 0.0, remap: [], over: .None, budget: 0i32, hold: [], hc, head, nxt: [], players, circles: [] }
     for pid in 1..w.players.len() { compute_stats(mut w, pid.to_i32()) }
     restore_from_node(mut w, root)?
+    for ui in 0..w.units.len() { if unit_domain(w.units[ui].type_id) == .Amph { w.nav.amph_used = true; break } }
     w.nav.regions(); rebuild_grid(mut w)
     for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
     w
@@ -856,18 +872,18 @@ pub fn World.from_save_json(json: str) -> World fails { SaveParseError } {
 
 pub fn reload_world_json(mut w: World, json: str) fails { SaveParseError } {
     let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
-    w.nav = Nav.new(w.n, w.map.ter.clone())
-    for i in 0..w.occ.len() { w.occ[i] = 0i32 }
+    w.nav = Nav.new(w.n, w.map.ter.clone()); w.nav.amph_used = false
+    for oc in mut w.occ { oc = 0i32 }
     w.ent_reset(); w.units = []; w.blds = []; w.ress = []; w.finds = Finds.new(w.n); w.budget = 0i32
     restore_from_node(mut w, doc.root())?
+    for ui in 0..w.units.len() { if unit_domain(w.units[ui].type_id) == .Amph { w.nav.amph_used = true; break } }
     w.nav.regions(); rebuild_grid(mut w)
     for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
 }
 
 @overflow(wrap)
 priv fn mix_f64(h_in: i32, v: f64) -> i32 {
-    let bits: u64 = std.f64.to_bits(v)
-    let h = js_imul(h_in ^ (bits & 0xFFFFFFFFu64).to_i32(), 0x01000193i32)
+    let bits: u64 = std.f64.to_bits(v); let h = js_imul(h_in ^ (bits & 0xFFFFFFFFu64).to_i32(), 0x01000193i32)
     js_imul(h ^ (bits >> 32u64).to_i32(), 0x01000193i32) ^ (h.to_u32() >> 15u32).to_i32()
 }
 
@@ -877,15 +893,19 @@ pub fn checksum(w: World) -> u32 {
     for i in 0..w.units.len() {
         h = mix_f64(h, w.units[i].id.to_f64()); h = mix_f64(h, w.units[i].x); h = mix_f64(h, w.units[i].z); h = mix_f64(h, w.units[i].hp)
     }
-    for i in 0..w.blds.len() {
-        h = mix_f64(h, w.blds[i].id.to_f64()); h = mix_f64(h, w.blds[i].hp); h = mix_f64(h, w.blds[i].prog)
-    }
+    for i in 0..w.blds.len() { h = mix_f64(h, w.blds[i].id.to_f64()); h = mix_f64(h, w.blds[i].hp); h = mix_f64(h, w.blds[i].prog) }
     for i in 0..w.players.len() {
         if w.players[i].id != 0i32 {
             h = mix_f64(h, w.players[i].res.f); h = mix_f64(h, w.players[i].res.w); h = mix_f64(h, w.players[i].res.g); h = mix_f64(h, w.players[i].res.s)
         }
     }
     h = mix_f64(h, w.ress.len().to_f64()); h = mix_f64(h, w.r.at().to_f64()); h.to_u32()
+}
+
+pub fn hash_world_into(mut buf: str, w: World) -> str {
+    std.text.clear(mut buf)
+    push_save_world_json(mut buf, w, false)
+    "${to_base36(hash_text(buf))}.${to_base36(checksum(w))}"
 }
 
 pub fn hash_world(w: World) -> str { "${to_base36(hash_text(save_world_json(w)))}.${to_base36(checksum(w))}" }

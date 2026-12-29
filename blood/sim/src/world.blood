@@ -1,4 +1,5 @@
-/// Public `World` facade methods and golden recording replay harness matching `packages/sim/src/world.ts`.
+/// World facade, setup, entity creation/footprint helpers, and golden recording replay harness
+/// matching `packages/sim/src/{world,setup,entities}.ts` and `test/support/trace.ts`.
 namespace tyrants.sim
 
 pub fn World.new(move cfg: BattleConfig) -> World { World.new_fresh(move cfg) }
@@ -6,10 +7,7 @@ pub fn World.step(mut w: World) { step_world(mut w) }
 pub fn World.exec(mut w: World, pid: i32, cmd: Command, dry: bool = false) -> Answer { exec_command(mut w, pid, cmd, dry) }
 pub fn World.exec_untrusted(mut w: World, pid: i32, json_arr: str, dry: bool = false) -> Answer { exec_untrusted_json(mut w, pid, json_arr, dry) }
 pub fn World.save_json(w: World) -> str { save_world_json(w) }
-pub fn World.reload_json(mut w: World, json: str) -> bool {
-    reload_world_json(mut w, json) catch { SaveParseError { .. } => return false }
-    true
-}
+pub fn World.reload_json(mut w: World, json: str) -> bool { reload_world_json(mut w, json) catch { SaveParseError { .. } => return false }; true }
 pub fn World.copy_json(w: World) -> str { copy_world_json(w) }
 pub fn World.paste_json(mut w: World, json: str) -> bool { paste_world_json(mut w, json) }
 pub fn World.sum(w: World) -> u32 { checksum(w) }
@@ -17,154 +15,263 @@ pub fn World.height(w: World, x: f64, z: f64) -> f64 { height_at(w, x, z) }
 pub fn World.sees_ref(w: World, pid: i32, r: EntityRef) -> bool { sees_ref(w, pid, r) }
 pub fn World.can_place(w: World, type_id: BuildingId, tx: i32, tz: i32, rot: u8, pid: i32) -> bool { can_place(w, type_id, tx, tz, rot, pid) }
 
-// ---- Golden recording replay harness (matching `packages/sim/test/support/trace.ts`)
+// ---- Entities & Footprints (`entities.ts`) ----
+
+@inline(always)
+pub fn domain_index(type_id: UnitId) -> Option<u8> { unit_dom_idx(type_id) }
+
+@inline(always)
+pub fn rect_of_bld(b: Building) -> Rect { Rect { x0: b.tx.to_f64(), z0: b.tz.to_f64(), x1: (b.tx + b.w).to_f64(), z1: (b.tz + b.d).to_f64() } }
+@inline(always)
+pub fn rect_of_res(r: Resource) -> Rect {
+    if r.type_id != .Carcass && r.type_id != .Relic { Rect { x0: r.x - 0.5, z0: r.z - 0.5, x1: r.x + 0.5, z1: r.z + 0.5 } }
+    else { Rect { x0: r.x, z0: r.z, x1: r.x, z1: r.z } }
+}
+@inline(always)
+pub fn rect_of_unit(u: Unit) -> Rect { Rect { x0: u.x, z0: u.z, x1: u.x, z1: u.z } }
+@inline(always)
+pub fn rect_of_ref(w: World, er: EntityRef) -> Rect {
+    match er {
+        .Building(i) => rect_of_bld(w.blds[i])
+        .Resource(i) => rect_of_res(w.ress[i])
+        .Unit(i) => Rect { x0: w.units[i].x, z0: w.units[i].z, x1: w.units[i].x, z1: w.units[i].z }
+    }
+}
+
+pub fn mark_footprint(mut w: World, bi: u64, on: bool) {
+    let b_type = w.blds[bi].type_id; let b_id = w.blds[bi].id; let b_owner = w.blds[bi].owner
+    let tx = w.blds[bi].tx; let tz = w.blds[bi].tz; let bw = w.blds[bi].w; let bd = w.blds[bi].d; let n = w.n
+    let gate_val: u8 = if on && bld_gate(b_type) { (w.players[b_owner.to_u64()].team + 1i32).to_u8() } else { 0u8 }
+    let b_walk = bld_walk(b_type); let dom_mask: u8 = 0u8
+    for z in tz..(tz + bd) {
+        for x in tx..(tx + bw) {
+            let i = (z * n + x).to_u64(); w.occ[i] = if on { b_id } else { 0i32 }
+            dom_mask = dom_mask | w.nav.set_tile(i, !b_walk, if on { 1u8 } else { 0u8 }, gate_val)
+        }
+    }
+    if on { w.nav.shut += 1i32 }
+    w.nav.change_dom(dom_mask)
+}
+
+pub fn add_unit(mut w: World, type_id: UnitId, owner: i32, x: f64, z: f64) -> u64 {
+    if unit_domain(type_id) == .Amph && !w.nav.amph_used { w.nav.ensure_amph() }
+    let p_u = owner.to_u64(); let tidx = type_id.index()
+    let d_r = w.players[p_u].us[tidx].r; let d_hp = w.players[p_u].us[tidx].hp; let d_cat = w.players[p_u].us[tidx].cat
+    let id = w.nid; w.nid += 1i32
+    let u = Unit {
+        id, type_id, owner, x, z, px: x, pz: z, dir: w.r.next() * 6.28, r: d_r, hp: d_hp, max: d_hp,
+        stance: if d_cat == .Villager || d_cat == .Monk { .Passive } else { .Aggressive },
+        born: w.tick, life: if type_id == .Skeleton { .Some(45.0) } else { .None },
+    }
+    let idx = w.units.len(); w.ent_set(id, .Unit(idx)); w.units.push(move u); idx
+}
+
+pub fn add_building(mut w: World, type_id: BuildingId, owner: i32, tx: i32, tz: i32, done: bool, rot: u8 = 0u8) -> u64 {
+    let bidx = type_id.index(); let p_u = owner.to_u64(); let dw = w.players[p_u].bs[bidx].w; let dd = w.players[p_u].bs[bidx].d
+    let d_hp = w.players[p_u].bs[bidx].hp; let d_food = w.players[p_u].bs[bidx].food; let d_walk = w.players[p_u].bs[bidx].walk
+    let bw = (if rot != 0u8 { dd } else { dw }).to_i32(); let bh = (if rot != 0u8 { dw } else { dd }).to_i32(); let id = w.nid; w.nid += 1i32
+    let b = Building {
+        id, type_id, owner, tx, tz, w: bw, d: bh, rot,
+        x: tx.to_f64() + bw.to_f64() / 2.0, z: tz.to_f64() + bh.to_f64() / 2.0, r: fmax(bw.to_f64(), bh.to_f64()) / 2.0,
+        max: d_hp, hp: if done { d_hp } else { fmax(1.0, d_hp * 0.03) }, done, prog: if done { 1.0 } else { 0.0 },
+        food: if type_id == .Farm { (d_food ?? 0.0) + w.players[p_u].m.farm_food } else { 0.0 }, born: w.tick,
+    }
+    let rect = rect_of_bld(b); let idx = w.blds.len(); w.ent_set(id, .Building(idx)); w.blds.push(move b)
+    mark_footprint(mut w, idx, true)
+    if !d_walk {
+        for ui in 0..w.units.len() {
+            if w.units[ui].dead || w.units[ui].inside != 0i32 { continue }
+            let .Some(dom) = domain_index(w.units[ui].type_id) else { continue }
+            let ux = w.units[ui].x; let uz = w.units[ui].z
+            if ux > rect.x0 && ux < rect.x1 && uz > rect.z0 && uz < rect.z1 {
+                let team = w.players[w.units[ui].owner.to_u64()].team
+                let q_opt: Option<PointF> = match w.nav.roomy(ux, uz, dom, team, 6i32) { .Some(pt) => .Some(pt), .None => w.nav.nearest(ux, uz, dom, 0i32, team, 12i32) }
+                if q_opt is .Some(q) { w.units[ui].x = q.x; w.units[ui].z = q.z; w.units[ui].path = .None }
+            }
+        }
+    }
+    idx
+}
+
+pub fn add_res(mut w: World, type_id: ResourceType, tx: i32, tz: i32, amt: f64, x_opt: Option<f64> = .None, z_opt: Option<f64> = .None) -> u64 {
+    let solid = type_id.is_solid(); let id = w.nid; w.nid += 1i32
+    let x = x_opt ?? (tx.to_f64() + 0.5); let z = z_opt ?? (tz.to_f64() + 0.5); let v = w.r.next()
+    let idx = w.ress.len(); w.ent_set(id, .Resource(idx))
+    w.ress.push(Resource { id, type_id, owner: 0i32, x, z, amt, max: amt, r: 0.4, wk: 0i32, v })
+    w.finds.add(id, x, z)
+    if type_id != .Carcass && type_id != .Relic {
+        let i = (tz * w.n + tx).to_u64(); w.occ[i] = id
+        if solid { w.nav.change_dom(w.nav.set_block(i, 1u8)) }
+    }
+    idx
+}
+
+pub fn remove_res(mut w: World, idx: u64) {
+    if idx >= w.ress.len() || w.ress[idx].dead { return }
+    w.ress[idx].dead = true; let rid = w.ress[idx].id; let rtype = w.ress[idx].type_id; let rx = w.ress[idx].x; let rz = w.ress[idx].z
+    w.ent_clear(rid)
+    let _ = w.ress.try_remove(idx)
+    for i in idx..w.ress.len() { w.ent_set(w.ress[i].id, .Resource(i)) }
+    w.finds.remove(rid, rx, rz)
+    if rtype != .Carcass && rtype != .Relic {
+        let i = (js_to_i32(rz) * w.n + js_to_i32(rx)).to_u64()
+        if w.occ[i] == rid { w.occ[i] = 0i32; w.nav.open(i) }
+    }
+    w.ev.push(.Gone { id: rid, res_type: rtype, x: rx, z: rz })
+}
+
+pub fn remove_res_by_id(mut w: World, id: i32) { if w.res_idx(id) is .Some(idx) { remove_res(mut w, idx) } }
+
+// ---- Setup (`setup.ts`) ----
+
+priv fn start_resources(start: StartId) -> (f64, f64, f64, f64) {
+    match start { .Standard => (200.0, 200.0, 100.0, 200.0), .High => (1000.0, 1000.0, 600.0, 500.0), .Tyrant => (6000.0, 6000.0, 5000.0, 4000.0) }
+}
+priv fn resource_start_amount(t: ResourceType) -> f64 {
+    match t { .Tree => 100.0, .Berry => 125.0, .Gold => 800.0, .Stone => 350.0, .Fish => 250.0, _ => 0.0 }
+}
+priv fn thing_to_unit_id(t: ThingKind) -> Option<UnitId> {
+    match t { .Proto => .Some(.Proto), .Pachy => .Some(.Pachy), .Dryo => .Some(.Dryo), .WildRaptor => .Some(.WildRaptor), _ => .None }
+}
+priv fn thing_to_res_type(t: ThingKind) -> Option<ResourceType> {
+    match t { .Tree => .Some(.Tree), .Berry => .Some(.Berry), .Gold => .Some(.Gold), .Stone => .Some(.Stone), .Fish => .Some(.Fish), .Relic => .Some(.Relic), _ => .None }
+}
+
+pub fn nature_player() -> Player {
+    let defs = all_unit_defs(); let us: Vec<UnitStats> = []
+    for i in 0..defs.len() { us.push(plain_unit_stats(defs[i])) }
+    let p = Player { id: 0i32, name: "Gaia", faction: .Iron, color: "#d9d2bd", team: 99i32, res: Purse { f: 0.0, w: 0.0, g: 0.0, s: 0.0 }, market: Market { f: 0.0, w: 0.0, s: 0.0 }, us, m: plain_economy() }
+    sync_player_stat_cache(mut p); p
+}
+
+pub fn new_player(cfg: BattleConfig, seat: SeatConfig, id: i32) -> Player {
+    let base = start_resources(cfg.start ?? .Standard); let extra = if seat.ai is .Some(lvl) { difficulty_def(lvl).start } else { 0.0 }
+    let tiles = (cfg.size * cfg.size).to_u64()
+    Player {
+        id, name: seat.name.clone(), faction: seat.faction, color: seat.color.clone(), team: seat.team ?? id, ai_level: seat.ai,
+        res: Purse { f: base.0 + extra, w: base.1 + extra, g: base.2 + extra, s: base.3 },
+        vis: Vec.filled<u8>(tiles, 0u8), exp: Vec.filled<u8>(tiles, 0u8),
+        market: Market { f: 100.0, w: 100.0, s: 130.0 }, m: plain_economy(),
+    }
+}
+
+pub fn populate(mut w: World) {
+    for i in 0..w.map.starts.len() {
+        let s = w.map.starts[i]; let p = i.to_i32() + 1i32; let tc_idx = add_building(mut w, .Tc, p, s.x - 2i32, s.z - 2i32, true)
+        let tc_pos = PointF { x: w.blds[tc_idx].x, z: w.blds[tc_idx].z }
+        for k in 0..4i32 { let _ = add_unit(mut w, .Villager, p, s.x.to_f64() - 1.5 + k.to_f64(), s.z.to_f64() + 3.2) }
+        let _ = add_unit(mut w, .Flanker, p, s.x.to_f64() + 3.4, s.z.to_f64() + 1.0)
+        if w.cfg.start is .Some(.Tyrant) { apply_tech(mut w, p, .Age1); apply_tech(mut w, p, .Age2); apply_tech(mut w, p, .Age3) }
+        if w.players[p.to_u64()].ai_level is .Some(_) { ai_init_at(mut w, p, tc_pos) }
+    }
+    for ti in 0..w.map.things.len() {
+        let t = w.map.things[ti]
+        if thing_to_unit_id(t.t) is .Some(uid) { let _ = add_unit(mut w, uid, t.owner ?? 0i32, t.x.to_f64() + 0.5, t.z.to_f64() + 0.5) }
+        else if thing_to_res_type(t.t) is .Some(rt) { let _ = add_res(mut w, rt, t.x, t.z, resource_start_amount(rt)) }
+    }
+}
+
+@overflow(wrap)
+pub fn World.new_fresh(move cfg: BattleConfig) -> World {
+    let n = cfg.size; let limits = limits_of(n, cfg.land); let r = Rng.new(cfg.seed ^ 0x5bd1e995i32)
+    let map = generate_map(cfg.map, n, cfg.players.len().to_i32(), cfg.seed, cfg.land)
+    let nav = Nav.new(n, map.ter.clone()); nav.amph_used = false; let finds = Finds.new(n); let occ = Vec.filled<i32>((n * n).to_u64(), 0i32)
+    let hc = std.f64.ceil(n.to_f64() / 2.0).to_i32(); let head = Vec.filled<i32>((hc * hc).to_u64(), -1i32)
+    let players: Vec<Player> = [nature_player()]
+    for i in 0..cfg.players.len() { players.push(new_player(cfg, cfg.players[i], i.to_i32() + 1i32)) }
+    let w = World { cfg, n, limits, r, map, nav, occ, ents: Map.new(), units: [], blds: [], ress: [], finds, projs: [], ev: [], nid: 1i32, tick: 0i32, time: 0.0, remap: [], over: .None, budget: 0i32, hold: [], hc, head, nxt: [], players, circles: [] }
+    for pid in 1..w.players.len() { compute_stats(mut w, pid.to_i32()) }
+    populate(mut w); w.nav.regions(); rebuild_grid(mut w)
+    for pid in 1..w.players.len() { update_sight(mut w, pid.to_i32()) }
+    w
+}
+
+// ---- Golden recording replay harness (`test/support/trace.ts`) ----
 
 priv const REPLAY_EVERY: i32 = 400i32
 priv const REPLAY_COLORS: [str; 6] = ["#c62f1f", "#2c5fd0", "#2f8f4e", "#e0b526", "#17a79a", "#8d4fc4"]
 priv const REPLAY_STANCES: [StanceId; 4] = [.Aggressive, .Defensive, .Stand, .Passive]
 priv const REPLAY_FORMS: [FormationId; 4] = [.Line, .Box, .Stagger, .Flank]
-priv const REPLAY_HOUSES: [BuildingId; 19] = [
-    .House, .Mill, .Lumber, .Mining, .Barracks, .Farm, .Dock, .Tower, .Castle, .Stable,
-    .Range, .Aerie, .Shrine, .Market, .Siege, .Blacksmith, .Gate, .Wall, .Palisade,
-]
-priv const REPLAY_TRAINED: [UnitId; 26] = [
-    .Villager, .Militia, .Spearman, .Archer, .Skirmisher, .DuneRunner, .Flanker, .RoyalGuard,
-    .Breacher, .Spinethrower, .Powderback, .Skyback, .Skylancer, .Skybomber, .Shaman, .FishingShip,
-    .Transport, .Galley, .FireShip, .CannonGalleon, .TideRider, .MarshRanger, .TyrantRider,
-    .RiverReaper, .BoneTyrant, .SiegeWarden,
-]
+priv const REPLAY_HOUSES: [BuildingId; 19] = [.House, .Mill, .Lumber, .Mining, .Barracks, .Farm, .Dock, .Tower, .Castle, .Stable, .Range, .Aerie, .Shrine, .Market, .Siege, .Blacksmith, .Gate, .Wall, .Palisade]
+priv const REPLAY_TRAINED: [UnitId; 26] = [.Villager, .Militia, .Spearman, .Archer, .Skirmisher, .DuneRunner, .Flanker, .RoyalGuard, .Breacher, .Spinethrower, .Powderback, .Skyback, .Skylancer, .Skybomber, .Shaman, .FishingShip, .Transport, .Galley, .FireShip, .CannonGalleon, .TideRider, .MarshRanger, .TyrantRider, .RiverReaper, .BoneTyrant, .SiegeWarden]
 priv const REPLAY_TRADE_KEYS: [TradeKey; 3] = [.F, .W, .S]
 priv const REPLAY_MOVE_KINDS: [MoveKind; 3] = [.Move, .Amove, .Patrol]
-priv const REPLAY_NONSENSE: [str; 6] = [
-    "[\"nonsense\"]", "[\"train\",\"x\",\"__proto__\",1000000000]",
-    "[\"place\",\"constructor\",0,[1,1]]", "[\"smart\",[1,2,\"a\"],null,1000000000,-4]",
-    "[\"move\",null,\"a\"]", "[\"cancel\",-1,9]",
-]
+priv const REPLAY_NONSENSE: [str; 6] = ["[\"nonsense\"]", "[\"train\",\"x\",\"__proto__\",1000000000]", "[\"place\",\"constructor\",0,[1,1]]", "[\"smart\",[1,2,\"a\"],null,1000000000,-4]", "[\"move\",null,\"a\"]", "[\"cancel\",-1,9]"]
 
+@derive(Copy)
 struct ReplayPerson { pid: i32, s: i64, fishes: bool }
 
-priv fn rp_r(mut p: ReplayPerson) -> f64 {
-    p.s = (p.s * 16807i64) % 2147483647i64
-    p.s.to_f64() / 2147483647.0
-}
+priv fn rp_r(mut p: ReplayPerson) -> f64 { p.s = (p.s * 16807i64) % 2147483647i64; p.s.to_f64() / 2147483647.0 }
 priv fn rp_idx(mut p: ReplayPerson, n: u64) -> u64 { js_to_i32(std.f64.floor(rp_r(mut p) * n.to_f64())).to_u64() }
-priv fn rp_some(mut p: ReplayPerson, ids: [i32], prob: f64) -> Vec<i32> {
-    let out: Vec<i32> = []
-    for i in 0..ids.len() { if rp_r(mut p) < prob { out.push(ids[i]) } }
-    out
-}
-priv fn rp_arr(xs: [i32]) -> str {
-    let out: str = "["
-    for i in 0..xs.len() { if i > 0u64 { out.push(",") }; std.text.push_i64(mut out, xs[i].to_i64()) }
-    out.push("]"); out
-}
-priv fn rp_f64(x: f64) -> str { let out: str = ""; push_js_f64(mut out, x); out }
+priv fn rp_some(mut p: ReplayPerson, ids: [i32], prob: f64) -> Vec<i32> { let o: Vec<i32> = []; for i in 0..ids.len() { if rp_r(mut p) < prob { o.push(ids[i]) } }; o }
+priv fn rp_arr(xs: [i32]) -> str { let o: str = "["; for i in 0..xs.len() { if i > 0u64 { o.push(",") }; std.text.push_i64(mut o, xs[i].to_i64()) }; o.push("]"); o }
+priv fn rp_f64(x: f64) -> str { let o: str = ""; push_js_f64(mut o, x); o }
 priv fn rp_bool(b: bool) -> str { if b { "true" } else { "false" } }
 
 priv fn replay_person_step(mut p: ReplayPerson, mut w: World) -> str {
-    let pid = p.pid
-    if w.players[pid.to_u64()].dead { return "undefined" }
+    let pid = p.pid; if w.players[pid.to_u64()].dead { return "undefined" }
     let us: Vec<i32> = []; let vs: Vec<i32> = []; let first_u: Option<(f64, f64)> = .None
     for ui in 0..w.units.len() {
         if w.units[ui].owner == pid {
-            us.push(w.units[ui].id)
-            if first_u is .None { first_u = .Some((w.units[ui].x, w.units[ui].z)) }
+            us.push(w.units[ui].id); if first_u is .None { first_u = .Some((w.units[ui].x, w.units[ui].z)) }
             if w.units[ui].type_id == .Villager { vs.push(w.units[ui].id) }
         }
     }
     let bs: Vec<i32> = []; let first_b: Option<(f64, f64)> = .None
     for bi in 0..w.blds.len() {
         if !w.blds[bi].dead && w.blds[bi].owner == pid {
-            bs.push(w.blds[bi].id)
-            if first_b is .None { first_b = .Some((w.blds[bi].x, w.blds[bi].z)) }
+            bs.push(w.blds[bi].id); if first_b is .None { first_b = .Some((w.blds[bi].x, w.blds[bi].z)) }
         }
     }
     if us.len() == 0u64 && bs.len() == 0u64 { return "undefined" }
     let (base_x, base_z) = first_b ?? first_u ?? (0.0, 0.0)
     let x = base_x + (rp_r(mut p) - 0.5) * 34.0; let z = base_z + (rp_r(mut p) - 0.5) * 34.0
-    let k = js_to_i32(std.f64.floor(rp_r(mut p) * 20.0)); let queue = rp_r(mut p) < 0.25
-    let near: Vec<(i32, f64, f64, ResourceType)> = []
+    let k = js_to_i32(std.f64.floor(rp_r(mut p) * 20.0)); let queue = rp_r(mut p) < 0.25; let near: Vec<(i32, f64, f64, ResourceType)> = []
     for ri in 0..w.ress.len() {
-        if !w.ress[ri].dead && hypot(w.ress[ri].x - base_x, w.ress[ri].z - base_z) < 24.0 {
-            near.push((w.ress[ri].id, w.ress[ri].x, w.ress[ri].z, w.ress[ri].type_id))
-        }
+        if !w.ress[ri].dead && hypot(w.ress[ri].x - base_x, w.ress[ri].z - base_z) < 24.0 { near.push((w.ress[ri].id, w.ress[ri].x, w.ress[ri].z, w.ress[ri].type_id)) }
     }
     let json_cmd: str = if k < 3i32 {
-        let (rid, rx, rz, is_fish) = if near.len() > 0u64 {
-            let n = near[rp_idx(mut p, near.len())]; (n.0, n.1, n.2, n.3 == .Fish)
-        } else { (0i32, x, z, false) }
-        let sel = rp_some(mut p, vs.view_of(), 0.5)
-        "[\"smart\",${rp_arr(sel.view_of())},${rp_f64(rx)},${rp_f64(rz)},${if !p.fishes && is_fish { 0i32 } else { rid }},\"line\",${rp_bool(queue)}]"
+        let (rid, rx, rz, is_fish) = if near.len() > 0u64 { let n = near[rp_idx(mut p, near.len())]; (n.0, n.1, n.2, n.3 == .Fish) } else { (0i32, x, z, false) }
+        "[\"smart\",${rp_arr(rp_some(mut p, vs.view_of(), 0.5).view_of())},${rp_f64(rx)},${rp_f64(rz)},${if !p.fishes && is_fish { 0i32 } else { rid }},\"line\",${rp_bool(queue)}]"
     } else if k < 6i32 {
-        let ut = REPLAY_TRAINED[rp_idx(mut p, REPLAY_TRAINED.len())].as_str()
-        let cnt = 1i32 + js_to_i32(std.f64.floor(rp_r(mut p) * 5.0))
-        "[\"train\",${rp_arr(bs.view_of())},\"${ut}\",${cnt}]"
+        "[\"train\",${rp_arr(bs.view_of())},\"${REPLAY_TRAINED[rp_idx(mut p, REPLAY_TRAINED.len())].as_str()}\",${1i32 + js_to_i32(std.f64.floor(rp_r(mut p) * 5.0))}]"
     } else if k < 9i32 {
         let rx = js_to_i32(js_round(x)); let rz = js_to_i32(js_round(z))
-        let h = REPLAY_HOUSES[rp_idx(mut p, REPLAY_HOUSES.len())].as_str()
-        let rot = if rp_r(mut p) < 0.5 { 1i32 } else { 0i32 }
-        let sel = rp_some(mut p, vs.view_of(), 0.4)
-        "[\"place\",\"${h}\",${rot},[${rx},${rz},${rx + 1i32},${rz},${rz},${rx}],${rp_arr(sel.view_of())},${rp_bool(queue)}]"
+        "[\"place\",\"${REPLAY_HOUSES[rp_idx(mut p, REPLAY_HOUSES.len())].as_str()}\",${if rp_r(mut p) < 0.5 { 1i32 } else { 0i32 }},[${rx},${rz},${rx + 1i32},${rz},${rz},${rx}],${rp_arr(rp_some(mut p, vs.view_of(), 0.4).view_of())},${rp_bool(queue)}]"
     } else if k == 9i32 {
         let idx = rp_idx(mut p, w.units.len() + w.blds.len())
-        let (fid, fx, fz) = if idx < w.units.len() { (w.units[idx].id, w.units[idx].x, w.units[idx].z) }
-            else { let bi = idx - w.units.len(); (w.blds[bi].id, w.blds[bi].x, w.blds[bi].z) }
-        let sel = rp_some(mut p, us.view_of(), 0.7)
-        let f = REPLAY_FORMS[rp_idx(mut p, 4u64)].as_str(); let into = rp_r(mut p) < 0.2
-        "[\"smart\",${rp_arr(sel.view_of())},${rp_f64(fx)},${rp_f64(fz)},${fid},\"${f}\",${rp_bool(queue)},${rp_bool(into)}]"
+        let (fid, fx, fz) = if idx < w.units.len() { (w.units[idx].id, w.units[idx].x, w.units[idx].z) } else { let bi = idx - w.units.len(); (w.blds[bi].id, w.blds[bi].x, w.blds[bi].z) }
+        "[\"smart\",${rp_arr(rp_some(mut p, us.view_of(), 0.7).view_of())},${rp_f64(fx)},${rp_f64(fz)},${fid},\"${REPLAY_FORMS[rp_idx(mut p, 4u64)].as_str()}\",${rp_bool(queue)},${rp_bool(rp_r(mut p) < 0.2)}]"
     } else if k == 10i32 {
-        let sel = rp_some(mut p, us.view_of(), 0.5)
-        let mk = REPLAY_MOVE_KINDS[rp_idx(mut p, 3u64)].as_str(); let f = REPLAY_FORMS[rp_idx(mut p, 4u64)].as_str()
-        "[\"move\",${rp_arr(sel.view_of())},${rp_f64(x)},${rp_f64(z)},\"${mk}\",\"${f}\",${rp_bool(queue)}]"
+        "[\"move\",${rp_arr(rp_some(mut p, us.view_of(), 0.5).view_of())},${rp_f64(x)},${rp_f64(z)},\"${REPLAY_MOVE_KINDS[rp_idx(mut p, 3u64)].as_str()}\",\"${REPLAY_FORMS[rp_idx(mut p, 4u64)].as_str()}\",${rp_bool(queue)}]"
     } else if k == 11i32 {
         let tid = if near.len() > 0u64 && rp_r(mut p) < 0.5 { near[rp_idx(mut p, near.len())].0 } else { 0i32 }
         "[\"rally\",${rp_arr(bs.view_of())},${rp_f64(x)},${rp_f64(z)},${tid}]"
     } else if k == 12i32 {
-        let sel = rp_some(mut p, us.view_of(), 0.5)
-        "[\"stance\",${rp_arr(sel.view_of())},\"${REPLAY_STANCES[rp_idx(mut p, 4u64)].as_str()}\"]"
+        "[\"stance\",${rp_arr(rp_some(mut p, us.view_of(), 0.5).view_of())},\"${REPLAY_STANCES[rp_idx(mut p, 4u64)].as_str()}\"]"
     } else if k == 13i32 {
-        let (bid, bt) = if bs.len() > 0u64 {
-            let id = bs[rp_idx(mut p, bs.len())]
-            (id, match w.bld_idx(id) { .Some(bi) => w.blds[bi].type_id, .None => BuildingId.Tc })
-        } else { (0i32, BuildingId.Tc) }
-        let techs = techs_at(w.players[pid.to_u64()], bt)
-        let tid: TechId = if techs.len() > 0u64 { techs[rp_idx(mut p, techs.len())].id } else { .Loom }
+        let (bid, bt) = if bs.len() > 0u64 { let id = bs[rp_idx(mut p, bs.len())]; (id, match w.bld_idx(id) { .Some(bi) => w.blds[bi].type_id, .None => BuildingId.Tc }) } else { (0i32, BuildingId.Tc) }
+        let techs = techs_at(w.players[pid.to_u64()], bt); let tid: TechId = if techs.len() > 0u64 { techs[rp_idx(mut p, techs.len())].id } else { .Loom }
         "[\"research\",${bid},\"${tid.as_str()}\"]"
-    } else if k == 14i32 {
-        let tk = REPLAY_TRADE_KEYS[rp_idx(mut p, 3u64)].as_str()
-        "[\"trade\",\"${tk}\",${rp_bool(rp_r(mut p) < 0.5)}]"
-    } else if k == 15i32 {
-        if rp_r(mut p) < 0.5 { "[\"bell\"]" } else { "[\"stop\",${rp_arr(rp_some(mut p, us.view_of(), 0.3).view_of())}]" }
-    } else if k == 16i32 {
-        let bid = if bs.len() > 0u64 { bs[rp_idx(mut p, bs.len())] } else { 0i32 }
-        "[\"eject\",${bid}]"
-    } else if k == 17i32 {
+    } else if k == 14i32 { "[\"trade\",\"${REPLAY_TRADE_KEYS[rp_idx(mut p, 3u64)].as_str()}\",${rp_bool(rp_r(mut p) < 0.5)}]" }
+    else if k == 15i32 { if rp_r(mut p) < 0.5 { "[\"bell\"]" } else { "[\"stop\",${rp_arr(rp_some(mut p, us.view_of(), 0.3).view_of())}]" } }
+    else if k == 16i32 { "[\"eject\",${if bs.len() > 0u64 { bs[rp_idx(mut p, bs.len())] } else { 0i32 }}]" }
+    else if k == 17i32 {
         let found_q: Option<(i32, str)> = .None
         for i in 0..bs.len() {
             if w.bld_idx(bs[i]) is .Some(bi) && w.blds[bi].q.len() > 0u64 {
-                let qid = match w.blds[bi].q[0u64] { .Unit { id, .. } => id.as_str(), .Tech { id, .. } => id.as_str() }
-                found_q = .Some((bs[i], qid)); break
+                found_q = .Some((bs[i], match w.blds[bi].q[0u64] { .Unit { id, .. } => id.as_str(), .Tech { id, .. } => id.as_str() })); break
             }
         }
         match found_q {
             .Some((bid, qid)) => "[\"cancel\",${bid},0,\"${qid}\"]"
-            .None => {
-                let sel: Vec<i32> = if rp_r(mut p) < 0.2 { rp_some(mut p, us.view_of(), 0.05) } else { [] }
-                "[\"destroy\",${rp_arr(sel.view_of())}]"
-            }
+            .None => "[\"destroy\",${rp_arr((if rp_r(mut p) < 0.2 { rp_some(mut p, us.view_of(), 0.05) } else { [] }).view_of())}]"
         }
     } else if k == 18i32 {
-        let (bid, bx, bz) = if bs.len() > 0u64 {
-            let id = bs[rp_idx(mut p, bs.len())]
-            match w.bld_idx(id) { .Some(bi) => (id, w.blds[bi].x, w.blds[bi].z), .None => (0i32, x, z) }
-        } else { (0i32, x, z) }
-        let sel = rp_some(mut p, us.view_of(), 0.3); let into = rp_r(mut p) < 0.7
-        "[\"smart\",${rp_arr(sel.view_of())},${rp_f64(bx)},${rp_f64(bz)},${bid},\"line\",${rp_bool(queue)},${rp_bool(into)}]"
-    } else {
-        REPLAY_NONSENSE[rp_idx(mut p, REPLAY_NONSENSE.len())].clone()
-    }
-    let dry = exec_untrusted_json(mut w, pid, json_cmd.clone(), true)
-    let done = exec_untrusted_json(mut w, pid, json_cmd, false)
+        let (bid, bx, bz) = if bs.len() > 0u64 { let id = bs[rp_idx(mut p, bs.len())]; match w.bld_idx(id) { .Some(bi) => (id, w.blds[bi].x, w.blds[bi].z), .None => (0i32, x, z) } } else { (0i32, x, z) }
+        "[\"smart\",${rp_arr(rp_some(mut p, us.view_of(), 0.3).view_of())},${rp_f64(bx)},${rp_f64(bz)},${bid},\"line\",${rp_bool(queue)},${rp_bool(rp_r(mut p) < 0.7)}]"
+    } else { REPLAY_NONSENSE[rp_idx(mut p, REPLAY_NONSENSE.len())].clone() }
+    let dry = exec_untrusted_json(mut w, pid, json_cmd.clone(), true); let done = exec_untrusted_json(mut w, pid, json_cmd, false)
     "${dry.to_js_string()}/${done.to_js_string()}"
 }
 
@@ -182,38 +289,27 @@ pub fn replay_recording_json(rec_json: str) -> Vec<str> {
         let it = pa.elems(); let i: u64 = 0u64
         while it.next(pa) is .Some(pn) {
             let fac = FactionId.from_str(match pn.at(0u64) { .Some(n) => n.as_str() ?? "iron", .None => "iron" }) ?? .Iron
-            let ai_lvl: Option<DifficultyId> = match pn.at(1u64) {
-                .Some(n) => if n.is_null() { .None } else { match n.as_str() { .Some(s) => DifficultyId.from_str(s), .None => .None } }
-                .None => .None
-            }
+            let ai_lvl: Option<DifficultyId> = match pn.at(1u64) { .Some(n) => if n.is_null() { .None } else { match n.as_str() { .Some(s) => DifficultyId.from_str(s), .None => .None } }, .None => .None }
             let team = match pn.at(2u64) { .Some(n) => (n.as_i64() ?? (i + 1u64).to_i64()).to_i32(), .None => (i + 1u64).to_i32() }
-            seats.push(SeatConfig { name: "P${i + 1u64}", faction: fac, color: REPLAY_COLORS[i % 6u64], team: .Some(team), ai: ai_lvl })
-            i += 1u64
+            seats.push(SeatConfig { name: "P${i + 1u64}", faction: fac, color: REPLAY_COLORS[i % 6u64], team: .Some(team), ai: ai_lvl }); i += 1u64
         }
     }
     let fishes = (land ?? 0u8) > 2u8; let people: Vec<ReplayPerson> = []
     if root.get("people") is .Some(pea) {
         let it = pea.elems()
-        while it.next(pea) is .Some(pn) {
-            if pn.as_i64() is .Some(pv) { people.push(ReplayPerson { pid: pv.to_i32(), s: 77i64 + pv, fishes }) }
-        }
+        while it.next(pea) is .Some(pn) { if pn.as_i64() is .Some(pv) { people.push(ReplayPerson { pid: pv.to_i32(), s: 77i64 + pv, fishes }) } }
     }
     let w = World.new(BattleConfig { map, size, land, seed, players: seats, start: .Some(start), pop_cap: .Some(150i32), speed: .None })
-    let out: Vec<str> = [hash_world(w)]
-    let reload_at = ((ticks / 2i32) / REPLAY_EVERY) * REPLAY_EVERY + 7i32
+    let save_buf = std.text.with_capacity(262144u64); let ev_buf = std.text.with_capacity(256u64)
+    let out: Vec<str> = [hash_world_into(mut save_buf, w)]; let reload_at = ((ticks / 2i32) / REPLAY_EVERY) * REPLAY_EVERY + 7i32
     let events: u32 = hash_text("")
     for i in 1i32..(ticks + 1i32) {
-        if i % 25i32 == 0i32 {
-            for pi in 0..people.len() { events = hash_text(replay_person_step(mut people[pi], mut w), events) }
-        }
+        if i % 25i32 == 0i32 { for p in mut people { events = hash_text(replay_person_step(mut p, mut w), events) } }
         step_world(mut w)
-        let evs = std.mem.replace(mut w.ev, [])
-        for ei in 0..evs.len() { let jtxt: str = ""; push_game_event_json(mut jtxt, evs[ei]); events = hash_text(jtxt, events) }
-        if i == reload_at {
-            let saved = save_world_json(w)
-            reload_world_json(mut w, saved) catch { SaveParseError { .. } => return out }
-        }
-        if i % REPLAY_EVERY == 0i32 { out.push("${hash_world(w)}.${to_base36(events)}") }
+        for ei in 0..w.ev.len() { std.text.clear(mut ev_buf); push_game_event_json(mut ev_buf, w.ev[ei]); events = hash_text(ev_buf, events) }
+        w.ev.truncate(0u64)
+        if i == reload_at { std.text.clear(mut save_buf); push_save_world_json(mut save_buf, w, false); reload_world_json(mut w, save_buf) catch { SaveParseError { .. } => return out } }
+        if i % REPLAY_EVERY == 0i32 { out.push("${hash_world_into(mut save_buf, w)}.${to_base36(events)}") }
     }
     out
 }

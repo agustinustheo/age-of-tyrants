@@ -1,0 +1,668 @@
+/// AI core state, hands/budget, turn planning, draw-breaker, and faction favour.
+namespace tyrants.sim
+
+// ---- ai_mind ----
+
+priv const AI_TOWN_RADIUS: f64 = 30.0
+pub const AI_QUIET: i32 = 200i32
+
+pub fn mind_cd_get(m: Mind, key: str) -> Option<f64> {
+    for i in 0..m.cd.len() { if m.cd[i].0 == key { return .Some(m.cd[i].1) } }
+    .None
+}
+
+pub fn mind_cd_set(mut m: Mind, key: str, val: f64) {
+    for i in 0..m.cd.len() {
+        if m.cd[i].0 == key {
+            m.cd[i] = (key.clone(), val); return
+        }
+    }
+    m.cd.push((key.clone(), val))
+}
+
+/// Initializes AI memory for player `pid` anchored at `home`.
+pub fn ai_init_at(mut w: World, pid: i32, home: PointF) {
+    let p_u = pid.to_u64(); let level = w.players[p_u].ai_level ?? .Normal; let target = difficulty_def(level).army * 0.6
+    w.players[p_u].ai = .Some(Mind {
+        home,
+        wave: 0i32,
+        target,
+        attack: 0u8,
+        threat: .None,
+        scout_t: 0.0,
+        n: 0i32,
+        foe: 0i32,
+        reach: true,
+        cd: [],
+    })
+}
+
+pub fn ai_init(mut w: World, pid: i32) {
+    let home = PointF { x: 0.0, z: 0.0 }
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc {
+            home = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            break
+        }
+    }
+    ai_init_at(mut w, pid, home)
+}
+
+/// Records a threat near the player's town center matching `alarm` in `packages/sim/src/ai/mind.ts`.
+pub fn ai_alarm(mut w: World, pid: i32, x: f64, z: f64, id: i32, foe_pid: Option<i32>) {
+    let p_u = pid.to_u64(); let .Some(ref_ai) = w.players[p_u].ai else { return }
+    if hypot(x - ref_ai.home.x, z - ref_ai.home.z) >= AI_TOWN_RADIUS { return }
+    let tick_f = w.tick.to_f64()
+    let since: i32 = match ref_ai.threat {
+        .Some(was) => { if tick_f - was.t < AI_QUIET.to_f64() { was.since ?? js_to_i32(was.t) } else { w.tick } }
+        .None => w.tick
+    }
+    let taken = std.mem.replace(mut w.players[p_u].ai, .None)
+    if taken is .Some(ai) {
+        ai.threat = .Some(Threat {
+            x,
+            z,
+            t: tick_f,
+            id,
+            since: .Some(since),
+            p: foe_pid,
+        })
+        w.players[p_u].ai = .Some(move ai)
+    }
+}
+
+// ---- ai_hands ----
+
+pub const AI_SEND: f64 = 2.0
+pub const AI_CLICK: f64 = 1.0
+priv const AI_AT_ONCE: f64 = 2.0
+priv const AI_KEPT: f64 = 2.0
+priv const AI_SAVED: f64 = 0.2
+priv const AI_SCREEN: f64 = 25.0
+
+@derive(Copy, Eq, Hash, Show)
+pub enum JobId {
+    Villagers, Houses, Age, Wonder, Town, Sites, Work, Settlers,
+    Boats, Market, Research, Train, Aid, Army, Fleet, Relics, Ferries,
+}
+
+priv const ALL_JOBS: [JobId; 17] = [
+    .Villagers, .Houses, .Age, .Wonder, .Town, .Sites, .Work, .Settlers,
+    .Boats, .Market, .Research, .Train, .Aid, .Army, .Fleet, .Relics, .Ferries,
+]
+priv const JOB_NAMES: [str; 17] = [
+    "villagers", "houses", "age", "wonder", "town", "sites", "work", "settlers",
+    "boats", "market", "research", "train", "aid", "army", "fleet", "relics", "ferries",
+]
+
+pub fn JobId.as_str(id: JobId) -> str {
+    for i in 0..17u64 { if ALL_JOBS[i] == id { return JOB_NAMES[i] } }
+    "army"
+}
+
+pub fn JobId.from_str(s: str) -> Option<JobId> {
+    for i in 0..17u64 { if JOB_NAMES[i] == s { return .Some(ALL_JOBS[i]) } }
+    .None
+}
+
+pub fn JobId.bit(id: JobId) -> u32 {
+    match id {
+        .Villagers => 1u32 << 0u32, .Houses => 1u32 << 1u32, .Age => 1u32 << 2u32, .Wonder => 1u32 << 3u32,
+        .Town => 1u32 << 4u32, .Sites => 1u32 << 5u32, .Work => 1u32 << 6u32, .Settlers => 1u32 << 7u32,
+        .Boats => 1u32 << 8u32, .Market => 1u32 << 9u32, .Research => 1u32 << 10u32, .Train => 1u32 << 11u32,
+        .Aid => 1u32 << 12u32, .Army => 1u32 << 13u32, .Fleet => 1u32 << 14u32, .Relics => 1u32 << 15u32,
+        .Ferries => 1u32 << 16u32,
+    }
+}
+
+@derive(Copy)
+pub struct Hands {
+    pub used: f64
+    pub at: Option<PointF>
+    pub job: JobId
+    pub waited: Option<JobId>
+    pub missed_mask: u32
+    pub urgent: bool
+}
+
+pub fn ai_hands_new(waited: Option<JobId> = .None) -> Hands {
+    Hands { used: 0.0, at: .None, job: .Army, waited, missed_mask: 0u32, urgent: false }
+}
+
+priv fn hands_add_missed(mut h: Hands, id: JobId) { h.missed_mask = h.missed_mask | id.bit() }
+
+pub fn ai_rest(mut w: World, pid: i32, d: DifficultyDef) -> Hands {
+    let p_u = pid.to_u64(); let most = fmax(AI_KEPT + AI_AT_ONCE, d.apm * AI_SAVED)
+    let .Some(ai) = std.mem.replace(mut w.players[p_u].ai, .None) else { return ai_hands_new(.None) }
+    let was_left: f64 = most; let was_t: i32 = w.tick; let waited: Option<JobId> = .None
+    if ai.hands is .Some(ref_h) {
+        was_left = ref_h.left; was_t = ref_h.t
+        if ref_h.next is .Some(ns) { waited = JobId.from_str(ns) }
+    }
+    let more = (((w.tick - was_t).to_f64() * DT) / 60.0) * (d.apm - most)
+    ai.hands = .Some(HandsState { left: fmin(most, was_left + more), t: w.tick, next: .None }); w.players[p_u].ai = .Some(move ai)
+    ai_hands_new(waited)
+}
+
+pub fn ai_free(w: World, mut t: AiTurn, n: f64) -> bool {
+    let left: f64 = match w.players[t.pid.to_u64()].ai {
+        .Some(ai) => match ai.hands { .Some(hs) => hs.left, .None => 0.0 }, .None => 0.0
+    }
+    let ok = t.hands.used + n <= AI_AT_ONCE && left - (if t.hands.urgent { 0.0 } else { AI_KEPT }) >= n
+    let is_waited_used = t.hands.waited is .Some(wd) && t.hands.job == wd && t.hands.used != 0.0
+    if !ok && !is_waited_used { hands_add_missed(mut t.hands, t.hands.job) }
+    ok
+}
+
+pub fn ai_act(mut w: World, mut t: AiTurn, n: f64) -> bool {
+    let p_u = t.pid.to_u64()
+    let has_hands = match w.players[p_u].ai { .Some(ai) => ai.hands is .Some(_), .None => false }
+    if !has_hands || !ai_free(w, mut t, n) { return false }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        if std.mem.replace(mut ai.hands, .None) is .Some(hs) { hs.left = hs.left - n; ai.hands = .Some(move hs) }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    t.hands.used = t.hands.used + n
+    true
+}
+
+pub fn ai_click(mut w: World, mut t: AiTurn, b: PointF) -> bool {
+    if t.hands.at is .Some(at) && hypot(b.x - at.x, b.z - at.z) > AI_SCREEN { hands_add_missed(mut t.hands, t.hands.job); return false }
+    if !ai_act(mut w, mut t, AI_CLICK) { return false }
+    t.hands.at = .Some(b)
+    true
+}
+
+pub fn ai_due(w: World, t: AiTurn, k: i32) -> bool {
+    let n = match w.players[t.pid.to_u64()].ai { .Some(ai) => ai.n, .None => 0i32 }
+    n % k == 0i32 || (t.hands.waited is .Some(wd) && t.hands.job == wd)
+}
+
+priv fn job_is_urgent(t: AiTurn, id: JobId) -> bool { id == .Aid || (t.threat is .Some(_) && id == .Army) }
+
+priv fn job_priority(t: AiTurn, id: JobId) -> i32 {
+    if job_is_urgent(t, id) { 0i32 } else if t.hands.waited is .Some(wd) && id == wd { 1i32 } else { 2i32 }
+}
+
+pub fn ai_do_jobs(mut w: World, mut t: AiTurn, jobs: [(JobId, fn(mut World, mut AiTurn) -> ())]) {
+    let len = jobs.len(); let order: [u64; 32] = [0u64; 32]; let n = if len < 32u64 { len } else { 32u64 }
+    for i in 0..n { order[i] = i }
+    for i in 1..n {
+        let key = order[i]; let kp = job_priority(t, jobs[key].0); let j = i
+        while j > 0u64 && kp < job_priority(t, jobs[order[j - 1u64]].0) { order[j] = order[j - 1u64]; j -= 1u64 }
+        order[j] = key
+    }
+    for oi in 0..n {
+        let idx = order[oi]; let id = jobs[idx].0; t.hands.job = id; t.hands.urgent = job_is_urgent(t, id); let f = jobs[idx].1; f(mut w, mut t)
+    }
+    if t.hands.missed_mask != 0u32 && n > 0u64 {
+        let p_u = t.pid.to_u64(); let from: u64 = 0u64
+        if t.hands.waited is .Some(wd) {
+            from = n - 1u64
+            for idx in 0..n { if jobs[idx].0 == wd { from = idx; break } }
+        }
+        let next_job: Option<str> = .None
+        for offset in 0..n {
+            let idx = (from + offset) % n
+            if (t.hands.missed_mask & jobs[idx].0.bit()) != 0u32 { next_job = .Some(jobs[idx].0.as_str()); break }
+        }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if std.mem.replace(mut ai.hands, .None) is .Some(hs) { hs.next = next_job; ai.hands = .Some(move hs) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    }
+}
+
+// ---- ai_think ----
+
+/// One decision. How often it comes depends on the difficulty.
+pub fn ai_think(mut w: World, pid: i32) {
+    let p_u = pid.to_u64()
+    if !(w.players[p_u].ai is .Some(_)) { return }
+    let n_val: i32 = 0i32; let tc_home: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].done && w.blds[bi].type_id == .Tc {
+            tc_home = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break
+        }
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.n += 1i32; n_val = ai.n
+        if tc_home is .Some(hp) { ai.home = hp }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    if n_val % 25i32 == 1i32 { ai_pick_foe(mut w, pid) }
+    let d = difficulty_def(w.players[p_u].ai_level ?? .Normal); let hands = ai_rest(mut w, pid, d); let t = make_ai_turn(w, pid, move hands)
+    ai_save_for_age(w, mut t)
+    ai_save_for_wonder(w, mut t)
+    let jobs: [(JobId, fn(mut World, mut AiTurn) -> ()); 18] = [
+        (.Aid, ai_watch_allies), (.Aid, ai_help_allies), (.Villagers, ai_train_villagers),
+        (.Houses, ai_build_house), (.Age, ai_plan_next_age), (.Wonder, ai_end_draw),
+        (.Town, ai_build_town), (.Sites, ai_send_builders_to_sites), (.Work, ai_employ_villagers),
+        (.Settlers, ai_employ_settlers), (.Boats, ai_employ_fishers), (.Market, ai_balance_market),
+        (.Research, ai_research_something), (.Train, ai_raise_army), (.Army, ai_command_army),
+        (.Fleet, ai_manage_fleet), (.Relics, ai_fetch_relics), (.Ferries, ai_manage_ferries),
+    ]
+    ai_do_jobs(mut w, mut t, jobs[0..18])
+}
+
+// ---- ai_turn ----
+
+pub struct AiTurn {
+    pub pid: i32
+    pub lvl: DifficultyId
+    pub d: DifficultyDef
+    pub hands: Hands
+    pub units: Vec<i32>
+    pub blds: Vec<i32>
+    pub done: Vec<i32>
+    pub building: Vec<i32>
+    pub villagers: Vec<i32>
+    pub abroad: Vec<i32>
+    pub fishers: Vec<i32>
+    pub home: PointF
+    pub tc: Option<i32>
+    pub threat: Option<Threat>
+    pub saving: bool
+    pub reserved: Cost
+    pub no_land: bool
+    pub naval: bool
+}
+
+pub fn is_military(type_id: UnitId) -> bool {
+    let c = unit_cat(type_id)
+    c != .Villager && c != .Monk && c != .Animal && type_id != .FishingShip && type_id != .Transport
+}
+
+pub fn ai_count(w: World, t: AiTurn, btype: BuildingId) -> i32 {
+    let n: i32 = 0i32
+    for i in 0..t.blds.len() { if w.bld_idx(t.blds[i]) is .Some(bi) && w.blds[bi].type_id == btype { n += 1i32 } }
+    n
+}
+
+pub fn ai_afford(w: World, t: AiTurn, cost: Cost, times: f64 = 1.0) -> bool {
+    let r = w.players[t.pid.to_u64()].res; let rv = t.reserved
+    (!cost.has_f || r.f - (if rv.has_f { rv.f } else { 0.0 }) >= cost.f * times)
+        && (!cost.has_w || r.w - (if rv.has_w { rv.w } else { 0.0 }) >= cost.w * times)
+        && (!cost.has_g || r.g - (if rv.has_g { rv.g } else { 0.0 }) >= cost.g * times)
+        && (!cost.has_s || r.s - (if rv.has_s { rv.s } else { 0.0 }) >= cost.s * times)
+}
+
+pub fn nearest_villagers(w: World, villagers: [i32], to: PointF, n: i32) -> Vec<i32> {
+    if n <= 0i32 { return [] }
+    let picks: Vec<(i32, f64)> = []
+    for i in 0..villagers.len() {
+        let id = villagers[i]
+        if w.unit_idx(id) is .Some(ui) && (w.units[ui].ord is .None || w.units[ui].ord is .Some(.Gather(_))) {
+            picks.push((id, hypot(w.units[ui].x - to.x, w.units[ui].z - to.z)))
+        }
+    }
+    let len = picks.len()
+    for i in 1..len {
+        let key = picks[i]; let j = i
+        while j > 0u64 && key.1 < picks[j - 1u64].1 { picks[j] = picks[j - 1u64]; j -= 1u64 }
+        picks[j] = key
+    }
+    let lim = if len < n.to_u64() { len } else { n.to_u64() }
+    let out: Vec<i32> = []
+    for k in 0..lim { out.push(picks[k].0) }
+    out
+}
+
+pub fn ai_ids_of(w: World, us: [u64]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..us.len() { out.push(w.units[us[i]].id) }
+    out
+}
+
+pub fn ai_idxs_of(w: World, ids: [i32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..ids.len() { if w.unit_idx(ids[i]) is .Some(ui) && !w.units[ui].dead { out.push(ui) } }
+    out
+}
+
+priv fn ai_away_from(w: World, home: PointF, workers: [i32]) -> Vec<i32> {
+    let land: i32 = match w.nav.nearest(home.x, home.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32) {
+        .Some(q) => w.nav.comp_at(q.x, q.z, DOM_LAND), .None => 0i32
+    }
+    let out: Vec<i32> = []
+    if land <= 0i32 { return out }
+    for i in 0..workers.len() {
+        if w.unit_idx(workers[i]) is .Some(ui) {
+            let ux = w.units[ui].x; let uz = w.units[ui].z; let c = w.nav.comp_at(ux, uz, DOM_LAND)
+            if c > 0i32 && c != land && !w.nav.pocket(ux, uz, DOM_LAND) { out.push(workers[i]) }
+        }
+    }
+    out
+}
+
+pub fn make_ai_turn(w: World, pid: i32, move hands: Hands) -> AiTurn {
+    let p_u = pid.to_u64(); let lvl = w.players[p_u].ai_level ?? .Normal; let d = difficulty_def(lvl)
+    let units: Vec<i32> = []; let workers: Vec<i32> = []; let fishers: Vec<i32> = []
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == pid && !w.units[ui].dead {
+            let id = w.units[ui].id; units.push(id)
+            if w.units[ui].type_id == .Villager && w.units[ui].inside == 0i32 { workers.push(id) }
+            if w.units[ui].type_id == .FishingShip { fishers.push(id) }
+        }
+    }
+    let blds: Vec<i32> = []; let done: Vec<i32> = []; let building: Vec<i32> = []; let tc: Option<i32> = .None
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].owner == pid && !w.blds[bi].dead {
+            let id = w.blds[bi].id; blds.push(id)
+            if w.blds[bi].done {
+                done.push(id)
+                if tc is .None && w.blds[bi].type_id == .Tc { tc = .Some(id) }
+            } else { building.push(id) }
+        }
+    }
+    let home = PointF { x: 0.0, z: 0.0 }; let raw_threat: Option<Threat> = .None; let reach = true
+    if w.players[p_u].ai is .Some(ai) { home = ai.home; raw_threat = ai.threat; reach = ai.reach }
+    if tc is .Some(tc_id) && w.bld_idx(tc_id) is .Some(bi) { home = PointF { x: w.blds[bi].x, z: w.blds[bi].z } }
+    let threat: Option<Threat> = match raw_threat {
+        .Some(th) => {
+            let tf = w.tick.to_f64(); let sf = match th.since { .Some(s) => s.to_f64(), .None => th.t }
+            if tf - th.t < AI_QUIET.to_f64() && (tf - sf) * DT >= d.react && hypot(th.x - home.x, th.z - home.z) < 30.0 { .Some(th) } else { .None }
+        }
+        .None => .None
+    }
+    let abroad: Vec<i32> = if w.limits.wide && !reach { ai_away_from(w, home, workers.view_of()) } else { [] }
+    let villagers: Vec<i32> = if abroad.len() > 0u64 {
+        let kept: Vec<i32> = []
+        for i in 0..workers.len() { if !abroad.contains(workers[i]) { kept.push(workers[i]) } }
+        kept
+    } else { move workers }
+    let kind = w.map.kind
+    AiTurn {
+        pid, lvl, d, hands, units, blds, done, building, villagers, abroad, fishers, home, tc, threat,
+        saving: false, reserved: Cost.empty(), no_land: !reach,
+        naval: kind == .Isles || kind == .River || kind == .Fjord,
+    }
+}
+
+// ---- ai_plans ----
+
+@derive(Eq, Show)
+struct PlanStyle {
+    likes: [f64; 7], flank: f64, counter: f64,
+    first_a: f64, first_b: f64, size_a: f64, size_b: f64, pause_a: f64, pause_b: f64,
+}
+
+priv fn plan_style_of(lvl: DifficultyId) -> PlanStyle {
+    match lvl {
+        .Easy => PlanStyle { likes: [4.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0], flank: 0.2, counter: 0.0, first_a: 1.0, first_b: 1.3, size_a: 0.75, size_b: 1.2, pause_a: 180.0, pause_b: 330.0 }
+        .Normal => PlanStyle { likes: [4.0, 1.0, 0.8, 2.0, 0.5, 1.0, 1.0], flank: 0.4, counter: 0.3, first_a: 1.0, first_b: 1.35, size_a: 0.7, size_b: 1.3, pause_a: 15.0, pause_b: 80.0 }
+        .Hard => PlanStyle { likes: [3.0, 1.2, 0.5, 2.0, 1.5, 1.5, 1.0], flank: 0.55, counter: 0.6, first_a: 0.85, first_b: 1.35, size_a: 0.7, size_b: 1.35, pause_a: 10.0, pause_b: 65.0 }
+        .Brutal => PlanStyle { likes: [3.0, 1.5, 0.3, 2.0, 1.5, 1.5, 1.0], flank: 0.6, counter: 0.8, first_a: 0.85, first_b: 1.35, size_a: 0.7, size_b: 1.4, pause_a: 5.0, pause_b: 55.0 }
+    }
+}
+
+priv const AI_PLAN_AROUND: f64 = 27.0
+priv const AI_PLAN_WING: u64 = 5u64
+priv const AI_PLAN_PARTY_A: f64 = 4.0
+priv const AI_PLAN_PARTY_B: f64 = 9.0
+
+priv fn plan_between(mut w: World, a: f64, b: f64) -> f64 { a + w.r.next() * (b - a) }
+
+priv fn plan_is_camp(bt: BuildingId) -> bool { bt == .Lumber || bt == .Mining || bt == .Mill || bt == .Farm || bt == .Market }
+
+priv fn plan_flyers(w: World, ids: [i32]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..ids.len() { if w.unit_idx(ids[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) == .Air { out.push(ids[i]) } }
+    out
+}
+
+priv fn plan_camps_of(w: World, t: AiTurn) -> Vec<i32> {
+    let p_u = t.pid.to_u64()
+    let foe = match w.players[p_u].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let n = w.n; let out: Vec<i32> = []
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && plan_is_camp(w.blds[bi].type_id) {
+            let ei = (js_to_i32(w.blds[bi].z) * n + js_to_i32(w.blds[bi].x)).to_u64()
+            if w.players[p_u].exp[ei] == 1u8 { out.push(w.blds[bi].id) }
+        }
+    }
+    out
+}
+
+pub fn ai_plan_next(mut w: World, t: AiTurn, force: [i32], fleet: [i32]) -> AttackPlan {
+    let p_u = t.pid.to_u64(); let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    let wave: i32 = 0i32; let old_rest: f64 = 0.0; let last: Option<AttackKind> = .None
+    if w.players[p_u].ai is .Some(ai) { wave = ai.wave; old_rest = ai.rest ?? 0.0; last = ai.last }
+    if wave == 0i32 {
+        let r_t = fmax(old_rest, (t.d.calm ?? 0.0) + w.r.next() * 100.0)
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.rest = .Some(r_t); w.players[p_u].ai = .Some(move ai) }
+        return AttackPlan { kind: .Push, size: plan_between(mut w, style.first_a, style.first_b) }
+    }
+    let taste = faction_def(w.players[p_u].faction).ai
+    let leans: [f64; 7] = [
+        1.0, ((taste.infantry + taste.siege) / 3.0) * (1.0 + w.time / 1200.0), 1.0,
+        (taste.cavalry + taste.air) / 2.5, 1.0, taste.air / 0.8, taste.ship ?? 1.0,
+    ]
+    let ables: [bool; 7] = [
+        true, true, true,
+        !t.no_land && force.len() >= 5u64 && plan_camps_of(w, t).len() > 0u64,
+        !t.no_land, !ai_invades(w, t) && plan_flyers(w, force).len() >= AI_PLAN_WING, fleet.len() >= AI_PLAN_WING,
+    ]
+    let kinds: [Option<AttackKind>; 7] = [.None, .Some(.Big), .None, .Some(.Raid), .Some(.Feint), .Some(.Air), .Some(.Sea)]
+    let weights: [(i32, f64); 7] = [(0i32, 0.0); 7]; let wn: u64 = 0u64; let sum: f64 = 0.0
+    for i in 0..7u64 {
+        if style.likes[i] > 0.0 && ables[i] {
+            let rep = if kinds[i] is .Some(k) && last == .Some(k) { 0.3 } else { 1.0 }
+            let wt = style.likes[i] * leans[i] * rep; weights[wn] = (i.to_i32(), wt); wn += 1u64; sum = sum + wt
+        }
+    }
+    let r = w.r.next() * sum; let chosen: i32 = 0i32
+    for i in 0..wn {
+        r = r - weights[i].1
+        if r <= 0.0 { chosen = weights[i].0; break }
+    }
+    let longer: f64 = if chosen == 2i32 { plan_between(mut w, 80.0, 200.0) }
+        else if chosen == 1i32 { plan_between(mut w, 40.0, 110.0) } else { 0.0 }
+    let r_t = fmax(old_rest, w.time + plan_between(mut w, style.pause_a, style.pause_b) + longer)
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.rest = .Some(r_t); w.players[p_u].ai = .Some(move ai) }
+    let size_draw = if chosen == 1i32 { plan_between(mut w, 1.4, 1.75) } else { plan_between(mut w, style.size_a, style.size_b) }
+    let kind: AttackKind = match chosen {
+        1i32 => .Big, 3i32 => .Raid, 4i32 => .Feint, 5i32 => .Air, 6i32 => .Sea, _ => .Push
+    }
+    AttackPlan { kind, size: fmax(if t.no_land { 1.0 } else { 0.0 }, size_draw) }
+}
+
+pub fn ai_strike_back(mut w: World, t: AiTurn, force: [i32], foe: i32) {
+    let p_u = t.pid.to_u64(); let .Some(ai_r) = w.players[p_u].ai else { return }
+    let wave = ai_r.wave; let target = ai_r.target; let foe_ok = foe >= 0i32 && foe.to_u64() < w.players.len() && !w.players[foe.to_u64()].dead
+    let enough = force.len().to_f64() >= fmax(8.0, fmin(target, t.d.most ?? 70.0) * 0.5)
+    if wave == 0i32 || w.players[p_u].age == 0u8 || !enough || !foe_ok || !w.foe(t.pid, foe) { return }
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == foe && unit_has_atk(w.units[ui].type_id)
+            && hypot(w.units[ui].x - t.home.x, w.units[ui].z - t.home.z) < 26.0
+        { return }
+    }
+    let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    if w.r.next() < style.counter {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            ai.plan = .Some(AttackPlan { kind: .Counter, size: if t.no_land { 1.0 } else { 0.5 } })
+            ai.foe = foe; ai.rest = .Some(w.time); w.players[p_u].ai = .Some(move ai)
+        }
+    }
+}
+
+pub fn ai_party_of(mut w: World, t: AiTurn, kind: AttackKind, force: [i32], fleet: [i32]) -> Option<Vec<i32>> {
+    match kind {
+        .Air => {
+            let wing = plan_flyers(w, force)
+            if wing.len() >= AI_PLAN_WING { .Some(move wing) } else { .None }
+        }
+        .Sea => {
+            if fleet.len() < AI_PLAN_WING { return .None }
+            let out: Vec<i32> = []
+            for i in 0..fleet.len() { out.push(fleet[i]) }
+            .Some(move out)
+        }
+        .Raid | .Feint => {
+            let n = imin(js_to_i32(std.f64.floor(force.len().to_f64() * 0.75)),
+                js_to_i32(std.f64.floor(plan_between(mut w, AI_PLAN_PARTY_A, AI_PLAN_PARTY_B))))
+            let riders: Vec<(i32, f64)> = []; let p_u = t.pid.to_u64()
+            for i in 0..force.len() {
+                if w.unit_idx(force[i]) is .Some(ui) {
+                    let ut = w.units[ui].type_id
+                    if unit_cat(ut) != .Siege { riders.push((force[i], w.players[p_u].u_speed[ut.index()])) }
+                }
+            }
+            for i in 1..riders.len() {
+                let key = riders[i]; let j = i
+                while j > 0u64 && key.1 > riders[j - 1u64].1 { riders[j] = riders[j - 1u64]; j -= 1u64 }
+                riders[j] = key
+            }
+            let take = if n <= 0i32 { 0u64 } else if riders.len() < n.to_u64() { riders.len() } else { n.to_u64() }
+            if take < AI_PLAN_PARTY_A.to_u64() { return .None }
+            let out: Vec<i32> = []
+            for k in 0..take { out.push(riders[k].0) }
+            .Some(move out)
+        }
+        _ => .None
+    }
+}
+
+pub fn ai_camp_of(mut w: World, t: AiTurn) -> Option<i32> {
+    let foe = match w.players[t.pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let tc_opt: Option<PointF> = .None; let first_opt: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe {
+            let pt = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            if first_opt is .None { first_opt = .Some(pt) }
+            if w.blds[bi].type_id == .Tc && tc_opt is .None { tc_opt = .Some(pt) }
+        }
+    }
+    let tc: Option<PointF> = match tc_opt { .Some(p) => .Some(p), .None => first_opt }
+    let .Some(tc_pt) = tc else { return .None }
+    let raw = plan_camps_of(w, t)
+    if raw.len() == 0u64 { return .None }
+    let ranked: Vec<(i32, f64)> = []
+    for i in 0..raw.len() { if w.bld_idx(raw[i]) is .Some(bi) { ranked.push((raw[i], hypot(w.blds[bi].x - tc_pt.x, w.blds[bi].z - tc_pt.z))) } }
+    let len = ranked.len()
+    for i in 1..len {
+        let key = ranked[i]; let j = i
+        while j > 0u64 && key.1 > ranked[j - 1u64].1 { ranked[j] = ranked[j - 1u64]; j -= 1u64 }
+        ranked[j] = key
+    }
+    let top = if len < 3u64 { len } else { 3u64 }
+    .Some(ranked[js_to_i32(std.f64.floor(w.r.next() * top.to_f64())).to_u64()].0)
+}
+
+pub fn ai_way_round(mut w: World, t: AiTurn, band: [i32]) -> Option<PointF> {
+    let p_u = t.pid.to_u64()
+    let foe = match w.players[p_u].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let tc_opt: Option<PointF> = .None
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(w.blds[bi].type_id) {
+            tc_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break
+        }
+    }
+    let .Some(tc) = tc_opt else { return .None }
+    let style = plan_style_of(w.players[p_u].ai_level ?? .Normal)
+    if t.no_land || band.len() < 6u64 || w.r.next() >= style.flank { return .None }
+    let mag = 0.9 + w.r.next() * 0.9; let sign = if w.r.next() < 0.5 { -1.0 } else { 1.0 }
+    let a = atan2(t.home.x - tc.x, t.home.z - tc.z) + mag * sign
+    let x = tc.x + sin(a) * AI_PLAN_AROUND; let z = tc.z + cos(a) * AI_PLAN_AROUND; let nf = w.n.to_f64()
+    if x < 3.0 || z < 3.0 || x > nf - 3.0 || z > nf - 3.0 { return .None }
+    let .Some(b0) = w.unit_idx(band[0u64]) else { return .None }
+    w.nav.nearest(x, z, DOM_LAND, w.nav.comp_at(w.units[b0].x, w.units[b0].z, DOM_LAND), -1i32, 6i32)
+}
+
+// ---- ai_draw ----
+
+/// Seconds of battle after which it no longer believes in conquest.
+priv const DRAW_LONG: f64 = 3600.0
+
+priv fn draw_believes(w: World, t: AiTurn) -> bool {
+    let p_u = t.pid.to_u64()
+    !w.limits.vast
+        || (t.d.bands ?? false)
+        || w.time < DRAW_LONG
+        || w.players[p_u].age < 3u8
+        || ai_count(w, t, .Wonder) > 0i32
+        || bld_ok(w, t.pid, .Wonder) is .Some(_)
+}
+
+/// Keeps the price of a Wonder back.
+pub fn ai_save_for_wonder(w: World, mut t: AiTurn) {
+    if draw_believes(w, t) { return }
+    let ok = match t.threat {
+        .None => true
+        .Some(_) => {
+            let mil: i32 = 0i32
+            for i in 0..t.units.len() { if w.unit_idx(t.units[i]) is .Some(ui) { if is_military(w.units[ui].type_id) { mil += 1i32 } } }
+            mil >= 20i32
+        }
+    }
+    if ok {
+        t.saving = true; t.reserved = b_cost(w.players[t.pid.to_u64()], .Wonder)
+    }
+}
+
+/// Builds it, or buys what is still missing with what it has too much of.
+pub fn ai_end_draw(mut w: World, mut t: AiTurn) {
+    if draw_believes(w, t) { return }
+    let p_u = t.pid.to_u64(); let cost = b_cost(w.players[p_u], .Wonder)
+    if can_pay(w.players[p_u], cost) {
+        let _ = ai_start_building(mut w, mut t, .Wonder, t.home, 6.0, 24.0); return
+    }
+    let has_market = for i in 0..t.done.len() {
+        if w.bld_idx(t.done[i]) is .Some(bi) && w.blds[bi].type_id == .Market { break true }
+    } else { false }
+    if !has_market { return }
+    let tks: [TradeKey; 3] = [.F, .W, .S]; let rks: [ResourceKey; 3] = [.F, .W, .S]; let g_need = cost.amount(.G) + 150.0
+    for i in 0..3u64 {
+        let tk = tks[i]; let rk = rks[i]; let more = w.players[p_u].res.get(rk) - cost.amount(rk)
+        if more < 0.0 && w.players[p_u].res.g > g_need {
+            ai_deal(mut w, mut t, tk, true)
+        } else if more > 300.0 && w.players[p_u].res.g < g_need { ai_deal(mut w, mut t, tk, false) }
+    }
+}
+
+// ---- ai_favour ----
+
+/// Soldiers it wants first, whatever they are, and as many again for each age.
+priv const AI_FAVOUR_BASE: i32 = 5i32
+/// How likely a building that can train the favourite does.
+pub const AI_SURE: f64 = 0.8
+
+pub struct Favourite {
+    pub unit_type: UnitId
+    /// Building IDs where it can train one now.
+    pub at: Vec<i32>
+}
+
+/// The best its faction has that it could train now, or `.None` while it needs anyone it can get.
+pub fn ai_favourite(w: World, t: AiTurn, military: [i32]) -> Option<Favourite> {
+    let p_u = t.pid.to_u64(); let age = w.players[p_u].age.to_i32(); let mil_len = military.len().to_i32()
+    if t.threat is .Some(_) || mil_len < AI_FAVOUR_BASE * (1i32 + age) { return .None }
+    let fac = w.players[p_u].faction; let best = faction_def(fac).ai.best; let mil_f = military.len().to_f64()
+    for i in 0..best.len() {
+        let utype = best[i].0; let most = best[i].1; let cnt: f64 = 0.0
+        for mi in 0..military.len() { if w.unit_idx(military[mi]) is .Some(ui) { if w.units[ui].type_id == utype { cnt = cnt + 1.0 } } }
+        if unit_ok(w.players[p_u], utype) is .Some(_) || cnt >= most * mil_f { continue }
+        if t.no_land && unit_domain(utype) == .Land { continue }
+        let at: Vec<i32> = []
+        for bi in 0..t.done.len() {
+            let bid = t.done[bi]
+            if w.bld_idx(bid) is .Some(bidx) {
+                let unlocked = unlocked_units(fac, w.blds[bidx].type_id)
+                if unlocked.contains(utype) { at.push(bid) }
+            }
+        }
+        if at.len() > 0u64 { return .Some(Favourite { unit_type: utype, at }) }
+    }
+    .None
+}
+
+/// Whether the price of the favourite is still there after buying this.
+pub fn ai_leaves(w: World, t: AiTurn, cost: Cost, star: Option<Favourite>) -> bool {
+    let .Some(fav) = star else { return true }
+    let p_u = t.pid.to_u64(); let price = w.players[p_u].us[fav.unit_type.index()].cost; let r = w.players[p_u].res; let rv = t.reserved
+    if cost.has_f && price.has_f && price.f != 0.0 && r.f - (if rv.has_f { rv.f } else { 0.0 }) - cost.f < price.f { return false }
+    if cost.has_w && price.has_w && price.w != 0.0 && r.w - (if rv.has_w { rv.w } else { 0.0 }) - cost.w < price.w { return false }
+    if cost.has_g && price.has_g && price.g != 0.0 && r.g - (if rv.has_g { rv.g } else { 0.0 }) - cost.g < price.g { return false }
+    if cost.has_s && price.has_s && price.s != 0.0 && r.s - (if rv.has_s { rv.s } else { 0.0 }) - cost.s < price.s { return false }
+    true
+}

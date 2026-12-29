@@ -29,35 +29,81 @@ priv fn home_ratio(list: [f64]) -> f64 {
 priv fn edge_dist_f(x: f64, z: f64, nf: f64) -> f64 { fmin(fmin(x, z), fmin(nf - x, nf - z)) }
 
 @overflow(wrap)
-priv fn home_owners(far: Vec<Vec<f32>>) -> Vec<i8> {
-    let len = far[0].len(); let out = Vec.filled<i8>(len, -1i8); let least = Vec.filled<f32>(len, VAST_NEVER_F32)
-    for p in 0..far.len() {
+priv fn home_owners_into(far: Vec<Vec<f32>>, mut out: [i8], mut least: [f32]) {
+    let len = far[0].len(); let f0 = far[0].view_of()
+    for s in 0..len {
+        let v = f0[s]
+        if v < VAST_NEVER_F32 { least[s] = v; out[s] = 0i8 } else { least[s] = VAST_NEVER_F32; out[s] = -1i8 }
+    }
+    for p in 1..far.len() {
         let pi = p.to_i8(); let fp = far[p].view_of()
         for s in 0..len { let v = fp[s]; if v < least[s] { least[s] = v; out[s] = pi } }
     }
-    out
 }
 
-priv fn home_unfairness(homes: [i32], far: Vec<Vec<f32>>, apart: f64, enough: f64) -> f64 {
+@overflow(wrap)
+priv fn home_precheck_move(homes: [i32], far: Vec<Vec<f32>>, move_i: u64, next: i32, apart: f64) -> f64 {
     let n = homes.len(); if n < 2u64 { return 0.0 }
-    let foe: Vec<f64> = []; let max_foe = -1.0; let min_foe = VAST_NEVER
+    let next_u = next.to_u64(); let max_foe = -1.0; let min_foe = VAST_NEVER; let max_pr = -1.0; let min_pr = 1e18
     for i in 0..n {
-        let hi = homes[i].to_u64(); let best = VAST_NEVER
-        for k in 0..far.len() { if k != i { best = fmin(best, far[k][hi].to_f64()) } }
-        foe.push(best); max_foe = fmax(max_foe, best); min_foe = fmin(min_foe, best)
+        let hi = if i == move_i { next_u } else { homes[i].to_u64() }
+        let best = VAST_NEVER; let sum = 0.0
+        for k in 0..n {
+            if k != i {
+                // By undirected grid symmetry, trial[homes[i]] == far[i][next] when both are open.
+                let d = if k == move_i { far[i][next_u].to_f64() } else { far[k][hi].to_f64() }
+                if d < best { best = d }
+                sum += 1.0 / fmax(1.0, d * d)
+            }
+        }
+        if best > max_foe { max_foe = best }
+        if best < min_foe { min_foe = best }
+        if sum > max_pr { max_pr = sum }
+        if sum < min_pr { min_pr = sum }
     }
     if max_foe >= VAST_NEVER { return 100.0 }
-    let max_pr = -1.0; let min_pr = 1e18
+    home_over(max_foe / fmax(1.0, min_foe), HOME_FOE_LIMIT) + home_over(max_pr / min_pr, HOME_PRESSED_LIMIT) + home_over(apart, fmax(1.0, min_foe)) * 2.0
+}
+
+@overflow(wrap)
+priv fn home_unfairness(homes: [i32], far: Vec<Vec<f32>>, apart: f64, enough: f64, mut own: Vec<i8>, mut least: Vec<f32>) -> f64 {
+    let n = homes.len(); if n < 2u64 { return 0.0 }
+    let max_foe = -1.0; let min_foe = VAST_NEVER; let max_pr = -1.0; let min_pr = 1e18
     for i in 0..n {
-        let hi = homes[i].to_u64(); let sum = 0.0
-        for k in 0..far.len() { if k != i { let d = far[k][hi].to_f64(); sum += 1.0 / fmax(1.0, d * d) } }
-        max_pr = fmax(max_pr, sum); min_pr = fmin(min_pr, sum)
+        let hi = homes[i].to_u64(); let best = VAST_NEVER; let sum = 0.0
+        for k in 0..far.len() {
+            if k != i {
+                let d = far[k][hi].to_f64()
+                if d < best { best = d }
+                sum += 1.0 / fmax(1.0, d * d)
+            }
+        }
+        if best > max_foe { max_foe = best }
+        if best < min_foe { min_foe = best }
+        if sum > max_pr { max_pr = sum }
+        if sum < min_pr { min_pr = sum }
     }
-    let cost = home_over(home_ratio(foe.view_of()), HOME_FOE_LIMIT) + home_over(max_pr / min_pr, HOME_PRESSED_LIMIT) + home_over(apart, fmax(1.0, min_foe)) * 2.0
+    if max_foe >= VAST_NEVER { return 100.0 }
+    let cost = home_over(max_foe / fmax(1.0, min_foe), HOME_FOE_LIMIT) + home_over(max_pr / min_pr, HOME_PRESSED_LIMIT) + home_over(apart, fmax(1.0, min_foe)) * 2.0
     if cost >= enough { return cost }
-    let land = Vec.filled<f64>(n, 0.0); let own = home_owners(far)
-    for i in 0..own.len() { if own[i] >= 0i8 { land[own[i].to_u64()] += 1.0 } }
-    cost + home_over(home_ratio(land.view_of()), HOME_LAND_LIMIT)
+    let land: [f64; 16] = [0.0; 16]
+    if n == 2u64 {
+        let f0 = far[0u64].view_of(); let f1 = far[1u64].view_of(); let c0: i32 = 0; let c1: i32 = 0
+        for s in 0..f0.len() {
+            let a = f0[s]; let b = f1[s]
+            if a < VAST_NEVER_F32 { if b < a { c1 += 1 } else { c0 += 1 } }
+            else if b < VAST_NEVER_F32 { c1 += 1 }
+        }
+        land[0u64] = c0.to_f64(); land[1u64] = c1.to_f64()
+    } else {
+        home_owners_into(far, mut own, mut least)
+        let len = own.len()
+        for s in 0..len {
+            let o = own[s]
+            if o >= 0i8 { let ou = o.to_u64(); land[ou] = land[ou] + 1.0 }
+        }
+    }
+    cost + home_over(home_ratio(land[0..n]), HOME_LAND_LIMIT)
 }
 
 priv fn home_middle(grid: WalkGrid, i: i32) -> PointF {
@@ -75,14 +121,15 @@ priv fn home_closest(grid: WalkGrid, places: [i32], x: f64, z: f64) -> i32 {
 }
 
 @overflow(wrap)
-priv fn home_straight(grid: WalkGrid, i: i32) -> Vec<f32> {
-    let gn = grid.n; let len = grid.open.len(); let out = Vec.with_capacity<f32>(len)
-    let a = (i % gn).to_f64(); let b = (i / gn).to_f64(); let open = grid.open.view_of()
-    for s in 0..len {
-        if open[s] != 0u8 { let si = s.to_i32(); let zi = si / gn; out.push(hypot((si - zi * gn).to_f64() - a, zi.to_f64() - b).to_f32()) }
-        else { out.push(VAST_NEVER_F32) }
+priv fn home_straight_into(grid: WalkGrid, i: i32, mut out: [f32]) {
+    let gn = grid.n; let a = (i % gn).to_f64(); let b = (i / gn).to_f64(); let open = grid.open.view_of()
+    for sz in 0..gn {
+        let dz = sz.to_f64() - b; let dz2 = dz * dz; let base = sz * gn
+        for sx in 0..gn {
+            let s = (base + sx).to_u64()
+            if open[s] != 0u8 { let dx = sx.to_f64() - a; out[s] = std.f64.sqrt(dx * dx + dz2).to_f32() } else { out[s] = VAST_NEVER_F32 }
+        }
     }
-    out
 }
 
 priv fn around_homes(homes: [PointF], mut r: Rng) -> Vec<Point> {
@@ -99,7 +146,7 @@ priv fn around_homes(homes: [PointF], mut r: Rng) -> Vec<Point> {
 
 priv fn find_homes(grid: WalkGrid, n: i32, mut r: Rng, places: [i32], apart: f64) -> Option<FoundHomes> {
     let nu = n.to_u64(); if places.len() < nu { return .None }
-    let allowed = Vec.filled<u8>((grid.n * grid.n).to_u64(), 0u8)
+    let gn = grid.n; let nn = (gn * gn).to_u64(); let allowed = Vec.filled<u8>(nn, 0u8)
     for i in 0..places.len() { allowed[places[i].to_u64()] = 1u8 }
     let plf = places.len().to_f64(); let homes: Vec<i32> = []; let far: Vec<Vec<f32>> = []
     while homes.len() < nu {
@@ -109,28 +156,34 @@ priv fn find_homes(grid: WalkGrid, n: i32, mut r: Rng, places: [i32], apart: f64
             for fi in 0..far.len() { e = fmin(e, far[fi][atu].to_f64()) }
             if e > d { d = e; best = at }
         }
-        homes.push(best); far.push(home_straight(grid, best))
+        homes.push(best); let fbuf = Vec.filled<f32>(nn, VAST_NEVER_F32)
+        home_straight_into(grid, best, mut fbuf)
+        far.push(move fbuf)
     }
-    let gn = grid.n; let sf = grid.step.to_f64()
+    let sf = grid.step.to_f64(); let own = Vec.filled<i8>(nn, -1i8); let least = Vec.filled<f32>(nn, VAST_NEVER_F32)
     for _round in 0i32..(if n > 3 { 2 } else { 1 }) {
-        let sx = Vec.filled<f64>(nu, 0.0); let sz = Vec.filled<f64>(nu, 0.0); let sk = Vec.filled<i32>(nu, 0); let own = home_owners(far)
-        for i in 0..own.len() {
+        let sx: [f64; 16] = [0.0; 16]; let sz: [f64; 16] = [0.0; 16]; let sk: [i32; 16] = [0i32; 16]
+        home_owners_into(far, mut own, mut least)
+        let ix: i32 = 0; let iz: i32 = 0
+        for i in 0..nn {
             if own[i] >= 0i8 {
-                let pu = own[i].to_u64(); let ii = i.to_i32(); let zi = ii / gn
-                sx[pu] += ((ii - zi * gn).to_f64() + 0.5) * sf; sz[pu] += (zi.to_f64() + 0.5) * sf; sk[pu] += 1
+                let pu = own[i].to_u64(); sx[pu] += (ix.to_f64() + 0.5) * sf; sz[pu] += (iz.to_f64() + 0.5) * sf; sk[pu] += 1
             }
+            ix += 1; if ix == gn { ix = 0; iz += 1 }
         }
         let part = 0.45 + r.next() * 0.4
         for p in 0..nu {
             if sk[p] > 0 {
                 let at = home_middle(grid, homes[p]); let kf = sk[p].to_f64()
                 homes[p] = home_closest(grid, places, at.x + (sx[p] / kf - at.x) * part, at.z + (sz[p] / kf - at.z) * part)
-                far[p] = home_straight(grid, homes[p])
+                home_straight_into(grid, homes[p], mut far[p])
             }
         }
     }
-    for p in 0..nu { let at = home_middle(grid, homes[p]); far[p] = walk_from(grid, at.x, at.z) }
-    let cost = home_unfairness(homes.view_of(), far, apart, VAST_NEVER); let total_moves = HOME_MOVES * n; let k: i32 = 0
+    let sc = WalkScratch.new(gn)
+    for p in 0..nu { let at = home_middle(grid, homes[p]); walk_from_into(grid, at.x, at.z, mut sc, mut far[p]) }
+    let cost = home_unfairness(homes.view_of(), far, apart, VAST_NEVER, mut own, mut least); let total_moves = HOME_MOVES * n; let k: i32 = 0
+    let trial = Vec.filled<f32>(nn, VAST_NEVER_F32)
     while k < total_moves && cost > 0.0 {
         if k % n == 0 && cost > HOME_HOPE - ((HOME_HOPE - HOME_LITTLE) * k.to_f64()) / total_moves.to_f64() { return .None }
         let i = (k % n).to_u64(); let at = home_middle(grid, homes[i])
@@ -141,11 +194,16 @@ priv fn find_homes(grid: WalkGrid, n: i32, mut r: Rng, places: [i32], apart: f64
             if allowed[to.to_u64()] != 0u8 { next = to }
             q += 1
         }
-        if next >= 0 {
-            let old = homes[i]; let nxt_at = home_middle(grid, next)
-            let was = std.mem.replace(mut far[i], walk_from(grid, nxt_at.x, nxt_at.z)); homes[i] = next
-            let c = home_unfairness(homes.view_of(), far, apart, cost)
-            if c < cost { cost = c } else { homes[i] = old; far[i] = move was }
+        if next >= 0 && next != homes[i] {
+            let sym_ok = grid.open[next.to_u64()] != 0u8
+            if sym_ok { for hp in 0..nu { if hp != i && grid.open[homes[hp].to_u64()] == 0u8 { sym_ok = false; break } } }
+            if !sym_ok || home_precheck_move(homes.view_of(), far, i, next, apart) < cost {
+                let old = homes[i]; let nxt_at = home_middle(grid, next)
+                walk_from_into(grid, nxt_at.x, nxt_at.z, mut sc, mut trial)
+                let was = std.mem.replace(mut far[i], move trial); homes[i] = next
+                let c = home_unfairness(homes.view_of(), far, apart, cost, mut own, mut least)
+                if c < cost { cost = c; trial = move was } else { homes[i] = old; trial = std.mem.replace(mut far[i], move was) }
+            }
         }
         k += 1
     }
@@ -180,8 +238,7 @@ priv fn put_homes(mut m: Draft, d: Drawing, has_water: bool, water_most: f64, wa
     let apart = (match m.players { 2 => 0.6, 3 => 0.49, 4 => 0.4, 5 => 0.33, _ => 0.29 }) * nf
     let throws = 2 * m.players; let k: i32 = 0
     while k < throws && all.len() > 0u64 {
-        let at_off = all[std.f64.floor(m.r.next() * all.len().to_f64()).to_u64()].off
-        let places: Vec<i32> = []
+        let at_off = all[std.f64.floor(m.r.next() * all.len().to_f64()).to_u64()].off; let places: Vec<i32> = []
         for idx in 0..all.len() { if !has_water || std.f64.abs(all[idx].off - at_off) <= water_spread / 2.0 { places.push(all[idx].i) } }
         if find_homes(grid, m.players, mut m.r, places.view_of(), apart) is .Some(found) {
             if found.cost <= 0.12 { m.starts = found.homes; return true }
@@ -215,8 +272,7 @@ priv fn dig_pond_dry(mut m: Draft, mut cut: Cut, at: PointF, small: bool) -> f64
 priv fn dry_even_out(mut m: Draft, d: Drawing, mut cut: Cut, small: bool) -> bool {
     let n = m.n; let wet = distance_to(n, { i => d.wet[i] != 0u8 }); let min_w = VAST_NEVER; let max_w = -1.0; let max_idx: u64 = 0u64
     for i in 0..m.starts.len() {
-        let w = wet[(m.starts[i].z * n + m.starts[i].x).to_u64()].to_f64()
-        min_w = fmin(min_w, w); if w > max_w { max_w = w; max_idx = i }
+        let w = wet[(m.starts[i].z * n + m.starts[i].x).to_u64()].to_f64(); min_w = fmin(min_w, w); if w > max_w { max_w = w; max_idx = i }
     }
     let least = fmax(DRY_WELL, min_w); if max_w < least + DRY_UNEVEN { return false }
     let s = m.starts[max_idx]; let nf = n.to_f64()
@@ -235,12 +291,14 @@ priv fn dry_even_out(mut m: Draft, d: Drawing, mut cut: Cut, small: bool) -> boo
 
 @overflow(wrap)
 priv fn dry_fill(m: Draft, cut: Cut, rough: f64, mut d: Drawing) {
-    let n = m.n
+    let n = m.n; let off = cut.off.view_of()
     for z in 0..n {
         let zf = z.to_f64() * 0.11; let base = z * n
         for x in 0..n {
-            let i = (base + x).to_u64()
-            d.wet[i] = if cut.off[i].to_f64() + (m.f.eval(x.to_f64() * 0.11 + rough, zf, 3u64) - 0.5) * 7.0 < 0.0 { 1u8 } else { 0u8 }
+            let i = (base + x).to_u64(); let co = off[i]
+            if co >= 3.5f32 { d.wet[i] = 0u8 }
+            else if co < -3.5f32 { d.wet[i] = 1u8 }
+            else { d.wet[i] = if co.to_f64() + (m.f.eval(x.to_f64() * 0.11 + rough, zf, 3u64) - 0.5) * 7.0 < 0.0 { 1u8 } else { 0u8 } }
         }
     }
     tidy_drawing(n, mut d, 26u64, 12u64)
@@ -282,13 +340,15 @@ pub fn sketch_dry(mut m: Draft, fate: f64) -> Option<Sketch> {
         let kept: Vec<Disc> = []; for i in 0..raw.len() { let p = raw[i]; if p.x > 0.0 && p.z > 0.0 && p.x < nf && p.z < nf { kept.push(p) } }
         let _ = ridges.line(kept)
     }
+    let boff = beds.off.view_of(); let roff = ridges.off.view_of()
     for z in 0..n {
         let zf = z.to_f64(); let base = z * n
         for x in 0..n {
-            let xf = x.to_f64(); let i = (base + x).to_u64()
-            let nv = (m.f.eval(xf * 0.14, zf * 0.14 + rough, 2u64) - 0.5) * 3.0; let bed = beds.off[i].to_f64() + nv
+            let i = (base + x).to_u64(); let bv = boff[i]; let rv = roff[i]
+            if bv >= 2.9f32 && rv >= 3.4f32 { continue }
+            let xf = x.to_f64(); let nv = (m.f.eval(xf * 0.14, zf * 0.14 + rough, 2u64) - 0.5) * 3.0; let bed = bv.to_f64() + nv
             if bed < 0.0 && !dunes && m.f.eval(xf * 0.09 + rough, zf * 0.09, 2u64) > 0.42 - bed * 0.05 { d.bare[i] = 2u8 }
-            else if bed < 1.4 || ridges.off[i].to_f64() + nv * 1.6 < 1.0 { d.bare[i] = 1u8 }
+            else if bed < 1.4 || rv.to_f64() + nv * 1.6 < 1.0 { d.bare[i] = 1u8 }
         }
     }
     let wind = m.r.next() * PI; let wave = 13.0 + m.r.next() * 15.0; let high = if dunes { 0.7 + m.r.next() * 1.1 } else { 0.0 }
@@ -346,8 +406,7 @@ pub fn sketch_river(mut m: Draft, fate: f64) -> Option<Sketch> {
     for s in 0..l_len { line[s].r = half * (0.62 + m.f.eval(s.to_f64() * 0.035 + rough, 3.0, 2u64) * 0.8) }
     let lakes: Vec<f64> = []; let wanted = std.f64.floor(m.r.next() * 2.7).to_i32(); let lk: i32 = 0
     while lk < wanted * 6 && lakes.len().to_i32() < wanted {
-        let s = l_len.to_f64() * (0.12 + m.r.next() * 0.76)
-        let at = line[imax(0, imin(l_i32 - 1, js_round(s).to_i32())).to_u64()]
+        let s = l_len.to_f64() * (0.12 + m.r.next() * 0.76); let at = line[imax(0, imin(l_i32 - 1, js_round(s).to_i32())).to_u64()]
         let ok = for li in 0..lakes.len() { if std.f64.abs(lakes[li] - s) < 60.0 * scale { break false } } else { true }
         if edge_dist_f(at.x, at.z, nf) >= 0.12 * nf && ok {
             lakes.push(s); let more = (5.0 + m.r.next() * 8.0) * scale; let long = (13.0 + m.r.next() * 20.0) * scale
@@ -362,26 +421,28 @@ pub fn sketch_river(mut m: Draft, fate: f64) -> Option<Sketch> {
     }
     let cut = Cut.new(n, 7.0); let _ = cut.line(line)
     for _sk in 0..(if m.r.next() < 0.25 { 0 } else { 1 + std.f64.floor(m.r.next() * 2.0).to_i32() }) {
-        let s = l_len.to_f64() * (0.15 + m.r.next() * 0.7)
-        let at = line[imax(0, imin(l_i32 - 1, js_round(s).to_i32())).to_u64()]
+        let s = l_len.to_f64() * (0.15 + m.r.next() * 0.7); let at = line[imax(0, imin(l_i32 - 1, js_round(s).to_i32())).to_u64()]
         let next = line[imax(0, imin(l_i32 - 1, js_round(s + 3.0).to_i32())).to_u64()]
         if edge_dist_f(at.x, at.z, nf) < 20.0 { continue }
         let side = if m.r.next() < 0.5 { 1.0 } else { -1.0 }; let a = next.x - at.x; let b = next.z - at.z
         let e0 = hypot(a, b); let e = if e0 == 0.0 { 1.0 } else { e0 }; let long = nf * (0.22 + m.r.next() * 0.3); let turn = (m.r.next() - 0.5) * 0.8
-        let u = (-b / e) * side; let v = (a / e) * side
-        let sh = heading_of(u * cos(turn) - v * sin(turn), u * sin(turn) + v * cos(turn))
+        let u = (-b / e) * side; let v = (a / e) * side; let sh = heading_of(u * cos(turn) - v * sin(turn), u * sin(turn) + v * cos(turn))
         let sb = Bends { swing: 0.5 + m.r.next() * 0.5, long: 46.0 + m.r.next() * 40.0, turn: 0.0 }
         let stream = winding(mut m.r, PointF { x: at.x, z: at.z }, sh, long, sb, { q => half * 0.75 * (1.0 - (q / long) * 0.6) },
             { x, z, q => if edge_dist_f(x, z, nf) < 20.0 { true } else if q.to_f64() > half + 14.0 { cut.off[(js_round(z).to_i32() * n + js_round(x).to_i32()).to_u64()].to_f64() < 6.5 } else { false } }, false, 0.0)
         if stream.len() > 34u64 { stream[stream.len() - 1u64].r = 4.0 + m.r.next() * 3.0; let _ = cut.line(stream) }
     }
     let d = Drawing.blank(n); let fords = place_fords(mut m, line.view_of(), lakes.view_of())
+    let coff = cut.off.view_of(); let has_isles = isles.len() > 0u64
     for z in 0..n {
         let zf = z.to_f64(); let base = z * n
         for x in 0..n {
-            let xf = x.to_f64(); let i = (base + x).to_u64()
-            let w = cut.off[i].to_f64() + cnoise.eval(m, x, z, 0.085, 3u64) * 6.0
-            for ei in 0..isles.len() { w = fmax(w, isles[ei].r - hypot(xf - isles[ei].x, zf - isles[ei].z) + cnoise.eval(m, x, z, 0.12, 2u64) * 6.0) }
+            let i = (base + x).to_u64(); let co = coff[i]
+            if co >= 3.0f32 { continue }
+            let xf = x.to_f64(); let w = if !has_isles && co < -3.0f32 { -1.0 } else { co.to_f64() + cnoise.eval(m, x, z, 0.085, 3u64) * 6.0 }
+            if has_isles {
+                for ei in 0..isles.len() { w = fmax(w, isles[ei].r - hypot(xf - isles[ei].x, zf - isles[ei].z) + cnoise.eval(m, x, z, 0.12, 2u64) * 6.0) }
+            }
             if w < 0.0 {
                 d.wet[i] = 1u8; let near_i = cut.near[i]
                 if near_i >= 0 && near_i < l_i32 {
@@ -428,8 +489,7 @@ priv fn fjord_skerries(mut m: Draft, mut d: Drawing, others: [Isle]) -> Vec<Isle
     while k < 500 && out.len().to_i32() < wanted {
         let x = std.f64.floor(m.r.next() * nf).to_i32(); let z = std.f64.floor(m.r.next() * nf).to_i32()
         let r = fmin(nf * (0.022 + m.r.next() * 0.022), off[(z * n + x).to_u64()].to_f64() - 5.5)
-        let ok = r >= 3.2 && imin(imin(x, z), imin(n - x, n - z)).to_f64() >= r + 5.0
-        let xf = x.to_f64(); let zf = z.to_f64()
+        let ok = r >= 3.2 && imin(imin(x, z), imin(n - x, n - z)).to_f64() >= r + 5.0; let xf = x.to_f64(); let zf = z.to_f64()
         if ok { for i in 0..out.len() { if hypot(out[i].x - xf, out[i].z - zf) < out[i].r + r + 8.0 { ok = false; break } } }
         if ok { for i in 0..others.len() { if hypot(others[i].x - xf, others[i].z - zf) < others[i].r + r + 8.0 { ok = false; break } } }
         if ok {
@@ -448,8 +508,7 @@ priv fn fjord_skerries(mut m: Draft, mut d: Drawing, others: [Isle]) -> Vec<Isle
 
 @overflow(wrap)
 pub fn sketch_fjord(mut m: Draft, fate: f64) -> Option<Sketch> {
-    let n = m.n; let nf = n.to_f64(); let c = nf / 2.0; let scale = nf / 187.0
-    let pi = std.f64.floor(fate * 10.0).to_i32()
+    let n = m.n; let nf = n.to_f64(); let c = nf / 2.0; let scale = nf / 187.0; let pi = std.f64.floor(fate * 10.0).to_i32()
     let plan: i32 = if pi < 3 { 0 } else if pi < 6 { 1 } else if pi < 8 { 2 } else { 3 }
     let cut = Cut.new(n, 9.0); let seas: Vec<SeaLine> = []; let wide = (7.0 + m.r.next() * 3.4) * scale; let through: Vec<Disc> = []
     if plan == 0 {
@@ -580,11 +639,9 @@ priv fn grow_isles(mut m: Draft, mut seeds: Vec<IsleSeed>, strait: f64, bays: f6
     let rows: Vec<Vec<i32>> = []; for _r in 0..1024 { rows.push([]) }
     let seen = Vec.filled<u8>(total, 0u8)
     for k in 0..seeds.len() {
-        let ki = k.to_i16()
-        let fx = if seeds[k].homes.len() > 0u64 { m.starts[seeds[k].homes[0]].x.to_f64() } else { seeds[k].x }
+        let ki = k.to_i16(); let fx = if seeds[k].homes.len() > 0u64 { m.starts[seeds[k].homes[0]].x.to_f64() } else { seeds[k].x }
         let fz = if seeds[k].homes.len() > 0u64 { m.starts[seeds[k].homes[0]].z.to_f64() } else { seeds[k].z }
-        let fidx = js_round(fz).to_i32() * n + js_round(fx).to_i32(); let fu = fidx.to_u64()
-        let max_used: u64 = 0u64
+        let fidx = js_round(fz).to_i32() * n + js_round(fx).to_i32(); let fu = fidx.to_u64(); let max_used: u64 = 0u64
         if own[fu] == ki && seen[fu] == 0u8 {
             seen[fu] = 1u8; let hr = imax(0, imin(1023, js_round((height[fu].to_f64() + 64.0) * 6.0).to_i32())).to_u64()
             rows[hr].push(fidx); if hr > max_used { max_used = hr }
@@ -593,13 +650,11 @@ priv fn grow_isles(mut m: Draft, mut seeds: Vec<IsleSeed>, strait: f64, bays: f6
         while level < 1024u64 && seeds[k].grown.len() < seeds[k].tiles {
             let q: u64 = 0u64
             while q < rows[level].len() && seeds[k].grown.len() < seeds[k].tiles {
-                let i = rows[level][q]; seeds[k].grown.push(i)
-                let nbrs: [i32; 4] = [i - 1, i + 1, i - n, i + n]
+                let i = rows[level][q]; seeds[k].grown.push(i); let nbrs: [i32; 4] = [i - 1, i + 1, i - n, i + n]
                 for ni in 0..4u64 {
                     let ju = nbrs[ni].to_u64()
                     if own[ju] == ki && seen[ju] == 0u8 {
-                        seen[ju] = 1u8
-                        let hr = imax(0, imin(1023, js_round((height[ju].to_f64() + 64.0) * 6.0).to_i32())).to_u64()
+                        seen[ju] = 1u8; let hr = imax(0, imin(1023, js_round((height[ju].to_f64() + 64.0) * 6.0).to_i32())).to_u64()
                         let dst = if hr > level { hr } else { level }; rows[dst].push(nbrs[ni]); if dst > max_used { max_used = dst }
                     }
                 }
@@ -831,8 +886,7 @@ priv fn place_towns(mut m: Draft, mut g: Ground, near_d: f64, far_d: f64) -> i32
             if ground_own_place(mut m, mut g, p, d, RICH_AROUND) is .Some(at) {
                 let turn = m.r.next() * TAU
                 for j in 0..3u64 {
-                    let a = turn + (j.to_f64() / 3.0) * TAU
-                    let x = js_round(at.x.to_f64() + cos(a) * RICH_AROUND.to_f64()).to_i32()
+                    let a = turn + (j.to_f64() / 3.0) * TAU; let x = js_round(at.x.to_f64() + cos(a) * RICH_AROUND.to_f64()).to_i32()
                     let z = js_round(at.z.to_f64() + sin(a) * RICH_AROUND.to_f64()).to_i32()
                     if map_free(m, x, z, 0) { map_blob(mut m, kinds[j], Spot { x, z }, if j == 0u64 { 7 } else { 5 }); g.taken.push(TakenSpot { x, z, p }) }
                 }
@@ -853,15 +907,24 @@ priv fn place_crown(mut m: Draft, mut g: Ground) {
 }
 
 @overflow(wrap)
-priv fn fill_mark(n: i32, mut off: Vec<f32>, x: f64, z: f64, less: f64) {
-    let nf = n.to_f64(); let r = less + RICH_FAR
-    let b = imax(0, std.f64.floor(z - r).to_i32()); let b_end = fmin(nf, z + r)
-    let a_start = imax(0, std.f64.floor(x - r).to_i32()); let a_end = fmin(nf, x + r)
+priv fn fill_mark(n: i32, mut off: [f32], x: f64, z: f64, less: f64) {
+    let nf = n.to_f64(); let r = less + RICH_FAR; let r2 = r * r; let b = imax(0, std.f64.floor(z - r).to_i32()); let b_end = fmin(nf, z + r)
     while b.to_f64() < b_end {
-        let dz = b.to_f64() - z; let base = b * n; let a = a_start
-        while a.to_f64() < a_end {
-            let i = (base + a).to_u64(); let d = hypot(a.to_f64() - x, dz) - less
-            if d < off[i].to_f64() { off[i] = d.to_f32() }; a += 1
+        let dz = b.to_f64() - z; let dz2 = dz * dz
+        if dz2 <= r2 {
+            let chord = std.f64.sqrt(r2 - dz2); let a = imax(0, std.f64.floor(x - chord).to_i32()); let a_end = fmin(nf, x + chord)
+            let base = b * n
+            while a.to_f64() < a_end {
+                let i = (base + a).to_u64(); let cur = off[i].to_f64() + less
+                if cur > 0.0 {
+                    let dx = a.to_f64() - x; let dd = dx * dx + dz2
+                    if dd < cur * cur {
+                        let d = std.f64.sqrt(dd) - less
+                        if d < off[i].to_f64() { off[i] = d.to_f32() }
+                    }
+                }
+                a += 1
+            }
         }
         b += 1
     }
@@ -878,15 +941,23 @@ priv fn fill_empty(mut m: Draft, mut g: Ground, isles: [Isle]) {
     let slen = m.starts.len(); let homes: Vec<i32> = []
     for i in 0..slen { homes.push(g.land[(m.starts[i].z * n + m.starts[i].x).to_u64()]) }
     let fills: [ThingKind; 6] = [.Gold, .Dryo, .Stone, .Proto, .Berry, .WildRaptor]
+    let gn = g.reach.grid.n; let gmax = gn - 1; let gstep = g.reach.grid.step
     for k in 0..RICH_MOST_FILLS {
-        let best_at = Vec.filled<Option<Spot>>(slen, .None); let best_d = Vec.filled<f64>(slen, RICH_CLOSE)
+        let best_at = Vec.filled<Option<Spot>>(slen, .None); let best_d = Vec.filled<f64>(slen, RICH_CLOSE); let min_bd = RICH_CLOSE
+        let off_v = off.view_of(); let owner_v = owner.view_of(); let land_v = g.land.view_of(); let homes_v = homes.view_of()
         for z in 4..(n - 4) {
-            let base = z * n
+            let base = z * n; let gz = imin(gmax, z / gstep) * gn
             for x in 4..(n - 4) {
-                let i = (base + x).to_u64(); let p = owner[square_at(g.reach.grid, x.to_f64(), z.to_f64()).to_u64()]
+                let i = (base + x).to_u64(); let ov = off_v[i].to_f64()
+                if ov <= min_bd { continue }
+                let p = owner_v[(gz + imin(gmax, x / gstep)).to_u64()]
                 if p >= 0i8 {
-                    let pu = p.to_u64(); let ov = off[i].to_f64()
-                    if ov > best_d[pu] && g.land[i] == homes[pu] && map_free(m, x, z, 2) { best_d[pu] = ov; best_at[pu] = .Some(Spot { x, z }) }
+                    let pu = p.to_u64()
+                    if ov > best_d[pu] && land_v[i] == homes_v[pu] && map_free(m, x, z, 2) {
+                        best_d[pu] = ov; best_at[pu] = .Some(Spot { x, z }); let mn = best_d[0u64]
+                        for q in 1..slen { if best_d[q] < mn { mn = best_d[q] } }
+                        min_bd = mn
+                    }
                 }
             }
         }
@@ -1036,8 +1107,7 @@ priv fn vast_fairness(m: Draft) -> f64 {
 priv fn lay_once(mut m: Draft) -> Vec<f32> {
     let sketch_opt: Option<Sketch> = .None; let fate = 0.0; let k: i32 = 0
     while k < VAST_DRAWINGS && !(sketch_opt is .Some(_)) { m.starts = []; if k % VAST_SAME == 0 { fate = m.r.next() }; sketch_opt = run_sketch(mut m, fate); k += 1 }
-    assert sketch_opt is .Some(_)
-    let .Some(sketch) = sketch_opt else { return [] }
+    assert sketch_opt is .Some(_); let .Some(sketch) = sketch_opt else { return [] }
     lay_coast(mut m, sketch.drawing)
     let hgt = raise_hills(m) { x, z => dry_rise_eval(sketch.dry, m, x, z) }
     let g = Ground.new(m); let starts_copy = m.starts.clone()

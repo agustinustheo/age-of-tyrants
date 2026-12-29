@@ -2,270 +2,401 @@
 namespace tyrants.sim
 
 @overflow(wrap)
-pub fn rebuild_grid(mut w: World) {
-    let hc = w.hc
-    for h in mut w.head { h = -1i32 }
-    let u_len = w.units.len()
-    if w.nxt.len() < u_len {
-        for x in mut w.nxt { x = -1i32 }
-        while w.nxt.len() < u_len { w.nxt.push(-1i32) }
-    } else {
-        w.nxt.truncate(u_len)
-        for x in mut w.nxt { x = -1i32 }
-    }
-    let hc1 = hc - 1i32
+priv fn rebuild_grid_slice(
+    mut units: [Unit], mut head: [i32], mut nxt: [i32], mut rbits: [u64], mut ucell: [u32],
+    mut dirty: Vec<u32>, hc: i32, rw: u64, reset_prev: bool,
+) {
+    let hc1 = hc - 1i32; let u_len = units.len()
     for i in 0..u_len {
-        if w.units[i].dead || w.units[i].inside != 0i32 { continue }
-        let cx0 = (w.units[i].x * 0.5).to_i32()
-        let cz0 = (w.units[i].z * 0.5).to_i32()
-        let cx = if cx0 < 0i32 { 0i32 } else if cx0 > hc1 { hc1 } else { cx0 }
+        let ux = units[i].x; let uz = units[i].z
+        if reset_prev { units[i].px = ux; units[i].pz = uz; units[i].mv = .Some(0u8) }
+        if units[i].dead || units[i].inside != 0i32 { ucell[i] = 0x80000000u32; continue }
+        let cx0 = (ux * 0.5).to_i32(); let cz0 = (uz * 0.5).to_i32(); let cx = if cx0 < 0i32 { 0i32 } else if cx0 > hc1 { hc1 } else { cx0 }
         let cz = if cz0 < 0i32 { 0i32 } else if cz0 > hc1 { hc1 } else { cz0 }
-        let c = (cz * hc + cx).to_u64()
-        w.nxt[i] = w.head[c]
-        w.head[c] = i.to_i32()
+        ucell[i] = (cz.to_u32() << 16u32) | cx.to_u32(); let c = (cz * hc + cx).to_u64(); let prev = head[c]
+        if prev < 0i32 {
+            dirty.push(c.to_u32()); let wi = cz.to_u64() * rw + (cx.to_u64() >> 6u64); rbits[wi] = rbits[wi] | (1u64 << (cx.to_u64() & 63u64))
+        }
+        nxt[i] = prev; head[c] = i.to_i32()
     }
 }
 
 @overflow(wrap)
+priv fn clear_grid_slice(dirty: [u32], mut head: [i32], mut rbits: [u64]) {
+    for ci in 0..dirty.len() { head[dirty[ci].to_u64()] = -1i32 }
+    for r in mut rbits { r = 0u64 }
+}
+
+@overflow(wrap)
+pub fn rebuild_grid(mut w: World, reset_prev: bool = false) {
+    let hc = w.hc; let rw = ((hc + 63i32) >> 6i32).to_u64()
+    if w.row_words != rw || w.row_bits.len() != hc.to_u64() * rw {
+        w.row_words = rw; w.row_bits = Vec.filled<u64>(hc.to_u64() * rw, 0u64)
+        for h in mut w.head { h = -1i32 }
+        w.dirty_cells.truncate(0u64)
+    } else {
+        clear_grid_slice(w.dirty_cells.view_of(), mut w.head, mut w.row_bits)
+        w.dirty_cells.truncate(0u64)
+    }
+    let u_len = w.units.len()
+    if w.nxt.len() < u_len {
+        w.nxt.reserve(u_len - w.nxt.len())
+        while w.nxt.len() < u_len { w.nxt.push(-1i32) }
+    } else { w.nxt.truncate(u_len) }
+    if w.unit_cell.len() < u_len {
+        w.unit_cell.reserve(u_len - w.unit_cell.len())
+        while w.unit_cell.len() < u_len { w.unit_cell.push(0x80000000u32) }
+    } else { w.unit_cell.truncate(u_len) }
+    rebuild_grid_slice(mut w.units, mut w.head, mut w.nxt, mut w.row_bits, mut w.unit_cell, mut w.dirty_cells, hc, rw, reset_prev)
+}
+
+@overflow(wrap)
 pub fn for_near(w: World, x: f64, z: f64, r: f64, f: u64 -> ()) {
-    let hc = w.hc
-    let hc1 = hc - 1i32
-    let a0 = imax(0i32, js_to_i32((x - r) * 0.5))
-    let a1 = imin(hc1, js_to_i32((x + r) * 0.5))
-    let b0 = imax(0i32, js_to_i32((z - r) * 0.5))
-    let b1 = imin(hc1, js_to_i32((z + r) * 0.5))
-    let r2 = r * r
-    let b = b0
+    let hc = w.hc; let hc1 = hc - 1i32; let a0 = imax(0i32, js_to_i32((x - r) * 0.5)); let a1 = imin(hc1, js_to_i32((x + r) * 0.5))
+    let b0 = imax(0i32, js_to_i32((z - r) * 0.5)); let b1 = imin(hc1, js_to_i32((z + r) * 0.5))
+    if a0 > a1 || b0 > b1 { return }
+    let r2 = r * r; let rw = w.row_words; let head = w.head.view_of(); let nxt = w.nxt.view_of()
+    let rbits = w.row_bits.view_of(); let w0 = (a0 >> 6i32).to_u64()
+    let w1 = (a1 >> 6i32).to_u64(); let lo_mask = 0xFFFFFFFFFFFFFFFFu64 << (a0 & 63i32).to_u64()
+    let hi_mask = 0xFFFFFFFFFFFFFFFFu64 >> (63i32 - (a1 & 63i32)).to_u64(); let b = b0
     while b <= b1 {
-        let base = b * hc
-        let a = a0
-        while a <= a1 {
-            let i = w.head[(base + a).to_u64()]
-            while i >= 0i32 {
-                let idx = i.to_u64()
-                if !w.units[idx].dead && w.units[idx].inside == 0i32 {
-                    let dx = w.units[idx].x - x
-                    let dz = w.units[idx].z - z
-                    if dx * dx + dz * dz <= r2 {
-                        f(idx)
+        let base = b * hc; let row_off = b.to_u64() * rw; let wi = w0
+        while wi <= w1 {
+            let bits = rbits[row_off + wi]
+            if wi == w0 { bits = bits & lo_mask }
+            if wi == w1 { bits = bits & hi_mask }
+            while bits != 0u64 {
+                let tz = std.u64.trailing_zeros(bits); bits = bits & (bits - 1u64)
+                let a = ((wi << 6u64) | tz).to_i32(); let i = head[(base + a).to_u64()]
+                while i >= 0i32 {
+                    let idx = i.to_u64()
+                    if !w.units[idx].dead && w.units[idx].inside == 0i32 {
+                        let dx = w.units[idx].x - x; let dz = w.units[idx].z - z
+                        if dx * dx + dz * dz <= r2 { f(idx) }
                     }
+                    i = nxt[idx]
                 }
-                i = w.nxt[idx]
             }
-            a += 1i32
+            wi += 1u64
         }
         b += 1i32
     }
 }
 
 priv fn goal_of_idx(w: World, ui: u64) -> Option<PointF> {
-    if w.units[ui].spot is .Value(s) {
-        return .Some(PointF { x: s.x, z: s.z })
-    }
-    if (w.units[ui].tgt ?? 0i32) == 0i32 {
-        if w.units[ui].ord is .Some(.Move(m)) {
-            return .Some(PointF { x: m.x, z: m.z })
-        }
-    }
+    if w.units[ui].spot is .Value(s) { return .Some(PointF { x: s.x, z: s.z }) }
+    if (w.units[ui].tgt ?? 0i32) == 0i32 { if w.units[ui].ord is .Some(.Move(m)) { return .Some(PointF { x: m.x, z: m.z }) } }
     .None
 }
 
 priv fn slips_idx(w: World, ui: u64, vi: u64) -> bool {
-    let uo = w.units[ui].owner
-    let vo = w.units[vi].owner
-    if (w.units[ui].mv ?? 0u8) == 0u8 || uo == 0i32 || vo == 0i32 || w.foe(uo, vo) {
-        return false
-    }
+    let uo = w.units[ui].owner; let vo = w.units[vi].owner
+    if (w.units[ui].mv ?? 0u8) == 0u8 || uo == 0i32 || vo == 0i32 || w.foe(uo, vo) { return false }
     if (w.units[vi].mv ?? 0u8) != 0u8
         && (w.units[ui].x - w.units[ui].px) * (w.units[vi].x - w.units[vi].px)
             + (w.units[ui].z - w.units[ui].pz) * (w.units[vi].z - w.units[vi].pz) > 0.0
-    {
-        return false
-    }
-    if goal_of_idx(w, ui) is .Some(goal) {
-        return hypot(goal.x - w.units[vi].x, goal.z - w.units[vi].z) > (w.units[ui].r + w.units[vi].r) * 0.8
-    }
-    let fights = (w.units[ui].tgt ?? 0i32) != 0i32 || w.units[ui].ord is .Some(.Attack(_))
-    let vt = w.units[vi].type_id
+    { return false }
+    if goal_of_idx(w, ui) is .Some(goal) { return hypot(goal.x - w.units[vi].x, goal.z - w.units[vi].z) > (w.units[ui].r + w.units[vi].r) * 0.8 }
+    let fights = (w.units[ui].tgt ?? 0i32) != 0i32 || w.units[ui].ord is .Some(.Attack(_)); let vt = w.units[vi].type_id
     !fights || unit_cat(vt) == .Siege || (unit_range_base(vt) > 1.5 && unit_range_base(w.units[ui].type_id) <= 1.5)
 }
 
-priv fn js_sign(x: f64) -> f64 {
-    if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 }
-}
+priv fn js_sign(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
 
 pub fn shift(mut w: World, ui: u64, dx: f64, dz: f64) {
-    let u_type = w.units[ui].type_id
-    let ux = w.units[ui].x
-    let uz = w.units[ui].z
-    let .Some(dom) = domain_index(u_type) else {
-        w.units[ui].x = ux + dx
-        w.units[ui].z = uz + dz
-        return
-    }
+    let ux = w.units[ui].x; let uz = w.units[ui].z
+    let .Some(dom) = domain_index(w.units[ui].type_id) else { w.units[ui].x = ux + dx; w.units[ui].z = uz + dz; return }
     let t = w.players[w.units[ui].owner.to_u64()].team
     if !w.nav.pass(ux, uz, dom, t) {
         if w.nav.nearest(ux, uz, dom, 0i32, t, 12i32) is .Some(q) {
-            let a = q.x - ux
-            let b = q.z - uz
-            let l0 = hypot(a, b)
-            let l = if l0 == 0.0 { 1.0 } else { l0 }
-            w.units[ui].x = ux + (a / l) * fmin(l, 0.15)
-            w.units[ui].z = uz + (b / l) * fmin(l, 0.15)
+            let a = q.x - ux; let b = q.z - uz; let l0 = hypot(a, b); let l = if l0 == 0.0 { 1.0 } else { l0 }
+            w.units[ui].x = ux + (a / l) * fmin(l, 0.15); w.units[ui].z = uz + (b / l) * fmin(l, 0.15)
         }
         return
     }
-    if w.nav.pass(ux + dx, uz + dz, dom, t) {
-        w.units[ui].x = ux + dx
-        w.units[ui].z = uz + dz
-    } else if w.nav.pass(ux + dx, uz, dom, t) {
-        w.units[ui].x = ux + dx
-    } else if w.nav.pass(ux, uz + dz, dom, t) {
-        w.units[ui].z = uz + dz
+    if w.nav.pass(ux + dx, uz + dz, dom, t) { w.units[ui].x = ux + dx; w.units[ui].z = uz + dz }
+    else if w.nav.pass(ux + dx, uz, dom, t) { w.units[ui].x = ux + dx }
+    else if w.nav.pass(ux, uz + dz, dom, t) { w.units[ui].z = uz + dz }
+}
+
+@inline(never)
+priv fn separate_collide(
+    w: World, ui: u64, vi: u64, ue: SepEntry, ve: SepEntry,
+    dx: f64, dz: f64, dist: f64, m: f64,
+    mut step_known: bool, mut step: f64, mut hx: f64, mut hz: f64,
+    mut px: f64, mut pz: f64, mut side: f64,
+) {
+    let air = (ue.fl & 2u8) != 0u8
+    if !step_known {
+        step_known = true; hx = ue.x - w.units[ui].px
+        hz = ue.z - w.units[ui].pz; step = if hx == 0.0 && hz == 0.0 { 0.0 } else { hypot(hx, hz) }
+    }
+    let u_id = w.units[ui].id
+    if !air && step > 0.0 && slips_idx(w, ui, vi) {
+        if dx * hx + dz * hz < 0.0 {
+            let s = (dz * hx - dx * hz) / step
+            let sgn = if std.f64.abs(s) > 0.02 { js_sign(s) } else if u_id % 2i32 != 0i32 { 1.0 } else { -1.0 }
+            side += sgn * (m - dist) * 0.3
+        }
+        return
+    }
+    if !air && slips_idx(w, vi, ui) { return }
+    let u_owner = w.units[ui].owner; let v_owner = w.units[vi].owner; let busy = (ue.fl & 16u8) != 0u8; let u_mv = (ue.fl & 8u8) != 0u8
+    let v_busy = (ve.fl & 16u8) != 0u8; let v_mv = (ve.fl & 8u8) != 0u8
+    let friends = u_owner != 0i32 && v_owner != 0i32 && !w.foe(u_owner, v_owner); let k: f64 = if busy { 0.08 } else { 0.32 }
+    if friends { if busy && !v_busy && !v_mv { k = 0.016 } } else if u_owner != 0i32 && v_owner != 0i32 && u_mv != v_mv {
+        k = if u_mv { 1.1 } else { 0.0 }
+    }
+    let push_w = (m - dist) * k * fmin(1.6, ve.r / ue.r)
+    if dist < 0.01 {
+        px += sin(u_id.to_f64()) * 0.05; pz += cos(u_id.to_f64()) * 0.05
+    } else {
+        px += (dx / dist) * push_w; pz += (dz / dist) * push_w
+    }
+}
+
+@inline(never)
+priv fn separate_finish(
+    mut w: World, ui: u64, ue: SepEntry, n_max: f64,
+    step: f64, hx: f64, hz: f64, px_in: f64, pz_in: f64, side_in: f64,
+    mut sep: [SepEntry],
+) {
+    let px = px_in; let pz = pz_in; let side = side_in
+    if side != 0.0 && step > 0.0 {
+        side = fmax(-0.7, fmin(0.7, side / step)); let to = js_sign(side) * (ue.r + 0.3)
+        let dom = domain_index(w.units[ui].type_id) ?? 0u8; let team = w.players[w.units[ui].owner.to_u64()].team
+        if w.nav.pass(ue.x - (hz / step) * to, ue.z + (hx / step) * to, dom, team) {
+            px -= hz * side; pz += hx * side
+        }
+    }
+    if px != 0.0 || pz != 0.0 {
+        let l = hypot(px, pz); let m = fmin(1.0, 0.09 / l)
+        shift(mut w, ui, px * m, pz * m)
+    }
+    if (ue.fl & 32u8) != 0u8 {
+        if w.units[ui].want is .Some(want) && want != 0.0 {
+            let mv = hypot(w.units[ui].x - w.units[ui].px, w.units[ui].z - w.units[ui].pz)
+            if mv < want * 0.3 { w.units[ui].stuck = w.units[ui].stuck + DT } else {
+                w.units[ui].stuck = fmax(0.0, w.units[ui].stuck - DT * 2.0)
+                if mv > want * 0.7 && w.units[ui].stuck == 0.0 { w.units[ui].sn = fmax(0.0, w.units[ui].sn - 0.02) }
+            }
+            w.units[ui].want = .Some(0.0)
+        }
+    }
+    if px != 0.0 || pz != 0.0 || ue.x < 0.3 || ue.x > n_max || ue.z < 0.3 || ue.z > n_max {
+        let fx = fmax(0.3, fmin(n_max, w.units[ui].x)); let fz = fmax(0.3, fmin(n_max, w.units[ui].z)); w.units[ui].x = fx; w.units[ui].z = fz
+        sep[ui] = SepEntry { x: fx, z: fz, r: ue.r, cx: ue.cx, cz: ue.cz, fl: ue.fl }
+    }
+}
+
+@inline(never)
+@overflow(wrap)
+priv fn separate_unit_slow(
+    mut w: World, ui: u64, ue: SepEntry, mut sep: [SepEntry], head_v: [i32], nxt_v: [i32], rbits_v: [u64],
+    hc: i32, rw: u64, n_max: f64, b0: i32, b1: i32, w0: u64, w1: u64, lo_mask: u64, hi_mask: u64,
+    room: f64, want_fl: u8,
+) {
+    let ux = ue.x; let uz = ue.z; let ur = ue.r; let step_known = false; let step: f64 = 0.0; let hx: f64 = 0.0; let hz: f64 = 0.0
+    let px: f64 = 0.0; let pz: f64 = 0.0; let side: f64 = 0.0; let b = b0
+    while b <= b1 {
+        let base = b * hc; let row_off = b.to_u64() * rw; let wi = w0
+        while wi <= w1 {
+            let bits = rbits_v[row_off + wi]
+            if wi == w0 { bits = bits & lo_mask }
+            if wi == w1 { bits = bits & hi_mask }
+            while bits != 0u64 {
+                let tz = std.u64.trailing_zeros(bits); bits = bits & (bits - 1u64)
+                let a = ((wi << 6u64) | tz).to_i32(); let i = head_v[(base + a).to_u64()]
+                while i >= 0i32 {
+                    let vi = i.to_u64(); i = nxt_v[vi]
+                    if vi == ui { continue }
+                    let ve = sep[vi]
+                    if (ve.fl & 7u8) != want_fl { continue }
+                    let dx = ux - ve.x; let dz = uz - ve.z; let m = (ur + ve.r) * room; let dd = dx * dx + dz * dz
+                    if dd >= m * m { continue }
+                    let dist = std.f64.sqrt(dd)
+                    if dist < m {
+                        separate_collide(
+                            w, ui, vi, ue, ve, dx, dz, dist, m,
+                            mut step_known, mut step, mut hx, mut hz, mut px, mut pz, mut side,
+                        )
+                    }
+                }
+            }
+            wi += 1u64
+        }
+        b += 1i32
+    }
+    if px != 0.0 || pz != 0.0 || side != 0.0 || (ue.fl & 32u8) != 0u8 || ux < 0.3 || ux > n_max || uz < 0.3 || uz > n_max {
+        separate_finish(mut w, ui, ue, n_max, step, hx, hz, px, pz, side, mut sep)
     }
 }
 
 @overflow(wrap)
-pub fn separate(mut w: World) {
-    let hc = w.hc
+priv fn separate_loop(
+    mut w: World, mut sep: [SepEntry], head_v: [i32], nxt_v: [i32], rbits_v: [u64],
+    hc: i32, rw: u64, n_max: f64, u_len: u64, max_r_land: f64, max_r_air: f64,
+) {
     let hc1 = hc - 1i32
-    let n_max = w.n.to_f64() - 0.3
-    let u_len = w.units.len()
-    let sep = std.mem.replace(mut w.sep_buf, [])
-    sep.truncate(0u64)
-    for i in 0..u_len {
-        let ur = w.units[i].r
-        let fl: u8 = if !w.units[i].dead && w.units[i].inside == 0i32 {
-            let ut = w.units[i].type_id
-            let f0: u8 = 1u8
-            if unit_domain(ut) == .Air { f0 = f0 | 2u8 }
-            if (w.units[i].busy ?? false) && unit_cat(ut) == .Villager { f0 = f0 | 4u8 }
-            f0
-        } else {
-            0u8
-        }
-        sep.push(SepEntry { x: w.units[i].x, z: w.units[i].z, r: ur, fl })
-    }
-    let head = std.mem.replace(mut w.head, [])
-    let nxt = std.mem.replace(mut w.nxt, [])
-    let head_v = head.view_of()
-    let nxt_v = nxt.view_of()
     for ui in 0..u_len {
         let ue = sep[ui]
-        if (ue.fl & 1u8) == 0u8 { continue }
-        let air = (ue.fl & 2u8) != 0u8
-        let room = if air { 0.8 } else { 0.92 }
-        let u_mv = (w.units[ui].mv ?? 0u8) != 0u8
-        let prev_still = w.units[ui].still ?? 0i32
-        w.units[ui].still = .Some(if u_mv { 0i32 } else { imin(9i32, prev_still + 1i32) })
-        if (ue.fl & 4u8) != 0u8 { continue }
-        let ux = ue.x
-        let uz = ue.z
-        let ur = ue.r
-        let upx = w.units[ui].px
-        let upz = w.units[ui].pz
-        let hx = ux - upx
-        let hz = uz - upz
-        let step = if hx == 0.0 && hz == 0.0 { 0.0 } else { hypot(hx, hz) }
-        let px: f64 = 0.0
-        let pz: f64 = 0.0
-        let side: f64 = 0.0
-        let r = ur + 1.3
-        let a0 = imax(0i32, ((ux - r) * 0.5).to_i32())
-        let a1 = imin(hc1, ((ux + r) * 0.5).to_i32())
-        let b0 = imax(0i32, ((uz - r) * 0.5).to_i32())
-        let b1 = imin(hc1, ((uz + r) * 0.5).to_i32())
+        if (ue.fl & 5u8) != 1u8 { continue }
+        let ux = ue.x; let uz = ue.z; let ur = ue.r; let is_air = (ue.fl & 2u8) != 0u8; let room = if is_air { 0.8 } else { 0.92 }
+        let r = fmin(ur + 1.3, (ur + (if is_air { max_r_air } else { max_r_land })) * room + 0.1); let a0 = imax(0i32, ((ux - r) * 0.5).to_i32())
+        let a1 = imin(hc1, ((ux + r) * 0.5).to_i32()); let b0 = imax(0i32, ((uz - r) * 0.5).to_i32())
+        let b1 = imin(hc1, ((uz + r) * 0.5).to_i32()); let own_cx = ue.cx.to_i32(); let own_cz = ue.cz.to_i32()
+        if (ue.fl & 64u8) != 0u8 && a0 == a1 && b0 == b1 && a0 == own_cx && b0 == own_cz {
+            if (ue.fl & 32u8) != 0u8 || ux < 0.3 || ux > n_max || uz < 0.3 || uz > n_max {
+                separate_finish(mut w, ui, ue, n_max, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut sep)
+            }
+            continue
+        }
+        let w0 = (a0 >> 6i32).to_u64(); let w1 = (a1 >> 6i32).to_u64()
+        let lo_mask = 0xFFFFFFFFFFFFFFFFu64 << (a0 & 63i32).to_u64(); let hi_mask = 0xFFFFFFFFFFFFFFFFu64 >> (63i32 - (a1 & 63i32)).to_u64()
         let want_fl: u8 = (ue.fl & 2u8) | 1u8
-        let b = b0
+        if w0 != w1 {
+            separate_unit_slow(mut w, ui, ue, mut sep, head_v, nxt_v, rbits_v, hc, rw, n_max, b0, b1, w0, w1, lo_mask, hi_mask, room, want_fl)
+            continue
+        }
+        let mask = lo_mask & hi_mask; let solo = (ue.fl & 64u8) != 0u8 && (ue.cx.to_u64() >> 6u64) == w0
+        let own_clear: u64 = if solo { ~(1u64 << (ue.cx.to_u64() & 63u64)) } else { 0xFFFFFFFFFFFFFFFFu64 }
+        let col_base = (w0 << 6u64).to_i32(); let hit = false; let b = b0
         while b <= b1 {
-            let base = b * hc
-            let a = a0
-            while a <= a1 {
-                let i = head_v[(base + a).to_u64()]
-                while i >= 0i32 {
-                    let vi = i.to_u64()
-                    i = nxt_v[vi]
-                    if vi == ui { continue }
-                    let ve = sep[vi]
-                    if (ve.fl & 7u8) != want_fl { continue }
-                    let dx = ux - ve.x
-                    let dz = uz - ve.z
-                    let dd = dx * dx + dz * dz
-                    let m = (ur + ve.r) * room
-                    if dd > m * m * 1.001 { continue }
-                    let dist = hypot(dx, dz)
-                    if dist >= m { continue }
-                    let u_id = w.units[ui].id
-                    if !air && step > 0.0 && slips_idx(w, ui, vi) {
-                        if dx * hx + dz * hz < 0.0 {
-                            let s = (dz * hx - dx * hz) / step
-                            let sgn = if std.f64.abs(s) > 0.02 { js_sign(s) } else if u_id % 2i32 != 0i32 { 1.0 } else { -1.0 }
-                            side += sgn * (m - dist) * 0.3
-                        }
-                        continue
+            let bits = rbits_v[b.to_u64() * rw + w0] & mask
+            if b == own_cz { bits = bits & own_clear }
+            if bits != 0u64 {
+                let base = b * hc + col_base
+                while bits != 0u64 {
+                    let tz = std.u64.trailing_zeros(bits); bits = bits & (bits - 1u64); let i = head_v[(base + tz.to_i32()).to_u64()]
+                    while i >= 0i32 {
+                        let vi = i.to_u64(); i = nxt_v[vi]
+                        if vi == ui { continue }
+                        let ve = sep[vi]
+                        if (ve.fl & 7u8) != want_fl { continue }
+                        let dx = ux - ve.x; let dz = uz - ve.z; let m = (ur + ve.r) * room
+                        if dx * dx + dz * dz < m * m { hit = true; break }
                     }
-                    if !air && slips_idx(w, vi, ui) { continue }
-                    let u_owner = w.units[ui].owner
-                    let busy = w.units[ui].busy ?? false
-                    let v_owner = w.units[vi].owner
-                    let v_busy = w.units[vi].busy ?? false
-                    let v_mv = (w.units[vi].mv ?? 0u8) != 0u8
-                    let friends = u_owner != 0i32 && v_owner != 0i32 && !w.foe(u_owner, v_owner)
-                    let k: f64 = if busy { 0.08 } else { 0.32 }
-                    if friends {
-                        if busy && !v_busy && !v_mv { k = 0.016 }
-                    } else if u_owner != 0i32 && v_owner != 0i32 && u_mv != v_mv {
-                        k = if u_mv { 1.1 } else { 0.0 }
-                    }
-                    let push_w = (m - dist) * k * fmin(1.6, ve.r / ur)
-                    if dist < 0.01 {
-                        px += sin(u_id.to_f64()) * 0.05
-                        pz += cos(u_id.to_f64()) * 0.05
-                    } else {
-                        px += (dx / dist) * push_w
-                        pz += (dz / dist) * push_w
-                    }
+                    if hit { break }
                 }
-                a += 1i32
+                if hit { break }
             }
             b += 1i32
         }
-        if side != 0.0 && step > 0.0 {
-            side = fmax(-0.7, fmin(0.7, side / step))
-            let to = js_sign(side) * (ur + 0.3)
-            let dom = domain_index(w.units[ui].type_id) ?? 0u8
-            let team = w.players[w.units[ui].owner.to_u64()].team
-            if w.nav.pass(ux - (hz / step) * to, uz + (hx / step) * to, dom, team) {
-                px -= hz * side
-                pz += hx * side
-            }
-        }
-        if px != 0.0 || pz != 0.0 {
-            let l = hypot(px, pz)
-            let m = fmin(1.0, 0.09 / l)
-            shift(mut w, ui, px * m, pz * m)
-        }
-        if w.units[ui].want is .Some(want) && want != 0.0 {
-            let mv = hypot(w.units[ui].x - upx, w.units[ui].z - upz)
-            if mv < want * 0.3 {
-                w.units[ui].stuck = w.units[ui].stuck + DT
-            } else {
-                w.units[ui].stuck = fmax(0.0, w.units[ui].stuck - DT * 2.0)
-                if mv > want * 0.7 && w.units[ui].stuck == 0.0 {
-                    w.units[ui].sn = fmax(0.0, w.units[ui].sn - 0.02)
-                }
-            }
-            w.units[ui].want = .Some(0.0)
-        }
-        if px != 0.0 || pz != 0.0 || ux < 0.3 || ux > n_max || uz < 0.3 || uz > n_max {
-            let fx = fmax(0.3, fmin(n_max, w.units[ui].x))
-            let fz = fmax(0.3, fmin(n_max, w.units[ui].z))
-            w.units[ui].x = fx
-            w.units[ui].z = fz
-            sep[ui] = SepEntry { x: fx, z: fz, r: ur, fl: ue.fl }
+        if hit {
+            separate_unit_slow(mut w, ui, ue, mut sep, head_v, nxt_v, rbits_v, hc, rw, n_max, b0, b1, w0, w1, lo_mask, hi_mask, room, want_fl)
+        } else if (ue.fl & 32u8) != 0u8 || ux < 0.3 || ux > n_max || uz < 0.3 || uz > n_max {
+            separate_finish(mut w, ui, ue, n_max, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, mut sep)
         }
     }
-    w.head = move head
-    w.nxt = move nxt
-    w.sep_buf = move sep
+}
+
+@overflow(wrap)
+priv fn separate_prep_slice(
+    mut units: [Unit], head_v: [i32], nxt_v: [i32], ucell_v: [u32], mut sep: [SepEntry], hc: i32,
+) -> (f64, f64) {
+    let u_len = units.len(); let ucell_len = ucell_v.len(); let max_r_land: f64 = 0.0; let max_r_air: f64 = 0.0
+    for i in 0..u_len {
+        let ur = units[i].r; let cx: u16 = 0u16; let cz: u16 = 0u16
+        let fl: u8 = if !units[i].dead && units[i].inside == 0i32 {
+            let ut = units[i].type_id; let f0: u8 = 1u8; let u_mv = (units[i].mv ?? 0u8) != 0u8; let prev_still = units[i].still ?? -1i32
+            if u_mv {
+                f0 = f0 | 8u8
+                if prev_still != 0i32 { units[i].still = .Some(0i32) }
+            } else {
+                let next_s = if prev_still < 0i32 { 1i32 } else if prev_still < 9i32 { prev_still + 1i32 } else { 9i32 }
+                if prev_still != next_s { units[i].still = .Some(next_s) }
+            }
+            if unit_domain(ut) == .Air {
+                f0 = f0 | 2u8
+                if ur > max_r_air { max_r_air = ur }
+            } else if ur > max_r_land { max_r_land = ur }
+            if units[i].busy ?? false {
+                f0 = f0 | 16u8
+                if unit_cat(ut) == .Villager { f0 = f0 | 4u8 }
+            }
+            if units[i].want is .Some(wt) && wt != 0.0 { f0 = f0 | 32u8 }
+            if i < ucell_len {
+                let uc = ucell_v[i]
+                if (uc & 0x80000000u32) == 0u32 {
+                    cx = (uc & 0xFFFFu32).to_u16(); cz = (uc >> 16u32).to_u16(); let c_idx = (cz.to_i32() * hc + cx.to_i32()).to_u64()
+                    if head_v[c_idx] == i.to_i32() && nxt_v[i] < 0i32 { f0 = f0 | 64u8 }
+                }
+            }
+            f0
+        } else { 0u8 }
+        sep[i] = SepEntry { x: units[i].x, z: units[i].z, r: ur, cx, cz, fl }
+    }
+    (max_r_land, max_r_air)
+}
+
+@overflow(wrap)
+pub fn separate(mut w: World) {
+    let hc = w.hc; let rw = w.row_words; let n_max = w.n.to_f64() - 0.3; let u_len = w.units.len(); let sep = std.mem.replace(mut w.sep_buf, [])
+    if sep.len() < u_len {
+        sep.reserve(u_len - sep.len())
+        while sep.len() < u_len { sep.push(SepEntry { x: 0.0, z: 0.0, r: 0.0, cx: 0u16, cz: 0u16, fl: 0u8 }) }
+    }
+    let head = std.mem.replace(mut w.head, []); let nxt = std.mem.replace(mut w.nxt, [])
+    let rbits = std.mem.replace(mut w.row_bits, []); let ucell = std.mem.replace(mut w.unit_cell, [])
+    let head_v = head.view_of(); let nxt_v = nxt.view_of()
+    let rbits_v = rbits.view_of(); let (max_r_land, max_r_air) = separate_prep_slice(mut w.units, head_v, nxt_v, ucell.view_of(), mut sep, hc)
+    separate_loop(mut w, mut sep, head_v, nxt_v, rbits_v, hc, rw, n_max, u_len, max_r_land, max_r_air)
+    w.head = move head; w.nxt = move nxt; w.row_bits = move rbits; w.unit_cell = move ucell; w.sep_buf = move sep
+}
+
+// ---- Spatial index of resources in 8x8 tile squares (`finds.ts`) ----
+
+priv const FIND_SQUARE: i32 = 8i32
+
+pub fn Finds.new(n_tiles: i32) -> Finds {
+    let n = std.f64.ceil(n_tiles.to_f64() / FIND_SQUARE.to_f64()).to_i32(); let total = (n * n).to_u64()
+    let squares: Vec<Vec<i32>> = Vec.with_capacity<Vec<i32>>(total)
+    for _i in 0..total { squares.push([]) }
+    Finds { n, squares }
+}
+
+priv fn find_square_idx(f: Finds, x: f64, z: f64) -> u64 {
+    let sf = FIND_SQUARE.to_f64()
+    (imax(0i32, imin(f.n - 1i32, js_to_i32(z / sf))) * f.n + imax(0i32, imin(f.n - 1i32, js_to_i32(x / sf)))).to_u64()
+}
+
+pub fn Finds.add(mut f: Finds, id: i32, x: f64, z: f64) { f.squares[find_square_idx(f, x, z)].push(id) }
+
+pub fn Finds.remove(mut f: Finds, id: i32, x: f64, z: f64) {
+    let idx = find_square_idx(f, x, z)
+    for i in 0..f.squares[idx].len() { if f.squares[idx][i] == id { let _ = f.squares[idx].try_remove(i); return } }
+}
+
+priv fn find_check_square(w: World, a: i32, b: i32, mut best_idx: Option<u64>, mut best_id: i32, mut best_d: f64, far: (Resource, f64) -> f64) {
+    let n = w.finds.n
+    if a < 0i32 || b < 0i32 || a >= n || b >= n { return }
+    let sq_idx = (b * n + a).to_u64()
+    for i in 0..w.finds.squares[sq_idx].len() {
+        if w.res_idx(w.finds.squares[sq_idx][i]) is .Some(ri) {
+            let r = w.ress[ri]; let d = far(r, best_d)
+            if d < best_d || (d == best_d && best_idx is .Some(_) && r.id < best_id) { best_d = d; best_id = r.id; best_idx = .Some(ri) }
+        }
+    }
+}
+
+pub fn find_nearest_res(w: World, x: f64, z: f64, most: f64, far: (Resource, f64) -> f64) -> Option<u64> {
+    let n = w.finds.n; let sf = FIND_SQUARE.to_f64(); let cx = js_to_i32(std.f64.floor(x / sf)); let cz = js_to_i32(std.f64.floor(z / sf))
+    let best_idx: Option<u64> = .None; let best_id: i32 = 0i32; let m = most
+    let rings = n + imax(0i32, imax(-cx, imax(-cz, imax(cx - n + 1i32, cz - n + 1i32)))); let k: i32 = 0i32
+    while k <= rings && ((k - 1i32) * FIND_SQUARE).to_f64() <= m {
+        let a = cx - k
+        while a <= cx + k {
+            find_check_square(w, a, cz - k, mut best_idx, mut best_id, mut m, far)
+            if k != 0i32 { find_check_square(w, a, cz + k, mut best_idx, mut best_id, mut m, far) }
+            a += 1i32
+        }
+        let b = cz - k + 1i32
+        while b < cz + k {
+            find_check_square(w, cx - k, b, mut best_idx, mut best_id, mut m, far)
+            find_check_square(w, cx + k, b, mut best_idx, mut best_id, mut m, far)
+            b += 1i32
+        }
+        k += 1i32
+    }
+    best_idx
 }

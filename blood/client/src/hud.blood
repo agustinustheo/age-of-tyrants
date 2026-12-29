@@ -1,396 +1,211 @@
-/// Native GPU in-battle and watch-mode HUD views for Age of Tyrants.
+/// Native GPU in-battle and watch-mode HUD views with warm medieval stone/parchment styling.
 namespace tyrants.client
 
-pub struct HudPlayerScore {
-    pub id: i32, pub name: str, pub faction: tyrants.sim.FactionId, pub color: str,
-    pub age: u8, pub score: i32, pub pop: i32, pub dead: bool, pub won: bool,
-}
-
+pub struct HudPlayerScore { pub id: i32, pub name: str, pub faction: tyrants.sim.FactionId, pub color: str, pub age: u8, pub score: i32, pub pop: i32, pub dead: bool, pub won: bool }
 pub struct HudQueueItem { pub place: i32, pub name: str, pub progress: f64, pub unit: Option<tyrants.sim.UnitId>, pub tech: Option<tyrants.sim.TechId> }
 pub struct HudBuildBtn { pub id: tyrants.sim.BuildingId, pub label: str, pub cost: str, pub affordable: bool, pub unlocked: bool, pub reason: str }
 pub struct HudTrainBtn { pub id: tyrants.sim.UnitId, pub label: str, pub cost: str, pub affordable: bool, pub unlocked: bool, pub reason: str }
 pub struct HudTechBtn { pub id: tyrants.sim.TechId, pub label: str, pub cost: str, pub affordable: bool, pub available: bool, pub reason: str }
 
 pub struct HudSelection {
-    pub has_any: bool, pub is_building: bool, pub is_resource: bool, pub is_own: bool,
-    pub title: str, pub count: i32, pub subtitle: str,
-    pub hp: i32, pub max_hp: i32, pub atk: i32, pub melee_ar: i32, pub pierce_ar: i32, pub range_tiles: f64,
-    pub carry_text: str, pub has_villagers: bool, pub has_soldiers: bool,
-    pub has_garrison: bool, pub garrison_count: i32, pub garrison_cap: i32, pub can_eject: bool,
-    pub is_market: bool, pub market_f: i32, pub market_w: i32, pub market_s: i32, pub market_fee: f64,
-    pub stance: tyrants.sim.StanceId, pub formation: tyrants.sim.FormationId, pub selected_bld_id: i32,
-    pub queue: Vec<HudQueueItem>, pub build_btns: Vec<HudBuildBtn>, pub train_btns: Vec<HudTrainBtn>, pub tech_btns: Vec<HudTechBtn>,
-    pub can_destroy: bool,
+    pub has_any: bool, pub is_building: bool, pub is_resource: bool, pub is_own: bool, pub title: str, pub count: i32, pub subtitle: str
+    pub hp: i32, pub max_hp: i32, pub atk: i32, pub melee_ar: i32, pub pierce_ar: i32, pub range_tiles: f64, pub carry_text: str
+    pub has_villagers: bool, pub has_soldiers: bool, pub has_garrison: bool, pub garrison_count: i32, pub garrison_cap: i32, pub can_eject: bool
+    pub is_market: bool, pub market_f: i32, pub market_w: i32, pub market_s: i32, pub market_fee: f64
+    pub stance: tyrants.sim.StanceId, pub formation: tyrants.sim.FormationId, pub selected_bld_id: i32
+    pub queue: Vec<HudQueueItem>, pub build_btns: Vec<HudBuildBtn>, pub train_btns: Vec<HudTrainBtn>, pub tech_btns: Vec<HudTechBtn>, pub can_destroy: bool
 }
-
 pub fn HudSelection.empty() -> HudSelection {
-    HudSelection {
-        has_any: false, is_building: false, is_resource: false, is_own: false,
-        title: "Nothing selected", count: 0i32, subtitle: "Click a unit or building, or drag across your troops.",
-        hp: 0i32, max_hp: 0i32, atk: 0i32, melee_ar: 0i32, pierce_ar: 0i32, range_tiles: 0.0,
-        carry_text: "", has_villagers: false, has_soldiers: false,
-        has_garrison: false, garrison_count: 0i32, garrison_cap: 0i32, can_eject: false,
-        is_market: false, market_f: 100i32, market_w: 100i32, market_s: 100i32, market_fee: 0.30,
-        stance: .Aggressive, formation: .Line, selected_bld_id: 0i32,
-        queue: [], build_btns: [], train_btns: [], tech_btns: [], can_destroy: false,
-    }
+    HudSelection { has_any: false, is_building: false, is_resource: false, is_own: false, title: "Nothing selected", count: 0i32, subtitle: "Click a unit or building, or drag across your troops.", hp: 0i32, max_hp: 0i32, atk: 0i32, melee_ar: 0i32, pierce_ar: 0i32, range_tiles: 0.0, carry_text: "", has_villagers: false, has_soldiers: false, has_garrison: false, garrison_count: 0i32, garrison_cap: 0i32, can_eject: false, is_market: false, market_f: 100i32, market_w: 100i32, market_s: 100i32, market_fee: 0.30, stance: .Aggressive, formation: .Line, selected_bld_id: 0i32, queue: [], build_btns: [], train_btns: [], tech_btns: [], can_destroy: false }
 }
 
 pub struct HudSnapshot {
-    pub food: i32, pub wood: i32, pub gold: i32, pub stone: i32, pub pop: i32, pub cap: i32,
-    pub age_name: str, pub timer_sec: f64, pub faction: tyrants.sim.FactionId, pub player_color: str,
-    pub steady_focus: Option<tyrants.sim.Focus>, pub has_allies: bool, pub call_wait_sec: i32,
-    pub reveal: bool, pub watch_caption: str, pub players: Vec<HudPlayerScore>,
-    pub placing: Option<tyrants.sim.BuildingId>, pub placing_rot: u8,
-    pub viewport_w: f32, pub viewport_h: f32, pub minimap_size: f32,
-    pub sel: HudSelection, pub event_log: Vec<str>, pub status_hint: str,
+    pub food: i32, pub wood: i32, pub gold: i32, pub stone: i32, pub pop: i32, pub cap: i32, pub age_name: str, pub timer_sec: f64
+    pub faction: tyrants.sim.FactionId, pub player_color: str, pub steady_focus: Option<tyrants.sim.Focus>, pub has_allies: bool, pub call_wait_sec: i32
+    pub reveal: bool, pub watch_caption: str, pub players: Vec<HudPlayerScore>, pub placing: Option<tyrants.sim.BuildingId>, pub placing_rot: u8
+    pub viewport_w: f32, pub viewport_h: f32, pub minimap_size: f32, pub sel: HudSelection, pub event_log: Vec<str>, pub status_hint: str
 }
-
 pub fn HudSnapshot.empty() -> HudSnapshot {
-    HudSnapshot {
-        food: 0i32, wood: 0i32, gold: 0i32, stone: 0i32, pop: 0i32, cap: 0i32,
-        age_name: tyrants.sim.AGES[0], timer_sec: 0.0, faction: .Iron, player_color: "#c62f1f",
-        steady_focus: .Some(.Balanced), has_allies: false, call_wait_sec: 0i32, reveal: false,
-        watch_caption: "", players: [], placing: .None, placing_rot: 0u8,
-        viewport_w: 1280.0, viewport_h: 560.0, minimap_size: 132.0,
-        sel: HudSelection.empty(), event_log: [], status_hint: "",
-    }
+    HudSnapshot { food: 0i32, wood: 0i32, gold: 0i32, stone: 0i32, pop: 0i32, cap: 0i32, age_name: tyrants.sim.AGES[0], timer_sec: 0.0, faction: .Iron, player_color: "#c62f1f", steady_focus: .Some(.Balanced), has_allies: false, call_wait_sec: 0i32, reveal: false, watch_caption: "", players: [], placing: .None, placing_rot: 0u8, viewport_w: 1280.0, viewport_h: 560.0, minimap_size: 132.0, sel: HudSelection.empty(), event_log: [], status_hint: "" }
 }
 
 pub struct AppViewModel { pub ui: ClientUiState, pub hud: HudSnapshot }
 
 priv fn short_age(age: u8) -> str { match age { 0u8 => "Nesting", 1u8 => "Feather", 2u8 => "Fang", _ => "Tyrant" } }
+priv fn focus_eq(a: Option<tyrants.sim.Focus>, b: Option<tyrants.sim.Focus>) -> bool { match (a, b) { (.None, .None) => true, (.Some(x), .Some(y)) => x == y, _ => false } }
 
-priv fn cmd_tile_style(p: UiPalette, enabled: bool, affordable: bool) -> ui.Style {
-    ui.Style {
-        bg: .Some(if !enabled { p.bg_deep } else if affordable { p.surface_alt } else { p.bg }),
-        hover_bg: .Some(if enabled && affordable { ui.Color.over_srgb(p.surface_alt, p.accent, 0.14) } else { p.bg }),
-        pressed_bg: .Some(p.bg_deep),
-        color: .Some(if !enabled { p.muted } else if affordable { p.text } else { p.warn }),
-        border: .Some(if !enabled { p.border } else if affordable { p.border_strong } else { p.warn_bg }),
-        border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(6.0, 5.0), font: ui.Font { size_pt: 10.5 },
-    }
+priv fn cmd_tile_st(p: UiPalette, en: bool, aff: bool) -> ui.Style {
+    ui.Style { bg: .Some(if !en { p.bg_deep } else if aff { p.surface_alt } else { p.stone_inlay }), hover_bg: .Some(if en && aff { ui.Color.over_srgb(p.surface_alt, p.accent, 0.16) } else { p.stone_inlay }), pressed_bg: .Some(p.bg_deep), color: .Some(if !en { p.muted } else if aff { p.text } else { p.warn }), border: .Some(if !en { p.border } else if aff { p.border_strong } else { p.warn_bg }), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(6.0, 4.0), font: ui.Font { size_pt: 10.5 } }
 }
-
-priv fn res_pill_style(p: UiPalette, accent: ui.Color) -> ui.Style {
-    ui.Style { bg: .Some(p.bg_deep), color: .Some(p.text), border: .Some(accent), border_w: 1.0, radius: 6.0, pad: ui.Insets.xy(6.0, 3.0), font: ui.Font { size_pt: 11.0 } }
-}
-
-priv fn focus_matches(cur: Option<tyrants.sim.Focus>, target: Option<tyrants.sim.Focus>) -> bool {
-    match (cur, target) { (.None, .None) => true, (.Some(a), .Some(b)) => a == b, _ => false }
+priv fn res_pill_st(p: UiPalette, ac: ui.Color) -> ui.Style {
+    ui.Style { bg: .Some(p.stone_inlay), color: .Some(p.text), border: .Some(ac), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(7.0, 3.0), font: ui.Font { size_pt: 11.0 } }
 }
 
 priv fn bind_battle_keys(s: ClientUiState, h: HudSnapshot, mut v: ui.View<UiMsg>) {
-    if s.dialog != .None { return }
-    let m = ui.Mods {}
-    v.key(ui.KeyIn.Up, m, .PanCamera { dx: -3.0, dz: -3.0 }); v.key(ui.KeyIn.Down, m, .PanCamera { dx: 3.0, dz: 3.0 })
-    v.key(ui.KeyIn.Left, m, .PanCamera { dx: -3.0, dz: 3.0 }); v.key(ui.KeyIn.Right, m, .PanCamera { dx: 3.0, dz: -3.0 })
-    v.key(ui.KeyIn.Char { ch: 119u32 }, m, .PanCamera { dx: -3.0, dz: -3.0 }); v.key(ui.KeyIn.Char { ch: 115u32 }, m, .PanCamera { dx: 3.0, dz: 3.0 })
-    v.key(ui.KeyIn.Char { ch: 97u32 }, m, .PanCamera { dx: -3.0, dz: 3.0 }); v.key(ui.KeyIn.Char { ch: 100u32 }, m, .PanCamera { dx: 3.0, dz: -3.0 })
+    if s.dialog != .None { return }; let m = ui.Mods {}
+    v.key(ui.KeyIn.Up, m, .PanCamera { dx: -3.0, dz: -3.0 }); v.key(ui.KeyIn.Down, m, .PanCamera { dx: 3.0, dz: 3.0 }); v.key(ui.KeyIn.Left, m, .PanCamera { dx: -3.0, dz: 3.0 }); v.key(ui.KeyIn.Right, m, .PanCamera { dx: 3.0, dz: -3.0 })
+    v.key(ui.KeyIn.Char { ch: 119u32 }, m, .PanCamera { dx: -3.0, dz: -3.0 }); v.key(ui.KeyIn.Char { ch: 115u32 }, m, .PanCamera { dx: 3.0, dz: 3.0 }); v.key(ui.KeyIn.Char { ch: 97u32 }, m, .PanCamera { dx: -3.0, dz: 3.0 }); v.key(ui.KeyIn.Char { ch: 100u32 }, m, .PanCamera { dx: 3.0, dz: -3.0 })
     v.key(ui.KeyIn.Char { ch: 43u32 }, m, .ZoomCamera(1.15)); v.key(ui.KeyIn.Char { ch: 61u32 }, m, .ZoomCamera(1.15)); v.key(ui.KeyIn.Char { ch: 45u32 }, m, .ZoomCamera(0.87))
-    v.key(ui.KeyIn.Char { ch: 49u32 }, m, .SetBattleSpeed(1.0)); v.key(ui.KeyIn.Char { ch: 50u32 }, m, .SetBattleSpeed(1.5))
-    v.key(ui.KeyIn.Char { ch: 51u32 }, m, .SetBattleSpeed(2.0)); v.key(ui.KeyIn.Char { ch: 52u32 }, m, .SetBattleSpeed(3.0))
-    v.key(ui.KeyIn.Space, m, .TogglePause); v.key(ui.KeyIn.Char { ch: 112u32 }, m, .TogglePause)
-    v.key(ui.KeyIn.Char { ch: 104u32 }, m, .CenterTown); v.key(ui.KeyIn.Char { ch: 46u32 }, m, .IdleVillager)
+    v.key(ui.KeyIn.Char { ch: 49u32 }, m, .SetBattleSpeed(1.0)); v.key(ui.KeyIn.Char { ch: 50u32 }, m, .SetBattleSpeed(1.5)); v.key(ui.KeyIn.Char { ch: 51u32 }, m, .SetBattleSpeed(2.0)); v.key(ui.KeyIn.Char { ch: 52u32 }, m, .SetBattleSpeed(3.0))
+    v.key(ui.KeyIn.Space, m, .TogglePause); v.key(ui.KeyIn.Char { ch: 112u32 }, m, .TogglePause); v.key(ui.KeyIn.Char { ch: 104u32 }, m, .CenterTown); v.key(ui.KeyIn.Char { ch: 46u32 }, m, .IdleVillager)
     v.key(ui.KeyIn.Char { ch: 98u32 }, m, .RingBell); v.key(ui.KeyIn.Char { ch: 114u32 }, m, .RotatePlacing)
     if s.place == .WatchBattle { v.key(ui.KeyIn.Char { ch: 118u32 }, m, .ToggleReveal) }
     v.key(ui.KeyIn.Escape, m, if h.placing is .Some(_) { .CancelPlacing } else { .OpenDialog(.Menu) })
 }
 
 priv fn draw_top_bar(s: ClientUiState, h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let btn_off = v.style(compact_btn_style(p, false))
-    let btn_on = v.style(compact_btn_style(p, true))
-    let f_off = v.style(tiny_btn_style(p, false))
-    let f_on = v.style(tiny_btn_style(p, true))
-    let is_watch = s.place == .WatchBattle
-
-    v.row("top_bar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, gap: 6.0, style: v.style(box_style(p.bg, p.border, 0.0, ui.Insets.xy(8.0, 5.0))) }) { mut v =>
-        v.row("res_strip", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-            v.text("food", "F ${h.food}", v.style(res_pill_style(p, ui.Color.from_rgb(0xc87a4au32, 1.0))))
-            v.text("wood", "W ${h.wood}", v.style(res_pill_style(p, ui.Color.from_rgb(0x8c6d46u32, 1.0))))
-            v.text("gold", "G ${h.gold}", v.style(res_pill_style(p, p.accent)))
-            v.text("stone", "S ${h.stone}", v.style(res_pill_style(p, ui.Color.from_rgb(0x8c9398u32, 1.0))))
-            v.text("pop", "${h.pop}/${h.cap}", v.style(res_pill_style(p, if h.pop >= h.cap && h.cap > 0i32 { p.danger } else { p.ok })))
-            v.text("age", h.age_name.clone(), v.style(heading_style(p, 11.5)))
-            v.text("timer", fmt_clock(h.timer_sec, true), v.style(body_style(p, 11.5)))
+    let b_off = v.style(compact_btn_style(p, false)); let b_on = v.style(compact_btn_style(p, true)); let f_off = v.style(tiny_btn_style(p, false)); let f_on = v.style(tiny_btn_style(p, true)); let is_w = s.place == .WatchBattle
+    v.row("top_bar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center, justify: .SpaceBetween, gap: 6.0, style: v.style(box_style(p.stone_bar, p.border_strong, 0.0, ui.Insets.xy(10.0, 5.0))) }) { mut v =>
+        v.row("res_strip", ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+            v.text("food", "Food ${h.food}", v.style(res_pill_st(p, ui.Color.from_rgb(0xd46a4au32, 1.0)))); v.text("wood", "Wood ${h.wood}", v.style(res_pill_st(p, ui.Color.from_rgb(0x9e7544u32, 1.0))))
+            v.text("gold", "Gold ${h.gold}", v.style(res_pill_st(p, p.accent))); v.text("stone", "Stone ${h.stone}", v.style(res_pill_st(p, ui.Color.from_rgb(0xa2a8aeu32, 1.0))))
+            v.text("pop", "${h.pop}/${h.cap}", v.style(res_pill_st(p, if h.pop >= h.cap && h.cap > 0i32 { p.danger } else { p.ok })))
+            v.text("age", h.age_name.clone(), v.style(heading_style(p, 12.0))); v.text("timer", fmt_clock(h.timer_sec, true), v.style(body_style(p, 11.5)))
         }
         v.row("ctrl_strip", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-            let speeds: [f64; 4] = [1.0, 1.5, 2.0, 3.0]
-            let lbls: [str; 4] = ["1×", "1.5×", "2×", "3×"]
-            for i in 0..4u64 { v.button_styled("spd_${i}", lbls[i].clone(), if std.f64.abs(s.speed - speeds[i]) < 0.05 { btn_on } else { btn_off }, .SetBattleSpeed(speeds[i])) }
-            v.button_styled("pause", if s.paused { "Play" } else { "Pause" }, if s.paused { btn_on } else { btn_off }, .TogglePause)
-            if !is_watch {
+            let spds: [f64; 4] = [1.0, 1.5, 2.0, 3.0]; let lbls: [str; 4] = ["1×", "1.5×", "2×", "3×"]
+            for i in 0..4u64 { v.button_styled("spd_${i}", lbls[i].clone(), if std.f64.abs(s.speed - spds[i]) < 0.05 { b_on } else { b_off }, .SetBattleSpeed(spds[i])) }
+            v.button_styled("pause", if s.paused { "Play" } else { "Pause" }, if s.paused { b_on } else { b_off }, .TogglePause)
+            if !is_w {
                 v.text("auto_lbl", "Auto", v.style(muted_style(p, 10.5)))
-                v.button_styled("f_off", "Off", if focus_matches(h.steady_focus, .None) { f_on } else { f_off }, .SetSteadyFocus(.None))
-                v.button_styled("f_bal", "Bal", if focus_matches(h.steady_focus, .Some(.Balanced)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.Balanced)))
-                v.button_styled("f_f", "F", if focus_matches(h.steady_focus, .Some(.F)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.F)))
-                v.button_styled("f_w", "W", if focus_matches(h.steady_focus, .Some(.W)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.W)))
-                v.button_styled("f_g", "G", if focus_matches(h.steady_focus, .Some(.G)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.G)))
-                v.button_styled("f_s", "S", if focus_matches(h.steady_focus, .Some(.S)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.S)))
+                v.button_styled("f_off", "Off", if focus_eq(h.steady_focus, .None) { f_on } else { f_off }, .SetSteadyFocus(.None))
+                v.button_styled("f_bal", "Bal", if focus_eq(h.steady_focus, .Some(.Balanced)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.Balanced)))
+                v.button_styled("f_f", "F", if focus_eq(h.steady_focus, .Some(.F)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.F)))
+                v.button_styled("f_w", "W", if focus_eq(h.steady_focus, .Some(.W)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.W)))
+                v.button_styled("f_g", "G", if focus_eq(h.steady_focus, .Some(.G)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.G)))
+                v.button_styled("f_s", "S", if focus_eq(h.steady_focus, .Some(.S)) { f_on } else { f_off }, .SetSteadyFocus(.Some(.S)))
             }
         }
         v.row("act_strip", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-            if !is_watch {
-                v.button_styled("bell", "Bell", btn_off, .RingBell)
-                if h.has_allies { v.button_styled("call", if h.call_wait_sec > 0i32 { "Call ${h.call_wait_sec}s" } else { "Call" }, if h.call_wait_sec > 0i32 { f_off } else { btn_off }, .CallAllies) }
-            } else {
-                v.button_styled("reveal", if h.reveal { "Fog Off" } else { "Reveal" }, if h.reveal { btn_on } else { btn_off }, .ToggleReveal)
-            }
-            v.button_styled("tech", "Tech", btn_off, .OpenDialog(.TechTree))
-            v.button_styled("guide", "Guide", btn_off, .OpenDialog(.Help))
-            v.button_styled("menu", "Menu", btn_off, .OpenDialog(.Menu))
+            if !is_w { v.button_styled("bell", "Bell", b_off, .RingBell); if h.has_allies { v.button_styled("call", if h.call_wait_sec > 0i32 { "Call ${h.call_wait_sec}s" } else { "Call" }, if h.call_wait_sec > 0i32 { f_off } else { b_off }, .CallAllies) } }
+            else { v.button_styled("reveal", if h.reveal { "Fog Off" } else { "Reveal" }, if h.reveal { b_on } else { b_off }, .ToggleReveal) }
+            v.button_styled("tech", "Tech", b_off, .OpenDialog(.TechTree)); v.button_styled("guide", "Guide", b_off, .OpenDialog(.Help)); v.button_styled("menu", "Menu", b_off, .OpenDialog(.Menu))
         }
-    }
-}
-
-priv fn draw_watch_banner(h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let body_st = v.style(body_style(p, 10.5))
-    let muted_st = v.style(muted_style(p, 10.0))
-    let out_st = v.style(badge_style(p.danger_bg, p.danger, p.danger))
-    v.row("watch_banner", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, gap: 8.0, style: v.style(box_style(p.surface, p.border, 0.0, ui.Insets.xy(10.0, 4.0))) }) { mut v =>
-        v.text("caption", if h.watch_caption.len() > 0u64 { h.watch_caption.clone() } else { "Watching the opening moves..." }, v.style(heading_style(p, 11.5)))
-        v.row("scores", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-            for i in 0..h.players.len() {
-                let ps = h.players[i]
-                v.row_ix(i, ui.Box { w: .Hug, align: .Center, gap: 5.0, style: v.style(box_style(p.bg, if ps.dead { p.danger_bg } else { p.border }, 5.0, ui.Insets.xy(6.0, 2.0))) }) { mut v =>
-                    v.rect("sw", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: v.style(faction_swatch_style(color_from_hex(ps.color), p.border_strong)) })
-                    v.text("nm", ps.name.clone(), body_st)
-                    v.text("age", short_age(ps.age), muted_st)
-                    v.text("sc", "${ps.score}", body_st)
-                    if ps.dead { v.text("dead", "OUT", out_st) }
-                }
-            }
-        }
-    }
-}
-
-priv fn bind_battle_mouse(mut v: ui.View<UiMsg>) {
-    v.on_input { move e =>
-        match e.kind {
-            .Down { button: .Left, .. } => .Send(.BattleClick { x: e.x, y: e.y })
-            .Move => .Send(.BattleDrag { x: e.x, y: e.y })
-            .Up { button: .Left } => .Send(.BattleRelease { x: e.x, y: e.y })
-            .Cancel => .Send(.BattleDragCancel)
-            .Wheel { dy, .. } => if dy < 0.0 { .Send(.ZoomCamera(1.12)) } else if dy > 0.0 { .Send(.ZoomCamera(0.89)) } else { .Take }
-            _ => .Pass
-        }
-    }
-}
-
-priv fn draw_battle_viewport(s: ClientUiState, h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let hint_bar_st = v.style(box_style(ui.Color.from_rgb(0x161310u32, 0.86), p.border_strong, 6.0, ui.Insets.xy(10.0, 4.0)))
-    let hint_txt_st = v.style(heading_style(p, 11.0))
-    let ghost_btn = v.style(tiny_btn_style(p, false))
-    let vw = if h.viewport_w > 1.0 { h.viewport_w } else { 1280.0 }
-    let vh = if h.viewport_h > 1.0 { h.viewport_h } else { 540.0 }
-
-    v.stack("viewport", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.bg_deep), clip_children: true }) }) { mut v =>
-        if !s.images.battle_img.is_none() {
-            v.image("battle_canvas", ui.Size { w: vw, h: vh }, s.images.battle_img)
-        } else {
-            v.col("battle_fallback", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x283424u32, 1.0)), color: .Some(p.muted) }) }) { mut v =>
-                v.text("ph", "Battlefield Viewport", v.style(muted_style(p, 13.0)))
-            }
-        }
-        bind_battle_mouse(mut v)
-        v.col("vp_overlays", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.all(8.0) }) { mut v =>
-            if s.status_banner.len() > 0u64 { v.text("status_banner", s.status_banner.clone(), v.style(badge_style(p.warn_bg, p.warn, p.accent_dim))) } else { v.space() }
-            if h.placing is .Some(bid) {
-                v.row("placing_bar", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: hint_bar_st }) { mut v =>
-                    v.text("hint", "Placing ${tyrants.sim.building_def(bid).name} — Click to place, R to rotate, Esc to cancel", hint_txt_st)
-                    v.button_styled("rot", "Rotate", ghost_btn, .RotatePlacing)
-                    v.button_styled("cancel", "Cancel", ghost_btn, .CancelPlacing)
-                }
-            } else if h.status_hint.len() > 0u64 {
-                v.row("hint_bar", ui.Box { w: .Hug, align: .Center, style: hint_bar_st }) { mut v => v.text("status_hint", h.status_hint.clone(), hint_txt_st) }
-            } else { v.space() }
-        }
-    }
-}
-
-priv fn draw_minimap_col(s: ClientUiState, h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let log_st = v.style(muted_style(p, 9.5))
-    let mm = if h.minimap_size > 40.0 { h.minimap_size } else { 132.0 }
-    v.col("dock_minimap", ui.Box {
-        w: .Fixed { pt: 196.0 }, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0,
-        style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(6.0), clip_children: true }),
-    }) { mut v =>
-        v.col("mm_wrap", ui.Box {
-            w: .Fixed { pt: mm }, h: .Fixed { pt: mm }, align: .Center, justify: .Center,
-            style: v.style(ui.Style { bg: .Some(p.bg_deep), border: .Some(p.border_strong), border_w: 1.0, radius: 4.0, clip_children: true }),
-        }) { mut v =>
-            if !s.images.minimap_img.is_none() { v.image("minimap_img", ui.Size { w: mm, h: mm }, s.images.minimap_img) }
-            else { v.text("mm_ph", "Map", log_st) }
-            v.on_input { move e => match e.kind { .Down { button: .Left, .. } => .Send(.MinimapClick { x: e.x, y: e.y }), _ => .Pass } }
-        }
-        let ticker = if h.event_log.len() > 0u64 {
-            let raw = h.event_log[h.event_log.len() - 1u64]
-            if raw.len() > 28u64 { "${raw[0u64..25u64]}..." } else { raw.clone() }
-        } else { "Ready." }
-        v.text("ticker", ticker, log_st)
     }
 }
 
 priv fn draw_selection_col(h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let sel = h.sel
-    let body_st = v.style(body_style(p, 11.0))
-    let muted_st = v.style(muted_style(p, 10.0))
-    let p_off = v.style(tiny_btn_style(p, false))
-    let p_on = v.style(tiny_btn_style(p, true))
-    let danger_st = v.style(ui.Style {
-        bg: .Some(p.danger_bg), hover_bg: .Some(ui.Color.over_srgb(p.danger_bg, p.danger, 0.2)),
-        color: .Some(p.danger), border: .Some(p.danger), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(5.0, 3.0), font: ui.Font { size_pt: 10.0 },
-    })
-
-    v.col("dock_selection", ui.Box { w: .Fixed { pt: 400.0 }, h: .Fill, gap: 5.0, style: v.style(box_style(p.surface, p.border, 8.0, ui.Insets.all(8.0))) }) { mut v =>
+    let sel = h.sel; let body_st = v.style(body_style(p, 11.0)); let muted_st = v.style(muted_style(p, 10.0)); let p_off = v.style(tiny_btn_style(p, false)); let p_on = v.style(tiny_btn_style(p, true))
+    let del_st = v.style(ui.Style { bg: .Some(p.danger_bg), hover_bg: .Some(ui.Color.over_srgb(p.danger_bg, p.danger, 0.2)), color: .Some(p.danger), border: .Some(p.danger), border_w: 1.0, radius: 5.0, pad: ui.Insets.xy(5.0, 3.0), font: ui.Font { size_pt: 10.0 } })
+    v.col("dock_selection", ui.Box { w: .Fixed { pt: 400.0 }, h: .Fill, gap: 5.0, style: v.style(box_style(p.stone_inlay, p.border_strong, 8.0, ui.Insets.all(8.0))) }) { mut v =>
         v.row("sel_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
-            v.text("sel_title", if sel.count > 1i32 { "${sel.title} ×${sel.count}" } else { sel.title.clone() }, v.style(heading_style(p, 13.5)))
+            v.text("sel_title", if sel.count > 1i32 { "${sel.title} ×${sel.count}" } else { sel.title.clone() }, v.style(heading_style(p, 14.0)))
             if sel.has_any && sel.max_hp > 0i32 { v.text("sel_hp_txt", "HP ${sel.hp}/${sel.max_hp}", body_st) }
         }
         if sel.has_any && sel.max_hp > 0i32 {
-            let pct = std.f64.clamp(sel.hp.to_f64() / sel.max_hp.to_f64(), 0.0, 1.0)
-            let hp_col = if pct > 0.55 { p.ok } else if pct > 0.28 { p.warn } else { p.danger }
-            let bar_w = (376.0 * pct).to_f32()
+            let pct = std.f64.clamp(sel.hp.to_f64() / sel.max_hp.to_f64(), 0.0, 1.0); let bar_w = (376.0 * pct).to_f32()
             v.row("hp_bar", ui.Box { w: .Fill, h: .Fixed { pt: 7.0 }, style: v.style(ui.Style { bg: .Some(p.bg_deep), border: .Some(p.border), border_w: 1.0, radius: 3.0, clip_children: true }) }) { mut v =>
-                if bar_w > 1.0 { v.rect("hp_fill", ui.Box { w: .Fixed { pt: bar_w }, h: .Fill, style: v.style(ui.Style { bg: .Some(hp_col), radius: 2.0 }) }) }
+                if bar_w > 1.0 { v.rect("hp_fill", ui.Box { w: .Fixed { pt: bar_w }, h: .Fill, style: v.style(ui.Style { bg: .Some(if pct > 0.55 { p.ok } else if pct > 0.28 { p.warn } else { p.danger }), radius: 2.0 }) }) }
             }
         }
         if sel.subtitle.len() > 0u64 { v.text("sel_sub", sel.subtitle.clone(), muted_st) }
-        if sel.has_any && !sel.is_resource {
-            let rng = if sel.range_tiles > 0.0 { " · RNG ${sel.range_tiles.to_i32()}" } else { "" }
-            v.text("sel_stats", "ATK ${sel.atk} · AR ${sel.melee_ar}/${sel.pierce_ar}${rng}", body_st)
-        }
+        if sel.has_any && !sel.is_resource { v.text("sel_stats", "ATK ${sel.atk} · AR ${sel.melee_ar}/${sel.pierce_ar}${if sel.range_tiles > 0.0 { " · RNG ${sel.range_tiles.to_i32()}" } else { "" }}", body_st) }
         if sel.carry_text.len() > 0u64 { v.text("sel_carry", sel.carry_text.clone(), muted_st) }
         if sel.has_garrison {
-            v.row("sel_gar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
-                v.text("gar_txt", "Garrison: ${sel.garrison_count}/${sel.garrison_cap}", body_st)
-                if sel.can_eject { v.button_styled("eject", "Eject", p_off, .EjectSelected) }
-            }
+            v.row("sel_gar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v => v.text("gar_txt", "Garrison: ${sel.garrison_count}/${sel.garrison_cap}", body_st); if sel.can_eject { v.button_styled("eject", "Eject", p_off, .EjectSelected) } }
         }
         if sel.queue.len() > 0u64 {
             v.row("sel_queue", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
-                let lim = if sel.queue.len() > 5u64 { 5u64 } else { sel.queue.len() }
-                for qi in 0..lim {
-                    let it = sel.queue[qi]
-                    v.button_styled("q_${qi}", if qi == 0u64 { "${it.name} ${(it.progress * 100.0).to_i32()}%" } else { it.name.clone() }, if qi == 0u64 { p_on } else { p_off }, .CancelQueue(it.place))
-                }
+                for qi in 0..(if sel.queue.len() > 5u64 { 5u64 } else { sel.queue.len() }) { let it = sel.queue[qi]; v.button_styled("q_${qi}", if qi == 0u64 { "${it.name} ${(it.progress * 100.0).to_i32()}%" } else { it.name.clone() }, if qi == 0u64 { p_on } else { p_off }, .CancelQueue(it.place)) }
             }
         }
         if sel.has_any && sel.is_own && !sel.is_building && !sel.is_resource {
             v.row("stance_row", ui.Box { w: .Fill, align: .Center, gap: 3.0 }) { mut v =>
-                v.button_styled("st_agg", "Agg", if sel.stance == .Aggressive { p_on } else { p_off }, .SetStance(.Aggressive))
-                v.button_styled("st_def", "Def", if sel.stance == .Defensive { p_on } else { p_off }, .SetStance(.Defensive))
-                v.button_styled("st_std", "Stand", if sel.stance == .Stand { p_on } else { p_off }, .SetStance(.Stand))
-                v.button_styled("st_pas", "Pass", if sel.stance == .Passive { p_on } else { p_off }, .SetStance(.Passive))
-                v.button_styled("stop", "Stop", p_off, .StopSelected)
-                if sel.can_destroy { v.button_styled("del", "Destroy", danger_st, .DestroySelected) }
+                v.button_styled("st_agg", "Agg", if sel.stance == .Aggressive { p_on } else { p_off }, .SetStance(.Aggressive)); v.button_styled("st_def", "Def", if sel.stance == .Defensive { p_on } else { p_off }, .SetStance(.Defensive))
+                v.button_styled("st_std", "Stand", if sel.stance == .Stand { p_on } else { p_off }, .SetStance(.Stand)); v.button_styled("st_pas", "Pass", if sel.stance == .Passive { p_on } else { p_off }, .SetStance(.Passive))
+                v.button_styled("stop", "Stop", p_off, .StopSelected); if sel.can_destroy { v.button_styled("del", "Destroy", del_st, .DestroySelected) }
             }
             v.row("form_row", ui.Box { w: .Fill, align: .Center, gap: 3.0 }) { mut v =>
-                v.button_styled("fm_line", "Line", if sel.formation == .Line { p_on } else { p_off }, .SetFormation(.Line))
-                v.button_styled("fm_box", "Box", if sel.formation == .Box { p_on } else { p_off }, .SetFormation(.Box))
-                v.button_styled("fm_stg", "Spread", if sel.formation == .Stagger { p_on } else { p_off }, .SetFormation(.Stagger))
-                v.button_styled("fm_flk", "Flank", if sel.formation == .Flank { p_on } else { p_off }, .SetFormation(.Flank))
+                v.button_styled("fm_line", "Line", if sel.formation == .Line { p_on } else { p_off }, .SetFormation(.Line)); v.button_styled("fm_box", "Box", if sel.formation == .Box { p_on } else { p_off }, .SetFormation(.Box))
+                v.button_styled("fm_stg", "Spread", if sel.formation == .Stagger { p_on } else { p_off }, .SetFormation(.Stagger)); v.button_styled("fm_flk", "Flank", if sel.formation == .Flank { p_on } else { p_off }, .SetFormation(.Flank))
             }
         } else if sel.has_any && sel.is_own && sel.is_building && sel.can_destroy {
-            v.row("bld_actions", ui.Box { w: .Fill, justify: .End, gap: 4.0 }) { mut v => v.button_styled("del", "Destroy", danger_st, .DestroySelected) }
+            v.row("bld_actions", ui.Box { w: .Fill, justify: .End, gap: 4.0 }) { mut v => v.button_styled("del", "Destroy", del_st, .DestroySelected) }
         }
     }
 }
 
 priv fn draw_command_col(s: ClientUiState, h: HudSnapshot, p: UiPalette, mut v: ui.View<UiMsg>) {
-    let sel = h.sel
-    let sec_st = v.style(heading_style(p, 11.5))
-    let muted_st = v.style(muted_style(p, 10.0))
-    let quick_st = v.style(compact_btn_style(p, false))
-    let cols3: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-    let cols4: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
-
-    v.col("dock_commands", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: v.style(box_style(p.surface, p.border, 8.0, ui.Insets.all(8.0))) }) { mut v =>
+    let sel = h.sel; let sec_st = v.style(heading_style(p, 11.5)); let muted_st = v.style(muted_style(p, 10.0)); let q_st = v.style(compact_btn_style(p, false))
+    let c3: [ui.GridTrack; 3] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]; let c4: [ui.GridTrack; 4] = [.Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }, .Fr { n: 1.0 }]
+    v.col("dock_commands", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: v.style(box_style(p.stone_inlay, p.border_strong, 8.0, ui.Insets.all(8.0))) }) { mut v =>
         if s.place == .WatchBattle {
             v.text("cmd_hdr", "Watch Controls", sec_st)
-            v.row("watch_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                v.button_styled("rev_btn", if h.reveal { "Hide Fog" } else { "Reveal Map" }, quick_st, .ToggleReveal)
-                v.button_styled("tc_btn", "Center", quick_st, .CenterTown)
-                v.button_styled("tree_btn", "Tech Tree", quick_st, .OpenDialog(.TechTree))
-                v.button_styled("menu_btn", "Menu", quick_st, .OpenDialog(.Menu))
-            }
-            v.scroll("log_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                let st = if h.event_log.len() > 6u64 { h.event_log.len() - 6u64 } else { 0u64 }
-                for i in st..h.event_log.len() { v.text("ev_${i}", h.event_log[i].clone(), muted_st) }
-            }
+            v.row("watch_btns", ui.Box { w: .Fill, gap: 6.0 }) { mut v => v.button_styled("rev_btn", if h.reveal { "Hide Fog" } else { "Reveal Map" }, q_st, .ToggleReveal); v.button_styled("tc_btn", "Center", q_st, .CenterTown); v.button_styled("tree_btn", "Tech Tree", q_st, .OpenDialog(.TechTree)); v.button_styled("menu_btn", "Menu", q_st, .OpenDialog(.Menu)) }
+            v.scroll("log_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v => for i in (if h.event_log.len() > 6u64 { h.event_log.len() - 6u64 } else { 0u64 })..h.event_log.len() { v.text("ev_${i}", h.event_log[i].clone(), muted_st) } }
         } else if sel.has_villagers && sel.build_btns.len() > 0u64 {
             v.text("cmd_hdr", "Build", sec_st)
-            v.scroll("build_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                v.grid("build_grid", ui.Box { w: .Fill, gap: 4.0 }, cols4) { mut v =>
-                    for i in 0..sel.build_btns.len() {
-                        let b = sel.build_btns[i]
-                        v.button_styled("b_${i}", "${b.label}\n${b.cost}", v.style(cmd_tile_style(p, b.unlocked, b.affordable)), .StartPlacing(b.id))
-                    }
-                }
-            }
+            v.scroll("build_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v => v.grid("build_grid", ui.Box { w: .Fill, gap: 4.0 }, c4) { mut v => for i in 0..sel.build_btns.len() { let b = sel.build_btns[i]; v.button_styled("b_${i}", "${b.label} (${b.cost})", v.style(cmd_tile_st(p, b.unlocked, b.affordable)), .StartPlacing(b.id)) } } }
         } else if sel.is_own && sel.is_building && (sel.train_btns.len() > 0u64 || sel.tech_btns.len() > 0u64 || sel.is_market) {
             v.text("cmd_hdr", "Commands", sec_st)
             v.scroll("prod_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                if sel.train_btns.len() > 0u64 {
-                    v.grid("train_grid", ui.Box { w: .Fill, gap: 4.0 }, cols3) { mut v =>
-                        for i in 0..sel.train_btns.len() {
-                            let u = sel.train_btns[i]
-                            v.button_styled("u_${i}", "${u.label}\n${u.cost}", v.style(cmd_tile_style(p, u.unlocked, u.affordable)), .TrainUnit(u.id))
-                        }
-                    }
-                }
-                if sel.tech_btns.len() > 0u64 {
-                    v.grid("tech_grid", ui.Box { w: .Fill, gap: 4.0 }, cols3) { mut v =>
-                        for i in 0..sel.tech_btns.len() {
-                            let t = sel.tech_btns[i]
-                            v.button_styled("t_${i}", "${t.label}\n${t.cost}", v.style(cmd_tile_style(p, t.available, t.affordable)), .ResearchTech(t.id))
-                        }
-                    }
-                }
+                if sel.train_btns.len() > 0u64 { v.grid("train_grid", ui.Box { w: .Fill, gap: 4.0 }, c3) { mut v => for i in 0..sel.train_btns.len() { let u = sel.train_btns[i]; v.button_styled("u_${i}", "${u.label} (${u.cost})", v.style(cmd_tile_st(p, u.unlocked, u.affordable)), .TrainUnit(u.id)) } } }
+                if sel.tech_btns.len() > 0u64 { v.grid("tech_grid", ui.Box { w: .Fill, gap: 4.0 }, c3) { mut v => for i in 0..sel.tech_btns.len() { let t = sel.tech_btns[i]; v.button_styled("t_${i}", "${t.label} (${t.cost})", v.style(cmd_tile_st(p, t.available, t.affordable)), .ResearchTech(t.id)) } } }
                 if sel.is_market {
                     v.text("mkt_hdr", "Market (Fee ${(sel.market_fee * 100.0).to_i32()}%)", muted_st)
-                    v.grid("mkt_grid", ui.Box { w: .Fill, gap: 4.0 }, cols3) { mut v =>
-                        let bf = tyrants.sim.js_round(sel.market_f.to_f64() * (1.0 + sel.market_fee)).to_i32()
-                        let sf = tyrants.sim.js_round(sel.market_f.to_f64() * (1.0 - sel.market_fee)).to_i32()
-                        let bw = tyrants.sim.js_round(sel.market_w.to_f64() * (1.0 + sel.market_fee)).to_i32()
-                        let sw = tyrants.sim.js_round(sel.market_w.to_f64() * (1.0 - sel.market_fee)).to_i32()
-                        let bs = tyrants.sim.js_round(sel.market_s.to_f64() * (1.0 + sel.market_fee)).to_i32()
-                        let ss = tyrants.sim.js_round(sel.market_s.to_f64() * (1.0 - sel.market_fee)).to_i32()
-                        v.button_styled("buy_f", "Buy 100F\n${bf}G", v.style(cmd_tile_style(p, true, h.gold >= bf)), .MarketTrade { what: .F, buy: true })
-                        v.button_styled("buy_w", "Buy 100W\n${bw}G", v.style(cmd_tile_style(p, true, h.gold >= bw)), .MarketTrade { what: .W, buy: true })
-                        v.button_styled("buy_s", "Buy 100S\n${bs}G", v.style(cmd_tile_style(p, true, h.gold >= bs)), .MarketTrade { what: .S, buy: true })
-                        v.button_styled("sell_f", "Sell 100F\n+${sf}G", v.style(cmd_tile_style(p, true, h.food >= 100i32)), .MarketTrade { what: .F, buy: false })
-                        v.button_styled("sell_w", "Sell 100W\n+${sw}G", v.style(cmd_tile_style(p, true, h.wood >= 100i32)), .MarketTrade { what: .W, buy: false })
-                        v.button_styled("sell_s", "Sell 100S\n+${ss}G", v.style(cmd_tile_style(p, true, h.stone >= 100i32)), .MarketTrade { what: .S, buy: false })
+                    v.grid("mkt_grid", ui.Box { w: .Fill, gap: 4.0 }, c3) { mut v =>
+                        let bf = tyrants.sim.js_round(sel.market_f.to_f64() * (1.0 + sel.market_fee)).to_i32(); let sf = tyrants.sim.js_round(sel.market_f.to_f64() * (1.0 - sel.market_fee)).to_i32()
+                        let bw = tyrants.sim.js_round(sel.market_w.to_f64() * (1.0 + sel.market_fee)).to_i32(); let sw = tyrants.sim.js_round(sel.market_w.to_f64() * (1.0 - sel.market_fee)).to_i32()
+                        let bs = tyrants.sim.js_round(sel.market_s.to_f64() * (1.0 + sel.market_fee)).to_i32(); let ss = tyrants.sim.js_round(sel.market_s.to_f64() * (1.0 - sel.market_fee)).to_i32()
+                        v.button_styled("buy_f", "Buy 100F (${bf}G)", v.style(cmd_tile_st(p, true, h.gold >= bf)), .MarketTrade { what: .F, buy: true })
+                        v.button_styled("buy_w", "Buy 100W (${bw}G)", v.style(cmd_tile_st(p, true, h.gold >= bw)), .MarketTrade { what: .W, buy: true })
+                        v.button_styled("buy_s", "Buy 100S (${bs}G)", v.style(cmd_tile_st(p, true, h.gold >= bs)), .MarketTrade { what: .S, buy: true })
+                        v.button_styled("sell_f", "Sell 100F (+${sf}G)", v.style(cmd_tile_st(p, true, h.food >= 100i32)), .MarketTrade { what: .F, buy: false })
+                        v.button_styled("sell_w", "Sell 100W (+${sw}G)", v.style(cmd_tile_st(p, true, h.wood >= 100i32)), .MarketTrade { what: .W, buy: false })
+                        v.button_styled("sell_s", "Sell 100S (+${ss}G)", v.style(cmd_tile_st(p, true, h.stone >= 100i32)), .MarketTrade { what: .S, buy: false })
                     }
                 }
             }
         } else {
             v.text("cmd_hdr", "Quick Actions", sec_st)
-            v.grid("quick_grid", ui.Box { w: .Fill, gap: 5.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v =>
-                v.button_styled("q_tc", "Town Center (H)", quick_st, .CenterTown)
-                v.button_styled("q_idle", "Idle Villager (.)", quick_st, .IdleVillager)
-                v.button_styled("q_bell", "Town Bell (B)", quick_st, .RingBell)
-                v.button_styled("q_tree", "Tech Tree", quick_st, .OpenDialog(.TechTree))
-            }
-            v.scroll("log_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                let st = if h.event_log.len() > 4u64 { h.event_log.len() - 4u64 } else { 0u64 }
-                for i in st..h.event_log.len() { v.text("ev_${i}", h.event_log[i].clone(), muted_st) }
-            }
+            v.grid("quick_grid", ui.Box { w: .Fill, gap: 5.0 }, [.Fr { n: 1.0 }, .Fr { n: 1.0 }]) { mut v => v.button_styled("q_tc", "Town Center (H)", q_st, .CenterTown); v.button_styled("q_idle", "Idle Villager (.)", q_st, .IdleVillager); v.button_styled("q_bell", "Town Bell (B)", q_st, .RingBell); v.button_styled("q_tree", "Tech Tree", q_st, .OpenDialog(.TechTree)) }
+            v.scroll("log_scroll", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v => for i in (if h.event_log.len() > 4u64 { h.event_log.len() - 4u64 } else { 0u64 })..h.event_log.len() { v.text("ev_${i}", h.event_log[i].clone(), muted_st) } }
         }
     }
 }
 
 pub fn draw_battle_screen(s: ClientUiState, h: HudSnapshot, mut v: ui.View<UiMsg>) {
-    let p = ui_palette_for(h.faction)
+    let p = ui_palette_for(h.faction); let log_st = v.style(muted_style(p, 9.5)); let mm = if h.minimap_size > 40.0 { h.minimap_size } else { 132.0 }
+    let hint_st = v.style(box_style(ui.Color.from_rgb(0x1b1611u32, 0.88), p.border_strong, 6.0, ui.Insets.xy(10.0, 4.0)))
+    let hint_txt = v.style(heading_style(p, 11.0)); let ghost_btn = v.style(tiny_btn_style(p, false))
+    let vw = if h.viewport_w > 1.0 { h.viewport_w } else { 1280.0 }; let vh = if h.viewport_h > 1.0 { h.viewport_h } else { 540.0 }
     v.col("battle", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg_deep), color: .Some(p.text) }) }) { mut v =>
         draw_top_bar(s, h, p, mut v)
-        if s.place == .WatchBattle { draw_watch_banner(h, p, mut v) }
-        draw_battle_viewport(s, h, p, mut v)
-        v.row("bottom_dock", ui.Box { w: .Fill, h: .Fixed { pt: 184.0 }, gap: 6.0, style: v.style(box_style(p.bg, p.border, 0.0, ui.Insets.all(6.0))) }) { mut v =>
-            draw_minimap_col(s, h, p, mut v)
-            draw_selection_col(h, p, mut v)
-            draw_command_col(s, h, p, mut v)
+        if s.place == .WatchBattle {
+            let bs = v.style(body_style(p, 10.5)); let ms = v.style(muted_style(p, 10.0)); let os = v.style(badge_style(p.danger_bg, p.danger, p.danger))
+            v.row("watch_banner", ui.Box { w: .Fill, h: .Fixed { pt: 32.0 }, align: .Center, justify: .SpaceBetween, gap: 8.0, style: v.style(box_style(p.stone_inlay, p.border, 0.0, ui.Insets.xy(10.0, 4.0))) }) { mut v =>
+                v.text("caption", if h.watch_caption.len() > 0u64 { h.watch_caption.clone() } else { "Watching the opening moves..." }, v.style(heading_style(p, 11.5)))
+                v.row("scores", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    for i in 0..h.players.len() {
+                        let ps = h.players[i]
+                        v.row_ix(i, ui.Box { w: .Hug, align: .Center, gap: 5.0, style: v.style(box_style(p.bg, if ps.dead { p.danger_bg } else { p.border }, 5.0, ui.Insets.xy(6.0, 2.0))) }) { mut v =>
+                            v.rect("sw", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: v.style(faction_swatch_style(color_from_hex(ps.color), p.border_strong)) })
+                            v.text("nm", ps.name.clone(), bs); v.text("age", short_age(ps.age), ms); v.text("sc", "${ps.score}", bs); if ps.dead { v.text("dead", "OUT", os) }
+                        }
+                    }
+                }
+            }
+        }
+        v.stack("viewport", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.bg_deep), clip_children: true }) }) { mut v =>
+            if !s.images.battle_img.is_none() { v.image("battle_canvas", ui.Size { w: vw, h: vh }, s.images.battle_img) }
+            else { v.col("battle_fallback", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x283424u32, 1.0)), color: .Some(p.muted) }) }) { mut v => v.text("ph", "Battlefield Viewport", v.style(muted_style(p, 13.0))) } }
+            v.on_input { move e => match e.kind { .Down { button: .Left, .. } => .Send(.BattleClick { x: e.x, y: e.y }), .Move => .Send(.BattleDrag { x: e.x, y: e.y }), .Up { button: .Left } => .Send(.BattleRelease { x: e.x, y: e.y }), .Cancel => .Send(.BattleDragCancel), .Wheel { dy, .. } => if dy < 0.0 { .Send(.ZoomCamera(1.12)) } else if dy > 0.0 { .Send(.ZoomCamera(0.89)) } else { .Take }, _ => .Pass } }
+            v.col("vp_overlays", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets.all(8.0) }) { mut v =>
+                if s.status_banner.len() > 0u64 { v.text("status_banner", s.status_banner.clone(), v.style(badge_style(p.warn_bg, p.warn, p.accent_dim))) } else { v.space() }
+                if h.placing is .Some(bid) { v.row("placing_bar", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: hint_st }) { mut v => v.text("hint", "Placing ${tyrants.sim.building_def(bid).name} — Click to place, R to rotate, Esc to cancel", hint_txt); v.button_styled("rot", "Rotate", ghost_btn, .RotatePlacing); v.button_styled("cancel", "Cancel", ghost_btn, .CancelPlacing) } }
+                else if h.status_hint.len() > 0u64 { v.row("hint_bar", ui.Box { w: .Hug, align: .Center, style: hint_st }) { mut v => v.text("status_hint", h.status_hint.clone(), hint_txt) } } else { v.space() }
+            }
+        }
+        v.row("bottom_dock", ui.Box { w: .Fill, h: .Fixed { pt: 184.0 }, gap: 6.0, style: v.style(box_style(p.stone_bar, p.border_strong, 0.0, ui.Insets.all(6.0))) }) { mut v =>
+            v.col("dock_minimap", ui.Box { w: .Fixed { pt: 196.0 }, h: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0, style: v.style(ui.Style { bg: .Some(p.stone_inlay), border: .Some(p.border_strong), border_w: 1.0, radius: 8.0, pad: ui.Insets.all(6.0), clip_children: true }) }) { mut v =>
+                v.col("mm_wrap", ui.Box { w: .Fixed { pt: mm }, h: .Fixed { pt: mm }, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.bg_deep), border: .Some(p.accent_dim), border_w: 1.5, radius: 4.0, clip_children: true }) }) { mut v =>
+                    if !s.images.minimap_img.is_none() { v.image("minimap_img", ui.Size { w: mm, h: mm }, s.images.minimap_img) } else { v.text("mm_ph", "Map", log_st) }
+                    v.on_input { move e => match e.kind { .Down { button: .Left, .. } => .Send(.MinimapClick { x: e.x, y: e.y }), _ => .Pass } }
+                }
+                let tick = if h.event_log.len() > 0u64 { let r = h.event_log[h.event_log.len() - 1u64]; if r.len() > 28u64 { "${r[0u64..25u64]}..." } else { r.clone() } } else { "Ready." }
+                v.text("ticker", tick, log_st)
+            }
+            draw_selection_col(h, p, mut v); draw_command_col(s, h, p, mut v)
         }
     }
     bind_battle_keys(s, h, mut v)
