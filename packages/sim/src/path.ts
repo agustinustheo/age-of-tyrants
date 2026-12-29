@@ -8,17 +8,8 @@ import type { Field } from './ways.ts';
 export type DomainIndex = 0 | 1 | 2;
 export const DOM: Record<Exclude<Domain, 'air'>, DomainIndex> = { land: 0, water: 1, amph: 2 };
 
-const D8: readonly (readonly [dx: number, dz: number, cost: number])[] = [
-  [1, 0, 1],
-  [-1, 0, 1],
-  [0, 1, 1],
-  [0, -1, 1],
-  [1, 1, 1.4142],
-  [1, -1, 1.4142],
-  [-1, 1, 1.4142],
-  [-1, -1, 1.4142],
-];
-
+const DX = new Int8Array([1, -1, 0, 0, 1, 1, -1, -1]);
+const DZ = new Int8Array([0, 0, 1, -1, 1, -1, 1, -1]);
 const POCKET = 40; // tiles
 export const rectDist = (x: number, z: number, r: Rect): number =>
   hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1));
@@ -84,13 +75,14 @@ export class Nav {
 
   passI(i: number, dom: DomainIndex, team: number): boolean {
     const t = this.ter[i];
-    if (dom === 0 ? t === 4 : dom === 1 ? t !== 4 && t !== 3 : false) {
+    if (dom === 0 ? t === 4 : dom === 1 && t !== 4 && t !== 3) {
       return false;
     }
     if (!this.block[i]) {
       return true;
     }
-    return this.gate[i] > 0 && (team === -1 || this.gate[i] === team + 1);
+    const g = this.gate[i];
+    return g > 0 && (team === -1 || g === team + 1);
   }
 
   /** Something solid is gone from tile i. */
@@ -146,43 +138,46 @@ export class Nav {
     if (grown) {
       return;
     }
-    const { N, stack } = this;
+    const { N, stack: parent, from: rmap, ter, block, gate } = this;
     const S = N * N;
-    for (const d of [0, 1, 2] as const) {
-      const c = this.comp[d].fill(0);
+    for (let d = 0; d < 3; d++) {
+      const c = this.comp[d];
+      let next = 0;
+      for (let z = 0; z < N; z++) {
+        const row = z * N;
+        let lf = 0;
+        for (let x = 0; x < N; x++) {
+          const i = row + x;
+          if (
+            (block[i] && !gate[i]) ||
+            (d === 0 ? ter[i] === 4 : d === 1 && ter[i] !== 4 && ter[i] !== 3)
+          ) {
+            c[i] = lf = 0;
+            continue;
+          }
+          let up = z > 0 ? c[i - N] : 0;
+          if (!up) {
+            c[i] = lf ||= parent[++next] = next;
+          } else if (!lf || lf === up) {
+            c[i] = lf = up;
+          } else {
+            while (parent[up] !== up) up = parent[up] = parent[parent[up]];
+            let b = lf;
+            while (parent[b] !== b) b = parent[b] = parent[parent[b]];
+            c[i] = lf = up < b ? (parent[b] = up) : (parent[up] = b);
+          }
+        }
+      }
       const size = (this.size[d] = [0]);
       let n = 0;
-      for (let s = 0; s < S; s++) {
-        if (c[s] || !this.passI(s, d, -1)) {
-          continue;
+      for (let id = 1; id <= next; id++) {
+        const p = parent[id];
+        rmap[id] = p === id ? (size.push(0), ++n) : rmap[p];
+      }
+      for (let i = 0; i < S; i++) {
+        if (c[i]) {
+          size[(c[i] = rmap[c[i]])]++;
         }
-        n++;
-        let sp = 0;
-        let k = 0;
-        stack[sp++] = s;
-        c[s] = n;
-        while (sp) {
-          const i = stack[--sp];
-          const x = i % N;
-          k++;
-          if (x > 0 && !c[i - 1] && this.passI(i - 1, d, -1)) {
-            c[i - 1] = n;
-            stack[sp++] = i - 1;
-          }
-          if (x < N - 1 && !c[i + 1] && this.passI(i + 1, d, -1)) {
-            c[i + 1] = n;
-            stack[sp++] = i + 1;
-          }
-          if (i >= N && !c[i - N] && this.passI(i - N, d, -1)) {
-            c[i - N] = n;
-            stack[sp++] = i - N;
-          }
-          if (i < S - N && !c[i + N] && this.passI(i + N, d, -1)) {
-            c[i + N] = n;
-            stack[sp++] = i + N;
-          }
-        }
-        size.push(k);
       }
     }
   }
@@ -301,13 +296,13 @@ export class Nav {
     team: number,
     w = 0.28,
   ): boolean {
-    // corridor of half-width w is free
     const dx = x1 - x0;
     const dz = z1 - z0;
     const L = hypot(dx, dz);
     if (L < 1e-4) {
       return true;
     }
+    const { N } = this;
     const n = Math.ceil(L / 0.3);
     const ox = (-dz / L) * w;
     const oz = (dx / L) * w;
@@ -315,7 +310,14 @@ export class Nav {
       const t = i / n;
       const x = x0 + dx * t;
       const z = z0 + dz * t;
-      if (!this.pass(x + ox, z + oz, dom, team) || !this.pass(x - ox, z - oz, dom, team)) {
+      const ax = (x + ox) | 0;
+      const az = (z + oz) | 0;
+      if (ax < 0 || az < 0 || ax >= N || az >= N || !this.passI(az * N + ax, dom, team)) {
+        return false;
+      }
+      const bx = (x - ox) | 0;
+      const bz = (z - oz) | 0;
+      if (bx < 0 || bz < 0 || bx >= N || bz >= N || !this.passI(bz * N + bx, dom, team)) {
         return false;
       }
     }
@@ -344,102 +346,100 @@ export class Nav {
       }
       s = (q[1] | 0) * N + (q[0] | 0);
     }
-    const H = (i: number): number => {
-      const x = (i % N) + 0.5;
-      const z = ((i / N) | 0) + 0.5;
-      const a = Math.max(rect.x0 - x, 0, x - rect.x1);
-      const b = Math.max(rect.z0 - z, 0, z - rect.z1);
-      return Math.max(a, b) + 0.4142 * Math.min(a, b);
-    };
-    const D = (i: number): number => rectDist((i % N) + 0.5, ((i / N) | 0) + 0.5, rect);
-    let n = 0;
+    const { x0: rx0, x1: rx1, z0: rz0, z1: rz1 } = rect;
     const cap = heap.length - 8;
-    const push = (i: number): void => {
-      let k = n++;
-      while (k > 0) {
-        const p = (k - 1) >> 1;
-        if (f[heap[p]] <= f[i]) {
-          break;
-        }
-        heap[k] = heap[p];
-        k = p;
-      }
-      heap[k] = i;
+    const oct = (px: number, pz: number): number => {
+      const a = rx0 > px ? rx0 - px : px > rx1 ? px - rx1 : 0;
+      const b = rz0 > pz ? rz0 - pz : pz > rz1 ? pz - rz1 : 0;
+      return (a > b ? a : b) + 0.4142 * (a < b ? a : b);
     };
-    const pop = (): number => {
-      const r = heap[0];
+    g[s] = 0;
+    f[s] = oct((s % N) + 0.5, ((s / N) | 0) + 0.5);
+    seen[s] = G;
+    from[s] = -1;
+    heap[0] = s;
+    let n = 1;
+    let best = s;
+    let bh = f[s];
+    let end = -1;
+    let exp = 0;
+    while (n && n < cap) {
+      const i = heap[0];
       const l = heap[--n];
+      const fl = f[l];
       let k = 0;
       for (;;) {
-        let c = 2 * k + 1;
+        let c = (k << 1) + 1;
         if (c >= n) {
           break;
         }
         if (c + 1 < n && f[heap[c + 1]] < f[heap[c]]) {
           c++;
         }
-        if (f[heap[c]] >= f[l]) {
+        if (f[heap[c]] >= fl) {
           break;
         }
         heap[k] = heap[c];
         k = c;
       }
       heap[k] = l;
-      return r;
-    };
-    g[s] = 0;
-    f[s] = H(s);
-    seen[s] = G;
-    from[s] = -1;
-    push(s);
-    let best = s;
-    let bh = f[s];
-    let end = -1;
-    while (n && n < cap) {
-      const i = pop();
       if (done[i] === G) {
         continue;
       }
       done[i] = G;
-      const h = H(i);
+      const x = i % N;
+      const z = (i / N) | 0;
+      const a = rx0 > x + 0.5 ? rx0 - (x + 0.5) : x + 0.5 > rx1 ? x + 0.5 - rx1 : 0;
+      const b = rz0 > z + 0.5 ? rz0 - (z + 0.5) : z + 0.5 > rz1 ? z + 0.5 - rz1 : 0;
+      const h = (a > b ? a : b) + 0.4142 * (a < b ? a : b);
       if (h < bh) {
         bh = h;
         best = i;
       }
-      if (D(i) <= reach) {
+      if (a <= reach && b <= reach && hypot(a, b) <= reach) {
         end = i;
         break;
       }
-      if (++this.exp > limit) {
+      if (++exp > limit) {
         break;
       }
-      const x = i % N;
-      const z = (i / N) | 0;
-      for (let k = 0; k < 8; k++) {
-        const [a, b, c] = D8[k];
-        const u = x + a;
-        const v = z + b;
-        if (u < 0 || v < 0 || u >= N || v >= N) {
-          continue;
-        }
+      const gi = g[i];
+      for (let dir = 0; dir < 8; dir++) {
+        const u = x + DX[dir];
+        const v = z + DZ[dir];
         const j = v * N + u;
-        if (done[j] === G || !this.passI(j, dom, team)) {
+        if (
+          u < 0 ||
+          v < 0 ||
+          u >= N ||
+          v >= N ||
+          !this.passI(j, dom, team) ||
+          (dir > 3 && (!this.passI(z * N + u, dom, team) || !this.passI(v * N + x, dom, team)))
+        ) {
           continue;
         }
-        if (k > 3 && (!this.passI(z * N + u, dom, team) || !this.passI(v * N + x, dom, team))) {
-          continue;
-        }
-        const ng = g[i] + c;
-        if (seen[j] === G && ng >= g[j]) {
+        const ng = gi + (dir < 4 ? 1 : 1.4142);
+        if (done[j] === G || (seen[j] === G && ng >= g[j])) {
           continue;
         }
         seen[j] = G;
         g[j] = ng;
-        f[j] = ng + H(j) * 1.02;
+        f[j] = ng + oct(u + 0.5, v + 0.5) * 1.02;
+        const fj = f[j];
         from[j] = i;
-        push(j);
+        let hk = n++;
+        while (hk > 0) {
+          const p = (hk - 1) >> 1;
+          if (f[heap[p]] <= fj) {
+            break;
+          }
+          heap[hk] = heap[p];
+          hk = p;
+        }
+        heap[hk] = j;
       }
     }
+    this.exp = exp;
     if (end < 0) {
       end = best;
       this.partial = true;

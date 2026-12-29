@@ -1,6 +1,6 @@
 // What a page and the relay say to each other over the socket. The relay passes `d` on without looking into it.
 // This file needs neither the page nor the game, so both ends import it.
-import { isRecord, parseJson } from './check.ts';
+import { asNumber, asText, isRecord, parseJson } from './check.ts';
 import { isCode } from './code.ts';
 
 export { isCode, newCode } from './code.ts';
@@ -144,7 +144,7 @@ export const LEFT = 4000;
  */
 export const SIGN = '{"b":1}';
 
-const text = (v: unknown, n: number): string => String(v || '').slice(0, n);
+const text = (v: unknown, n: number): string => (v ? asText(v).slice(0, n) : '');
 const strings = (v: unknown): string[] | undefined =>
   Array.isArray(v) ? v.filter((x) => typeof x === 'string') : undefined;
 const string = (v: unknown): string | undefined =>
@@ -157,7 +157,7 @@ export function readAd(v: unknown): Ad | null {
     ? {
         host: text(v.host, 24),
         map: text(v.map, 16),
-        n: Number(v.n) | 0,
+        n: asNumber(v.n) | 0,
         now: v.now === 'full' || v.now === 'begun' ? v.now : 'open',
         ...(v.run === true && { run: true }),
       }
@@ -184,11 +184,11 @@ export function readToRelay(raw: string): ToRelay | null {
     return { open: 1 };
   }
   if ('ask' in m) {
-    return isCode(String(m.ask)) ? { ask: String(m.ask) } : null;
+    return isCode(asText(m.ask)) ? { ask: asText(m.ask) } : null;
   }
-  return isCode(String(m.join))
+  return isCode(asText(m.join))
     ? {
-        join: String(m.join),
+        join: asText(m.join),
         back: !!m.back,
         watch: !!m.watch,
         was: string(m.was),
@@ -221,5 +221,5 @@ export function readFromRelay(raw: unknown): FromRelay | null {
 
 function readRoom(v: unknown): OpenRoom[] {
   const ad = readAd(v);
-  return ad && isRecord(v) && isCode(String(v.code)) ? [{ code: String(v.code), ...ad }] : [];
+  return ad && isRecord(v) && isCode(asText(v.code)) ? [{ code: asText(v.code), ...ad }] : [];
 }

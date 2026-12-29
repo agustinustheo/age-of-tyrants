@@ -63,33 +63,47 @@ function grow(m: Draft, seeds: Seed[], strait: number, bays: number): boolean {
   const own = new Int16Array(N * N).fill(-1);
   const height = new Float32Array(N * N);
   const noise = coastNoise(m, m.R() * 700);
+  const bounds = seeds.map(({ spine }) => {
+    const cx = spine.reduce((a, b) => a + b.x, 0) / (spine.length || 1);
+    const cz = spine.reduce((a, b) => a + b.z, 0) / (spine.length || 1);
+    const bound = Math.max(...spine.map((b) => hypot(b.x - cx, b.z - cz) + b.r)) + 1e-6;
+    return { cx, cz, bound, spine };
+  });
   for (let z = RIM; z < N - RIM; z++) {
+    const rowOff = z * N;
+    const zEdge = Math.min(z, N - 1 - z);
     for (let x = RIM; x < N - RIM; x++) {
+      const rough = noise(x, z, 0.034, 2);
+      const fine = noise(x, z, 0.1, 2);
+      const edge = Math.min(x, N - 1 - x, zEdge) - RIM;
+      if (edge < 3 + fine * 10 + rough * 22) {
+        continue;
+      }
       let best = 1e9;
       let next = 1e9;
       let k = -1;
-      seeds.forEach((s, i) => {
-        const d = offSpine(s.spine, x, z);
+      for (let i = 0; i < bounds.length; i++) {
+        const sb = bounds[i];
+        if (Math.max(Math.abs(x - sb.cx), Math.abs(z - sb.cz)) - sb.bound >= next) {
+          continue;
+        }
+        let d = next;
+        for (const b of sb.spine) {
+          d = Math.min(d, hypot(x - b.x, z - b.z) - b.r);
+        }
         if (d < best) {
           next = best;
           best = d;
           k = i;
-        } else {
-          next = Math.min(next, d);
+        } else if (d < next) {
+          next = d;
         }
-      });
-      const i = z * N + x;
-      const rough = noise(x, z, 0.034, 2);
-      const fine = noise(x, z, 0.1, 2);
-      const edge = Math.min(x, z, N - 1 - x, N - 1 - z) - RIM;
-      // neither the edge of the map nor the middle of a strait may show as a straight line
-      if (
-        next - best < Math.max(5.5, strait + fine * 9 + rough * 20) ||
-        edge < 3 + fine * 10 + rough * 22
-      ) {
+      }
+      if (next - best < Math.max(5.5, strait + fine * 9 + rough * 20)) {
         continue;
       }
-      own[i] = k;
+      const idx = rowOff + x;
+      own[idx] = k;
       // small islands have small bays
       const size = Math.min(1, seeds[k].tiles / 900);
       let h = best + (rough * bays * 2 + fine * 13) * (0.35 + 0.65 * size);
@@ -99,18 +113,18 @@ function grow(m: Draft, seeds: Seed[], strait: number, bays: number): boolean {
           h = -60 + d;
         }
       }
-      height[i] = h;
+      height[idx] = h;
     }
   }
+  const seen = new Uint8Array(N * N);
   return seeds.every((s, k) => {
     // the land rises out of the sea from its highest place, always over the highest ground beside it
     const rows: number[][] = [];
-    const row = (h: number) => Math.max(0, Math.min(1023, Math.round((h + 64) * 6)));
-    const seen = new Set<number>();
     const add = (i: number, level: number) => {
-      if (own[i] === k && !seen.has(i)) {
-        seen.add(i);
-        (rows[Math.max(level, row(height[i]))] ??= []).push(i);
+      if (own[i] === k && !seen[i]) {
+        seen[i] = 1;
+        const r = Math.max(0, Math.min(1023, Math.round((height[i] + 64) * 6)));
+        (rows[level > r ? level : r] ??= []).push(i);
       }
     };
     const first = s.homes.length ? m.starts[s.homes[0]] : s;
@@ -120,9 +134,10 @@ function grow(m: Draft, seeds: Seed[], strait: number, bays: number): boolean {
       for (let q = 0; list && q < list.length && s.grown.length < s.tiles; q++) {
         const i = list[q];
         s.grown.push(i);
-        for (const j of [i - 1, i + 1, i - N, i + N]) {
-          add(j, level);
-        }
+        add(i - 1, level);
+        add(i + 1, level);
+        add(i - N, level);
+        add(i + N, level);
       }
     }
     return s.grown.length >= s.tiles;

@@ -1,6 +1,8 @@
 // Things that go wrong between friends, one at a time.
 import { afterEach, expect, test, vi } from 'vitest';
-import type { Message } from '../src/index.ts';
+import { type Message, readFromRelay, readToRelay } from '../src/index.ts';
+import { reloadAll, takePiece } from '../src/match/repair.ts';
+import { squeeze, unsqueeze } from '../src/match/squeeze.ts';
 import type { Seated } from './support/table.ts';
 import { agree, Table, world } from './support/table.ts';
 
@@ -269,4 +271,19 @@ test('the page may tick a match as often as it likes: time stays the same', asyn
   expect(once).toBeGreaterThan(290);
   expect(Math.abs(often - once)).toBeLessThanOrEqual(4);
   expect(agree([a, b])).toBeGreaterThan(0);
+});
+
+test('relay parsers never throw, unsqueeze caps gzip bombs, and repair validates/chunks', async () => {
+  const bad = { toString: 1, valueOf: 1 };
+  expect(() => readToRelay(JSON.stringify({ ask: bad }))).not.toThrow();
+  expect(() => readFromRelay(JSON.stringify({ rooms: [{ code: bad, host: bad }] }))).not.toThrow();
+  await expect(unsqueeze(await squeeze('a'.repeat(33 * 1024 * 1024)))).rejects.toThrow(/large/i);
+  const [, [a, b]] = await battle(2);
+  (a.link as { piece: number }).piece = 200;
+  reloadAll(a.m, world(a), a.m.pos, [b.m.slot]);
+  await new Promise((r) => setTimeout(r, 80));
+  expect(a.m.blob?.d.every((p) => p.length <= 200)).toBe(true);
+  const d = await squeeze('{"format":1,"bad":true}');
+  const badPiece = { t: 'S' as const, n: b.m.pos, to: [b.m.slot], i: 0, z: 1, d };
+  await expect(takePiece(b.m, badPiece)).rejects.toThrow();
 });

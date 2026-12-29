@@ -20,8 +20,8 @@ import { DT } from './time.ts';
 import type { Fighter, Resource, Unit } from './types.ts';
 import type { World } from './world.ts';
 
-function fighter(world: World, id: number): Fighter | null {
-  const e = world.get(id);
+function fighter(world: World, u: Unit, id: number): Fighter | null {
+  const e = world.target(u, id);
   return e && e.k !== 'r' ? e : null;
 }
 
@@ -82,7 +82,7 @@ export function updateUnit(world: World, u: Unit): void {
     }
     case 'amove':
     case 'patrol': {
-      let t = u.tgt ? fighter(world, u.tgt) : null;
+      let t = u.tgt ? fighter(world, u, u.tgt) : null;
       if (
         u.tgt &&
         (!t || t.dead || !canHit(u, t) || dist(u, t) > d.los + 3 || !sees(world, u.owner, t))
@@ -128,7 +128,7 @@ export function updateUnit(world: World, u: Unit): void {
       break;
     }
     case 'attack': {
-      const t = fighter(world, o.id);
+      const t = fighter(world, u, o.id);
       if (!t || t.dead || !canHit(u, t) || (!world.foe(u.owner, t.owner) && !o.force)) {
         nextOrder(world, u);
         if (!u.ord && !o.auto) {
@@ -198,7 +198,7 @@ export function updateUnit(world: World, u: Unit): void {
       construct(world, u, o);
       break;
     case 'garrison': {
-      const t = fighter(world, o.id);
+      const t = fighter(world, u, o.id);
       if (!t || t.dead || (t.k === 'b' && !t.done)) {
         nextOrder(world, u);
         break;
@@ -368,6 +368,10 @@ export function convert(world: World, t: Unit, owner: number): void {
   const old = t.owner;
   dropOrder(world, t);
   t.owner = owner;
+  t._s = world.players[owner].us[t.type];
+  world.cellTeam[
+    Math.min(world.HC - 1, (t.pz / 2) | 0) * world.HC + Math.min(world.HC - 1, (t.px / 2) | 0)
+  ] = -1;
   t.ord = null;
   t.q = [];
   t.path = null;

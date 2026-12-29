@@ -70,6 +70,9 @@ export function serveFolder(root: string): RequestListener {
   const answer = async (q: IncomingMessage, r: ServerResponse) => {
     const file = fileOf(root, q.url ?? '/');
     const about = file && (await stat(file));
+    if (r.destroyed) {
+      return;
+    }
     if (!file || !about || !about.isFile()) {
       throw new Error('No such file');
     }
@@ -93,6 +96,9 @@ export function serveFolder(root: string): RequestListener {
     }
     if (by) {
       const body = await pack(file, by, version);
+      if (r.destroyed) {
+        return;
+      }
       r.writeHead(200, { 'Content-Encoding': by, 'Content-Length': body.length });
       r.end(q.method === 'HEAD' ? undefined : body);
       return;
@@ -109,13 +115,13 @@ export function serveFolder(root: string): RequestListener {
       'Content-Length': about.size ? end - start + 1 : 0,
       ...(range && { 'Content-Range': `bytes ${start}-${end}/${about.size}` }),
     });
-    if (q.method === 'HEAD' || !about.size) {
+    if (q.method === 'HEAD' || !about.size || r.destroyed) {
       r.end();
       return;
     }
     const body = createReadStream(file, { start, end });
     body.on('error', () => r.destroy());
-    r.on('close', () => body.destroy());
+    r.once('close', () => body.destroy());
     body.pipe(r);
   };
 

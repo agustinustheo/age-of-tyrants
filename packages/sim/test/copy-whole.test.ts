@@ -21,3 +21,33 @@ test.each([
     expect(w.units.length).toBeGreaterThan(40);
   },
 );
+
+test('a copy stays in step when a tree falls and a dock is laid in the same window', () => {
+  const w = new World(battle('isles', 4, 2));
+  const tree = w.ress.find((r) => r.type === 'tree');
+  if (!tree) throw new Error('expected a tree');
+  w.removeRes(tree);
+  let dock: [number, number] | null = null;
+  for (let z = 1; z < w.N - 3 && !dock; z++) {
+    for (let x = 1; x < w.N - 3 && !dock; x++) {
+      let ok = true;
+      for (let dz = 0; dz < 3 && ok; dz++) {
+        for (let dx = 0; dx < 3 && ok; dx++) {
+          const i = (z + dz) * w.N + (x + dx);
+          if ((w.map.ter[i] !== 3 && w.map.ter[i] !== 4) || w.occ[i]) {
+            ok = false;
+          }
+        }
+      }
+      if (ok) {
+        dock = [x, z];
+      }
+    }
+  }
+  if (!dock) throw new Error('expected a water spot for a dock');
+  w.addBuilding('dock', 1, dock[0], dock[1], false);
+  const copy = viaText(w);
+  steps(w, 6);
+  steps(copy, 6);
+  expect(differences(w, copy)).toEqual([]);
+});

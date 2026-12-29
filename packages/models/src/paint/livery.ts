@@ -1,18 +1,19 @@
 // The painted sheet every human wears. Bodies are simple tubes; faces, folds, mail, plate, belts and
 // heraldry are painted here once and wrapped around them. Alpha marks what takes the player's colour.
+import { srgbEnc } from '../shape/colour.ts';
 import { noise, smooth } from '../shape/noise.ts';
 import type { Rgb } from '../shape/types.ts';
 import type { Cell, Picture } from './sheet.ts';
 import { CELLS, COLS, N, ROWS } from './sheet.ts';
 
-const L = (h: string): Rgb => {
-  const n = parseInt(h.slice(1), 16);
-  const f = (v: number): number => {
-    v /= 255;
-    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  };
-  return [f(n >> 16), f((n >> 8) & 255), f(n & 255)];
-};
+const L_CACHE: Record<string, Rgb> = {};
+const L = (h: string): Rgb =>
+  (L_CACHE[h] ||= (() => {
+    const n = parseInt(h.slice(1), 16);
+    const f = (v: number): number =>
+      (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    return [f(n >> 16), f((n >> 8) & 255), f(n & 255)];
+  })());
 
 const mx = (a: Rgb, b: Rgb, t: number): Rgb =>
   t <= 0
@@ -27,12 +28,16 @@ const abs = Math.abs;
 
 const sin = Math.sin;
 
-const hyp = Math.hypot;
+const hyp = (a: number, b: number): number => Math.sqrt(a * a + b * b);
 
 const bump = (d: number, w: number): number => Math.exp(-(d * d) / (w * w));
 
-const dab = (u: number, v: number, a: number, b: number, r: number, q = r): number =>
-  smooth(1.15, 0.75, hyp((u - a) / r, (v - b) / q)); // soft line, soft dot
+const dab = (u: number, v: number, a: number, b: number, r: number, q = r): number => {
+  const du = (u - a) / r;
+  const dv = (v - b) / q;
+  const d2 = du * du + dv * dv;
+  return d2 >= 1.3225 ? 0 : smooth(1.15, 0.75, Math.sqrt(d2));
+}; // soft line, soft dot
 
 const grey = (k: number): Rgb => [k, k, k];
 
@@ -550,28 +555,27 @@ const PAINT: Record<Cell, (u: number, v: number) => number[]> = {
   woman: (u, v) => face(u, v, { woman: true, hair: L('#6b3a1c') }),
 };
 
+const COORDS = Float64Array.from({ length: N }, (_, i) =>
+  Math.min(0.9999, Math.max(0, ((i + 0.5) / N - 0.03) / 0.94)),
+);
+
 export function paintLivery(): Picture {
   const W = N * COLS;
   const H = N * ROWS;
   const px = new Uint8Array(W * H * 4);
-  const enc = (v: number): number => {
-    v = Math.min(1, Math.max(0, v));
-    return (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255;
-  };
   CELLS.forEach((cell, i) => {
     const f = PAINT[cell];
     const X = (i % COLS) * N;
     const Y = ((i / COLS) | 0) * N;
     for (let y = 0; y < N; y++) {
+      const v = COORDS[y];
+      const row = (Y + y) * W + X;
       for (let x = 0; x < N; x++) {
-        const c = f(
-          Math.min(0.9999, Math.max(0, ((x + 0.5) / N - 0.03) / 0.94)),
-          Math.min(0.9999, Math.max(0, ((y + 0.5) / N - 0.03) / 0.94)),
-        );
-        const o = ((Y + y) * W + X + x) * 4;
-        px[o] = enc(c[0]);
-        px[o + 1] = enc(c[1]);
-        px[o + 2] = enc(c[2]);
+        const c = f(COORDS[x], v);
+        const o = (row + x) * 4;
+        px[o] = srgbEnc(c[0]);
+        px[o + 1] = srgbEnc(c[1]);
+        px[o + 2] = srgbEnc(c[2]);
         px[o + 3] = Math.min(1, Math.max(0, c[3])) * 255;
       }
     }

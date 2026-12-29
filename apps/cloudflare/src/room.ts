@@ -50,6 +50,7 @@ interface Note extends Guest {
   /** They have said why they have come, and they are in the room. */
   known: boolean;
   inside: boolean;
+  heard?: number;
   /** What the room knows about itself. One of the guests carries it. */
   state?: State;
   /** Sent away. Cloudflare may still know the connection for a moment. */
@@ -68,8 +69,9 @@ interface State {
 interface Client extends Note {
   ws: WebSocket;
   allowance: Allowance;
-  /** When they last said something. */
+  /** When they last said something, and when that was last pinned. */
   heard: number;
+  pinned: number;
 }
 
 const random = (bytes: number): string =>
@@ -97,6 +99,7 @@ export class BattleRoom extends DurableObject<Env> {
   private renewed = 0;
   private listed = 'null';
   private pass: Promise<string> | null = null;
+  private opening: Promise<Refusal | null> | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -127,7 +130,8 @@ export class BattleRoom extends DurableObject<Env> {
       ws,
       watches: !!note.watches,
       allowance: new Allowance(note.watches),
-      heard: note.since,
+      heard: note.heard ?? note.since,
+      pinned: note.heard ?? 0,
     };
     this.clients.set(ws, c);
     const r = this.room;
@@ -145,7 +149,7 @@ export class BattleRoom extends DurableObject<Env> {
 
   // ---- what is kept
   private pin(c: Client): void {
-    const { id, secret, watches, asker, opens, n, since, known, inside, state } = c;
+    const { id, secret, watches, asker, opens, n, since, known, inside, pinned, state } = c;
     c.ws.serializeAttachment({
       id,
       secret,
@@ -156,6 +160,7 @@ export class BattleRoom extends DurableObject<Env> {
       since,
       known,
       inside,
+      ...(known && pinned > 0 && { heard: pinned }),
       ...(state && { state }),
     } satisfies Note);
   }
@@ -232,6 +237,7 @@ export class BattleRoom extends DurableObject<Env> {
       inside: false,
       allowance: new Allowance(),
       heard: now,
+      pinned: 0,
     };
     this.clients.set(ours, c);
     this.pin(c);
@@ -268,8 +274,9 @@ export class BattleRoom extends DurableObject<Env> {
     }
     const pass = no ? '' : await this.passTo();
     const r = this.room;
-    if (no || !r) {
-      await this.refuse(c, no ?? 'over');
+    const why = no ?? (!r ? 'over' : 'join' in m ? r.how(m) : 'open');
+    if (why !== 'open' || !r) {
+      await this.refuse(c, why === 'open' ? 'over' : why);
       return;
     }
     // they may have gone again while the lobby was asked
@@ -311,19 +318,24 @@ export class BattleRoom extends DurableObject<Env> {
     return is === 'again' ? this.begin(c, true) : is === 'open' ? null : is;
   }
 
-  /** Makes the room, if the lobby allows it. */
-  private async begin(c: Client, again: boolean): Promise<Refusal | null> {
-    const no = await lobbyOf(this.env).open(this.code, c.asker, again);
-    if (no) {
-      return no;
-    }
-    if (!this.room) {
-      const now = Date.now();
-      this.still = this.renewed = now;
-      this.room = new Room<Client>(this.code, now);
-      this.keep({ open: true, since: now, empty: now });
-    }
-    return null;
+  /** Makes the room, if the lobby allows it. Serialized so concurrent callers cannot double-open. */
+  private begin(c: Client, again: boolean): Promise<Refusal | null> {
+    return this.room
+      ? Promise.resolve(null)
+      : (this.opening ??= lobbyOf(this.env)
+          .open(this.code, c.asker, again)
+          .then((no) => {
+            if (!no && !this.room) {
+              const now = Date.now();
+              this.still = this.renewed = now;
+              this.room = new Room<Client>(this.code, now);
+              this.keep({ open: true, since: now, empty: now });
+            }
+            return no;
+          })
+          .finally(() => {
+            this.opening = null;
+          }));
   }
 
   /** Shows that whoever has it was in this room. */
@@ -366,6 +378,10 @@ export class BattleRoom extends DurableObject<Env> {
       }
     } else if (m && c.inside) {
       await this.hear(c, m);
+    }
+    if (c.known && this.clients.has(c.ws) && c.heard - c.pinned >= BEAT) {
+      c.pinned = c.heard;
+      this.pin(c);
     }
     await this.look(c.heard);
   }

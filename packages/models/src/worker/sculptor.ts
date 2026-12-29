@@ -1,5 +1,5 @@
 // Worker: sculpts and paints one dinosaur at a time and hands the finished arrays back.
-import { unitGeo } from '../library.ts';
+import { forgetUnit, unitGeo } from '../library.ts';
 import { paintLivery } from '../paint/livery.ts';
 import { paintSkin } from '../paint/skin.ts';
 import type { Made, Wanted } from './messages.ts';
@@ -21,6 +21,8 @@ onmessage = ({ data: type }: MessageEvent<Wanted>) => {
   ]);
   const index = g.index?.array as Uint16Array | Uint32Array;
   const paint = g.userData.hide ? paintSkin(g.userData.hide) : null;
+  g.userData.hide = null;
+  forgetUnit(type);
   send({ type, attrs, index, paint }, [
     ...attrs.map((a) => a[1].buffer),
     index.buffer,

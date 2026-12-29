@@ -81,8 +81,14 @@ function picture(
   UNI.uTime.value = 1;
   r.render(sc, cam);
   UNI.uTime.value = t;
-  sc.remove(b.mesh);
-  b.mesh.dispose();
+  b.dispose();
+  const k = g.userData.skin;
+  if (k) {
+    k.tx.dispose();
+    if (UNI.uSkin.value === k.tx) {
+      UNI.uSkin.value = null;
+    }
+  }
   const url = r.domElement.toDataURL('image/png');
   if (!r.getContext().isContextLost()) {
     icons[key] = url;

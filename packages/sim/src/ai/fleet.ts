@@ -529,10 +529,10 @@ function quayOf(world: World, dock: Building, port: Point): Spot {
 
 /** Ships that are badly hurt go to the dock, and villagers who live near it mend them there. */
 function mend(t: Turn, plan: Fleet, ships: readonly Unit[], dock: Building, port: Point): void {
-  const { world } = t;
+  const { world, p } = t;
   const list = (plan.mend ?? []).filter((m) => {
     const u = world.getUnit(m.id);
-    return u && !u.dead && u.hp < u.max * SOUND && world.time - m.t < STALE;
+    return u && !u.dead && u.owner === p.id && u.hp < u.max * SOUND && world.time - m.t < STALE;
   });
   for (const u of ships) {
     if (u.hp < u.max * HURT && !list.some((m) => m.id === u.id)) {

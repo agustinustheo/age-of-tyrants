@@ -2,6 +2,7 @@
 import { BUILDINGS } from './data/buildings.ts';
 import type { ResourceKey } from './data/ids.ts';
 import { DIFFICULTY } from './data/rules.ts';
+import type { Economy } from './data/types.ts';
 import { UNITS } from './data/units.ts';
 import { kill } from './death.ts';
 import { rectOf, removeRes } from './entities.ts';
@@ -48,23 +49,21 @@ const RESKEY: Record<GatherType, ResourceKey> = {
   stone: 's',
 };
 
+const SKILL: Record<GatherType, keyof Economy> = {
+  tree: 'gw',
+  gold: 'gg',
+  stone: 'gs',
+  farm: 'gfarm',
+  fish: 'gfish',
+  carcass: 'ghunt',
+  berry: 'gberry',
+};
+
 const onFoot = (u: Unit): boolean => u.type === 'villager';
 
 /** How much this unit takes in a second. What makes fishing faster is for boats. */
 function speedOf(p: Player, u: Unit, type: GatherType): number {
-  return type === 'fish' && onFoot(u) ? FROM_BANK : GATHER[type] * skill(p, type);
-}
-
-function skill(p: Player, type: GatherType): number {
-  return {
-    tree: p.m.gw,
-    gold: p.m.gg,
-    stone: p.m.gs,
-    farm: p.m.gfarm,
-    fish: p.m.gfish,
-    carcass: p.m.ghunt,
-    berry: p.m.gberry,
-  }[type];
+  return type === 'fish' && onFoot(u) ? FROM_BANK : GATHER[type] * p.m[SKILL[type]];
 }
 
 export function unloadRes(world: World, u: Unit): void {
@@ -226,12 +225,14 @@ function goToBank(world: World, u: Unit, o: GatherOrder, t: Resource): Progress 
 
 export function gather(world: World, u: Unit, o: GatherOrder): void {
   const p = world.players[u.owner];
-  const carcass = world.remap.get(o.id);
-  if (carcass !== undefined) {
-    o.id = carcass;
-    u.path = null;
+  if (o.res === 'carcass' && world.remap.size) {
+    const carcass = world.remap.get(o.id);
+    if (carcass !== undefined) {
+      o.id = carcass;
+      u.path = null;
+    }
   }
-  const t = world.get(o.id);
+  const t = world.target(u, o.id);
   const key = RESKEY[o.res];
   const cap = (u.type === 'fishingShip' ? 20 : 10) * p.m.carry;
   if (u.carry && u.carry.k !== key) {
@@ -252,8 +253,8 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
         o.fx = o.fz = undefined; // when it is back it looks again where there is room
       }
     }
-    const s = world.getBuilding(o.site ?? 0);
-    if (!s || s.dead) {
+    const s = world.target(u, o.site ?? 0);
+    if (!s || s.k !== 'b' || s.dead) {
       const n = dropSite(world, u, key);
       if (!n) {
         u.ord = null;
@@ -307,6 +308,10 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
     }
     if (UNITS[t.type].herd) {
       t.owner = u.owner;
+      t._s = world.players[u.owner].us[t.type];
+      world.cellTeam[
+        Math.min(world.HC - 1, (t.pz / 2) | 0) * world.HC + Math.min(world.HC - 1, (t.px / 2) | 0)
+      ] = -1;
       const a = goTo(world, u, t, 0.7);
       if (a > 0) {
         u.sw = 0;
@@ -351,13 +356,17 @@ export function gather(world: World, u: Unit, o: GatherOrder): void {
     const fx = o.fx;
     const fz = o.fz ?? 0;
     a = go(world, u, { x0: fx, z0: fz, x1: fx, z1: fz }, 0.3);
-    if (!a && rectDist(u.x, u.z, rectOf(t)) <= 0) {
+    if (!a && u.x >= t.tx && u.x <= t.tx + t.w && u.z >= t.tz && u.z <= t.tz + t.d) {
       a = 2;
     }
+  } else if (t.type === 'fish' && onFoot(u)) {
+    a = goToBank(world, u, o, t);
   } else {
+    const rx = t.x - 0.5 > u.x ? t.x - 0.5 - u.x : u.x > t.x + 0.5 ? u.x - (t.x + 0.5) : 0;
+    const rz = t.z - 0.5 > u.z ? t.z - 0.5 - u.z : u.z > t.z + 0.5 ? u.z - (t.z + 0.5) : 0;
     a =
-      t.type === 'fish' && onFoot(u)
-        ? goToBank(world, u, o, t)
+      t.type !== 'fish' && t.type !== 'carcass' && t.type !== 'relic' && hypot(rx, rz) <= 0.8
+        ? ((u.path = null), 1)
         : goTo(world, u, t, reachOf(world, t));
   }
   if (a < 0) {

@@ -55,6 +55,7 @@ const server = createServer((q, r) => {
 });
 // longer than proxies keep an idle connection, so that they never send a request into one that is closing
 server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 
 const players = relay(server, {
   urls: publicUrl ? [publicUrl] : network ? onNetwork(port) : [],

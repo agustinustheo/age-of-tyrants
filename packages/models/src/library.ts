@@ -42,6 +42,11 @@ export const buildingGeo = (t: BuildingModel, style: FactionId): ModelGeometry =
 
 export const hasUnit = (t: UnitModel): boolean => ready.has(`u${t}`);
 
+/** Drops a cached unit geometry (used by workers after transferring its buffers). */
+export const forgetUnit = (t: UnitModel): void => {
+  ready.delete(`u${t}`);
+};
+
 /** Takes in a unit that a worker made, unless it is here already. */
 export function putUnit(t: UnitModel, sent: SentModel): void {
   if (!hasUnit(t)) {

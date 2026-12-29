@@ -183,3 +183,23 @@ test('says so when the allowance of the day is used up', async () => {
   cloud.fault = new Error('Durable Object reset because its code was updated.');
   expect((await page({ open: 1 })).all.no).toBe('stopping');
 });
+
+test('hibernation keeps speaking, pass joins serialize, and lobby prunes in batches', async () => {
+  const { a, b, code } = await pair();
+  await cloud.pass(10_000);
+  [a, b].forEach((p) => p.send({ d: 1 }));
+  await cloud.rest();
+  cloud.room(code).sleep();
+  await cloud.pass(10_000);
+  a.send({ d: 'wake' });
+  await cloud.rest();
+  expect([a.closed, b.closed]).toEqual([0, 0]);
+  [a, b].forEach((p) => p.close(4000));
+  await cloud.rest();
+  const res = await Promise.all([0, 1].map(() => page({ join: code, back: true, pass: a.all.s })));
+  expect(res.map((r) => r.all.c)).toEqual([code, code]);
+  const stored = cloud.objects.get('LOBBY lobby')?.stored;
+  for (let i = 0; i < 650; i++) stored?.set(`wrong ip${i}`, { left: 19, at: Date.now() - HOUR });
+  await cloud.pass(2 * HOUR);
+  expect([...(stored?.keys() ?? [])].filter((k) => k.startsWith('wrong '))).toHaveLength(0);
+});

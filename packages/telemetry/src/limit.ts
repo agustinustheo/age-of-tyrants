@@ -4,6 +4,7 @@
 const EACH = 3;
 const GAP = 60_000;
 const ALL = 25;
+const MAX_KEYS = 200;
 
 interface Seen {
   sent: number;
@@ -18,8 +19,12 @@ export class Limit {
 
   /** How often this has happened since the last report of it, or 0 when it is not to be sent now. */
   allow(key: string, now: number): number {
-    const s = this.seen.get(key) ?? { sent: 0, since: 0, t: -Infinity };
-    this.seen.set(key, s);
+    let s = this.seen.get(key);
+    if (!s) {
+      if (this.sent >= ALL) return 0;
+      if (this.seen.size >= MAX_KEYS) this.seen.delete(this.seen.keys().next().value as string);
+      this.seen.set(key, (s = { sent: 0, since: 0, t: -Infinity }));
+    }
     s.since++;
     if (s.sent >= EACH || now - s.t < GAP || this.sent >= ALL) {
       return 0;

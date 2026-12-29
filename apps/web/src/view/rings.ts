@@ -38,10 +38,18 @@ export class Marks {
   end(): void {
     this.m.count = this.n;
     this.m.visible = this.n > 0;
+    if (!this.n) return;
     this.m.instanceMatrix.needsUpdate = true;
     if (this.m.instanceColor) {
       this.m.instanceColor.needsUpdate = true;
     }
+  }
+
+  dispose(): void {
+    this.m.removeFromParent();
+    this.m.geometry.dispose();
+    (this.m.material as THREE.Material).dispose();
+    this.m.dispose();
   }
 }
 

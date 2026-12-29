@@ -1,6 +1,6 @@
 // Walking, sailing and flying to a place.
 import { UNITS } from './data/units.ts';
-import { domainIndex, rectOf } from './entities.ts';
+import { rectOf } from './entities.ts';
 import { atan2, hypot } from './exact.ts';
 import type { DomainIndex } from './path.ts';
 import { rectDist } from './path.ts';
@@ -13,16 +13,15 @@ import type { World } from './world.ts';
 /** 1 arrived, 0 on the way, -1 cannot get there. */
 export type Progress = 1 | 0 | -1;
 
+const TAU = Math.PI * 2;
+
 /** Turns from angle a towards b, the short way round, by the share t. */
 export function angLerp(a: number, b: number, t: number): number {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) {
-    d -= Math.PI * 2;
-  }
-  if (d < -Math.PI) {
-    d += Math.PI * 2;
-  }
-  return a + d * Math.min(1, t);
+  let d = b - a;
+  if (d >= TAU || d <= -TAU) d %= TAU;
+  if (d > Math.PI) d -= TAU;
+  if (d < -Math.PI) d += TAU;
+  return a + d * (t < 1 ? t : 1);
 }
 
 export function toward(world: World, u: Unit, x: number, z: number, sp: number): void {
@@ -66,16 +65,16 @@ function shoreTowards(
 }
 
 export function go(world: World, u: Unit, rect: Rect, reach: number): Progress {
-  const d = world.S(u);
   const dist = rectDist(u.x, u.z, rect);
   if (dist <= reach) {
     u.path = null;
     return 1;
   }
+  const d = world.S(u);
   const sp = u.vcap ? Math.min(u.vcap, d.speed) : d.speed;
   const nx = Math.max(rect.x0, Math.min(rect.x1, u.x));
   const nz = Math.max(rect.z0, Math.min(rect.z1, u.z));
-  const D = domainIndex(u.type);
+  const D = d.dom;
   if (D === undefined) {
     toward(world, u, nx, nz, sp);
     return 0;
@@ -169,7 +168,7 @@ export function goTo(world: World, u: Unit, t: Entity, reach: number): Progress 
 }
 
 export function reachable(world: World, u: Unit, t: Entity): boolean {
-  const D = domainIndex(u.type);
+  const D = (u._s ?? world.S(u)).dom;
   if (D === undefined) {
     return true;
   }

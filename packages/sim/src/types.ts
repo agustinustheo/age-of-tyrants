@@ -218,6 +218,9 @@ export interface Unit {
   /** The player wants it to stand somewhere: 1 until it is there, then the tick on which it may look for work. */
   stay?: number;
   dead?: boolean;
+  /** Non-serialized cached refs, kept in sync by computeStats and owner changes. */
+  _s?: UnitStats;
+  _t?: Entity;
 }
 
 export interface UnitJob {
@@ -285,6 +288,8 @@ export interface Building {
   due?: number;
   lastHit?: number;
   dead?: boolean;
+  /** Non-serialized cached stats, kept in sync by computeStats. */
+  _s?: BuildingStats;
 }
 
 export interface Resource {

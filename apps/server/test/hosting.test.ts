@@ -5,8 +5,9 @@ import { afterEach, expect, test } from 'vitest';
 import type { Failure, Hub, RoomConnection } from '@tyrants/net';
 import { findServer, Match } from '@tyrants/net';
 import { World } from '@tyrants/sim';
-import { addressOf } from '../src/asker.ts';
+import { addressOf, mayUse } from '../src/asker.ts';
 import { readConfig } from '../src/config.ts';
+import { frameReader, PING, TEXT } from '../src/frames.ts';
 import { Rooms, type Guest } from '../src/rooms.ts';
 import { Page, TestServer, until, wait } from './support.ts';
 
@@ -68,9 +69,38 @@ test('whose address counts', () => {
   expect(addressOf(asked('10.0.0.1', forwarded), 1)).toBe('4.4.4.4');
   expect(addressOf(asked('10.0.0.1', forwarded), 2)).toBe('5.5.5.5');
   expect(addressOf(asked('10.0.0.1', { 'x-real-ip': '7.7.7.7' }), 1)).toBe('7.7.7.7');
+  expect(addressOf(asked('10.0.0.1', { ...forwarded, 'x-real-ip': '7.7.7.7' }), 1)).toBe('4.4.4.4');
   expect(addressOf(asked('10.0.0.1'), 1)).toBe('10.0.0.1');
+  expect(mayUse({ origin: 'https://e', host: 'g', 'x-forwarded-host': 'e' }, [], 0)).toBe(false);
+  expect(mayUse({ origin: 'https://g', host: 'i', 'x-forwarded-host': 'g' }, [], 1)).toBe(true);
   expect(addressOf(asked('2001:db8:1:2:3:4:5:6'), 0)).toBe('2001:db8:1:2');
   expect(addressOf(asked('2001:db8::1'), 0)).toBe('2001:db8:0:0');
+});
+
+test('frameReader enforces RFC 6455 framing, UTF-8, limits, and stops on close', () => {
+  const mk = (b0: number, d: number[] | string = []) => {
+    const b = Buffer.from(d);
+    for (let i = 0; i < b.length; i++) b[i] ^= (i & 3) + 1;
+    return Buffer.concat([Buffer.from([b0, 128 | b.length, 1, 2, 3, 4]), b]);
+  };
+  const run = (...chunks: Buffer[]) => {
+    const log: string[] = [];
+    const noop = () => {};
+    chunks.forEach(
+      frameReader(64, {
+        message: (t) => log.push(t),
+        ping: noop,
+        close: noop,
+        broken: (c) => log.push(`${c}`),
+        stopped: () => log.includes('stop'),
+      }),
+    );
+    return log.join(',');
+  };
+  expect([run(mk(0xc1, 'a')), run(mk(PING)), run(mk(0x88, [1]))]).toEqual(['1002', '1002', '1002']);
+  expect([run(mk(0x81, [0xc3, 0x28])), run(mk(0x81, 'a'.repeat(100)))]).toEqual(['1007', '1009']);
+  expect(run(mk(TEXT), ...Array<Buffer>(65).fill(mk(0)))).toBe('1002');
+  expect(run(Buffer.concat([mk(0x81, 'stop'), mk(0x81, 'x')]))).toBe('stop');
 });
 
 test('a room waits a while for those who dropped out', () => {

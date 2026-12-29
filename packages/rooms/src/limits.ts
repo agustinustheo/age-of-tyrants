@@ -31,11 +31,12 @@ const FLOOD = 2000;
 const SMALL_FLOOD = 100;
 /** Most bytes in one message. */
 export const LONGEST = 64 * 1024;
+const MAX_BUCKETS = 10_000;
+const ENCODER = new TextEncoder();
 
 /** Is this message longer than anyone may send? */
 export const tooLong = (text: string): boolean =>
-  text.length > LONGEST ||
-  (text.length * 3 > LONGEST && new TextEncoder().encode(text).length > LONGEST);
+  text.length > LONGEST || (text.length * 3 > LONGEST && ENCODER.encode(text).length > LONGEST);
 
 /** What is left in a bucket, and when that was so. */
 export interface BucketState {
@@ -92,15 +93,18 @@ export class Buckets {
   private readonly all = new Map<string, Bucket>();
   private readonly most: number;
   private readonly rate: number;
+  private readonly maxEntries: number;
 
-  constructor(most: number, rate: number) {
+  constructor(most: number, rate: number, maxEntries = MAX_BUCKETS) {
     this.most = most;
     this.rate = rate;
+    this.maxEntries = Math.max(1, maxEntries);
   }
 
   of(address: string): Bucket {
     let b = this.all.get(address);
     if (!b) {
+      if (this.all.size >= this.maxEntries) this.all.delete(this.all.keys().next().value as string);
       b = new Bucket(this.most, this.rate);
       this.all.set(address, b);
     }

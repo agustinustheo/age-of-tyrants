@@ -141,6 +141,9 @@ test.each([
   ['HTML in a number', changed('players.1.stat.trained', '<b>9</b>')],
   ['HTML where nobody looks', changed('units.0.note', '<img src=x>')],
   ['a countdown of nobody', changed('hold', { '9relics': 20 })],
+  ['a __proto__ key', JSON.parse(text.replace('"hold":{}', '"hold":{"__proto__":{"polluted":1}}'))],
+  ['a constructor key', JSON.parse(text.replace('"hold":{}', '"hold":{"constructor":1}'))],
+  ['a prototype key', JSON.parse(text.replace('"hold":{}', '"hold":{"prototype":1}'))],
 ])('%s is not a battle', (_, save) => {
   expect(readSave(save)).toBe('damaged');
 });

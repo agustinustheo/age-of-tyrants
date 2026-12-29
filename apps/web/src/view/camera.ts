@@ -5,18 +5,27 @@ import * as THREE from 'three';
 import { FWD, PPU, RIGHT, UP, VIEW } from './projection.ts';
 import type { View } from './view.ts';
 
+const CAM_QUAT = new THREE.Quaternion().setFromRotationMatrix(
+  new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(...RIGHT),
+    new THREE.Vector3(...UP),
+    new THREE.Vector3(-FWD[0], -FWD[1], -FWD[2]),
+  ),
+);
+
 /** Moves the camera to where the view looks now. */
-export function aimCamera(v: View): void {
+export function aimCamera(v: View, dt = 1 / 60): void {
+  if (!Number.isFinite(v.zoom) || v.zoom <= 0) v.zoom = 1;
   const c = v.cam;
   const z = PPU * v.zoom;
   const w = v.w;
   const h = v.h;
-  const sh = v.shake > 0.01 ? v.shake : 0;
-  v.shake *= 0.84;
+  const sh = dt > 0 && v.shake > 0.01 ? v.shake : 0;
+  v.shake *= Math.pow(0.84, dt * 60);
   VIEW.uZ.value = v.zoom;
   const snap = (a: number) => Math.round(a * z) / z;
-  const a = snap(v.tx * RIGHT[0] + v.tz * RIGHT[2] + (Math.random() - 0.5) * sh * 0.3);
-  const b = snap(v.tx * UP[0] + v.tz * UP[2] + (Math.random() - 0.5) * sh * 0.3);
+  const a = snap(v.tx * RIGHT[0] + v.tz * RIGHT[2] + (sh ? (Math.random() - 0.5) * sh * 0.3 : 0));
+  const b = snap(v.tx * UP[0] + v.tz * UP[2] + (sh ? (Math.random() - 0.5) * sh * 0.3 : 0));
   v.ca = a;
   v.cb = b;
   c.left = -(w / 2) / z;
@@ -28,13 +37,7 @@ export function aimCamera(v: View): void {
     RIGHT[1] * a + UP[1] * b - FWD[1] * 300,
     RIGHT[2] * a + UP[2] * b - FWD[2] * 300,
   );
-  c.quaternion.setFromRotationMatrix(
-    new THREE.Matrix4().makeBasis(
-      new THREE.Vector3(...RIGHT),
-      new THREE.Vector3(...UP),
-      new THREE.Vector3(-FWD[0], -FWD[1], -FWD[2]),
-    ),
-  );
+  c.quaternion.copy(CAM_QUAT);
   c.updateProjectionMatrix();
   c.updateMatrixWorld();
   v.corners = [

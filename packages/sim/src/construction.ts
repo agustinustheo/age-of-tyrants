@@ -65,6 +65,7 @@ export function construct(world: World, u: Unit, o: TargetOrder): void {
     t.hp = Math.min(t.max, t.hp + t.max * k * 0.97);
     if (t.prog >= 1) {
       t.done = true;
+      world.bVer++;
       t.hp = Math.max(t.hp, t.max * 0.98);
       world.ev.push({ t: 'built', p: u.owner, type: t.type, x: t.x, z: t.z, id: t.id });
       afterBuild(world, u, t);

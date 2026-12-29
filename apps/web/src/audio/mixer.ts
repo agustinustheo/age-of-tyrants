@@ -30,21 +30,25 @@ export function openMixer(): Mixer | null {
   if (!Context) {
     return null;
   }
-  const ctx = new Context();
-  const out = ctx.createDynamicsCompressor();
-  out.threshold.value = -16;
-  out.connect(ctx.destination);
-  const fx = ctx.createGain();
-  const music = ctx.createGain();
-  fx.connect(out);
-  music.connect(out);
-  const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
-  const d = noise.getChannelData(0);
-  for (let i = 0; i < d.length; i++) {
-    d[i] = Math.random() * 2 - 1;
+  try {
+    const ctx = new Context();
+    const out = ctx.createDynamicsCompressor();
+    out.threshold.value = -16;
+    out.connect(ctx.destination);
+    const fx = ctx.createGain();
+    const music = ctx.createGain();
+    fx.connect(out);
+    music.connect(out);
+    const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const d = noise.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      d[i] = Math.random() * 2 - 1;
+    }
+    mixer = { ctx, fx, music, noise };
+    setVolume('fx', volume.fx);
+    setVolume('music', volume.music);
+    return mixer;
+  } catch {
+    return null;
   }
-  mixer = { ctx, fx, music, noise };
-  setVolume('fx', volume.fx);
-  setVolume('music', volume.music);
-  return mixer;
 }

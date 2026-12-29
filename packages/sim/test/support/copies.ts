@@ -31,7 +31,11 @@ export const steps = (w: World, n: number) => {
 };
 
 /** What a copy does not have to repeat: it is worked out again before anyone needs it, or only seen. */
-const LEFT_OUT = ['ev', 'px', 'pz', 'v', 'head', 'nxt', 'circles', 'budget', 'heap', 'stack'];
+const LEFT_OUT = new Set(
+  'ev px pz v head cellTeam usedCells usedCount nxt BC bHead bCellTeam bNxt bVer bGridVer bVis circles budget heap stack _s _t'.split(
+    ' ',
+  ),
+);
 const SEARCH = ['g', 'f', 'from', 'seen', 'done', 'gen', 'exp', 'partial'];
 
 /** Every place where two worlds differ. It also names numbers that text cannot hold. */
@@ -65,7 +69,7 @@ export function differences(a: unknown, b: unknown, at = 'world'): string[] {
   const nav = at.endsWith('.nav');
   const field = at.includes('.nav.fields');
   return [...keys]
-    .filter((k) => !LEFT_OUT.includes(k) && !(nav && SEARCH.includes(k)) && !(field && k === 'nav'))
+    .filter((k) => !LEFT_OUT.has(k) && !(nav && SEARCH.includes(k)) && !(field && k === 'nav'))
     .flatMap((k) => differences((a as never)[k], (b as never)[k], `${at}.${k}`).slice(0, 5));
 }
 

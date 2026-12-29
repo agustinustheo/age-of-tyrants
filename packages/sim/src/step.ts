@@ -27,28 +27,21 @@ export function stepWorld(world: World): void {
   if (world.nav.dirty && T % 6 === 0) {
     world.nav.regions();
   }
-  for (const u of world.units) {
-    u.px = u.x;
-    u.pz = u.z;
-    u.mv = 0;
-  }
-  rebuildGrid(world);
+  rebuildGrid(world, true);
   if (T % 10 === 1) {
-    for (const p of world.players) {
-      if (p.id) {
-        p.pop = 0;
-        p.cap = 0;
-        for (const b of world.blds) {
-          if (b.owner === p.id && b.done) {
-            p.cap += world.S(b).pop || 0;
-          }
-        }
-        p.cap = Math.min(p.cap, world.cfg.popCap || 200);
-        for (const u of world.units) {
-          if (u.owner === p.id) {
-            p.pop += UNITS[u.type].pop;
-          }
-        }
+    const { players } = world;
+    const cap = world.cfg.popCap || 200;
+    for (let i = 1; i < players.length; i++) {
+      players[i].pop = players[i].cap = 0;
+    }
+    for (const b of world.blds) {
+      if (b.owner && b.done) {
+        players[b.owner].cap = Math.min(cap, players[b.owner].cap + (world.S(b).pop || 0));
+      }
+    }
+    for (const u of world.units) {
+      if (u.owner) {
+        players[u.owner].pop += (u._s ?? UNITS[u.type]).pop;
       }
     }
   }
@@ -59,12 +52,19 @@ export function stepWorld(world: World): void {
     }
   }
   separate(world);
-  for (const b of [...world.blds]) {
-    updateBuilding(world, b);
+  const { blds, units } = world;
+  for (let i = 0; i < blds.length; i++) {
+    updateBuilding(world, blds[i]);
   }
   updateProjectiles(world);
-  if (world.units.some((u) => u.dead)) {
-    world.units = world.units.filter((u) => !u.dead);
+  let alive = 0;
+  for (let i = 0; i < units.length; i++) {
+    if (!units[i].dead) {
+      units[alive++] = units[i];
+    }
+  }
+  if (alive < units.length) {
+    units.length = alive;
     rebuildGrid(world);
   }
   for (const p of world.players) {
@@ -107,6 +107,7 @@ export function everySecond(world: World): void {
       });
       if (best && !own && best.owner !== u.owner) {
         u.owner = best.owner;
+        u._s = world.players[best.owner].us[u.type];
         if (best.owner) {
           world.ev.push({ t: 'herd', x: u.x, z: u.z, p: best.owner });
         }

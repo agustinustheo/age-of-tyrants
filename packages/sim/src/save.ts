@@ -1,13 +1,13 @@
 // Saving, loading and comparing battles.
 import type { LandRules } from './data/land.ts';
 import { UNITS } from './data/units.ts';
-import { addRes, markFootprint } from './entities.ts';
+import { addRes, buildingShape, markFootprint, unitShape } from './entities.ts';
 import { Finds } from './finds.ts';
 import { Nav } from './path.ts';
 import { updateSight } from './sight.ts';
 import { rebuildGrid } from './space.ts';
 import { computeStats } from './stats.ts';
-import type { Runs, SavedWorld, Unit } from './types.ts';
+import type { Runs, SavedWorld } from './types.ts';
 import type { World } from './world.ts';
 
 /**
@@ -30,7 +30,8 @@ export function pack(a: Uint8Array): Runs {
   let c = a[0];
   let n = 0;
   const o = [c];
-  for (const v of a) {
+  for (let i = 0, len = a.length; i < len; i++) {
+    const v = a[i];
     if (v === c) {
       n++;
     } else {
@@ -55,7 +56,30 @@ export function unpack(o: Runs, size: number): Uint8Array<ArrayBuffer> {
   return a;
 }
 
-export function saveWorld(world: World): SavedWorld {
+export function strip<T extends object>(o: T): T {
+  const out: Record<string, unknown> = {};
+  for (const k in o) {
+    if (!Object.hasOwn(o, k) || k === 'path' || k === '_s' || k === '_t') {
+      continue;
+    }
+    const v = (o as Record<string, unknown>)[k];
+    if (v !== undefined) {
+      out[k] = v;
+    }
+  }
+  return out as T;
+}
+
+const fix2 = (x: number): number => (x * 2 === ((x * 2) | 0) ? x : +x.toFixed(2));
+
+export function packWorld(world: World, exact: boolean): SavedWorld {
+  const units = [];
+  for (let i = 0; i < world.units.length; i++) {
+    const u = world.units[i];
+    if (exact || !u.dead) {
+      units.push(strip(u));
+    }
+  }
   return {
     v: formatOf(world.cfg.land),
     cfg: world.cfg,
@@ -67,14 +91,14 @@ export function saveWorld(world: World): SavedWorld {
     hold: world.hold,
     remap: [...world.remap],
     projs: world.projs,
-    units: world.units.filter((u) => !u.dead).map(({ path: _, ...rest }) => rest),
-    blds: world.blds.map((b) => ({ ...b })),
+    units,
+    blds: world.blds.map(strip),
     ress: world.ress.map((e) => [
       e.id,
       e.type,
-      +e.x.toFixed(2),
-      +e.z.toFixed(2),
-      Math.round(e.amt),
+      exact ? e.x : fix2(e.x),
+      exact ? e.z : fix2(e.z),
+      exact ? e.amt : Math.round(e.amt),
       e.max,
       e.a,
       e.dir,
@@ -98,6 +122,10 @@ export function saveWorld(world: World): SavedWorld {
       exp: p.exp ? pack(p.exp) : null,
     })),
   };
+}
+
+export function saveWorld(world: World): SavedWorld {
+  return packWorld(world, false);
 }
 
 export function restore(world: World, s: SavedWorld): void {
@@ -142,7 +170,8 @@ export function restore(world: World, s: SavedWorld): void {
       r.r = UNITS[a].r;
     }
   }
-  for (const b of s.blds) {
+  for (const saved of s.blds) {
+    const b = buildingShape(world, saved);
     if (s.v < 2 && b.known) {
       b.known = 2;
     }
@@ -150,8 +179,9 @@ export function restore(world: World, s: SavedWorld): void {
     world.blds.push(b);
     markFootprint(world, b, true);
   }
+  world.bVer++;
   for (const saved of s.units) {
-    const u: Unit = Object.assign(saved, { path: null });
+    const u = unitShape(world, saved);
     world.ents.set(u.id, u);
     world.units.push(u);
   }
@@ -166,7 +196,7 @@ export function restore(world: World, s: SavedWorld): void {
 export function reloadWorld(world: World, s: SavedWorld): void {
   world.nav = new Nav(world.N, world.map.ter);
   world.occ.fill(0);
-  world.ents = new Map();
+  world.ents.clear();
   world.units = [];
   world.blds = [];
   world.ress = [];

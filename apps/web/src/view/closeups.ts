@@ -23,6 +23,7 @@ interface Closeup {
 
 export class Closeups {
   private readonly all = new Map<string, Closeup>();
+  private readonly skip = new Set<string>();
   private readonly room = matchMedia('(pointer: coarse)').matches ? ROOM_ON_PHONES : ROOM;
   private bytes = 0;
   private now = 0;
@@ -44,8 +45,8 @@ export class Closeups {
   }
 
   /** The sharper pictures, or null while the usual ones have to do. */
-  get(key: string, bake: () => Sheet, draw: (s: Sheet) => Sprites): Sprites | null {
-    if (!this.wanted) {
+  get(key: string, bake: () => Sheet | null, draw: (s: Sheet) => Sprites): Sprites | null {
+    if (!this.wanted || this.skip.has(key)) {
       return null;
     }
     let c = this.all.get(key);
@@ -53,8 +54,12 @@ export class Closeups {
       if (!this.may || !this.makeRoom()) {
         return null;
       }
-      this.may = false;
       const sheet = bake();
+      if (!sheet) {
+        this.skip.add(key);
+        return null;
+      }
+      this.may = false;
       c = { s: draw(sheet), bytes: weigh(sheet), at: 0 };
       this.bytes += c.bytes;
       this.all.set(key, c);
@@ -73,6 +78,7 @@ export class Closeups {
     for (const [k, c] of this.all) {
       this.drop(k, c);
     }
+    this.skip.clear();
   }
 
   /** Lets go of what was not drawn lately until the rest fits. */

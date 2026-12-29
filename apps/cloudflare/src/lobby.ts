@@ -18,8 +18,9 @@ import { hangUp, newSocket, refuse, tell } from './say.ts';
 /** Milliseconds between two calls of a room to say that it is still there, and after which one without is forgotten. */
 export const RENEW = 3_600_000;
 const FORGET = 2.5 * RENEW;
-/** Most rooms in the list. */
+/** Most rooms in the list, and max KV keys pruned per prefix in one alarm. */
 const SHOWN = 40;
+const PAGE = 500;
 
 /** What is kept of a room. */
 interface Known {
@@ -140,19 +141,28 @@ export class Lobby extends DurableObject<Env> {
     }
   }
 
-  override async alarm(): Promise<void> {
-    const now = Date.now();
-    for (const [key, { seen }] of this.rooms()) {
-      if (now - seen > FORGET) {
+  private prune<T>(prefix: string, expired: (v: T) => boolean): boolean {
+    let seen = 0;
+    let deleted = 0;
+    for (const [key, value] of this.kv.list<T>({ prefix, limit: PAGE })) {
+      seen++;
+      if (expired(value)) {
         this.kv.delete(key);
+        deleted++;
       }
     }
+    return seen === PAGE && deleted > 0;
+  }
+
+  override async alarm(): Promise<void> {
+    const now = Date.now();
+    let more = this.prune<Known>('room ', ({ seen }) => now - seen > FORGET);
     for (const what of Object.keys(RATES) as Asked[]) {
-      for (const [key, state] of this.kv.list<BucketState>({ prefix: `${what} ` })) {
-        if (new Bucket(...RATES[what], state).full) {
-          this.kv.delete(key);
-        }
-      }
+      more = this.prune<BucketState>(`${what} `, (b) => new Bucket(...RATES[what], b).full) || more;
+    }
+    if (more) {
+      await this.ctx.storage.setAlarm(Date.now() + 1000);
+      return;
     }
     for (const _ of this.kv.list({ limit: 1 })) {
       await this.clean();

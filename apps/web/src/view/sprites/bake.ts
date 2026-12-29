@@ -4,8 +4,9 @@ import type { ModelGeometry } from '@tyrants/models';
 import { Batch, U as UNI } from '@tyrants/models';
 import * as THREE from 'three';
 import { PPU, RIGHT, UP } from '../projection.ts';
-import type { BakeOptions, Frame } from './pack.ts';
-import { measure, pack } from './pack.ts';
+import type { BakeOptions, Box, Frame, Packed } from './pack.ts';
+import { fitsTex, measure, pack } from './pack.ts';
+import type { Studio } from './studio.ts';
 import { theStudio } from './studio.ts';
 
 export interface Sheet {
@@ -26,14 +27,42 @@ export interface Sheet {
   solid: Record<number, Uint8Array>;
 }
 
+/** A second model is only drawn in frames with "extra". Returns null if it exceeds the GPU limit. */
+export function tryBake(
+  geos: ModelGeometry[],
+  frames: Frame[],
+  o: BakeOptions = {},
+  maxHeight?: number,
+): Sheet | null {
+  const S = theStudio();
+  const box = measure(geos, frames, o);
+  const packed = pack(frames, box, Math.min(4096, S.maxTex >> 1));
+  if (!fitsTex(packed, S.maxTex) || (maxHeight !== undefined && packed.H > maxHeight)) {
+    return null;
+  }
+  return renderSheet(S, geos, frames, o, box, packed);
+}
+
 /** A second model is only drawn in frames with "extra". */
 export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}): Sheet {
-  const { renderer: R, ...S } = theStudio();
+  const S = theStudio();
+  const box = measure(geos, frames, o);
+  const packed = pack(frames, box, Math.min(4096, S.maxTex >> 1));
+  return renderSheet(S, geos, frames, o, box, packed);
+}
+
+function renderSheet(
+  S: Studio,
+  geos: ModelGeometry[],
+  frames: Frame[],
+  o: BakeOptions,
+  box: Box[],
+  { W, H, rows, tab }: Packed,
+): Sheet {
+  const { renderer: R, sc, cam, big } = S;
   const n = frames.length;
   const scale = o.scale ?? 1;
   const ppu = PPU * scale;
-  const box = measure(geos, frames, o);
-  const { W, H, rows, tab } = pack(frames, box);
   const tt = new THREE.DataTexture(tab, n, 2, THREE.RGBAFormat, THREE.FloatType);
   tt.needsUpdate = true;
   const at = new THREE.WebGLRenderTarget(W, H, {
@@ -42,7 +71,6 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
     depthBuffer: false,
     generateMipmaps: false,
   });
-  const { sc, cam, big } = S;
   const mh = rows[0].h;
   big.setSize(W * 2, mh * 2);
   const keep = {
@@ -117,13 +145,22 @@ export function bake(geos: ModelGeometry[], frames: Frame[], o: BakeOptions = {}
     R.render(S.qs, S.qc);
   }
   for (const b of bs) {
-    sc.remove(b.mesh);
-    b.mesh.dispose();
+    b.dispose();
+  }
+  for (const g of geos) {
+    const k = g.userData.skin;
+    if (k) {
+      k.tx.dispose();
+      if (UNI.uSkin.value === k.tx) {
+        UNI.uSkin.value = null;
+      }
+    }
   }
   R.autoClear = keep.autoClear;
   R.setRenderTarget(keep.target);
   R.setClearColor(keep.clear, keep.alpha);
   UNI.uTime.value = keep.time;
   R.shadowMap.enabled = keep.shadows;
+  big.setSize(16, 16);
   return { rt: at, tex: at.texture, tab: tt, places: tab, W, H, n, scale, small: [], solid: {} };
 }

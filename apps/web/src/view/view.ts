@@ -34,12 +34,20 @@ import { drawCorpses, drawFelledTrees } from './remains.ts';
 import type { Marks } from './rings.ts';
 import { outlineMarks, plotMarks, ringMarks, shadowMarks } from './rings.ts';
 import { drawResources, drawTufts } from './scenery.ts';
-import { dropSheets, sheetOf, trimSheets } from './sheets.ts';
+import { dropSheets, hasSheet, sheetOf, touchSheet, trimIdleSheets, trimSheets } from './sheets.ts';
 import type { Sheet } from './sprites/bake.ts';
-import { bakeBuilding, bakeNature, bakeUnit, PER } from './sprites/frames.ts';
+import {
+  bakeBuilding,
+  bakeNature,
+  bakeUnit,
+  PER,
+  tryBakeBuilding,
+  tryBakeNature,
+  tryBakeUnit,
+} from './sprites/frames.ts';
 import type { SpriteOptions } from './sprites/sprites.ts';
 import { Sprites } from './sprites/sprites.ts';
-import { openStudio } from './sprites/studio.ts';
+import { closeStudio, openStudio } from './sprites/studio.ts';
 import type { Clump } from './tufts.ts';
 import { growTufts } from './tufts.ts';
 import type { Stride } from './units.ts';
@@ -62,6 +70,8 @@ export interface FrameOptions {
   /** Speed of the battle, for the pace of steps. */
   speed?: number;
 }
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
 
 export class View {
   readonly r: THREE.WebGLRenderer;
@@ -118,6 +128,17 @@ export class View {
   private fog: Fog | null = null;
   private land: THREE.Group | null = null;
   private sprites: Record<string, Sprites> = {};
+  private readonly splitUnits = new Set<string>();
+  private frameNow = 0;
+  private lastTrim = 0;
+  private readonly marks: Marks[];
+  private readonly onLost = (e: Event): void => e.preventDefault();
+  private readonly onRestored = (): void => {
+    this.shown.length = 0;
+    this.dropSprites();
+    dropSheets();
+    this.fog?.forceUpload();
+  };
 
   constructor(canvas: HTMLCanvasElement) {
     this.r = new THREE.WebGLRenderer({
@@ -128,12 +149,15 @@ export class View {
     this.r.setClearColor('#000');
     this.r.sortObjects = true;
     openStudio(this.r);
-    canvas.addEventListener('webglcontextrestored', () => this.repaint()); // phones drop the graphics of a tab in the background
+    // phones drop the graphics of a tab in the background; preventDefault lets WebGL restore it
+    canvas.addEventListener('webglcontextlost', this.onLost);
+    canvas.addEventListener('webglcontextrestored', this.onRestored);
     this.fx = new Particles(this.scene);
     this.ring = ringMarks(this.scene);
     this.shade = shadowMarks(this.scene);
     this.outline = outlineMarks(this.scene);
     this.plot = plotMarks(this.scene);
+    this.marks = [this.ring, this.outline, this.shade, this.plot];
     this.resize();
   }
 
@@ -153,7 +177,7 @@ export class View {
     this.biome = MAPS[world.map.kind].biome;
     this.fx.snow = this.biome === 'snow';
     this.fog = new Fog(world.N);
-    this.fog.update(world.players[me], this.reveal, 1);
+    this.fog.update(world.players[me], this.reveal, 1, world.tick);
     this.land = new THREE.Group();
     this.scene.add(this.land);
     this.land.add(paintGround(world, this.biome));
@@ -173,6 +197,9 @@ export class View {
       this.scene.remove(this.land);
       this.land = null;
     }
+    this.fog?.dispose();
+    this.fog = null;
+    this.shown.length = 0;
     this.dropSprites();
     this.strides.clear();
     this.corpses = [];
@@ -184,22 +211,40 @@ export class View {
     trimSheets();
   }
 
-  private repaint(): void {
-    this.dropSprites();
+  dispose(): void {
+    this.stopWorld();
+    const canvas = this.r.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onLost);
+    canvas.removeEventListener('webglcontextrestored', this.onRestored);
+    this.fx.dispose();
+    this.marks.forEach((m) => m.dispose());
+    closeStudio(this.r);
     dropSheets();
+    this.r.dispose();
   }
 
   private dropSprites(): void {
-    for (const s of Object.values(this.sprites)) {
-      s.dispose();
+    for (const k in this.sprites) {
+      this.sprites[k].dispose();
     }
     this.sprites = {};
+    this.splitUnits.clear();
     this.closeups.clear();
   }
 
   // ---- sprites by what they show
   private sheet(key: string, make: () => Sheet, layer: number, o: SpriteOptions): Sprites {
-    return (this.sprites[key] ||= new Sprites(this.scene, sheetOf(key, make), layer, o));
+    const existing = this.sprites[key];
+    if (existing) {
+      touchSheet(key, this.frameNow);
+      return existing;
+    }
+    return (this.sprites[key] = new Sprites(
+      this.scene,
+      sheetOf(key, make, this.frameNow),
+      layer,
+      o,
+    ));
   }
 
   /**
@@ -215,11 +260,22 @@ export class View {
     if (dir !== undefined) {
       const near = this.closeups.get(
         `${key}/${dir}`,
-        () => bakeUnit(t, vr, SHARPER, dir),
+        () => tryBakeUnit(t, vr, SHARPER, dir),
         (s) => new Sprites(this.scene, s, layer, o),
       );
       if (near) {
         return [near, dir * PER];
+      }
+      if (this.splitUnits.has(key)) {
+        return [this.sheet(`${key}/${dir}`, () => bakeUnit(t, vr, 1, dir), layer, o), dir * PER];
+      }
+      if (!this.sprites[key] && !hasSheet(key)) {
+        const full = tryBakeUnit(t, vr, 1, undefined, 4096);
+        if (!full) {
+          this.splitUnits.add(key);
+          return [this.sheet(`${key}/${dir}`, () => bakeUnit(t, vr, 1, dir), layer, o), dir * PER];
+        }
+        return [this.sheet(key, () => full, layer, o), 0];
       }
     }
     return [this.sheet(key, () => bakeUnit(t, vr), layer, o), 0];
@@ -229,7 +285,8 @@ export class View {
     const flat = !!BUILDINGS[t].walk;
     return this.sharp(
       `b${t}${style}${rot}`,
-      (scale) => bakeBuilding(t, style, rot, scale),
+      () => bakeBuilding(t, style, rot),
+      () => tryBakeBuilding(t, style, rot, SHARPER),
       flat ? 2 : 5,
       { flat },
     );
@@ -237,30 +294,31 @@ export class View {
 
   /** The sheet that says where the picture of a building is solid. */
   outlineOf(t: BuildingId, style: FactionId, rot: 0 | 1): Sheet {
-    return sheetOf(`b${t}${style}${rot}`, () => bakeBuilding(t, style, rot));
+    return sheetOf(`b${t}${style}${rot}`, () => bakeBuilding(t, style, rot), this.frameNow);
   }
 
   nature(k: NatureModel, v: number): Sprites {
     const flat = k === 'tuft';
-    return this.sharp(`n${k}${v}`, (scale) => bakeNature(k, v, scale), flat ? 3 : 5, {
-      flat,
-      shadow: !flat && k !== 'fish',
-    });
+    return this.sharp(
+      `n${k}${v}`,
+      () => bakeNature(k, v),
+      () => tryBakeNature(k, v, SHARPER),
+      flat ? 3 : 5,
+      { flat, shadow: !flat && k !== 'fish' },
+    );
   }
 
   /** The sharper sheet when the camera is close and it is ready, or else the usual one. */
   private sharp(
     key: string,
-    make: (scale: number) => Sheet,
+    make: () => Sheet,
+    makeSharp: () => Sheet | null,
     layer: number,
     o: SpriteOptions,
   ): Sprites {
     return (
-      this.closeups.get(
-        key,
-        () => make(SHARPER),
-        (s) => new Sprites(this.scene, s, layer, o),
-      ) ?? this.sheet(key, () => make(1), layer, o)
+      this.closeups.get(key, makeSharp, (s) => new Sprites(this.scene, s, layer, o)) ??
+      this.sheet(key, make, layer, o)
     );
   }
 
@@ -329,32 +387,31 @@ export class View {
   /** alpha is how far the picture is between the last two ticks, dt the seconds since the last picture. */
   frame(alpha: number, dt: number, o: FrameOptions = {}): void {
     const w = this.world;
-    if (!w) {
+    if (!w || this.r.getContext().isContextLost()) {
       return;
     }
-    const { sel = new Set<number>(), speed = 1 } = o;
-    UNI.uTime.value += dt;
+    const { sel = EMPTY_SET, speed = 1 } = o;
+    const frameDt = Number.isFinite(dt) && dt > 0 ? dt : 0;
+    this.frameNow = performance.now() / 1000;
+    UNI.uTime.value += frameDt;
     const t = UNI.uTime.value;
-    this.camera();
-    this.fog?.update(w.players[this.me], this.reveal, Math.min(1, dt * 5));
+    aimCamera(this, frameDt);
+    this.fog?.update(w.players[this.me], this.reveal, Math.min(1, frameDt * 5), w.tick);
     this.shown.length = 0;
     this.hover = o.clean ? 0 : (o.hover ?? 0);
     this.closeups.begin(this.zoom);
     this.fx.far = this.zoom < 0.4;
-    for (const s of Object.values(this.sprites)) {
-      s.begin();
+    for (const k in this.sprites) {
+      this.sprites[k].begin();
     }
-    const marks = [this.ring, this.outline, this.shade, this.plot];
-    for (const m of marks) {
-      m.begin();
-    }
+    for (const m of this.marks) m.begin();
     drawTufts(this, w);
     drawResources(this, w, sel, t);
-    drawRuins(this, dt);
-    drawBuildings(this, w, sel, t, dt);
-    drawUnits(this, w, sel, alpha, dt, speed);
-    drawCorpses(this, w, dt);
-    drawFelledTrees(this, w, dt);
+    drawRuins(this, frameDt);
+    drawBuildings(this, w, sel, t, frameDt);
+    drawUnits(this, w, sel, alpha, frameDt, speed);
+    drawCorpses(this, w, frameDt);
+    drawFelledTrees(this, w, frameDt);
     drawMissiles(this, w, alpha);
     this.reach = o.rangeOf ?? null;
     for (const [x, z, c] of o.rally ?? []) {
@@ -362,14 +419,21 @@ export class View {
     }
     drawOrderMarks(this, w, o.marks ?? []);
     drawGhosts(this, w, o.ghosts ?? []);
-    for (const s of Object.values(this.sprites)) {
-      s.end(!o.clean);
+    for (const k in this.sprites) {
+      this.sprites[k].end(!o.clean);
     }
     this.closeups.end(!o.clean);
-    for (const m of marks) {
-      m.end();
-    }
-    this.fx.step(dt);
+    for (const m of this.marks) m.end();
+    this.fx.step(frameDt);
     this.r.render(this.scene, this.cam);
+    if (this.frameNow - this.lastTrim > 2) {
+      this.lastTrim = this.frameNow;
+      trimIdleSheets(this.frameNow, (k) => {
+        if (this.sprites[k]) {
+          this.sprites[k].dispose();
+          delete this.sprites[k];
+        }
+      });
+    }
   }
 }

@@ -99,45 +99,49 @@ export function placeSites(m: Draft): Point[] {
  * the ways with the fewest trees on them.
  */
 export function openWays(m: Draft, sites: readonly Point[]): void {
-  const { N } = m;
-  const trees = new Set<number>();
-  const solid = new Set<number>();
+  const { N, ter } = m;
+  const S = N * N;
+  /** 1 = tree, 2 = solid deposit. */
+  const kind = new Uint8Array(S);
   for (const t of m.things) {
     const i = t.z * N + t.x;
     if (t.t === 'tree') {
-      trees.add(i);
+      kind[i] = 1;
     } else if (t.t === 'gold' || t.t === 'stone' || t.t === 'berry') {
-      solid.add(i);
+      kind[i] = 2;
     }
   }
-  const from = new Int32Array(N * N).fill(-1);
-  const cost = new Int32Array(N * N).fill(1e9);
+  const from = new Int32Array(S).fill(-1);
+  const cost = new Int32Array(S).fill(1e9);
   const s = m.starts[0];
   const root = s.z * N + s.x;
   const cut = new Set<number>();
+  const N1 = N - 1;
+  const SN = S - N;
   const search = (start: number) => {
     // tiles in the order of the trees on the way to them
     let now = [start];
     let later: number[] = [];
     cost[start] = 0;
+    const visit = (i: number, ci: number, j: number) => {
+      if (ter[j] === TER.WATER) return;
+      const k = kind[j];
+      const c = ci + (k === 1 ? 1 : 0);
+      if (c < cost[j]) {
+        cost[j] = c;
+        from[j] = i;
+        if (k !== 2) (k === 1 ? later : now).push(j);
+      }
+    };
     while (now.length) {
       for (let q = 0; q < now.length; q++) {
         const i = now[q];
         const x = i % N;
-        for (const j of [x > 0 ? i - 1 : -1, x < N - 1 ? i + 1 : -1, i - N, i + N]) {
-          if (j < 0 || j >= N * N || m.ter[j] === TER.WATER) {
-            continue;
-          }
-          const c = cost[i] + (trees.has(j) ? 1 : 0);
-          if (c < cost[j]) {
-            cost[j] = c;
-            from[j] = i;
-            // a deposit is a place to get to, not a way through
-            if (!solid.has(j)) {
-              (trees.has(j) ? later : now).push(j);
-            }
-          }
-        }
+        const ci = cost[i];
+        if (x > 0) visit(i, ci, i - 1);
+        if (x < N1) visit(i, ci, i + 1);
+        if (i >= N) visit(i, ci, i - N);
+        if (i < SN) visit(i, ci, i + N);
       }
       now = later;
       later = [];
@@ -146,15 +150,10 @@ export function openWays(m: Draft, sites: readonly Point[]): void {
   search(root);
   for (const at of [...m.starts, ...sites]) {
     const i = at.z * N + at.x;
-    if (cost[i] === 1e9 && isLand(m, i) && !solid.has(i)) {
+    if (cost[i] === 1e9 && isLand(m, i) && kind[i] !== 2) {
       search(i); // another island
     }
   }
-  const cleared = (i: number) => {
-    if (trees.has(i)) {
-      cut.add(i);
-    }
-  };
   for (const at of [...m.starts, ...sites]) {
     // in the middle of a deposit nobody can stand: go for the nearest piece of it
     let end = at.z * N + at.x;
@@ -163,7 +162,7 @@ export function openWays(m: Draft, sites: readonly Point[]): void {
       for (let b = -3; b <= 3; b++) {
         for (let a = -3; a <= 3; a++) {
           const j = (at.z + b) * N + at.x + a;
-          if (inside(m, at.x + a, at.z + b) && solid.has(j) && cost[j] < best) {
+          if (inside(m, at.x + a, at.z + b) && kind[j] === 2 && cost[j] < best) {
             best = cost[j];
             end = j;
           }
@@ -171,7 +170,9 @@ export function openWays(m: Draft, sites: readonly Point[]): void {
       }
     }
     for (let i = end; i >= 0; i = from[i]) {
-      cleared(i);
+      if (kind[i] === 1) {
+        cut.add(i);
+      }
     }
   }
   if (cut.size) {
