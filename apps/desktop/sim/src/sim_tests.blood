@@ -56,7 +56,7 @@ test "exact math, rng, noise, selectors, and rules helpers" {
 
 test "all 16 data tables match maps-and-tables.json hashes" {
     provide { std.sys.Host } {
-        let raw = std.sys.Fs.read_text("../packages/sim/test/fixtures/maps-and-tables.json") catch { _ => { assert false; return } }
+        let raw = std.sys.Fs.read_text("../../packages/sim/test/fixtures/maps-and-tables.json") catch { _ => { assert false; return } }
         let doc = std.json.Doc.parse(raw) catch { _ => { assert false; return } }
         let .Some(data) = doc.root().get("data") else { assert false; return }
         let names: [str; 16] = ["AGES", "BUILDINGS", "BUILD_MENU", "DIFFICULTY", "FACTIONS", "FORMATIONS", "LEADERS", "MAPS", "MAP_SIZE", "PLAYER_COLORS", "RES", "STANCES", "TECHS", "TRAINS", "UNITS", "MAP_SIZES"]
@@ -113,7 +113,7 @@ priv fn map_to_json_val(m: GameMap) -> JsonVal {
 }
 
 priv fn verify_fixture_range(only_vast: bool) -> bool needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read("../packages/sim/test/fixtures/maps-and-tables.json") catch { std.sys.IoError { .. } => return false }
+    let raw = std.sys.Fs.read("../../packages/sim/test/fixtures/maps-and-tables.json") catch { std.sys.IoError { .. } => return false }
     let doc = std.json.Doc.parse_bytes(raw.view_of()) catch { std.json.Bad { .. } => return false }
     let .Some(maps) = doc.root().get("maps") else { return false }
     let checked: u64 = 0u64; let it = maps.fields()
@@ -158,8 +158,8 @@ priv fn make_test_cfg(map: MapId, size: i32, seed: i32, land: Option<u8>, start:
 
 test "golden 1: old-save.json loads and matches old-save-trace.json[0] exactly" {
     provide { std.sys.SystemFs } {
-        let save_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save.json") catch { _ => { assert false; return } }
-        let trace_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save-trace.json") catch { _ => { assert false; return } }
+        let save_text = std.sys.Fs.read_text("../../packages/sim/test/fixtures/old-save.json") catch { _ => { assert false; return } }
+        let trace_text = std.sys.Fs.read_text("../../packages/sim/test/fixtures/old-save-trace.json") catch { _ => { assert false; return } }
         let doc = std.json.Doc.parse(trace_text) catch { _ => { assert false; return } }
         let .Some(expected_hash) = (doc.root().at(0u64) ?? doc.root()).as_str() else { assert false; return }
         assert read_save(save_text) is .Ok
@@ -247,7 +247,7 @@ test "golden 4: read_save rejects newer versions, unknown names, and damaged pay
 // ---- replay_tests ----
 
 priv fn check_recording(name: str) -> bool needs { std.sys.Fs } {
-    let battles_json = std.sys.Fs.read_text("../packages/sim/test/fixtures/battles.json") catch { std.sys.IoError { .. } => return false, std.Malformed { .. } => return false }
+    let battles_json = std.sys.Fs.read_text("../../packages/sim/test/fixtures/battles.json") catch { std.sys.IoError { .. } => return false, std.Malformed { .. } => return false }
     let doc = std.json.Doc.parse(battles_json) catch { std.json.Bad { .. } => return false }
     let root = doc.root(); let it = root.elems()
     while it.next(root) is .Some(rec) {
@@ -264,8 +264,8 @@ priv fn check_recording(name: str) -> bool needs { std.sys.Fs } {
 
 test "golden old-save-trace.json: all 7 hashes over 3000 ticks" {
     provide { std.sys.SystemFs } {
-        let save_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save.json") catch { _ => { assert false; return } }
-        let trace_text = std.sys.Fs.read_text("../packages/sim/test/fixtures/old-save-trace.json") catch { _ => { assert false; return } }
+        let save_text = std.sys.Fs.read_text("../../packages/sim/test/fixtures/old-save.json") catch { _ => { assert false; return } }
+        let trace_text = std.sys.Fs.read_text("../../packages/sim/test/fixtures/old-save-trace.json") catch { _ => { assert false; return } }
         let doc = std.json.Doc.parse(trace_text) catch { _ => { assert false; return } }
         let expected: Vec<str> = []; let it = doc.root().elems()
         while it.next(doc.root()) is .Some(el) { if el.as_str() is .Some(s) { expected.push(s) } }

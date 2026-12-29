@@ -3,8 +3,8 @@ dist/
 pnpm-lock.yaml
 packages/sim/test/fixtures/
 packages/models/test/fixtures/
-blood/.toolchain/
-blood/.blood/
-blood/target/
-blood/pkg/
+apps/desktop/.toolchain/
+apps/desktop/.blood/
+apps/desktop/target/
+apps/desktop/pkg/
 

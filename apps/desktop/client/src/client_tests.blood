@@ -1,7 +1,7 @@
 /// The page, what is kept, and the whole game played by hand: pressed, typed and looked at without a window.
 namespace tyrants.client
 
-const BATTLE: str = "../packages/sim/test/fixtures/old-save.json"
+const BATTLE: str = "../../packages/sim/test/fixtures/old-save.json"
 
 priv fn node_of(p: Page, what: str) -> Node { for i in 0..p.nodes.len() { if p.closest(i, what) == .Some(i) { return p.nodes[i].clone() } }; assert false; p.nodes[0].clone() }
 /// Everything the page says, a piece on each line.

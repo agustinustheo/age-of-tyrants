@@ -1,5 +1,5 @@
 // Writes every model, its paint and the sheet people wear into one file for a game that is not written in TypeScript.
-// blood/scripts/models.sh runs it. First a number and that many bytes of JSON, then what the JSON points at: each piece
+// apps/desktop/scripts/models.sh runs it. First a number and that many bytes of JSON, then what the JSON points at: each piece
 // is packed with gzip. A model is its attributes one after another, as 32-bit numbers, and then its corners.
 import { once } from 'node:events';
 import { gzipSync } from 'node:zlib';

@@ -9,8 +9,8 @@ dist/
 # recorded shots and what is cut from them
 apps/video/work/
 # Blood build outputs, caches, and local toolchain installs
-blood/.toolchain/
-blood/.blood/
-blood/target/
-blood/pkg/
+apps/desktop/.toolchain/
+apps/desktop/.blood/
+apps/desktop/target/
+apps/desktop/pkg/
 

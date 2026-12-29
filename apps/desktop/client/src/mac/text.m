@@ -15,23 +15,23 @@ static const uint8_t BODY[] = {
 };
 /// In the order of apps/web/src/style.css.
 static const uint8_t SHEETS[] = {
-#embed "../../../../apps/web/src/styles/base.css"
+#embed "../../../../web/src/styles/base.css"
     ,
-#embed "../../../../apps/web/src/styles/hud.css"
+#embed "../../../../web/src/styles/hud.css"
     ,
-#embed "../../../../apps/web/src/styles/screens.css"
+#embed "../../../../web/src/styles/screens.css"
     ,
-#embed "../../../../apps/web/src/styles/dialogs.css"
+#embed "../../../../web/src/styles/dialogs.css"
     ,
-#embed "../../../../apps/web/src/styles/report.css"
+#embed "../../../../web/src/styles/report.css"
     ,
-#embed "../../../../apps/web/src/styles/saves.css"
+#embed "../../../../web/src/styles/saves.css"
     ,
-#embed "../../../../apps/web/src/styles/small.css"
+#embed "../../../../web/src/styles/small.css"
     ,
-#embed "../../../../apps/web/src/styles/watch.css"
+#embed "../../../../web/src/styles/watch.css"
 }, LOGO[] = {
-#embed "../../../../apps/web/public/icon.svg"
+#embed "../../../../web/public/icon.svg"
 };
 /// Copies a text that comes with the program: 0 for the style sheets, 1 for the picture of the title. Returns its length.
 uint64_t tyrants_text_file(int32_t which, uint8_t *out, uint64_t n) {

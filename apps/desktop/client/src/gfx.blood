@@ -164,11 +164,11 @@ priv fn painted(n: std.json.DocNode) -> Painted {
     Painted { w: ints(n, "w").to_i32(), h: ints(n, "h").to_i32(), at: at[0].to_u64(), len: at[1].to_u64() }
 }
 
-pub const MODELS_HELP: str = "Run blood/scripts/models.sh once in a checkout with pnpm: it makes blood/target/models.bin."
+pub const MODELS_HELP: str = "Run apps/desktop/scripts/models.sh once in a checkout with pnpm: it makes apps/desktop/target/models.bin."
 /// The file next to the program, or in the checkout it was built in.
 priv fn models_path() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
     let set = std.sys.Env.var("TYRANTS_MODELS") ?? ""
-    let all: Vec<str> = [move set, "models.bin", "target/models.bin", "blood/target/models.bin", "../blood/target/models.bin"]
+    let all: Vec<str> = [move set, "models.bin", "target/models.bin", "apps/desktop/target/models.bin"]
     for i in 0..all.len() { if all[i].len() > 0 && (std.sys.Fs.exists(all[i]) ?? false) { return .Some(all[i].clone()) } }
     .None
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the pinned Blood 0.0.23 compiler inside blood/ with serialized store access.
+# Runs the pinned Blood 0.0.23 compiler inside apps/desktop/ with serialized store access.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,7 +26,7 @@ resolve_blood() {
     command -v blood
     return 0
   fi
-  echo "blood.sh: Blood ${VER} not found. Run ./blood/scripts/setup.sh first." >&2
+  echo "blood.sh: Blood ${VER} not found. Run ./apps/desktop/scripts/setup.sh first." >&2
   exit 1
 }
 
