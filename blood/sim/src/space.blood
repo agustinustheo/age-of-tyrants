@@ -144,7 +144,7 @@ priv fn separate_collide(
     let u_owner = w.units[ui].owner; let v_owner = w.units[vi].owner; let busy = (ue.fl & 16u8) != 0u8; let u_mv = (ue.fl & 8u8) != 0u8
     let v_busy = (ve.fl & 16u8) != 0u8; let v_mv = (ve.fl & 8u8) != 0u8
     let friends = u_owner != 0i32 && v_owner != 0i32 && !w.foe(u_owner, v_owner); let k: f64 = if busy { 0.08 } else { 0.32 }
-    if friends { if busy && !v_busy && !v_mv { k = 0.016 } } else if u_owner != 0i32 && v_owner != 0i32 && u_mv != v_mv {
+    if friends { if busy && !v_busy && !v_mv { k = 0.016 } } else if u_owner != 0i32 && v_owner != 0i32 && ((ue.fl ^ ve.fl) & 136u8) != 0u8 {
         k = if u_mv { 1.1 } else { 0.0 }
     }
     let push_w = (m - dist) * k * fmin(1.6, ve.r / ue.r)
@@ -298,7 +298,8 @@ priv fn separate_prep_slice(
     for i in 0..u_len {
         let ur = units[i].r; let cx: u16 = 0u16; let cz: u16 = 0u16
         let fl: u8 = if !units[i].dead && units[i].inside == 0i32 {
-            let ut = units[i].type_id; let f0: u8 = 1u8; let u_mv = (units[i].mv ?? 0u8) != 0u8; let prev_still = units[i].still ?? -1i32
+            // 128: raised within this tick, so it neither walked nor stood yet
+            let ut = units[i].type_id; let f0: u8 = if units[i].mv is .None { 129u8 } else { 1u8 }; let u_mv = (units[i].mv ?? 0u8) != 0u8; let prev_still = units[i].still ?? -1i32
             if u_mv {
                 f0 = f0 | 8u8
                 if prev_still != 0i32 { units[i].still = .Some(0i32) }

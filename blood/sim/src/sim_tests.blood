@@ -430,6 +430,14 @@ test "Nav regions, incremental open, A*, Field flow field, and vast find_way" {
     assert find_way(mut wv, runner, Rect { x0: 56.0, z0: 4.0, x1: 57.0, z1: 5.0 }, 1.0, DOM_LAND, 1i32) is .Found(pts) && pts.len() > 0u64
 }
 
+test "a unit raised within a tick is not pushed by an enemy who stands, and is from the next tick on" {
+    let w = empty_world(32i32, .None, .Some(.Standard), [.Pale, .Emerald], .None); let foe = add_unit(mut w, .Militia, 2i32, 10.0, 10.0); rebuild_grid(mut w, true)
+    let sk = add_unit(mut w, .Skeleton, 1i32, 10.2, 10.0); separate(mut w)
+    assert w.units[sk].x == 10.2 && w.units[foe].x == 10.0
+    rebuild_grid(mut w, true); separate(mut w)
+    assert w.units[sk].x > 10.2 && w.units[foe].x < 10.0
+}
+
 test "Finds tie-breaking, remove_res index refresh, separate, and stealth sight" {
     let w = empty_world(32i32, .None, .Some(.Standard), [.Iron, .Emerald], .None)
     let r1 = add_res(mut w, .Tree, 9i32, 10i32, 100.0); let _ = add_res(mut w, .Tree, 11i32, 10i32, 100.0)
