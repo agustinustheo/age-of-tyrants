@@ -7,15 +7,13 @@ Package {
     deps: [
         Dep { name: "tyrants.sim" }
         Dep { name: "tyrants.net", caps: [.Net, .Clock, .Random, .Fs, .Process, .Scheduler] }
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "image", source: .Blood }
     ]
     ffi: .Some { value: Ffi {
-        symbols: ["tyrants_host_*"]
+        symbols: ["tyrants_window_*", "tyrants_sound_*", "tyrants_gfx_*", "tyrants_text_*"]
         macos: Link {
-            c_sources: ["src/mac/tyrants_mac.m"]
+            c_sources: ["src/mac/window.m", "src/mac/sound.m", "src/mac/gfx.m", "src/mac/text.m"]
             c_flags: ["-std=c23", "-fobjc-arc", "-Wall", "-Wextra", "-Werror"]
-            frameworks: ["AVFoundation", "AppKit", "Foundation"]
+            frameworks: ["AVFoundation", "AppKit", "CoreText", "Foundation", "ImageIO", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
         }
         linux: Link {
             c_sources: ["src/stub/tyrants_stub.c"]

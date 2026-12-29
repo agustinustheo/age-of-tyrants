@@ -1,0 +1,61 @@
+/// Words and numbers that several panels share.
+namespace tyrants.client
+
+/// Seconds as minutes and seconds.
+pub fn clock(t: f64) -> str { let s = std.f64.max(0.0, t).to_u64(); let r = s % 60; "${s / 60}:${if r < 10 { "0" } else { "" }}${r}" }
+/// A number as people write it: without a decimal when it is whole.
+pub fn num(v: f64) -> str { if v == std.f64.floor(v) { "${v.to_i64()}" } else { "${v}" } }
+/// Names on the dark panels: the blue of the armies is too dark to read there.
+pub fn readable(color: str, blue: str = "#7fa4f5") -> str { if color == "#2c5fd0" { blue.clone() } else { color.clone() } }
+pub fn list_of(names: [str]) -> str {
+    let n = names.len(); if n == 0 { return "" }; let o = names[0].clone()
+    for i in 1..n { o.push(if i + 1 == n { " and " } else { ", " }); o.push(names[i]) }
+    o
+}
+pub fn an(name: str) -> str { "${if name.len() > 0 && "AEIO".contains(name[0..1]) { "an" } else { "a" }} ${name}" }
+/// The Frostfang Clans attack, everyone else attacks. A friend who plays them goes by their own name.
+pub fn does(p: tyrants.sim.Player, one: str, many: str) -> str {
+    "${p.name} ${if p.faction == .Frost && p.name.starts_with(tyrants.sim.faction_def(.Frost).name) { many } else { one }}"
+}
+const NUMERAL: [str; 6] = ["", " II", " III", " IV", " V", " VI"]
+/// The name of each seat in a battle that is watched: its faction, with a numeral when it is there more than once.
+pub fn seat_names(of: [tyrants.sim.FactionId]) -> Vec<str> {
+    let o: Vec<str> = []
+    for i in 0..of.len() { let k = 0u64; for j in 0..i { if of[j] == of[i] { k += 1 } }; o.push("${tyrants.sim.faction_def(of[i]).name}${NUMERAL[k % 6]}") }
+    o
+}
+/// What the lists of players are sorted by. It decides nothing.
+pub fn score(p: tyrants.sim.Player) -> i64 {
+    let s = p.stat
+    std.f64.floor(s.gathered * 0.1 + (s.trained * 4 + s.kills * 15 + s.razed * 30 + s.converted * 20 + p.age.to_i32() * 250).to_f64() + (p.techs.len() * 20).to_f64() + 0.5).to_i64()
+}
+/// The numbers of the players, the highest score first.
+pub fn by_score(w: tyrants.sim.World) -> Vec<u64> {
+    let o: Vec<u64> = []; for i in 1..w.players.len() { o.push(i) }
+    let key: Vec<i64> = []; for i in 0..w.players.len() { key.push(if i == 0 { 0 } else { -score(w.players[i]) * 16 + i.to_i64() }) }
+    o.sort_by_key { i => key[i] }; o
+}
+/// The side with the highest score among those still standing.
+pub fn strongest(w: tyrants.sim.World) -> i32 {
+    let best = 1i32; let top = -1i64
+    for i in 1..w.players.len() {
+        if w.players[i].dead { continue }; let team = w.players[i].team; let s = 0i64
+        for j in 1..w.players.len() { if !w.players[j].dead && w.players[j].team == team { s += score(w.players[j]) } }
+        if s > top || (s == top && team < best) { top = s; best = team }
+    }
+    best
+}
+pub fn all_computers(cfg: tyrants.sim.BattleConfig) -> bool { for i in 0..cfg.players.len() { if cfg.players[i].ai is .None { return false } }; true }
+pub fn is_worker(id: tyrants.sim.UnitId) -> bool { id == .Villager || id == .FishingShip }
+pub fn is_soldier(id: tyrants.sim.UnitId) -> bool { !(tyrants.sim.unit_cat(id) is .Villager | .Monk | .Animal) && id != .FishingShip && id != .Transport }
+/// Soldiers and workers of every player.
+pub fn count_people(w: tyrants.sim.World) -> Vec<(i64, i64)> {
+    let o: Vec<(i64, i64)> = Vec.filled(w.players.len(), (0i64, 0i64))
+    for i in 0..w.units.len() {
+        let id = w.units[i].type_id; let p = w.units[i].owner.to_u64(); if w.units[i].dead { continue }
+        if is_worker(id) { o[p] = (o[p].0, o[p].1 + 1) } else if is_soldier(id) { o[p] = (o[p].0 + 1, o[p].1) }
+    }
+    o
+}
+/// The parts of a JSON text, if it is one.
+pub fn read_json(s: str) -> Option<std.json.Doc> { .Some(std.json.Doc.parse(s) ?? return .None) }

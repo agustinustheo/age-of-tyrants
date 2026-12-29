@@ -1,0 +1,136 @@
+/// Where the camera looks, from screen to ground and back, and the colours of a land.
+namespace tyrants.client
+
+pub const PPU: f64 = 56.0
+pub const SQRT1_2: f64 = 0.7071067811865476
+pub const ISO_SP: f64 = 0.5
+pub const ISO_CP: f64 = 0.8660254037844386
+pub const RIGHT_X: f64 = SQRT1_2
+pub const RIGHT_Z: f64 = -SQRT1_2
+pub const UP_X: f64 = -ISO_SP * SQRT1_2
+pub const UP_Y: f64 = ISO_CP
+pub const UP_Z: f64 = -ISO_SP * SQRT1_2
+pub const FWD_X: f64 = -ISO_CP * SQRT1_2
+pub const FWD_Y: f64 = -ISO_SP
+pub const FWD_Z: f64 = -ISO_CP * SQRT1_2
+
+@derive(Show)
+pub struct Camera {
+    pub tx: f64, pub tz: f64, pub zoom: f64, pub w: f64, pub h: f64
+    pub ca: f64, pub cb: f64, pub u0: f64, pub u1: f64, pub v0: f64, pub v1: f64, pub shake: f64
+    pub c0x: f64, pub c0z: f64, pub c1x: f64, pub c1z: f64, pub c2x: f64, pub c2z: f64, pub c3x: f64, pub c3z: f64
+}
+
+pub fn Camera.new(tx: f64, tz: f64, zoom: f64, w: f64, h: f64) -> Camera {
+    let c = Camera {
+        tx, tz, zoom: std.f64.clamp(zoom, 0.25, 4.0), w: std.f64.max(1.0, w), h: std.f64.max(1.0, h), ca: 0.0, cb: 0.0, u0: 0.0, u1: 0.0, v0: 0.0, v1: 0.0,
+        shake: 0.0, c0x: 0.0, c0z: 0.0, c1x: 0.0, c1z: 0.0, c2x: 0.0, c2z: 0.0, c3x: 0.0, c3z: 0.0
+    }
+    aim_camera(mut c); c
+}
+
+/// `a` and `b` push it aside, when the ground shakes.
+pub fn aim_camera(mut c: Camera, a: f64 = 0.0, b: f64 = 0.0) {
+    let z = PPU * c.zoom
+    c.ca = tyrants.sim.js_round((c.tx * RIGHT_X + c.tz * RIGHT_Z + a) * z) / z
+    c.cb = tyrants.sim.js_round((c.tx * UP_X + c.tz * UP_Z + b) * z) / z
+    let g0 = flat(c, 0.0, 0.0, 0.0); let g1 = flat(c, c.w, 0.0, 0.0); let g2 = flat(c, c.w, c.h, 0.0); let g3 = flat(c, 0.0, c.h, 0.0)
+    c.c0x = g0.0; c.c0z = g0.1; c.c1x = g1.0; c.c1z = g1.1; c.c2x = g2.0; c.c2z = g2.1; c.c3x = g3.0; c.c3z = g3.1
+    c.u0 = std.f64.min(std.f64.min(g0.0 - g0.1, g1.0 - g1.1), std.f64.min(g2.0 - g2.1, g3.0 - g3.1))
+    c.u1 = std.f64.max(std.f64.max(g0.0 - g0.1, g1.0 - g1.1), std.f64.max(g2.0 - g2.1, g3.0 - g3.1))
+    c.v0 = std.f64.min(std.f64.min(g0.0 + g0.1, g1.0 + g1.1), std.f64.min(g2.0 + g2.1, g3.0 + g3.1))
+    c.v1 = std.f64.max(std.f64.max(g0.0 + g0.1, g1.0 + g1.1), std.f64.max(g2.0 + g2.1, g3.0 + g3.1))
+}
+
+pub fn ray(c: Camera, mx: f64, my: f64) -> (f64, f64, f64) {
+    let z = PPU * c.zoom; let a = c.ca + (mx - c.w * 0.5) / z; let b = c.cb - (my - c.h * 0.5) / z
+    (RIGHT_X * a + UP_X * b, UP_Y * b, RIGHT_Z * a + UP_Z * b)
+}
+pub fn flat(c: Camera, mx: f64, my: f64, y: f64) -> (f64, f64) {
+    let o = ray(c, mx, my); let t = (y - o.1) / FWD_Y; (o.0 + FWD_X * t, o.2 + FWD_Z * t)
+}
+pub fn height_at(map: tyrants.sim.GameMap, x: f64, z: f64) -> f64 {
+    if map.n <= 0i32 || map.hgt.len() == 0u64 { return 0.0 }
+    let v = (map.n + 1i32).to_u64(); let mc = std.f64.max(0.0, map.n.to_f64() - 0.001)
+    let cx = std.f64.clamp(x, 0.0, mc); let cz = std.f64.clamp(z, 0.0, mc)
+    let i = std.f64.floor(cx).to_u64(); let j = std.f64.floor(cz).to_u64(); let u = cx - i.to_f64(); let fv = cz - j.to_f64()
+    let r0 = j * v + i; let r1 = r0 + v
+    (map.hgt[r0].to_f64() * (1.0 - u) + map.hgt[r0 + 1u64].to_f64() * u) * (1.0 - fv) + (map.hgt[r1].to_f64() * (1.0 - u) + map.hgt[r1 + 1u64].to_f64() * u) * fv
+}
+pub fn ground_at(c: Camera, map: tyrants.sim.GameMap, mx: f64, my: f64) -> (f64, f64) {
+    let g = flat(c, mx, my, 0.0); for _i in 0..6u64 { g = flat(c, mx, my, std.f64.max(tyrants.sim.WATER_Y, height_at(map, g.0, g.1))) }; g
+}
+pub fn screen_at(c: Camera, x: f64, y: f64, z: f64) -> (f64, f64) {
+    let k = PPU * c.zoom; (c.w * 0.5 + (x * RIGHT_X + z * RIGHT_Z - c.ca) * k, c.h * 0.5 - (x * UP_X + y * UP_Y + z * UP_Z - c.cb) * k)
+}
+pub fn in_view(c: Camera, x: f64, z: f64, m: f64) -> bool { let a = x - z; let b = x + z; a > c.u0 - m && a < c.u1 + m && b > c.v0 - m && b < c.v1 + m * 2.0 }
+pub fn clamp_camera(mut c: Camera, map_n: i32) {
+    let mx = map_n.to_f64()
+    c.tx = std.f64.clamp(c.tx, 0.0, mx)
+    c.tz = std.f64.clamp(c.tz, 0.0, mx)
+    c.zoom = std.f64.clamp(c.zoom, 0.25, 4.0)
+    aim_camera(mut c)
+}
+
+/// Puts this place in the middle, as far as the map goes.
+pub fn center_camera(mut c: Camera, n: i32, x: f64, z: f64) {
+    let end = n.to_f64() - 1.0; c.tx = std.f64.clamp(x, 1.0, end); c.tz = std.f64.clamp(z, 1.0, end); aim_camera(mut c)
+}
+
+// ---- colours
+@derive(Copy, Eq, Show)
+pub struct Rgba { pub r: u8, pub g: u8, pub b: u8, pub a: u8 }
+pub fn Rgba.rgb(r: u8, g: u8, b: u8) -> Rgba { Rgba { r, g, b, a: 255u8 } }
+pub fn Rgba.rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba { Rgba { r, g, b, a } }
+pub fn Rgba.with_alpha(c: Rgba, a: u8) -> Rgba { Rgba { r: c.r, g: c.g, b: c.b, a } }
+pub fn hex_rgb(v: u32) -> Rgba { Rgba { r: ((v >> 16u32) & 0xffu32).to_u8(), g: ((v >> 8u32) & 0xffu32).to_u8(), b: (v & 0xffu32).to_u8(), a: 255u8 } }
+
+priv fn hex_nib(b: u8) -> u8 {
+    if b >= 48u8 && b <= 57u8 { b - 48u8 } else if b >= 65u8 && b <= 70u8 { b - 55u8 } else if b >= 97u8 && b <= 102u8 { b - 87u8 } else { 0u8 }
+}
+priv fn hex_byte(s: str, at: u64) -> u8 { hex_nib(std.text.byte(s, at)) * 16u8 + hex_nib(std.text.byte(s, at + 1u64)) }
+pub fn parse_hex_rgba(s: str) -> Rgba {
+    let n = std.text.len(s); if n == 0u64 { return Rgba.rgb(255u8, 255u8, 255u8) }
+    let off = if std.text.byte(s, 0u64) == 35u8 { 1u64 } else { 0u64 }; let d = n - off
+    if d == 3u64 { Rgba.rgb(hex_nib(std.text.byte(s, off)) * 17u8, hex_nib(std.text.byte(s, off + 1u64)) * 17u8, hex_nib(std.text.byte(s, off + 2u64)) * 17u8) }
+    else if d == 6u64 { Rgba.rgb(hex_byte(s, off), hex_byte(s, off + 2u64), hex_byte(s, off + 4u64)) }
+    else if d == 8u64 { Rgba.rgba(hex_byte(s, off), hex_byte(s, off + 2u64), hex_byte(s, off + 4u64), hex_byte(s, off + 6u64)) }
+    else { Rgba.rgb(200u8, 200u8, 200u8) }
+}
+
+@derive(Copy, Eq, Show)
+pub struct BiomePalette {
+    pub g: Rgba, pub g2: Rgba, pub dirt: Rgba, pub sand: Rgba, pub forest: Rgba, pub rock: Rgba, pub deep: Rgba, pub shal: Rgba, pub tuft0: Rgba,
+    pub tuft1: Rgba, pub tuft2: Rgba, pub dens_u8: u8
+}
+
+pub fn biome_palette(b: tyrants.sim.Biome) -> BiomePalette {
+    match b {
+        .Steppe => BiomePalette {
+            g: hex_rgb(0x657a37u32), g2: hex_rgb(0x87893fu32), dirt: hex_rgb(0x8f6c3eu32), sand: hex_rgb(0xc4a468u32), forest: hex_rgb(0x565a2bu32),
+            rock: hex_rgb(0x7b7263u32), deep: hex_rgb(0x1c4a60u32), shal: hex_rgb(0x4c8f92u32), tuft0: hex_rgb(0xc9b24eu32), tuft1: hex_rgb(0xa9a040u32),
+            tuft2: hex_rgb(0x8c9138u32), dens_u8: 110u8
+        }
+        .Forest => BiomePalette {
+            g: hex_rgb(0x4f7030u32), g2: hex_rgb(0x6d8839u32), dirt: hex_rgb(0x7c6039u32), sand: hex_rgb(0xbb9f6cu32), forest: hex_rgb(0x3d4a24u32),
+            rock: hex_rgb(0x77756bu32), deep: hex_rgb(0x16405au32), shal: hex_rgb(0x3c838eu32), tuft0: hex_rgb(0x8fa345u32), tuft1: hex_rgb(0x6f8a38u32),
+            tuft2: hex_rgb(0xb0a84cu32), dens_u8: 90u8
+        }
+        .Desert => BiomePalette {
+            g: hex_rgb(0xcda460u32), g2: hex_rgb(0xdab672u32), dirt: hex_rgb(0xb98549u32), sand: hex_rgb(0xdcc188u32), forest: hex_rgb(0xa5854au32),
+            rock: hex_rgb(0xa87d50u32), deep: hex_rgb(0x1a5670u32), shal: hex_rgb(0x4fa5a4u32), tuft0: hex_rgb(0xb9a04eu32), tuft1: hex_rgb(0x9c8f45u32),
+            tuft2: hex_rgb(0xc9ad62u32), dens_u8: 22u8
+        }
+        .Snow => BiomePalette {
+            g: hex_rgb(0xd6e0e8u32), g2: hex_rgb(0xbfced9u32), dirt: hex_rgb(0x8f8a80u32), sand: hex_rgb(0xaeb2aeu32), forest: hex_rgb(0xa4b2b4u32),
+            rock: hex_rgb(0x6f7880u32), deep: hex_rgb(0x1c3f5cu32), shal: hex_rgb(0x6a9fb6u32), tuft0: hex_rgb(0xa89f7au32), tuft1: hex_rgb(0xc3bda0u32),
+            tuft2: hex_rgb(0x8d8a6cu32), dens_u8: 25u8
+        }
+    }
+}
+/// Where an order went, for the moment that its ring is shown. `age` is in seconds.
+@derive(Copy, Show)
+pub struct OrderMark { pub x: f64, pub z: f64, pub color: Rgba, pub age: f64 }
+/// A building that waits for its place.
+@derive(Copy, Eq, Show)
+pub struct GhostPlacement { pub type_id: tyrants.sim.BuildingId, pub tx: i32, pub tz: i32, pub rot: u8, pub ok: bool }

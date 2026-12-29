@@ -173,7 +173,7 @@ priv fn ws_mark_broken(mut link: WsSocketLink, now_ms: u64) needs { std.sys.Net,
     }
 }
 pub fn WsSocketLink.poll_step(mut link: WsSocketLink, timeout_ms: u64) -> Vec<(str, str)> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let msgs: Vec<(str, str)> = []; let deadline = ws_deadline_ms(timeout_ms)
+    let msgs: Vec<(str, str)> = []; let deadline = ws_deadline_ms(std.num.max(1u64, timeout_ms)) // nothing is read once the time is up
     loop {
         let ev_opt: Option<http.WsEvent> = match move std.mem.replace(mut link.conn, .None) {
             .Some(c) => match try c.next_event(deadline) {
@@ -252,9 +252,11 @@ priv fn query_relay(server: str, hello: Arrival, timeout_ms: u64) -> Option<From
         }
     }
 }
-pub fn find_rooms(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<Vec<OpenRoom>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    match query_relay(server, .List, timeout_ms)?.rooms { .List(list) => .Some(list.clone()), _ => .None }
-}
+/// The open battles, or `Null` from a server that does not list them. None when it does not answer.
+pub fn look_around(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<RoomsField> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { .Some(query_relay(server, .List, timeout_ms)?.rooms) }
+pub fn find_rooms(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<Vec<OpenRoom>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { match look_around(server, timeout_ms)? { .List(list) => .Some(list.clone()), _ => .None } }
+/// How the room with this code is.
+pub fn ask_room(server: str, code: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<RoomStatus> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { query_relay(server, .Ask { code: code.clone() }, timeout_ms)?.is_status }
 pub fn pump_ws_link<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, mut link: WsSocketLink, now: f64, poll_timeout_ms: u64 = 16u64, budget_ms: f64 = 14.0) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     let incoming = link.poll_step(poll_timeout_ms)
     m.sync_link(link.id, link.is_up(), link.peers(), WS_PIECE)

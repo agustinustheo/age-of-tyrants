@@ -138,7 +138,8 @@ priv fn live_connect(url: str, hello: tyrants.net.Arrival, who: tyrants.net.Who,
     .Some(LiveClient { m: tyrants.net.Match.new(who, opts, q, .None, tyrants.net.WS_PIECE), w: .None, link: link, faults: [] })
 }
 priv fn live_pump(mut c: LiveClient, now: f64, poll_ms: u64 = 12u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let wo = std.mem.replace(mut c.w, .None); tyrants.net.pump_ws_link(mut c.m, mut wo, mut c.link, now, poll_ms, 25.0); c.w = move wo
+    std.sys.Clock.sleep(std.time.millis(poll_ms.to_i64())) // the client never waits for a message, so nor does this
+    let wo = std.mem.replace(mut c.w, .None); tyrants.net.pump_ws_link(mut c.m, mut wo, mut c.link, now, 0, 25.0); c.w = move wo
     let evs = c.m.drain_events()
     for i in 0u64..evs.len() {
         match evs[i] {

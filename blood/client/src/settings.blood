@@ -1,0 +1,105 @@
+/// What the game remembers between visits: the choices for a battle, sound, wheel, name, and the seat in a battle with friends.
+/// The names and values are those of `apps/web/src/page/storage.ts`. All of it is in one file beside the saved battles.
+namespace tyrants.client
+
+/// Seconds between a battle left behind and the moment its seat is given up, and the longest name.
+const HELD: f64 = 10800000.0
+pub const LONGEST: u64 = 20
+
+@derive(Copy)
+pub struct Options {
+    pub faction: tyrants.sim.FactionId = .Iron, pub map: tyrants.sim.MapId = .Plains, pub size: tyrants.sim.MapSizeId = .Standard, pub foes: i32 = 1,
+    pub diff: tyrants.sim.DifficultyId = .Easy, pub start: tyrants.sim.StartId = .Standard, pub even: bool = false, pub speed: f64 = 1.5, pub seed: i32 = 7
+}
+/// A seat of a battle to watch. Those with the same side fight together, and one without a faction gets any.
+@derive(Copy)
+pub struct WatchSeat { pub faction: Option<tyrants.sim.FactionId> = .None, pub level: tyrants.sim.DifficultyId = .Hard, pub side: i32 = 1 }
+/// `limit` is in minutes, 0 for as long as it takes. There are always six seats, so that one keeps its choices while it is not used.
+pub struct WatchOptions {
+    pub map: tyrants.sim.MapId = .Plains, pub size: tyrants.sim.MapSizeId = .Standard, pub start: tyrants.sim.StartId = .Standard, pub limit: i32 = 90,
+    pub players: i32 = 4, pub seats: Vec<WatchSeat> = []
+}
+/// The place in a room or battle with friends, to return to. `key` is secret: it proves who owns the seat. `t` is when the player was last there.
+pub struct HeldSeat { pub code: str, pub key: str, pub t: f64, pub waiting: bool }
+pub struct Settings {
+    pub play: Options = Options {}, pub watch: WatchOptions = WatchOptions {}, pub fx: f64 = 0.7, pub music: f64 = 0.45, pub reversed: bool = false
+    /// What villagers without an order do in a new battle, None for nothing.
+    pub work: Option<tyrants.sim.Focus> = .Some(.Balanced), pub name: str = "", pub seat: Option<HeldSeat> = .None
+}
+pub const TIME_LIMITS: [i32; 4] = [0, 30, 60, 90]
+pub const SPEEDS: [f64; 4] = [1.0, 1.5, 2.0, 3.0]
+
+priv fn whole(v: std.json.DocNode, k: str, lo: i32, hi: i32, usual: i32) -> i32 {
+    let n = num_of(v, k, -1.0); if n >= lo.to_f64() && n <= hi.to_f64() && n == std.f64.floor(n) { n.to_i32() } else { usual }
+}
+/// Anything this version does not know falls back to the usual choice.
+pub fn read_settings(text: str, now_ms: f64) -> Settings {
+    let s = Settings {}; for i in 0..6i32 { s.watch.seats.push(WatchSeat { side: i + 1 }) }
+    let .Some(d) = read_json(text) else { return s }; let r = d.root()
+    if r.get("opt") is .Some(o) {
+        let speed = num_of(o, "speed", 1.5); let teams = text_of(o, "teams"); for v in SPEEDS { if v == speed { s.play.speed = v } }
+        s.play.faction = tyrants.sim.FactionId.from_str(text_of(o, "faction")) ?? .Iron
+        s.play.map = tyrants.sim.MapId.from_str(text_of(o, "map")) ?? .Plains
+        s.play.size = tyrants.sim.MapSizeId.from_str(text_of(o, "size")) ?? .Standard
+        s.play.foes = whole(o, "foes", 1, 5, 1)
+        s.play.diff = tyrants.sim.DifficultyId.from_str(text_of(o, "diff")) ?? .Easy
+        s.play.start = tyrants.sim.StartId.from_str(text_of(o, "start")) ?? .Standard
+        s.play.even = teams == "even" || teams == "ally" || teams == "one"
+    }
+    if r.get("watch") is .Some(o) {
+        s.watch.map = tyrants.sim.MapId.from_str(text_of(o, "map")) ?? .Plains
+        s.watch.size = tyrants.sim.MapSizeId.from_str(text_of(o, "size")) ?? .Standard
+        s.watch.start = tyrants.sim.StartId.from_str(text_of(o, "start")) ?? .Standard
+        let limit = whole(o, "limit", 0, 90, 90); for v in TIME_LIMITS { if v == limit { s.watch.limit = v } }; s.watch.players = whole(o, "players", 2, 6, 4)
+        if o.get("seats") is .Some(all) {
+            for i in 0..6u64 {
+                if all.at(i) is .Some(q) {
+                    s.watch.seats[i] = WatchSeat {
+                        faction: tyrants.sim.FactionId.from_str(text_of(q, "faction")), level: tyrants.sim.DifficultyId.from_str(text_of(q, "level")) ?? .Hard,
+                        side: whole(q, "side", 1, 6, i.to_i32() + 1)
+                    }
+                }
+            }
+        }
+    }
+    if r.get("vol") is .Some(o) {
+        let fx = num_of(o, "fx", 0.7)
+        let music = num_of(o, "music", 0.45)
+        if fx >= 0.0 && fx <= 1.0 { s.fx = fx }
+        if music >= 0.0 && music <= 1.0 { s.music = music }
+    }
+    s.reversed = text_of(r, "wheel") == "reversed"
+    let work = text_of(r, "work")
+    s.work = if work == "off" { .None } else { .Some(tyrants.sim.Focus.from_str(work) ?? .Balanced) }
+    s.name = clean_name(text_of(r, "name"), LONGEST)
+    if r.get("seat") is .Some(o) {
+        let code = text_of(o, "code")
+        let key = text_of(o, "key")
+        let t = num_of(o, "t", 0.0)
+        if code.len() > 0 && key.len() > 0 && now_ms - t < HELD { s.seat = .Some(HeldSeat { code, key, t, waiting: whole(o, "waiting", 0, 1, 0) == 1 }) }
+    }
+    s
+}
+/// A text in a JSON file.
+pub fn quoted(s: str) -> str { let o = ""; tyrants.sim.push_json_str(mut o, s); o }
+pub fn Settings.save(s: Settings) -> str {
+    let o = s.play
+    let w = s.watch
+    let seats: Vec<str> = []
+    for i in 0..w.seats.len() {
+        let q = w.seats[i]
+        let f = if q.faction is .Some(f) { f.as_str() } else { "random" }
+        seats.push("{\"faction\":\"${f}\",\"level\":\"${q.level.as_str()}\",\"side\":${q.side}}")
+    }
+    let t = "{\"opt\":{\"faction\":\"${o.faction.as_str()}\",\"map\":\"${o.map.as_str()}\",\"size\":\"${o.size.as_str()}\",\"foes\":${o.foes},\"diff\":\"${o.diff.as_str()}\",\"start\":\"${o.start.as_str()}\",\"teams\":\"${if o.even { "even" } else { "ffa" }}\",\"speed\":${o.speed}}"
+    t.push(",\"watch\":{\"map\":\"${w.map.as_str()}\",\"size\":\"${w.size.as_str()}\",\"start\":\"${w.start.as_str()}\",\"limit\":${w.limit},\"players\":${w.players},\"seats\":[${std.text.join(seats, ",")}]}")
+    t.push(",\"vol\":{\"fx\":${s.fx},\"music\":${s.music}},\"wheel\":\"${if s.reversed { "reversed" } else { "usual" }}\",\"work\":\"${if s.work is .Some(f) { f.as_str() } else { "off" }}\",\"name\":${quoted(s.name)}")
+    if s.seat is .Some(q) {
+        t.push(",\"seat\":{\"code\":${quoted(q.code)},\"key\":${quoted(q.key)},\"t\":${q.t},\"waiting\":${if q.waiting { "1" } else { "0" }}}")
+    }
+    t.push("}"); t
+}
+/// A name without line breaks and spaces around it, and not longer than `most` letters.
+pub fn clean_name(s: str, most: u64) -> str {
+    let o = ""; let n = 0u64; for c in s.trim().chars() { if c >= 32 && c != 127 && n < most { std.text.push_char(mut o, c); n += 1 } }; o.trim().clone()
+}

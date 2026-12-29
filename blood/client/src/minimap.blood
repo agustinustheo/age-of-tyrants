@@ -1,84 +1,226 @@
-/// Cached rotated isometric minimap renderer and click-to-pan inverse.
+/// The small pictures of a map: the one in the corner, the one beside the choices for a battle, and those of saved battles.
 namespace tyrants.client
 
-@derive(Copy, Show)
-pub struct AlertPing { pub x: f64, pub z: f64, pub age: f64 }
-pub const MINIMAP_PING_SEC: f64 = 3.5
-
-pub struct MinimapCache {
-    priv valid: bool, priv seed: i32, priv n: i32, priv kind: tyrants.sim.MapId, priv size: u64
-    priv px_tile: Vec<i32>, priv px_col: Vec<u32>, priv px_dim: Vec<u32>, priv base_px: Vec<u8>
+/// Colours of the ground: grass, dirt, sand, shallows, water, forest.
+priv fn grounds(b: tyrants.sim.Biome) -> [str; 6] {
+    match b {
+        .Steppe => ["#7e8a42", "#94713f", "#c4a468", "#5d9aa0", "#255d7c", "#3f5a28"]
+        .Forest => ["#5b8037", "#84683f", "#bfa470", "#4f97a3", "#205577", "#2d4a22"]
+        .Desert => ["#cfa865", "#b98a4d", "#dcc188", "#63b0ae", "#22688a", "#6b7a35"]
+        .Snow => ["#d3dde4", "#a19c92", "#b9bdba", "#8bb6c8", "#2b5876", "#3f5c56"]
+    }
 }
-pub fn MinimapCache.new() -> MinimapCache { MinimapCache { valid: false, seed: 0i32, n: 0i32, kind: .Plains, size: 0u64, px_tile: [], px_col: [], px_dim: [], base_px: [] } }
-
-pub fn minimap_to_world(mx: f64, my: f64, size: f64, map_n: i32) -> Option<(f64, f64)> {
-    if size <= 0.0 || map_n <= 0i32 { return .None }
-    let a = (mx / size) * 2.0 - 1.0; let b = (my / size) * 2.0; let n = map_n.to_f64(); let wx = (b + a) * n * 0.5; let wz = (b - a) * n * 0.5
-    if wx < 0.0 || wz < 0.0 || wx > n || wz > n { .None } else { .Some((wx, wz)) }
+/// The land, one pixel for each tile.
+pub fn land_image(m: tyrants.sim.GameMap, mut dice: tyrants.sim.Rng) -> Vec<u8> {
+    let n = m.n.to_u64()
+    let c: Vec<Rgba> = []
+    for s in grounds(tyrants.sim.map_def(m.kind).biome) { c.push(parse_hex_rgba(s)) }
+    let ter: Vec<u8> = []
+    for i in 0..n * n { ter.push(m.ter[i]) }
+    for q in m.things { if q.t == .Tree { let i = q.z.to_u64() * n + q.x.to_u64(); if i < ter.len() { ter[i] = 5 } } }
+    let o: Vec<u8> = Vec.filled(n * n * 4, 255u8)
+    for i in 0..n * n {
+        let q = c[ter[i].to_u64()]
+        let k = 0.93 + dice.next() * 0.14
+        o[i * 4] = (q.r.to_f64() * k).to_u8()
+        o[i * 4 + 1] = (q.g.to_f64() * k).to_u8()
+        o[i * 4 + 2] = std.f64.min(255.0, q.b.to_f64() * k).to_u8()
+    }
+    o
 }
-priv fn world_to_minimap(wx: f64, wz: f64, size: f64, n: f64) -> (f64, f64) { (size * 0.5 + ((wx - wz) * size) / (2.0 * n), ((wx + wz) * size) / (2.0 * n)) }
+/// The pictures of the running battle: its land, and the fog over it.
+pub struct Land { pub px: Vec<u8> = [], land: i32 = -1, fog: i32 = -1, n: i32 = 0, fresh: bool = false }
+pub fn Land.start(mut l: Land, m: tyrants.sim.GameMap, mut dice: tyrants.sim.Rng) { l.px = land_image(m, mut dice); l.n = m.n; l.fresh = true }
 
-priv fn draw_clipped_line(mut fb: CanvasBuf, ax: f64, ay: f64, bx: f64, by: f64, sz: f64, n: i32, col: Rgba) {
-    let dx = bx - ax; let dy = by - ay; let steps = std.f64.max(1.0, std.f64.ceil(std.f64.max(std.f64.abs(dx), std.f64.abs(dy)))).to_i64()
-    let sx = dx / steps.to_f64(); let sy = dy / steps.to_f64(); let px = ax; let py = ay
-    for _s in 0..=steps { if minimap_to_world(px, py, sz, n) is .Some(_) { fb.put_px(tyrants.sim.js_round(px).to_i64(), tyrants.sim.js_round(py).to_i64(), col) }; px += sx; py += sy }
+const SOOT: Rgba = Rgba { r: 0, g: 0, b: 0, a: 255 }
+const CHALK: Rgba = Rgba { r: 255, g: 255, b: 255, a: 255 }
+const NONE: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+/// A mark on the map, `a` by `c` tiles around (x, z).
+priv fn Paint.mark(mut t: Paint, x: f64, z: f64, a: f64, c: f64, color: Rgba, at: Area, n: f64) {
+    t.add(MARK, Area { x: x - a / 2.0, y: z - c / 2.0, w: a, h: c }, color, CLEAR, [at.x, at.y, at.w, at.h], n)
 }
-
-priv fn MinimapCache.ensure(mut mc: MinimapCache, w: tyrants.sim.World, size: u64) {
-    if mc.valid && mc.seed == w.map.seed && mc.n == w.n && mc.kind == w.map.kind && mc.size == size { return }
-    mc.valid = true; mc.seed = w.map.seed; mc.n = w.n; mc.kind = w.map.kind; mc.size = size; let total = size * size
-    mc.px_tile = Vec.filled<i32>(total, -1i32); mc.px_col = Vec.filled<u32>(total, 0xff000000u32); mc.px_dim = Vec.filled<u32>(total, 0xff000000u32)
-    let base = CanvasBuf.new(size, size); base.clear(Rgba.rgb(14u8, 18u8, 22u8))
-    if size > 0u64 && w.n > 0i32 {
-        let sz_f = size.to_f64(); let n = w.n; let v = (n + 1i32).to_u64(); let pal = biome_palette(tyrants.sim.map_def(w.map.kind).biome)
-        for py in 0..size {
-            for px in 0..size {
-                if minimap_to_world(px.to_f64() + 0.5, py.to_f64() + 0.5, sz_f, n) is .Some(pt) {
-                    let cx = clamp_i64(std.f64.floor(pt.0).to_i64(), 0i64, (n - 1i32).to_i64()).to_i32(); let cz = clamp_i64(std.f64.floor(pt.1).to_i64(), 0i64, (n - 1i32).to_i64()).to_i32()
-                    let tidx = cz * n + cx; let pi = py * size + px; let ter = w.map.ter[tidx.to_u64()]
-                    let c0 = if ter == tyrants.sim.TER_WATER { pal.deep } else if ter == tyrants.sim.TER_SHALLOW { pal.shal } else { terrain_base_color(pal, ter) }
-                    let p32 = pack_rgba(Rgba.scale(c0, std.f64.clamp(0.88 + w.map.hgt[cz.to_u64() * v + cx.to_u64()].to_f64() * 0.22, 0.72, 1.18)))
-                    mc.px_tile[pi] = tidx; mc.px_col[pi] = p32; mc.px_dim[pi] = scale_packed(p32, 148u32); base.px.put_u32_le(pi * 4u64, p32)
-                }
-            }
+/// Draws the map in the corner into this part of the window, `wide` points across. Marks have a least size, so that units on a large map can still be seen.
+/// `dim` is how far its shadow reaches, in pixels.
+pub fn Game.draw_map(mut g: Game, mut t: Paint, at: Area, wide: f64, dim: f64) needs { TyrantsGfx } {
+    let n = g.w.n.to_f64()
+    let k = at.w / wide
+    let px = 2.0 * n / wide
+    let me = g.v.me
+    let all = g.v.reveal
+    let own: [f64; 4] = [at.x, at.y, at.w, at.h]
+    let whole = Area { x: 0.0, y: 0.0, w: n, h: n }
+    if g.land.fresh {
+        if g.land.land >= 0 { TyrantsGfx.drop_texture(g.land.land); TyrantsGfx.drop_texture(g.land.fog) }
+        let dark: Vec<u8> = Vec.filled(g.land.px.len(), 0u8)
+        g.land.land = TyrantsGfx.texture(g.land.px.view_of(), g.land.n, g.land.n, 1)
+        g.land.fog = TyrantsGfx.texture(dark.view_of(), g.land.n, g.land.n, 1)
+        g.land.fresh = false
+    }
+    if dim > 0.0 {
+        let r = 3.0 * dim * n / (0.4472 * at.w); t.add(GLOOM, Area { x: -r, y: -r, w: n + 2.0 * r, h: n + 2.0 * r }, SOOT, CLEAR, [at.x, at.y, at.w, dim], n)
+    }
+    t.add(LAND, whole, CHALK, CLEAR, own, n, g.land.land)
+    for i in 0..g.w.ress.len() {
+        let r = g.w.ress[i]
+        if r.dead { continue }
+        let c = match r.type_id { .Gold => "#ffd84a", .Stone => "#d5d8dc", .Relic => "#ff9a2e", .Berry => "#e05a66", .Fish => "#cfe9ff", _ => "" }
+        if c.len() > 0 { let s = std.f64.max(1.6, 1.3 * px); t.mark(r.x, r.z, s, s, parse_hex_rgba(c), at, n) }
+    }
+    if !all {
+        let q = g.w.players[me.to_u64()]
+        let o: Vec<u8> = Vec.filled(q.exp.len() * 4, 0u8)
+        for i in 0..q.exp.len() { o[i * 4 + 3] = if q.exp[i] == 0 { 255 } else if q.vis[i] == 0 { 95 } else { 0 } }
+        TyrantsGfx.repaint(g.land.fog, o.view_of()); t.add(LAND, whole, CHALK, CLEAR, own, n, g.land.fog)
+    }
+    let colors: Vec<Rgba> = []; for i in 0..g.w.players.len() { colors.push(parse_hex_rgba(g.w.players[i].color)) }
+    for i in 0..g.w.blds.len() {
+        let b = g.w.blds[i]; if b.dead || !(all || (b.known ?? 0) & (1i32 << me) != 0 || tyrants.sim.sees_bld(g.w, me, b)) { continue }
+        let wall = tyrants.sim.bld_wall(b.type_id)
+        let least = px * (if wall { 0.9 } else { 3.0 })
+        let more = if wall { 0.0 } else { 1.0 }
+        t.mark(b.x, b.z, std.f64.max(least, b.w.to_f64() + more), std.f64.max(least, b.d.to_f64() + more), colors[b.owner.to_u64()], at, n)
+    }
+    for i in 0..g.w.units.len() {
+        let u = g.w.units[i]
+        if u.dead || u.inside != 0 || (u.owner == 0 && tyrants.sim.unit_cat(u.type_id) == .Animal && tyrants.sim.unit_food_base(u.type_id) <= 0.0) || (!all && u.owner != me && !tyrants.sim.sees_unit(g.w, me, u)) {
+            continue
         }
-        stroke_diamond(mut base, sz_f * 0.5, sz_f * 0.5, sz_f * 0.5 - 1.0, sz_f * 0.5 - 1.0, 1.2, hex_rgb(0x6e5e48u32))
+        let s = if u.owner != 0 { std.f64.max(1.9, 2.4 * px) } else { std.f64.max(1.2, 1.5 * px) }
+        t.mark(
+            u.x, u.z, s, s, if g.sel.contains(u.id) { CHALK } else if u.owner != 0 { colors[u.owner.to_u64()] } else { Rgba { r: 185, g: 162, b: 122, a: 255 } },
+            at, n
+        )
     }
-    mc.base_px = move base.px
+    let c = g.v.cam; let q: [(f64, f64); 5] = [(c.c0x, c.c0z), (c.c1x, c.c1z), (c.c2x, c.c2z), (c.c3x, c.c3z), (c.c0x, c.c0z)]
+    // so that they meet in the corners
+    for i in 0..4u64 { let a = q[i]; let b = q[i + 1]; let e = 0.75 * k / std.f64.max(1.0, std.f64.hypot((b.0 - a.0 - b.1 + a.1) * at.w, (b.0 - a.0 + b.1 - a.1) * at.h) / (2.0 * n)); let dx = (b.0 - a.0) * e; let dz = (b.1 - a.1) * e
+        if inside((a.0 - dx, a.1 - dz), (b.0 + dx, b.1 + dz), n) is .Some(s) { t.line(at.x + (0.5 + (s[0] - s[1]) / (2.0 * n)) * at.w, at.y + (s[0] + s[1]) / (2.0 * n) * at.h, at.x + (0.5 + (s[2] - s[3]) / (2.0 * n)) * at.w, at.y + (s[2] + s[3]) / (2.0 * n) * at.h, 1.5 * k, CHALK) } }
+    let live: Vec<Ping> = []; for q in g.pings { if g.now - q.t < 3.5 { live.push(q) } }; g.pings = live
+    for q in g.pings {
+        let f = ((g.now - q.t) % 0.9) / 0.9
+        let r = (3.0 + 15.0 * (1.0 - f)) * k
+        let x = at.x + (0.5 + (q.x - q.z) / (2.0 * n)) * at.w
+        let y = at.y + (q.x + q.z) / (2.0 * n) * at.h
+        let e = r + 3.0 * k
+        t.add(CIRCLE, Area { x: x - e, y: y - e, w: 2.0 * e, h: 2.0 * e }.meet(at), Rgba { r: 255, g: 74, b: 53, a: 255 }, CLEAR, [x, y, r, 2.5 * k])
+    }
 }
-
-pub fn render_minimap_cached(mut cache: MinimapCache, mut fb: CanvasBuf, w: tyrants.sim.World, cam: Camera, me: i32, reveal: bool, pings: Vec<AlertPing>, sel: Vec<i32>) {
-    let size = fb.w; if size == 0u64 || fb.h != size || w.n <= 0i32 { return }
-    cache.ensure(w, size); fb.px.copy_from_slice(0u64, cache.base_px.view_of(), 0u64, cache.base_px.len())
-    let sz_f = size.to_f64(); let n = w.n; let n_f = n.to_f64(); let has_p = me >= 0i32 && me.to_u64() < w.players.len(); let me_u = if has_p { me.to_u64() } else { 0u64 }
-    if !reveal && has_p {
-        let vl = w.players[me_u].vis.len(); let el = w.players[me_u].exp.len()
-        for pi in 0..(size * size) { let tidx = cache.px_tile[pi]; if tidx >= 0i32 { let tu = tidx.to_u64(); if tu >= vl || w.players[me_u].vis[tu] == 0u8 { fb.px.put_u32_le(pi * 4u64, if tu < el && w.players[me_u].exp[tu] != 0u8 { cache.px_dim[pi] } else { 0xff000000u32 }) } } }
+/// The part of a line that is on the map.
+priv fn inside(a: (f64, f64), b: (f64, f64), n: f64) -> Option<[f64; 4]> {
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    let dx = b.0 - a.0
+    let dz = b.1 - a.1
+    let p: [f64; 4] = [-dx, dx, -dz, dz]
+    let q: [f64; 4] = [a.0, n - a.0, a.1, n - a.1]
+    for i in 0..4u64 {
+        if p[i] == 0.0 { if q[i] < 0.0 { return .None } } else if p[i] < 0.0 { lo = std.f64.max(lo, q[i] / p[i]) } else { hi = std.f64.min(hi, q[i] / p[i]) }
     }
-    let pcols: Vec<Rgba> = []; for i in 0..w.players.len() { pcols.push(parse_hex_rgba(w.players[i].color)) }
-    for i in 0..w.ress.len() {
-        let r = w.ress[i]; if r.dead { continue }
-        if resource_minimap_color(r.type_id) is .Some(rc) {
-            let tx = tyrants.sim.js_to_i32(std.f64.floor(r.x)); let tz = tyrants.sim.js_to_i32(std.f64.floor(r.z))
-            if tx >= 0i32 && tz >= 0i32 && tx < n && tz < n && (reveal || !has_p || ((tz * n + tx).to_u64() < w.players[me_u].exp.len() && w.players[me_u].exp[(tz * n + tx).to_u64()] != 0u8)) {
-                let p = world_to_minimap(r.x, r.z, sz_f, n_f); fill_rect(mut fb, p.0.to_i64() - 1i64, p.1.to_i64() - 1i64, 2i64, 2i64, rc)
+    if lo >= hi { .None } else { .Some([a.0 + dx * lo, a.1 + dz * lo, a.0 + dx * hi, a.1 + dz * hi]) }
+}
+pub fn Paint.line(mut t: Paint, x0: f64, y0: f64, x1: f64, y1: f64, wide: f64, c: Rgba) {
+    let e = wide / 2.0 + 1.0
+    let x = std.f64.min(x0, x1) - e
+    let y = std.f64.min(y0, y1) - e
+    t.add(LINE, Area { x, y, w: std.f64.max(x0, x1) + e - x, h: std.f64.max(y0, y1) + e - y }, c, CLEAR, [x0, y0, x1, y1], wide)
+}
+/// The place on the map under a point of the picture, in shares of its width and height.
+pub fn map_spot(u: f64, v: f64, n: f64) -> (f64, f64) { let a = u * 2.0 - 1.0; let b = v * 2.0; ((b + a) * n / 2.0, (b - a) * n / 2.0) }
+
+/// A map lying on its corner, painted into `w` by `h` pixels: k pixels for each tile, with the top of the map at (ox, oy). `see` says which tiles are known.
+priv fn lay_map(land: [u8], n: u64, w: u64, h: u64, ox: f64, oy: f64, k: f64, back: [u8; 4]) -> Vec<u8> {
+    let o: Vec<u8> = Vec.with_capacity(w * h * 4); let m = n.to_i64()
+    for y in 0..h { for x in 0..w {
+        let c: [f64; 4] = [0.0; 4]
+        for s in 0..4u64 { // four looks for each pixel keep the edges smooth
+            let a = (x.to_f64() + 0.25 + (s % 2).to_f64() * 0.5 - ox) / k
+            let b = (y.to_f64() + 0.25 + (s / 2).to_f64() * 0.5 - oy) * 2.0 / k
+            let i = std.f64.floor((a + b) / 2.0).to_i64()
+            let j = std.f64.floor((b - a) / 2.0).to_i64()
+            if i >= 0 && j >= 0 && i < m && j < m {
+                let q = (j * m + i).to_u64() * 4; if land[q + 3] > 0 { for e in 0..4u64 { c[e] += land[q + e].to_f64() }; continue }
             }
+            for e in 0..4u64 { c[e] += back[e].to_f64() }
+        }
+        for e in 0..4u64 { o.push((c[e] / 4.0).to_u8()) }
+    } }
+    o
+}
+priv fn dab(mut px: Vec<u8>, n: u64, x0: f64, z0: f64, x1: f64, z1: f64, c: Rgba) {
+    let hi = n.to_f64()
+    for z in std.f64.clamp(std.f64.round(z0), 0.0, hi).to_u64()..std.f64.clamp(std.f64.round(z1), 0.0, hi).to_u64() {
+        for x in std.f64.clamp(std.f64.round(x0), 0.0, hi).to_u64()..std.f64.clamp(std.f64.round(x1), 0.0, hi).to_u64() {
+            let i = (z * n + x) * 4; px[i] = c.r; px[i + 1] = c.g; px[i + 2] = c.b; px[i + 3] = 255
+        }
+    }
+}
+/// The map beside the choices for a battle, 600 by 300, with a mark where each player starts. White for those without a colour.
+pub fn preview(map: tyrants.sim.MapId, size: tyrants.sim.MapSizeId, players: i32, seed: i32, colors: [str]) -> Vec<u8> {
+    let land = tyrants.sim.land_for(size, players - 1)
+    let m = tyrants.sim.generate_map(map, land.0, players, seed, .Some(land.1))
+    let n = m.n.to_u64()
+    let dice = tyrants.sim.Rng.new(seed)
+    let px = land_image(m, mut dice)
+    let half = 3.0 * std.f64.max(1.0, n.to_f64() / 110.0); let inner = half * 0.73
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]
+        let x = s.x.to_f64()
+        let z = s.z.to_f64()
+        dab(mut px, n, x - half, z - half, x + half, z + half, SOOT)
+        dab(mut px, n, x - inner, z - inner, x + inner, z + inner, if i < colors.len() { parse_hex_rgba(colors[i]) } else { CHALK })
+    }
+    lay_map(px, n, 600, 300, 300.0, 0.0, 300.0 / n.to_f64(), [0, 0, 0, 0])
+}
+/// The part of the map that the player has seen, with the towns on it: 320 by 180.
+pub fn map_picture(w: tyrants.sim.World, me: i32) -> Vec<u8> {
+    let n = w.n.to_u64()
+    let all = all_computers(w.cfg)
+    let dice = tyrants.sim.Rng.new(w.map.seed)
+    let px = land_image(w.map, mut dice)
+    let exp = w.players[me.to_u64()].exp.view_of()
+    let l = n.to_f64()
+    let r = -l
+    let t = 2.0 * l
+    let b: f64 = 0.0
+    for i in 0..n * n {
+        if all || exp[i] != 0 {
+            let x = (i % n).to_f64()
+            let z = (i / n).to_f64()
+            l = std.f64.min(l, x - z)
+            r = std.f64.max(r, x - z)
+            t = std.f64.min(t, x + z)
+            b = std.f64.max(b, x + z)
+        } else {
+            px[i * 4 + 3] = 0
         }
     }
     for i in 0..w.blds.len() {
-        let b = w.blds[i]; if !b.dead && (reveal || !has_p || b.owner == me || known_by(b, me) || world_fog_at(w, me, b.x, b.z) == 2u8) {
-            let p = world_to_minimap(b.x, b.z, sz_f, n_f); let s: i64 = if b.type_id is .Wall | .Palisade | .Gate { 2i64 } else { 4i64 }
-            fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, if b.owner.to_u64() < pcols.len() { pcols[b.owner.to_u64()] } else { Rgba.rgb(255u8, 255u8, 255u8) })
+        let q = w.blds[i]
+        if all || q.owner == me || (q.known ?? 0) & (1i32 << me) != 0 {
+            dab(mut px, n, q.tx.to_f64(), q.tz.to_f64(), q.tx.to_f64() + q.w.to_f64(), q.tz.to_f64() + q.d.to_f64(), parse_hex_rgba(w.players[q.owner.to_u64()].color))
         }
     }
-    let gaia = hex_rgb(0xb9a27au32); let white = Rgba.rgb(255u8, 255u8, 255u8)
-    for i in 0..w.units.len() {
-        let u = w.units[i]; if u.dead || u.inside != 0i32 || (u.owner == 0i32 && u.type_id == .WildRaptor) || (!reveal && has_p && u.owner != me && world_fog_at(w, me, u.x, u.z) != 2u8) { continue }
-        let p = world_to_minimap(u.x, u.z, sz_f, n_f); let s: i64 = if u.owner != 0i32 { 3i64 } else { 2i64 }
-        fill_rect(mut fb, p.0.to_i64() - s / 2i64, p.1.to_i64() - s / 2i64, s, s, if is_selected(sel, u.id) { white } else if u.owner != 0i32 && u.owner.to_u64() < pcols.len() { pcols[u.owner.to_u64()] } else { gaia })
-    }
-    let q0 = world_to_minimap(cam.c0x, cam.c0z, sz_f, n_f); let q1 = world_to_minimap(cam.c1x, cam.c1z, sz_f, n_f); let q2 = world_to_minimap(cam.c2x, cam.c2z, sz_f, n_f); let q3 = world_to_minimap(cam.c3x, cam.c3z, sz_f, n_f)
-    draw_clipped_line(mut fb, q0.0, q0.1, q1.0, q1.1, sz_f, n, white); draw_clipped_line(mut fb, q1.0, q1.1, q2.0, q2.1, sz_f, n, white); draw_clipped_line(mut fb, q2.0, q2.1, q3.0, q3.1, sz_f, n, white); draw_clipped_line(mut fb, q3.0, q3.1, q0.0, q0.1, sz_f, n, white)
-    let red = hex_rgb(0xff4a35u32)
-    for i in 0..pings.len() { if pings[i].age >= 0.0 && pings[i].age < MINIMAP_PING_SEC { let p = world_to_minimap(pings[i].x, pings[i].z, sz_f, n_f); let rad = 3.0 + 14.0 * (1.0 - (pings[i].age % 0.9) / 0.9); stroke_ellipse(mut fb, p.0, p.1, rad, rad, 2.0, red) } }
+    let k = if r < l { 1.0 } else { std.f64.min(std.f64.min(320.0 / (r - l + 6.0), 360.0 / (b - t + 6.0)), 8.0) }
+    lay_map(px, n, 320, 180, 160.0 - (l + r) / 2.0 * k, 90.0 - (t + b + 2.0) / 4.0 * k, k, [12, 10, 9, 255])
+}
+/// The middle of what is on the battlefield, 320 by 180. `px` is w by h, as the graphics card gives it.
+pub fn screen_picture(px: [u8], w: u64, h: u64) -> Vec<u8> {
+    let k = std.f64.min(w.to_f64() / 320.0, h.to_f64() / 180.0)
+    let ox = (w.to_f64() - 320.0 * k) / 2.0
+    let oy = (h.to_f64() - 180.0 * k) / 2.0
+    let o: Vec<u8> = Vec.with_capacity(230400)
+    for y in 0..180u64 { for x in 0..320u64 {
+        let x0 = (ox + x.to_f64() * k).to_u64()
+        let y0 = (oy + y.to_f64() * k).to_u64()
+        let m = std.f64.max(1.0, std.f64.floor(k)).to_u64()
+        let c: [u64; 3] = [0, 0, 0]
+        for j in 0..m {
+            for i in 0..m {
+                let q = ((if y0 + j < h { y0 + j } else { h - 1 }) * w + (if x0 + i < w { x0 + i } else { w - 1 })) * 4
+                for e in 0..3u64 { c[e] += px[q + e].to_u64() }
+            }
+        }
+        for e in 0..3u64 { o.push((c[e] / (m * m)).to_u8()) }; o.push(255)
+    } }
+    o
 }

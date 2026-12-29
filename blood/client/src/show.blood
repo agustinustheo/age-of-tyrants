@@ -1,0 +1,240 @@
+/// A battle that is watched: only computer players fight, a director shows it, and a history keeps how it went.
+/// It only reads the simulation. The battle is the same whether somebody watches or not.
+namespace tyrants.client
+
+// ---- how fast it runs. By itself it hurries through quiet times and slows down for what matters
+/// The paces a viewer may choose, 0 for Auto.
+pub const PACES: [f64; 5] = [0.0, 1.0, 2.0, 4.0, 8.0]
+/// The pace that fits what is on the screen. `t` is how long it has been there.
+priv fn pace_for(s: Story, t: f64) -> f64 {
+    let eta = s.eta ?? 99.0
+    match s.kind {
+        .End | .Defeat | .Fall => return 1.0
+        // on a large map an army walks for minutes before it meets anyone
+        .March => return if eta < 14.0 { 1.75 } else if (s.eta ?? 0.0) > 40.0 { 4.0 } else { 3.0 }
+        .Sail => return 3.0, .Hold => return if s.score >= 97.0 { 1.5 } else { 4.0 }, .Age | .Built | .First => return 2.5
+        .Town => return if s.r < 6.0 { 2.5 } else { 4.0 } // the towns at the beginning
+        _ => {}
+    }
+    if s.heat < 2 { return 4.0 }
+    // a siege can last for many minutes
+    (if s.score >= 72.0 { 1.25 } else if s.score >= 55.0 { 1.5 } else { 2.25 }) * (1.0 + std.f64.clamp((t - 40.0) / 50.0, 0.0, 1.0))
+}
+/// `mode` is the pace that was chosen, and `now` what it is.
+@derive(Copy)
+pub struct Pacer { pub mode: f64 = 0.0, pub now: f64 = 2.0 }
+fn Pacer.update(mut p: Pacer, dt: f64, want: f64) {
+    if p.mode > 0.0 { p.now = p.mode; return }
+    let a = std.f64.log2(want); let b = std.f64.log2(p.now); let step = if a < b { -dt / 0.8 } else { dt / 2.0 }
+    p.now = if std.f64.abs(a - b) <= std.f64.abs(step) { want } else { std.f64.pow(2.0, b + step) }
+}
+
+// ---- how it went: a row of numbers every few seconds, and what is worth a mark on the chart
+@derive(Copy, Eq)
+pub enum Line { Score, Army, Workers }
+pub enum Mark { Age { t: f64, p: i32, age: i32 }, Fight { t: f64, who: Vec<i32>, lost: i32 }, Defeat { t: f64, p: i32 } }
+pub fn Mark.t(m: Mark) -> f64 { match m { .Age { t, .. } | .Defeat { t, .. } | .Fight { t, .. } => t } }
+/// Most rows. With more, every second one goes.
+const MOST: u64 = 360
+pub struct History {
+    /// Seconds of battle between two rows, and when the first one was taken. A battle can be watched from the middle.
+    pub step: f64 = 5.0, pub from: f64 = 0.0
+    /// For each player after another: score, army and workers.
+    pub rows: Vec<Vec<f64>> = [], pub marks: Vec<Mark> = []
+}
+priv fn row_of(w: tyrants.sim.World) -> Vec<f64> {
+    let n = count_people(w)
+    let o: Vec<f64> = []
+    for i in 1..w.players.len() { o.push(score(w.players[i]).to_f64()); o.push(n[i].0.to_f64()); o.push(n[i].1.to_f64()) }
+    o
+}
+/// Call it after every tick.
+pub fn History.tick(mut h: History, w: tyrants.sim.World) {
+    if w.time < h.from + h.rows.len().to_f64() * h.step - 1e-6 { return }
+    h.rows.push(row_of(w))
+    if h.rows.len() > MOST { let o: Vec<Vec<f64>> = []; for i in 0..h.rows.len() { if i % 2 == 0 { o.push(h.rows[i].clone()) } }; h.rows = o; h.step *= 2.0 }
+}
+/// What a saved battle keeps of it.
+fn History.save(h: History) -> str {
+    let o = "{\"from\":${h.from},\"step\":${h.step},\"rows\":["
+    for i in 0..h.rows.len() {
+        o.push(if i > 0 { ",[" } else { "[" }); for k in 0..h.rows[i].len() { if k > 0 { o.push(",") }; o.push("${h.rows[i][k].to_i64()}") }; o.push("]")
+    }
+    o.push("],\"marks\":[")
+    for i in 0..h.marks.len() {
+        if i > 0 { o.push(",") }
+        match h.marks[i] {
+            .Age { t, p, age } => o.push("{\"t\":${t},\"k\":\"age\",\"p\":${p},\"age\":${age}}")
+            .Defeat { t, p } => o.push("{\"t\":${t},\"k\":\"defeat\",\"p\":${p}}")
+            .Fight { t, who, lost } => {
+                o.push("{\"t\":${t},\"k\":\"fight\",\"who\":[")
+                for k in 0..who.len() { if k > 0 { o.push(",") }; o.push("${who[k]}") }
+                o.push("],\"lost\":${lost}}")
+            }
+        }
+    }
+    o.push("]}"); o
+}
+/// Takes over what a saved battle has kept, if it is about this moment.
+fn History.restore(mut h: History, v: std.json.DocNode, w: tyrants.sim.World) {
+    let .Some(rows) = v.get("rows") else { return }
+    let .Some(marks) = v.get("marks") else { return }
+    let from = num_of(v, "from", -1.0)
+    let step = num_of(v, "step", 0.0)
+    let n = rows.len(); let wide = (w.players.len() - 1) * 3; let all: Vec<Vec<f64>> = []; let seats = w.players.len().to_i32() - 1
+    if step < 1.0 || n == 0 || n > MOST || std.f64.abs(from + (n - 1).to_f64() * step - w.time) > step + 1.0 { return }
+    for i in 0..n {
+        let r: Vec<f64> = []
+        if rows.at(i) is .Some(q) { for k in 0..q.len() { if q.at(k) is .Some(x) && x.as_f64() is .Some(y) { r.push(y) } } }
+        if r.len() != wide { return }
+        all.push(r)
+    }
+    h.from = from; h.step = step; h.rows = all; h.marks = []
+    for i in 0..marks.len() {
+        let .Some(m) = marks.at(i) else { continue }; let t = num_of(m, "t", 0.0); let p = num_of(m, "p", 0.0).to_i32(); let k = text_of(m, "k")
+        if k == "fight" { let who: Vec<i32> = []; if m.get("who") is .Some(q) { for j in 0..q.len() { if q.at(j) is .Some(x) { let s = (x.as_f64() ?? 0.0).to_i32(); if s >= 1 && s <= seats { who.push(s) } } } }; if who.len() > 0 { h.marks.push(.Fight { t, who, lost: num_of(m, "lost", 0.0).to_i32() }) } }
+        else if p >= 1 && p <= seats {
+            if k == "defeat" { h.marks.push(.Defeat { t, p }) }
+            else if k == "age" { h.marks.push(.Age { t, p, age: std.f64.clamp(num_of(m, "age", 1.0), 1.0, 3.0).to_i32() }) }
+        }
+    }
+}
+pub fn num_of(v: std.json.DocNode, k: str, usual: f64) -> f64 { match v.get(k) { .Some(q) => q.as_f64() ?? usual, .None => usual } }
+pub fn text_of(v: std.json.DocNode, k: str) -> str { match v.get(k) { .Some(q) => q.as_str() ?? "", .None => "" } }
+
+// ---- the show
+/// Who moves the camera: the director; the director for one player, and with `eyes` the rest is hidden in fog; or the viewer.
+@derive(Copy, Eq)
+pub enum Watching { Director, Player { p: i32, eyes: bool }, Hand }
+/// Who won. Without a reason the time was up and the highest score did.
+@derive(Copy)
+pub struct Outcome { pub team: i32, pub why: Option<tyrants.sim.WinReason> }
+
+/// Ticks between two looks around, seconds between the whole of a long fight and a closer look, and seconds the camera stays on what decided the battle.
+const LOOK: i32 = 10
+const LOOK_CLOSER: f64 = 13.0
+pub const LAST: f64 = 5.5
+
+pub struct Watch {
+    pub scout: Scout, pub director: Director, pub crane: Crane, pub pacer: Pacer = Pacer {}, pub history: History, pub watching: Watching = .Director
+    /// Everything but the picture is hidden.
+    pub clean: bool = false
+    /// Seconds of battle after which the highest score wins, 0 for no limit; and whether it goes on from a save.
+    pub limit: f64 = 0.0, pub resumed: bool = false, pub outcome: Option<Outcome> = .None
+    /// Seconds of watching, and since the battle was decided.
+    pub seconds: f64 = 0.0, pub over: f64 = 0.0
+    /// What this computer really manages, when that is less than asked: a pace, or nothing.
+    pub behind: Option<f64> = .None
+    stories: Vec<Story> = [], looked: i32 = -99, shot: i32 = 0, began: f64 = 0.0, last: Option<Story> = .None
+    /// Where this put the camera last. If it is elsewhere now, somebody moved it.
+    put: Option<(f64, f64, f64)> = .None, asked: f64 = 0.0, done: f64 = 0.0
+}
+/// `film` is what a saved battle has kept: see Watch.save.
+pub fn Watch.new(w: tyrants.sim.World, limit: f64, film: Option<str> = .None) -> Watch {
+    let h = History { from: w.time }
+    h.rows.push(row_of(w))
+    let s = Watch { scout: Scout.new(w), director: Director.new(), crane: Crane { n: w.n.to_f64() }, history: h, limit }
+    if film is .Some(f) && read_json(f) is .Some(d) {
+        s.resumed = true; s.limit = std.f64.clamp(num_of(d.root(), "limit", 0.0), 0.0, 1e6); if d.root().get("history") is .Some(q) { s.history.restore(q, w) }
+    }
+    if w.over is .Some(o) { s.decide(w, Outcome { team: o.team, why: .Some(o.why) }) } // it came to watch too late
+    s
+}
+pub fn Watch.save(s: Watch) -> str { "{\"limit\":${s.limit},\"history\":${s.history.save()}}" }
+/// The time is up: no more ticks.
+pub fn Watch.time_up(s: Watch, w: tyrants.sim.World) -> bool { s.limit > 0.0 && w.time >= s.limit - tyrants.sim.DT / 2.0 }
+/// What happened since the last time.
+pub fn Watch.hear(mut s: Watch, w: tyrants.sim.World, news: [tyrants.sim.GameEvent]) {
+    for i in 0..news.len() { s.scout.hear(w, news[i]) }
+    for i in 0..news.len() {
+        match news[i] {
+            .Age { p, .. } => s.history.marks.push(.Age { t: w.time, p, age: w.players[p.to_u64()].age.to_i32() })
+            // the rest of the battle goes on
+            .Defeat { p, .. } => {
+                s.history.marks.push(.Defeat { t: w.time, p }); if s.watching is .Player { p: q, .. } && q == p { s.watching = .Director; s.director.only = 0 }
+            }
+            .Over { team, why } => s.decide(w, Outcome { team, why: .Some(why) })
+            _ => {}
+        }
+    }
+}
+/// Ends the battle when its time is up. True when it did.
+pub fn Watch.check_time(mut s: Watch, w: tyrants.sim.World) -> bool {
+    if s.outcome.is_some() || !s.time_up(w) { return false }; s.decide(w, Outcome { team: strongest(w), why: .None }); true
+}
+/// Who is on this side.
+pub fn players_of(w: tyrants.sim.World, team: i32) -> Vec<i32> {
+    let o: Vec<i32> = []; for i in 1..w.players.len() { if w.players[i].team == team { o.push(i.to_i32()) } }; o
+}
+fn Watch.decide(mut s: Watch, w: tyrants.sim.World, o: Outcome) {
+    s.outcome = .Some(o)
+    s.flush_fights()
+    let who = players_of(w, o.team)
+    if who.len() == 0 { return }
+    let names: Vec<str> = []
+    for i in 0..who.len() { names.push(w.players[who[i].to_u64()].name.clone()) }
+    let text = if who.len() > 1 { "${std.text.join(names, " and ")} win" } else { does(w.players[who[0].to_u64()], "wins", "win") }
+    s.director.only = 0; if s.watching is .Player { .. } { s.watching = .Director }
+    let at = s.scout.home[who[0].to_u64()]; let relics = -1i32 // where it was decided
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || w.players[b.owner.to_u64()].team != o.team { continue }
+        if (o.why == .Some(.Wonder) && b.type_id == .Wonder && b.done) || (o.why == .Some(.Relics) && b.relics > relics) { relics = b.relics; at = (b.x, b.z) }
+    }
+    if o.why == .Some(.Conquest) || o.why == .Some(.Town) {
+        for i in 0..s.history.marks.len() { if s.history.marks[i] is .Defeat { p, .. } { at = s.scout.home[p.to_u64()] } }
+    }
+    s.last = .Some(Story { key: "end", kind: .End, x: at.0, z: at.1, r: 7.0, who, score: 100.0, text, heat: 2 })
+}
+fn Watch.flush_fights(mut s: Watch) {
+    let all = std.mem.replace(mut s.scout.great, []); for f in all { s.history.marks.push(.Fight { t: f.t, who: f.who.clone(), lost: f.lost }) }
+}
+/// The shot on the screen, unless the viewer moves the camera, and the players it is about.
+pub fn Watch.caption(s: Watch) -> str { if s.watching == .Hand || !s.director.on { "" } else { s.director.shot.text.clone() } }
+pub fn Watch.cast(s: Watch) -> Vec<i32> { if s.watching == .Hand || !s.director.on { [] } else { s.director.shot.story.who.clone() } }
+pub fn Watch.direct(mut s: Watch) { s.watching = .Director; s.director.only = 0; s.director.on = false }
+pub fn Watch.follow(mut s: Watch, w: tyrants.sim.World, p: i32, eyes: bool = false) {
+    if p < 1 || p.to_u64() >= w.players.len() || w.players[p.to_u64()].dead { return }
+    if !(s.watching is .Player { p: q, .. } && q == p) { s.director.on = false }; s.watching = .Player { p, eyes }; s.director.only = p
+}
+/// Sees what the followed player sees, or everything again.
+pub fn Watch.look(mut s: Watch, w: tyrants.sim.World) { if s.watching is .Player { p, eyes } { s.follow(w, p, !eyes) } }
+/// The viewer takes the camera.
+pub fn Watch.take_over(mut s: Watch) { s.put = .None; s.watching = .Hand; s.director.only = 0; s.crane.veil = 0.0 }
+/// Goes on by dt seconds of watching: chooses the shot, moves the camera, and sets the pace.
+pub fn Watch.frame(mut s: Watch, w: tyrants.sim.World, mut cam: Camera, dt: f64) {
+    if s.put is .Some(p) && (cam.tx != p.0 || cam.tz != p.1 || cam.zoom != p.2) { s.take_over() }
+    if dt <= 0.0 { return }
+    s.seconds += dt; if s.outcome.is_some() { s.over += dt }
+    if w.tick - s.looked >= LOOK || s.looked > w.tick { s.looked = w.tick; s.stories = s.scout.look(w); s.flush_fights() }
+    if s.last is .Some(l) { s.stories = [l.clone()] }
+    if s.watching == .Hand { let want = s.nearest(cam); s.pacer.update(dt, want); s.crane.set(cam.tx, cam.tz, cam.zoom); return }
+    s.director.update(dt, s.stories.view_of()); if !s.director.on { return }
+    let q = s.director.shot.story.clone()
+    let same = s.director.shot.n == s.shot
+    let long = std.f64.floor((s.seconds - s.began) / LOOK_CLOSER).to_i64() % 2 == 1
+    let aim = Aim { x: q.x, z: q.z, r: q.r, kind: q.kind, n: q.n, close: same && long && q.heat == 2 && q.n >= 8 }
+    if !same { s.crane.go(aim, cam.w, cam.h); s.shot = s.director.shot.n; s.began = s.seconds }
+    s.crane.go_on(aim, cam.w, cam.h, dt); s.pacer.update(dt, pace_for(q, s.seconds - s.began))
+    center_camera(mut cam, w.n, s.crane.x, s.crane.z); cam.zoom = s.crane.zoom; s.put = .Some((cam.tx, cam.tz, cam.zoom))
+}
+/// The pace for the strongest story in the picture.
+fn Watch.nearest(s: Watch, cam: Camera) -> f64 {
+    let c = to_plane(cam.tx, cam.tz); let k = PPU * cam.zoom; let best: Option<u64> = .None; let top: f64 = -1e9
+    for i in 0..s.stories.len() {
+        let q = s.stories[i]
+        let p = to_plane(q.x, q.z)
+        if q.score > top && std.f64.abs(p.0 - c.0) * k < cam.w / 2.0 && std.f64.abs(p.1 - c.1) * k < cam.h / 2.0 { top = q.score; best = .Some(i) }
+    }
+    if best is .Some(i) { pace_for(s.stories[i], 0.0) } else { 4.0 }
+}
+/// Notes how many seconds of battle were played in dt seconds, to tell the viewer when it is less than asked.
+pub fn Watch.measure(mut s: Watch, played: f64, dt: f64) {
+    s.asked += s.pacer.now * dt; s.done += played
+    if s.asked > s.pacer.now * 3.0 {
+        let part = s.done / s.asked
+        s.behind = if part < 0.85 { .Some(std.f64.round(part * s.pacer.now * 10.0) / 10.0) } else { .None }
+        s.asked = 0.0
+        s.done = 0.0
+    }
+}

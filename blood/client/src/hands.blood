@@ -1,0 +1,318 @@
+/// What the player does with the page: presses, clicks, choices and typed text on the panels, menus and dialogs. The rest goes to the battlefield.
+namespace tyrants.client
+
+/// What is under way: the button that is down, the slider or the small map that the pointer holds, the button that Enter presses, and whether the
+/// keyboard was used last, so that this button shows. A box with an explanation stays away after `quiet` until the pointer moves.
+pub struct Hands {
+    down: str = "", slide: str = "", map: bool = false, pub at: str = "", pub keys: bool = false, pub quiet: bool = false, pub moved: bool = false
+}
+
+pub fn Page.within(p: Page, n: u64, what: str) -> bool { p.closest(n, what).is_some() }
+/// The button or field at or around this element.
+pub fn Page.button_at(p: Page, n: u64) -> Option<u64> {
+    let i = n
+    loop {
+        let q = p.nodes[i]
+        if q.tag is "button" | "select" | "input" || (q.tag == "a" && q.attr("data-a").is_some()) { return .Some(i) }
+        if i == 0 { return .None }
+        i = q.up
+    }
+}
+/// A text by which a button is found again on the next page.
+pub fn Page.sign(p: Page, n: u64) -> str {
+    let q = p.nodes[n]
+    let o = "${q.tag}#${q.id}"
+    for i in 0..q.attrs.len() {
+        let k = q.attrs[i].0; if k.starts_with("data-") && !(k is "data-tip" | "data-d" | "data-focus") { o.push(" ${k}=${q.attrs[i].1}") }
+    }
+    o
+}
+/// The buttons that Tab goes to: those of the dialog, or else those of the menu.
+pub fn Page.buttons(p: Page) -> Vec<u64> {
+    let o: Vec<u64> = []; let root = "#menu"; for i in 0..p.nodes.len() { if p.nodes[i].id == "modal" { root = "#modal" } }
+    for i in 0..p.nodes.len() {
+        if p.nodes[i].shown && p.nodes[i].w > 0.0 && p.button_at(i) == .Some(i) && p.nodes[i].attr("disabled").is_none() && p.within(i, root) { o.push(i) }
+    }
+    o
+}
+
+// ---- the pointer
+
+pub fn App.hear(mut a: App, i: Input) needs { TyrantsWindow, TyrantsText, TyrantsGfx } {
+    if !(i.act is .Size | .Blur | .Out) { a.stale = true }
+    match i.act {
+        .Move => { a.h.moved = true; a.h.quiet = false; a.g.moved(i); if a.h.map { a.look_on_map(i) }; if a.h.slide.len() > 0 { a.slide(i.x) } }
+        .Down => { a.h.keys = false; a.h.moved = true; a.g.p.x = i.x; a.g.p.y = i.y; a.press(i) }
+        .Up => {
+            a.p.down = false; a.h.map = false; if a.h.slide.len() > 0 { a.h.slide = ""; a.g.wishes.push(.Keep) }; a.g.up(i)
+            let was = std.mem.replace(mut a.h.down, ""); if was.len() == 0 || i.button != 0 { return }; let at = a.p.hit(i.x, i.y) ?? 0
+            if a.p.button_at(at) is .Some(b) { if a.p.sign(b) == was { a.click(b) } } else if was == "modal" && a.p.nodes[at].id == "modal" { a.g.shut() }
+        }
+        .Wheel | .Pinch => {
+            let at = a.p.hit(i.x, i.y) ?? 0
+            if a.g.battle() && a.g.dialog == .None { if a.p.within(at, "#gl") { a.g.roll(i) } } else if i.act == .Wheel { a.scroll(at, i.dy) }
+        }
+        .Key => { a.h.keys = true; a.key(i) }
+        .KeyUp => {
+            if i.text.starts_with("Meta") || i.text.starts_with("Control") || i.text.starts_with("Alt") { a.g.keys = [] }
+            let left: Vec<str> = []
+            for k in a.g.keys { if k != i.text { left.push(k.clone()) } }
+            a.g.keys = left
+        }
+        .Text => a.type_in(i.text)
+        .Size => {}
+        .Blur => { a.g.keys = []; a.g.p.edge = false; a.g.p.drag = .None; a.h.map = false; a.h.slide = ""; a.h.down = "" }
+        .Out => { a.g.p.edge = false; a.h.moved = true }
+        .Close => a.quits = true
+    }
+}
+/// Moves what can be scrolled there.
+priv fn App.scroll(mut a: App, at: u64, by: f64) needs { TyrantsText } {
+    let i = at
+    loop {
+        if a.p.styles[a.p.nodes[i].style].scrolls && a.p.nodes[i].full > a.p.nodes[i].h { a.p.nodes[i].scroll += by; a.p.arrange(); a.old = true; return }
+        if i == 0 { return }
+        i = a.p.nodes[i].up
+    }
+}
+/// The panels of a battle are drawn again often, so they act on press. All other buttons wait for the click.
+priv fn App.press(mut a: App, i: Input) needs { TyrantsWindow, TyrantsText, TyrantsGfx } {
+    let at = a.p.hit(i.x, i.y) ?? 0
+    let left = i.button == 0
+    if left { a.p.down = true }
+    let b = a.p.button_at(at)
+    let off = b is .Some(k) && a.p.nodes[k].attr("disabled").is_some()
+    if a.g.field is .Name | .Code | .Chat | .Save && !(b is .Some(k) && a.p.nodes[k].attr("data-field").is_some()) { a.leave_field() }
+    if a.g.work_open && !a.p.within(at, "#work") && !a.p.within(at, "#idle") { a.g.work_open = false }
+    if a.p.within(at, "#gl") { if a.g.battle() && a.g.dialog == .None { a.g.down(i) }; return }
+    if a.p.within(at, "#mini") { a.press_map(i); return }
+    if a.p.within(at, "#cmd") {
+        if a.p.said(at, "data-i") is .Some(s) {
+            let k = std.num.parse_u64(s) ?? 0
+            if i.button == 2 || (left && i.mods.ctrl) { if a.g.more(k) { a.h.quiet = true } } else if left { let _ = a.g.use_slot(k, i.mods.shift) }
+        }
+        return
+    }
+    if !left || off { return }
+    if a.p.within(at, "#info") {
+        if a.p.said(at, "data-q") is .Some(s) {
+            a.g.cancel_job(std.num.parse_u64(s) ?? 0)
+        } else if a.p.said(at, "data-rep").is_some() {
+            a.g.stop_repeat()
+        } else if a.p.said(at, "data-u") is .Some(s) {
+            a.g.narrow((std.num.parse_i64(s) ?? 0).to_i32(), i.mods)
+        }
+        return
+    }
+    if a.p.within(at, "#res") { if a.p.said(at, "data-k") is .Some(k) { a.g.press_resource(k) }; return }
+    if a.p.within(at, "#work") {
+        if a.p.said(at, "data-n") is .Some(s) {
+            a.g.choose_work(std.num.parse_u64(s) ?? 9)
+        } else if b.is_some() {
+            a.g.work_open = false; a.g.select_idle(false, i.mods)
+        }
+        return
+    }
+    if a.p.within(at, "#ranks") {
+        if a.p.said(at, "data-p") is .Some(s) { a.g.play("click"); a.g.show.follow(a.g.w, (std.num.parse_i64(s) ?? 1).to_i32()) }; return
+    }
+    if a.p.within(at, "#shot") {
+        if a.p.said(at, "data-do") is .Some(s) { a.g.play("click"); if s == "eyes" { a.g.show.look(a.g.w) } else { a.g.show.direct() } }; return
+    }
+    if a.p.within(at, "#call") { a.g.call_allies(); return }
+    let .Some(k) = b else { if a.p.nodes[at].id == "modal" { a.h.down = "modal" }; return }
+    a.h.at = a.p.sign(k)
+    if a.p.nodes[k].tag == "select" { a.choose(k) } else if a.p.nodes[k].attr("data-v") is .Some(v) {
+        a.h.slide = v; a.slide(i.x)
+    } else if a.p.nodes[k].attr("data-field") is .Some(f) {
+        a.enter_field(f)
+    } else {
+        a.h.down = a.h.at.clone()
+    }
+}
+/// The place on the battlefield under a point of the small map, and whether it is on it.
+priv fn App.spot(a: App, i: Input) -> (f64, f64, bool) {
+    for k in 0..a.p.nodes.len() {
+        if a.p.nodes[k].id == "mini" { let q = a.p.nodes[k]; let n = a.g.w.n.to_f64(); let s = map_spot((i.x - q.x) / q.w, (i.y - q.y) / q.h, n); return (s.0, s.1, s.0 >= 0.0 && s.1 >= 0.0 && s.0 <= n && s.1 <= n) }
+    }
+    (0.0, 0.0, false)
+}
+priv fn App.look_on_map(mut a: App, i: Input) { let s = a.spot(i); a.g.look_at(s.0, s.1) }
+/// A press on the small map moves the camera. The right button, or an order that waits for its place, sends the units there.
+priv fn App.press_map(mut a: App, i: Input) {
+    let s = a.spot(i); if !s.2 || a.g.dialog != .None || (a.g.is_show && i.button != 0) { return }
+    if i.button == 2 || a.g.mode is .Amove | .Patrol | .Garrison { a.g.give_order(s.0, s.1, 0, i.mods.shift) } else { a.h.map = true; a.g.look_at(s.0, s.1) }
+}
+/// Pulls the slider to the pointer, in steps of a twentieth.
+priv fn App.slide(mut a: App, x: f64) {
+    for k in 0..a.p.nodes.len() {
+        if a.p.nodes[k].attr("data-v") == .Some(a.h.slide.clone()) {
+            let q = a.p.nodes[k]
+            let v = std.f64.round(std.f64.clamp((x - q.x - 8.0) / (q.w - 16.0), 0.0, 1.0) * 20.0) / 20.0
+            if a.h.slide == "fx" { a.g.set.fx = v } else { a.g.set.music = v }
+            return
+        }
+    }
+}
+
+// ---- buttons and choices
+
+/// Opens the list of a choice, and does what is taken from it.
+priv fn App.choose(mut a: App, n: u64) needs { TyrantsWindow } {
+    let all = a.p.choices(n)
+    let now = a.p.chosen(n)
+    let text: Vec<str> = []
+    for i in 0..all.len() { text.push(all[i].1.clone()) }
+    let q = a.p.nodes[n]
+    let i = TyrantsWindow.choose(std.bytes.of_str(std.text.join(text, "\n")).view_of(), now.to_i32(), q.x, q.y, q.w)
+    a.p.down = false; if i < 0 || i.to_u64() == now || i.to_u64() >= all.len() { return }; let v = all[i.to_u64()].0.clone()
+    if q.attr("data-o") is .Some(id) {
+        a.g.choose_option(id, v, q.attr("data-seat"))
+    } else if q.attr("data-n") is .Some(id) {
+        a.g.choose_in_room(id, v, q.attr("data-i"))
+    } else if q.attr("data-s").is_some() {
+        a.g.set_pace(std.num.parse_f64(v) ?? 1.5)
+    } else if q.attr("data-w").is_some() {
+        a.g.set.reversed = v == "1"; a.g.wishes.push(.Keep)
+    }
+}
+priv fn App.click(mut a: App, n: u64) {
+    let q = a.p.nodes[n]; if q.attr("disabled").is_some() { return }; let id = q.attr("data-id") ?? ""; let tool = q.attr("data-t") ?? (q.attr("data-w") ?? "")
+    if q.attr("data-save") is .Some(s) { a.g.act_on_save(s, id) } else if q.attr("data-submit") is .Some(s) { a.submit(s) }
+    else if q.attr("data-f") is .Some(s) { if tyrants.sim.FactionId.from_str(s) is .Some(f) { a.g.set.play.faction = f }; a.g.play("click") }
+    else if q.attr("data-line") is .Some(s) { a.g.line = match s { "army" => .Army, "workers" => .Workers, _ => .Score } }
+    else if q.attr("data-pace") is .Some(s) { a.g.show.pacer.mode = std.num.parse_f64(s) ?? 0.0; a.g.play("click") }
+    else if tool.len() > 0 {
+        a.g.play("click")
+        match tool {
+            "chat" => a.g.talk()
+            "tree" => a.g.open(.Tree)
+            "pause" => a.g.toggle_pause()
+            "help" => a.g.open(.Help)
+            "eye" => a.g.show_panels(false)
+            _ => a.g.open(.Menu)
+        }
+    }
+    else if q.attr("data-hide").is_some() { a.g.no_advice = true } else if q.id == "idle" { a.g.work_open = !a.g.work_open }
+    else if q.attr("data-n") is .Some(s) {
+        a.g.act_with_friends(s, std.num.parse_u64(q.attr("data-i") ?? "") ?? 0, q.attr("data-code") ?? "")
+    } else if q.attr("data-a") is .Some(s) {
+        a.g.act(s)
+    }
+}
+/// Cancels what waits at this place of the queue.
+priv fn Game.cancel_job(mut g: Game, place: u64) {
+    if g.sel.len() > 0 && g.w.bld_idx(g.sel[0]) is .Some(k) && place < g.w.blds[k].q.len() {
+        let building = g.sel[0]
+        let (unit, tech): (Option<tyrants.sim.UnitId>, Option<tyrants.sim.TechId>) = match g.w.blds[k].q[place] {
+            .Unit { id, .. } => (.Some(id), .None)
+            .Tech { id, .. } => (.None, .Some(id))
+        }
+        let _ = g.cmd(.Cancel { building, place: place.to_i32(), unit, tech })
+    }; g.play("click")
+}
+priv fn Game.stop_repeat(mut g: Game) {
+    let mine = g.my_buildings(); if mine.len() > 0 && g.w.bld_idx(mine[0]) is .Some(k) && g.w.blds[k].rep is .Some(u) { g.keep_training(u, false) }
+}
+/// A click in a mixed selection: only this one, with Shift all but this one, with Ctrl all of its kind.
+priv fn Game.narrow(mut g: Game, id: i32, m: Mods) {
+    if m.shift { g.unselect(id); return }; if !m.ctrl && !m.meta { g.sel = [id]; return }
+    let o: Vec<i32> = []; if thing(g.w, id) is .Some(t) { for i in g.sel { if thing(g.w, i) is .Some(q) && g.alike(q, t) { o.push(i) } } }; g.sel = o
+}
+/// Free villagers gather this first, or what is needed most when they do so already.
+priv fn Game.press_resource(mut g: Game, k: str) {
+    let i: u64 = match k { "f" => 1, "w" => 2, "g" => 3, "s" => 4, _ => return }
+    if g.focus().is_none() { return }
+    g.choose_work(if g.work_now() == i { 0 } else { i })
+}
+
+// ---- the keyboard
+
+priv fn App.key(mut a: App, i: Input) needs { TyrantsWindow } {
+    let c = i.text; if a.g.field != .None && a.key_in_field(i) { return }
+    if !a.g.battle() || a.g.dialog != .None {
+        let all = a.p.buttons(); let k: Option<u64> = .None; for j in 0..all.len() { if a.p.sign(all[j]) == a.h.at { k = .Some(j) } }
+        if c == "Tab" && all.len() > 0 {
+            a.leave_field()
+            let n = all.len()
+            let j = match k { .None => if i.mods.shift { n - 1 } else { 0 }, .Some(j) => if i.mods.shift { (j + n - 1) % n } else { (j + 1) % n } }
+            a.h.at = a.p.sign(all[j])
+            if a.p.nodes[all[j]].attr("data-field") is .Some(f) { a.enter_field(f); a.g.picked = a.g.typed.len() > 0 }
+            return
+        }
+        if c is "Enter" | "NumpadEnter" | "Space" && i.n == 0 && k is .Some(j) {
+            if a.p.nodes[all[j]].tag == "select" { a.choose(all[j]) } else { a.click(all[j]) }; return
+        }
+    }
+    a.g.key(i)
+}
+/// The longest text for each field.
+priv fn room_for(f: Field) -> u64 { match f { .Name => LONGEST, .Code => 300, .Chat => 200, _ => LONGEST_NAME } }
+priv fn App.type_in(mut a: App, s: str) {
+    if a.g.field == .None { return }
+    if a.g.picked && s.len() > 0 { a.g.typed = ""; a.g.picked = false }
+    let n: u64 = 0
+    for _c in a.g.typed.chars() { n += 1 }
+    for c in s.chars() { if c >= 32 && c != 127 && !(c >= 0xf700 && c <= 0xf8ff) && n < room_for(a.g.field) { std.text.push_char(mut a.g.typed, c); n += 1 } }
+}
+priv fn App.enter_field(mut a: App, f: str) {
+    let to: Field = match f { "name" => .Name, "code" => .Code, "chat" => .Chat, "save" => .Save, _ => .Rename }
+    if a.g.field == to { return }
+    a.leave_field()
+    a.g.field = to
+    a.g.picked = false
+    a.g.keys = []
+    if to == .Name { a.g.typed = a.g.set.name.clone() } else if to == .Code { a.g.typed = a.g.code.clone() }
+}
+/// The player goes on to something else: what was typed counts.
+priv fn App.leave_field(mut a: App) {
+    match a.g.field { .Name => { let s = a.g.typed.clone(); a.g.rename_me(s) }, .Code => a.g.code = a.g.typed.clone(), _ => {} }
+    a.g.field = .None
+    a.g.picked = false
+}
+/// A key while something is typed. False when it means what it always does.
+priv fn App.key_in_field(mut a: App, i: Input) -> bool needs { TyrantsWindow } {
+    let c = i.text; match c {
+        "Backspace" => {
+            let s = a.g.typed.clone()
+            if s.len() > 0 {
+                a.g.typed = if a.g.picked || i.mods.meta || i.mods.alt { "" } else { s[0..s.floor_char_boundary(s.len() - 1)].clone() }; a.g.picked = false
+            }
+            true
+        }
+        "KeyA" => { if i.mods.meta || i.mods.ctrl { a.g.picked = a.g.typed.len() > 0 }; true }
+        "KeyC" | "KeyX" => {
+            if a.g.picked && (i.mods.meta || i.mods.ctrl) {
+                TyrantsWindow.copy(std.bytes.of_str(a.g.typed).view_of()); if c == "KeyX" { a.g.typed = ""; a.g.picked = false }
+            }
+            true
+        }
+        "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Home" | "End" => { a.g.picked = false; true }
+        "Enter" | "NumpadEnter" => {
+            match a.g.field {
+                .Name => a.leave_field()
+                .Code => a.submit("code")
+                .Save => a.submit("save")
+                .Rename => if a.g.saves.asks is .Some(q) { let id = q.0.clone(); a.g.act_on_save("name", id) }
+                _ => { let s = a.g.typed.trim().clone(); if s.len() > 0 { a.g.net.order("say", "[${quoted(s)}]") }; a.g.field = .None }
+            }
+            true
+        }
+        "KeyV" => {
+            if i.mods.meta || i.mods.ctrl {
+                let s: Vec<u8> = Vec.filled(4096, 0u8)
+                let n = TyrantsWindow.paste(mut s)
+                if n <= 4096 { s.truncate(n); a.type_in((std.text.from_utf8(s) ?? "").replace("\n", " ")) }
+            }
+            true
+        }
+        "Escape" => { if a.g.field == .Chat { a.g.field = .None; return true }; false }
+        "Tab" | "F8" => false, _ => true
+    }
+}
+/// Enter in a field, or the button beside it.
+priv fn App.submit(mut a: App, what: str) {
+    if what == "save" { a.g.play("click"); a.g.wishes.push(.Hand(a.g.typed.clone())) } else {
+        if a.g.field == .Code { a.g.code = a.g.typed.clone() }; let c = a.g.code.clone(); a.g.field = .None; a.g.join(c)
+    }
+}

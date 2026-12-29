@@ -1,0 +1,304 @@
+/// The orders of the player: choosing units and buildings, what a click means for them, and where a new building goes.
+namespace tyrants.client
+
+/// Most units one selection holds.
+const MOST_SEL: u64 = 80
+/// Seconds a call may take to come back from the others in a match.
+const ECHO: f64 = 3.0
+const RED: str = "#ff5a43"
+const GREEN: str = "#7dff8e"
+const YELLOW: str = "#ffe27a"
+
+/// Something of the battle, with where it stands. `kind` is 0 for units, 1 for buildings, 2 for the rest.
+@derive(Copy)
+pub struct Thing { pub id: i32, pub kind: u8, pub owner: i32, pub x: f64, pub z: f64, pub k: u64 }
+pub fn thing(w: tyrants.sim.World, id: i32) -> Option<Thing> {
+    match w.get_ref(id) {
+        .Some(.Unit(i)) => {
+            let u = w.units[i]; if u.dead || u.inside != 0 { .None } else { .Some(Thing { id, kind: 0, owner: u.owner, x: u.x, z: u.z, k: i }) }
+        }
+        .Some(.Building(i)) => { let b = w.blds[i]; if b.dead { .None } else { .Some(Thing { id, kind: 1, owner: b.owner, x: b.x, z: b.z, k: i }) } }
+        .Some(.Resource(i)) => { let r = w.ress[i]; if r.dead { .None } else { .Some(Thing { id, kind: 2, owner: 0, x: r.x, z: r.z, k: i }) } }
+        .None => .None
+    }
+}
+priv fn same_type(w: tyrants.sim.World, a: Thing, b: Thing) -> bool {
+    a.kind == b.kind && (if a.kind == 0 { w.units[a.k].type_id == w.units[b.k].type_id } else if a.kind == 1 { w.blds[a.k].type_id == w.blds[b.k].type_id } else { w.ress[a.k].type_id == w.ress[b.k].type_id })
+}
+/// Everything at this spot, what a click takes first at the front.
+pub fn Game.all_at(mut g: Game, x: f64, y: f64) -> Vec<i32> needs { TyrantsGfx } {
+    let o: Vec<i32> = []; for i in g.v.under(g.w, x, y, 12.0) { let id = g.v.shown[i].id; if thing(g.w, id).is_some() { o.push(id) } }; o
+}
+priv fn Game.villager_in(g: Game, us: [i32]) -> bool {
+    for i in us { if g.w.unit_idx(i) is .Some(k) && g.w.units[k].type_id == .Villager { return true } }; false
+}
+/// The army leaves out workers, animals, and soldiers inside something.
+priv fn Game.mine(g: Game, soldiers: bool, idle: bool) -> Vec<i32> {
+    let o: Vec<i32> = []
+    for i in 0..g.w.units.len() {
+        let u = g.w.units[i]
+        if u.owner == g.me && !u.dead && u.inside == 0 && (!idle || u.ord is .None) && (if soldiers { !is_worker(u.type_id) && tyrants.sim.unit_cat(u.type_id) != .Animal } else { is_worker(u.type_id) }) {
+            o.push(u.id)
+        }
+    }
+    o
+}
+
+// ---- choosing
+
+pub fn Game.choose(mut g: Game, ids: [i32], add: bool = false) {
+    if !add { g.sel = [] }; let new: Vec<i32> = []; for i in ids { new.push(i); if !g.sel.contains(i) { g.sel.push(i) } }
+    if !add || !g.villager_in(g.sel) { g.menu = .None }; g.mode = .None; if new.len() > 0 { g.voice(new[0], true) }
+}
+/// How a unit answers when it is chosen or sent somewhere.
+pub fn Game.voice(mut g: Game, id: i32, chosen: bool = false) {
+    let .Some(t) = thing(g.w, id) else { return }; if t.kind != 0 { if chosen { g.play("click") }; return }
+    let u = g.w.units[t.k].type_id; let pan = screen_at(g.v.cam, t.x, 0.0, t.z).0 / g.v.cam.w * 1.4 - 0.7; let cat = tyrants.sim.unit_cat(u)
+    if tyrants.sim.unit_domain(u) == .Air { g.play("ptero", pan) }
+    else if u is .TyrantRider | .BoneTyrant | .RiverReaper | .SiegeWarden | .MarshRanger | .Powderback | .Breacher | .Spinethrower { g.play("roar", pan) }
+    else if cat == .Cavalry || u == .DuneRunner || cat == .Animal { g.play("raptor", pan) }
+    else if t.owner == g.me { g.play(if cat is .Villager | .Ship { "wood" } else if cat == .Monk { "chant" } else { "steel" }, pan) }
+}
+/// The one after the selected one, in a circle.
+priv fn Game.next_of(mut g: Game, all: [i32]) {
+    if all.len() == 0 { return }; let k: u64 = 0; for i in 0..all.len() { if g.sel.contains(all[i]) { k = (i + 1) % all.len(); break } }
+    let id = all[k]; g.choose([id]); if thing(g.w, id) is .Some(t) { g.look_at(t.x, t.z) }
+}
+/// The next villager, or soldier, with nothing to do. Or with Shift or Ctrl all of them.
+pub fn Game.select_idle(mut g: Game, soldiers: bool, m: Mods) {
+    let L = g.mine(soldiers, true); if L.len() == 0 { return }; if m.shift || m.ctrl { L.truncate(MOST_SEL); g.choose(L) } else { g.next_of(L) }
+}
+pub fn Game.select_army(mut g: Game) { let L = g.mine(true, false); g.choose(L) }
+/// All buildings of these kinds, or only the next one, where the map goes too.
+pub fn Game.select_every(mut g: Game, types: [tyrants.sim.BuildingId], next: bool) {
+    let L: Vec<i32> = []
+    for i in 0..g.w.blds.len() {
+        let b = g.w.blds[i]
+        if b.owner == g.me && b.done && !b.dead && (for k in 0..types.len() { if types[k] == b.type_id { break true } } else { false }) { L.push(b.id) }
+    }
+    if L.len() == 0 { g.say("You have no ${tyrants.sim.building_def(types[0]).name}.", "no") } else if next { g.next_of(L) } else { g.choose(L) }
+}
+/// Everyone whose body touches the box, also those hidden behind a building. Villagers and soldiers come together; Alt leaves the villagers out.
+pub fn Game.select_box(mut g: Game, d: Drag, m: Mods) {
+    let add = m.adds(); let war = m.alt
+    let l = std.f64.min(d.x0, d.x1)
+    let r = std.f64.max(d.x0, d.x1)
+    let t = std.f64.min(d.y0, d.y1)
+    let b = std.f64.max(d.y0, d.y1)
+    let all: Vec<i32> = []
+    let men: Vec<i32> = []
+    let army: Vec<i32> = []
+    for i in 0..g.v.shown.len() {
+        let q = g.v.shown[i]; let .Some(e) = thing(g.w, q.id) else { continue }; if e.kind != 0 || e.owner != g.me { continue }
+        let at = screen_at(g.v.cam, q.x, q.y, q.z)
+        let head = screen_at(g.v.cam, q.x, q.y + q.h, q.z).1
+        let k = std.f64.max(7.0, q.r * 50.0 * g.v.cam.zoom)
+        if !(at.0 + k > l && at.0 - k < r && at.1 > t && head < b) { continue }
+        let u = g.w.units[e.k].type_id; all.push(q.id); if tyrants.sim.unit_cat(u) != .Animal { men.push(q.id); if !is_worker(u) { army.push(q.id) } }
+    }
+    let out = if war && army.len() > 0 { army } else if men.len() > 0 { men } else { all }
+    out.truncate(MOST_SEL)
+    if out.len() > 0 || !add { g.choose(out, add && out.len() > 0) }
+}
+/// All of one kind on the screen, not counting what the panels cover.
+pub fn Game.select_alike(mut g: Game, id: i32, add: bool) {
+    let .Some(t) = thing(g.w, id) else { return }; let out: Vec<i32> = []
+    for i in 0..g.v.shown.len() {
+        let q = g.v.shown[i]
+        let .Some(e) = thing(g.w, q.id) else { continue }
+        if e.owner != g.me || !same_type(g.w, t, e) { continue }
+        let at = screen_at(g.v.cam, q.x, q.y + q.h * 0.4, q.z)
+        if at.0 > 0.0 && at.0 < g.v.cam.w && at.1 > 34.0 && at.1 < g.v.cam.h - 196.0 { out.push(q.id) }
+    }
+    g.choose(out, add)
+}
+
+// ---- what an order means
+
+/// What an order at this thing would be: "move" when there is nothing to do with it.
+pub fn Game.would_be(mut g: Game, t: Thing) -> str {
+    let us = g.my_units(); if us.len() == 0 { return "move" }
+    if g.w.exec(g.me, .Smart { units: us, x: t.x, z: t.z, target: .Some(t.id), form: .Some(g.form), queue: false, into: g.mode == .Garrison }, true) is .Msg(k) {
+        k
+    } else {
+        "move"
+    }
+}
+/// What an order at this spot is about. One of your own people must not shield an enemy tower, and a wall not the building site behind it:
+/// when the first thing is your own and there is nothing to do with it, the next one counts.
+pub fn Game.aim_at(mut g: Game, x: f64, y: f64) -> i32 needs { TyrantsGfx } {
+    let all = g.all_at(x, y); if all.len() == 0 { return 0 }; let .Some(t) = thing(g.w, all[0]) else { return 0 }
+    if t.kind == 2 || g.w.foe(g.me, t.owner) || g.would_be(t) != "move" { return t.id }
+    for i in all {
+        let .Some(e) = thing(g.w, i) else { continue }
+        if (if t.kind == 0 { e.kind != 0 || g.w.foe(g.me, e.owner) } else { e.kind == 1 && e.owner == g.me && !g.w.blds[e.k].done }) { return i }
+    }
+    if t.kind == 0 { 0 } else { t.id }
+}
+pub fn Game.give_order(mut g: Game, x: f64, z: f64, target: i32, queue: bool) {
+    let us = g.my_units(); let bs = g.my_buildings(); let t = thing(g.w, target); let on: Option<i32> = if t is .Some(q) { .Some(q.id) } else { .None }
+    if us.len() == 0 {
+        if bs.len() == 0 { g.mode = .None } else { let _ = g.cmd(.Rally { buildings: bs, x, z, target: on }); g.mark(x, z, YELLOW); g.play("order") }; return
+    }
+    if g.mode is .Amove | .Patrol {
+        if g.mode == .Amove && t is .Some(q) && q.owner != 0 && g.w.foe(g.me, q.owner) {
+            let _ = g.cmd(.Smart { units: us, x, z, target: on, form: .Some(g.form), queue, into: false })
+        }
+        else { let _ = g.cmd(.Move { units: us, x, z, kind: if g.mode == .Amove { .Amove } else { .Patrol }, form: .Some(g.form), queue }) }
+        g.mark(x, z, RED); g.play("order"); if !queue { g.mode = .None }; return
+    }
+    let into = g.mode == .Garrison
+    let k = if g.cmd(.Smart { units: us.clone(), x, z, target: on, form: .Some(g.form), queue, into }) is .Msg(s) { s } else { "move" }
+    if into && k != "garrison" { g.say("Choose a town center, tower, castle or transport.") }; g.mode = .None
+    if k == "refused" { return } // the news says why
+    let color = if k == "attack" || k == "convert" { RED } else if k == "move" { GREEN } else { YELLOW }
+    if t is .Some(q) && k != "move" { g.mark(q.x, q.z, color) } else { g.mark(x, z, color) }; g.play("order"); if g.dice.next() < 0.5 { g.voice(us[0]) }
+}
+/// Lines up again in the formation that was just chosen, unless they are on their way somewhere.
+pub fn Game.reform(mut g: Game) {
+    let list: Vec<i32> = []; let moving = 0i32; let x: f64 = 0.0; let z: f64 = 0.0
+    for i in g.my_units() {
+        let .Some(k) = g.w.unit_idx(i) else { continue }
+        let u = g.w.units[k]
+        if u.ord is .Some(.Move(m)) && m.kind != .Patrol { moving += 1 }
+        if u.type_id != .Villager { list.push(i); x += u.x; z += u.z }
+    }
+    if moving > 1 || list.len() < 2 { return }
+    let n = list.len().to_f64()
+    let _ = g.cmd(.Move { units: list, x: x / n, z: z / n, kind: .Move, form: .Some(g.form), queue: false })
+}
+/// Removes the first of the selection, or all of it. A finished building takes a second press.
+pub fn Game.destroy(mut g: Game, all: bool) {
+    let es: Vec<i32> = []; for i in g.sel { if !g.is_show && g.owner(i) == g.me && (all || es.len() == 0) { es.push(i) } }; if es.len() == 0 { return }
+    for i in es {
+        if g.w.bld_idx(i) is .Some(k) && g.w.blds[k].done && !tyrants.sim.bld_wall(g.w.blds[k].type_id) {
+            if !(g.sure.0 == i && g.now - g.sure.1 < 3.5) {
+                let what = tyrants.sim.building_def(g.w.blds[k].type_id).name
+                g.sure = (i, g.now)
+                g.say("Demolish the ${what}? Press again to confirm.", "no")
+                return
+            }
+            break
+        }
+    }
+    g.sure = (0, 0.0)
+    let _ = g.cmd(.Destroy { ids: es.clone() })
+    let rest: Vec<i32> = []
+    for i in g.sel { if !es.contains(i) { rest.push(i) } }
+    g.sel = rest
+}
+/// These buildings go on training this unit whenever they can, or stop.
+pub fn Game.keep_training(mut g: Game, unit: tyrants.sim.UnitId, on: bool) {
+    let bs = g.my_buildings(); if !g.attempt(.Repeat { buildings: bs, unit, on }, if on { "order" } else { "click" }) { return }
+    let name = g.w.players[g.me.to_u64()].us[unit.index()].name; g.tell(if on { "Repeat training: ${name}." } else { "Repeat training stops: ${name}." })
+}
+/// Repeat training leaves the price of the next age alone, or no longer.
+pub fn Game.save_for_age(mut g: Game, on: bool) {
+    if !g.attempt(.Save { on }, "click") { return }
+    let age = tyrants.sim.AGES[g.w.players[g.me.to_u64()].age.to_u64() + 1]
+    g.tell(if on { "Saving for the ${age}. Repeat training leaves its price alone." } else { "No longer saving for the ${age}." })
+}
+pub fn Game.ring_bell(mut g: Game) {
+    let on = g.cmd(.Bell) is .Flag(true)
+    g.play("bell")
+    g.tell(if on { "The bell rings. Villagers run for shelter." } else { "All clear. Villagers return to work." })
+}
+/// One step faster or slower.
+pub fn Game.change_pace(mut g: Game, d: i32) {
+    if g.net.on && !g.net.host { g.say("Only the host can change the speed."); return }
+    let i = 0i32
+    for k in 0..4i32 { if SPEEDS[k.to_u64()] == g.speed { i = k } }
+    let to = if i + d < 0 { 0 } else if i + d > 3 { 3 } else { i + d }
+    g.set_pace(SPEEDS[to.to_u64()]); if !g.net.on { g.tell("Game speed ${num(g.speed)}×") }
+}
+/// In a match the host's choice goes to everyone.
+pub fn Game.set_pace(mut g: Game, speed: f64) { if g.net.on { g.net.order("speed", "[${speed}]") } else { g.speed = speed; g.w.cfg.speed = .Some(speed) } }
+
+// ---- calling the allies for help
+
+/// This player still plays, and has an ally who does.
+pub fn Game.has_allies(g: Game) -> bool { !g.is_show && !g.w.players[g.me.to_u64()].dead && tyrants.sim.allies_of(g.w, g.me).len() > 0 }
+/// They are attacked, and the last call was long enough ago.
+pub fn Game.may_call(g: Game) -> bool { g.has_allies() && tyrants.sim.call_wait(g.w, g.me) <= 0.0 && tyrants.sim.raid_on(g.w, g.me).is_some() }
+pub fn Game.call_allies(mut g: Game) {
+    if !g.has_allies() || (g.net.on && g.now - g.net.called < ECHO) { return }
+    // the answers are here at once, also in a pause
+    if g.cmd(.Call) is .Msg(why) { g.say(why, "no") } else if g.net.on { g.net.called = g.now } else { g.drain() }
+}
+/// What the caller reads: one line for those who come, and one for each reason not to.
+pub fn answer_lines(answers: [tyrants.sim.CallAnswer], people: [str], names: [str]) -> Vec<str> {
+    let o: Vec<str> = []; if people.len() > 0 { o.push("${list_of(people)} ${if people.len() > 1 { "hear" } else { "hears" }} your call.") }
+    let come: Vec<str> = []; let sent = 0u64; for a in answers { if a.n > 0 { sent += 1 } }
+    for a in answers {
+        if a.n > 0 {
+            let who = names[a.p.to_u64()]
+            if come.len() == 0 {
+                come.push("${who} sends ${a.n} ${if (a.had ?? 0) > 0 && sent == 1 { "more " } else { "" }}soldiers")
+            } else {
+                come.push("${who} ${a.n}")
+            }
+        }
+    }
+    if come.len() > 0 { o.push("${list_of(come)}.") }
+    let there: Vec<str> = []
+    let n = 0i32
+    for a in answers { if a.n == 0 && (a.had ?? 0) > 0 { there.push(names[a.p.to_u64()].clone()); n += a.had ?? 0 } }
+    if n > 0 { o.push("${n} ${if n > 1 { "soldiers" } else { "soldier" }} of ${list_of(there)} ${if n > 1 { "are" } else { "is" }} already helping you.") }
+    let told: Vec<str> = []
+    for a in answers {
+        if a.n > 0 || (a.had ?? 0) > 0 { continue }
+        let why = reason(a)
+        if told.contains(why) { continue }
+        let who: Vec<str> = []
+        for b in answers { if b.n == 0 && (b.had ?? 0) == 0 && reason(b) == why { who.push(names[b.p.to_u64()].clone()) } }
+        o.push("${list_of(who)} cannot come: ${why}.")
+        told.push(why)
+    }
+    o
+}
+priv fn reason(a: tyrants.sim.CallAnswer) -> str {
+    match a.why { .Some(.Attacked) => "under attack", .Some(.Way) => "no way to get there", .Some(.Away) => "busy with an attack", _ => "too few soldiers" }
+}
+
+// ---- the spot for a new building
+
+/// Walls are drawn as a line, anything else is put down with one click.
+pub fn is_line(b: tyrants.sim.BuildingId) -> bool { tyrants.sim.bld_wall(b) && !tyrants.sim.bld_gate(b) }
+/// The tiles for the building under the pointer.
+pub fn Game.ghosts(g: Game) -> Vec<GhostPlacement> {
+    let out: Vec<GhostPlacement> = []; let .Build { what, rot, from } = g.mode else { return out }; if !g.p.inside && from is .None { return out }
+    let p = ground_at(g.v.cam, g.w.map, g.p.x, g.p.y); let w = tyrants.sim.bld_w(what); let d = tyrants.sim.bld_d(what)
+    if is_line(what) && from is .Some(a) {
+        let x1 = p.0.to_i32()
+        let z1 = p.1.to_i32()
+        let x = a.0
+        let z = a.1
+        let sx = if x1 > x { 1i32 } else if x1 < x { -1 } else { 0 }
+        let sz = if z1 > z { 1i32 } else if z1 < z { -1 } else { 0 }
+        let dx = (x1 - x) * sx; let dz = (z1 - z) * sz; let n = if dx > dz { dx } else { dz }; if n > 60 { n = 60 }; let e = 0i32
+        for i in 0..n + 1 {
+            g.ghost(mut out, what, x, z, rot)
+            if dx >= dz { x += sx; e += dz; if e * 2 >= dx && dz > 0 { e -= dx; z += sz; if i < n { g.ghost(mut out, what, x - sx, z, rot) } } }
+            else { z += sz; e += dx; if e * 2 >= dz && dx > 0 { e -= dz; x += sx; if i < n { g.ghost(mut out, what, x, z - sz, rot) } } }
+        }
+        return out
+    }
+    let half = if rot > 0 { (d, w) } else { (w, d) }
+    g.ghost(mut out, what, tyrants.sim.js_round(p.0 - half.0.to_f64() / 2.0).to_i32(), tyrants.sim.js_round(p.1 - half.1.to_f64() / 2.0).to_i32(), rot)
+    out
+}
+priv fn Game.ghost(g: Game, mut out: Vec<GhostPlacement>, what: tyrants.sim.BuildingId, x: i32, z: i32, rot: u8) {
+    out.push(GhostPlacement { type_id: what, tx: x, tz: z, rot, ok: g.w.can_place(what, x, z, rot, g.me) })
+}
+/// Orders the buildings that fit. With `keep` the player goes on placing.
+pub fn Game.put_down(mut g: Game, keep: bool) {
+    let .Build { what, rot, .. } = g.mode else { return }
+    let tiles: Vec<i32> = []
+    let list = g.ghosts()
+    if list.len() == 0 { return }
+    for q in list { if q.ok { tiles.push(q.tx); tiles.push(q.tz) } }
+    let who: Vec<i32> = []; for i in g.my_units() { if g.w.unit_idx(i) is .Some(k) && g.w.units[k].type_id == .Villager { who.push(i) } }
+    if tiles.len() == 0 { g.say(if tyrants.sim.bld_water(what) { "Docks go on a shoreline, mostly over water." } else { "There is no room there." }, "no") }
+    else if g.attempt(.Place { building: what, turned: rot, tiles, builders: who, queue: keep }, "build") && !keep { g.mode = .None; return }
+    g.mode = .Build { what, rot, from: .None }
+}

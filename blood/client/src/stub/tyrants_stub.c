@@ -1,30 +1,40 @@
-// Portable no-op stubs for Linux and Windows matching the tyrants_host_* C ABI.
-// Compiled with: -std=c23 -Wall -Wextra -Werror
-
+// Only a Mac has a window, sound and Metal for the game. Everywhere else opening fails, and nothing more is asked of it.
 #include <stdint.h>
 
-int32_t tyrants_host_play_audio(const uint8_t *path_ptr, uint64_t path_len, float volume, int32_t loop_flag) {
-    (void)path_ptr;
-    (void)path_len;
-    (void)volume;
-    (void)loop_flag;
-    return 0;
-}
-
-void tyrants_host_stop_music(void) {}
-
-void tyrants_host_set_muted(int32_t muted) {
-    (void)muted;
-}
-
-int32_t tyrants_host_poll_mouse(double *out_xyw, uint64_t xyw_len, int32_t *out_buttons, uint64_t btn_len) {
-    if (out_xyw && xyw_len >= 3uLL) {
-        out_xyw[0] = 0.0;
-        out_xyw[1] = 0.0;
-        out_xyw[2] = 0.0;
-    }
-    if (out_buttons && btn_len >= 1uLL) {
-        out_buttons[0] = 0;
-    }
-    return 0;
-}
+int32_t tyrants_window_open(void) { return 0; }
+int32_t tyrants_gfx_open(void) { return 0; }
+#define NONE(name) int64_t name(void) { return 0; }
+NONE(tyrants_gfx_bake)
+NONE(tyrants_gfx_drop_sheet)
+NONE(tyrants_gfx_drop_texture)
+NONE(tyrants_gfx_frame)
+NONE(tyrants_gfx_icon)
+NONE(tyrants_gfx_mesh)
+NONE(tyrants_gfx_read)
+NONE(tyrants_gfx_remesh)
+NONE(tyrants_gfx_repaint)
+NONE(tyrants_gfx_show)
+NONE(tyrants_gfx_texture)
+NONE(tyrants_sound_music)
+NONE(tyrants_sound_music_at)
+NONE(tyrants_sound_music_volume)
+NONE(tyrants_sound_play)
+NONE(tyrants_sound_tones)
+NONE(tyrants_text_file)
+NONE(tyrants_text_letters)
+NONE(tyrants_text_measure)
+NONE(tyrants_text_metrics)
+NONE(tyrants_text_picture)
+NONE(tyrants_text_png)
+NONE(tyrants_text_symbol)
+NONE(tyrants_window_choose)
+NONE(tyrants_window_copy)
+NONE(tyrants_window_cursor)
+NONE(tyrants_window_day)
+NONE(tyrants_window_file)
+NONE(tyrants_window_full)
+NONE(tyrants_window_is_full)
+NONE(tyrants_window_link)
+NONE(tyrants_window_next)
+NONE(tyrants_window_paste)
+NONE(tyrants_window_size)

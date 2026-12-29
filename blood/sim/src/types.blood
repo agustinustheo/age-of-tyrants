@@ -221,7 +221,7 @@ pub fn WorkEventKind.as_str(k: WorkEventKind) -> str { match k { .Gather(g) => g
 
 pub enum GameEvent {
     Hint { p: i32, what: HintKind, k: Option<ResourceKey> }
-    Gone { id: i32, res_type: ResourceType, x: f64, z: f64 }
+    Gone { id: i32, res_type: ResourceType, x: f64, z: f64, v: f64 }
     Age { p: i32, id: TechId }, Tech { p: i32, id: TechId }, Defeat { p: i32, town: bool }
     Herd { x: f64, z: f64, p: i32 }, Hold { p: i32, why: HoldReason }, Over { team: i32, why: WinReason }
     Relic { p: i32, x: f64, z: f64 }, Heal { x: f64, z: f64, id: i32 }, Chant { x: f64, z: f64, id: i32, from: i32 }

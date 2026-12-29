@@ -108,7 +108,7 @@ pub fn add_res(mut w: World, type_id: ResourceType, tx: i32, tz: i32, amt: f64, 
 
 pub fn remove_res(mut w: World, idx: u64) {
     if idx >= w.ress.len() || w.ress[idx].dead { return }
-    w.ress[idx].dead = true; let rid = w.ress[idx].id; let rtype = w.ress[idx].type_id; let rx = w.ress[idx].x; let rz = w.ress[idx].z
+    w.ress[idx].dead = true; let rid = w.ress[idx].id; let rtype = w.ress[idx].type_id; let rx = w.ress[idx].x; let rz = w.ress[idx].z; let rv = w.ress[idx].v
     w.ent_clear(rid)
     let _ = w.ress.try_remove(idx)
     for i in idx..w.ress.len() { w.ent_set(w.ress[i].id, .Resource(i)) }
@@ -117,7 +117,7 @@ pub fn remove_res(mut w: World, idx: u64) {
         let i = (js_to_i32(rz) * w.n + js_to_i32(rx)).to_u64()
         if w.occ[i] == rid { w.occ[i] = 0i32; w.nav.open(i) }
     }
-    w.ev.push(.Gone { id: rid, res_type: rtype, x: rx, z: rz })
+    w.ev.push(.Gone { id: rid, res_type: rtype, x: rx, z: rz, v: rv })
 }
 
 pub fn remove_res_by_id(mut w: World, id: i32) { if w.res_idx(id) is .Some(idx) { remove_res(mut w, idx) } }

@@ -1,0 +1,535 @@
+/// Turns a page that is laid out into the pieces that mac/gfx.m draws: colours, stone, letters, symbols, pictures, edges and shadows.
+namespace tyrants.client
+
+pub extern service TyrantsSheet {
+    fn letters(text: [u8], face: [f64], scale: f64, part: f64, sigma: f64, mut out: [f64]) -> i32 = "tyrants_text_letters"
+    fn symbol(lines: [u8], across: f64, w: f64, h: f64, sigma: f64, mut out: [f64]) -> i32 = "tyrants_text_symbol"
+    fn picture(file: [u8], mut size: [i32], mut out: [u8]) -> i32 = "tyrants_text_picture"
+    fn png(px: [u8], w: i32, h: i32, mut out: [u8]) -> u64 = "tyrants_text_png"
+}
+/// The kinds of pieces, as gfx.metal counts them.
+pub const FILL: f64 = 0.0
+pub const SHEET: f64 = 1.0
+pub const STONE: f64 = 2.0
+pub const IMAGE: f64 = 3.0
+pub const ALONG: f64 = 4.0
+pub const ROUND: f64 = 5.0
+pub const BLUR: f64 = 6.0
+pub const EDGE: f64 = 7.0
+pub const LINE: f64 = 8.0
+pub const CIRCLE: f64 = 9.0
+pub const MARK: f64 = 10.0
+pub const LAND: f64 = 11.0
+/// The shadow of the small map.
+pub const GLOOM: f64 = 12.0
+@derive(Copy)
+pub struct Area { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+pub fn Area.meet(a: Area, b: Area) -> Area {
+    let x = std.f64.max(a.x, b.x)
+    let y = std.f64.max(a.y, b.y)
+    Area { x, y, w: std.f64.max(0.0, std.f64.min(a.x + a.w, b.x + b.w) - x), h: std.f64.max(0.0, std.f64.min(a.y + a.h, b.y + b.h) - y) }
+}
+@derive(Copy)
+pub struct Pic { pub id: i32, pub w: f64, pub h: f64 }
+
+pub struct Paint {
+    pub bits: Vec<f32> = [], pub steps: Vec<i32> = [], known: Map<str, [f64; 6]> = Map.new(), pub pics: Map<str, Pic> = Map.new()
+    /// Pictures that were asked for and are not there yet.
+    pub wanted: Vec<str> = [], pub scale: f64 = 1.0, clip: Area = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, bright: f64 = 1.0, gray: f64 = 0.0, thin: f64 = 1.0,
+    apart: bool = false
+    /// The sheet began anew: everything has to be painted again.
+    pub anew: bool = false, logo: str = "", pub moving: bool = false
+}
+/// Something that lies over what is painted before it, with what it may not leave.
+@derive(Copy)
+priv struct Over { z: i64, n: u64, clip: Area }
+
+pub const CLEAR: Rgba = Rgba { r: 0, g: 0, b: 0, a: 0 }
+priv fn is_clear(c: Rgba) -> bool { c.a == 0 }
+
+/// Adds one piece, in pixels of the window.
+pub fn Paint.add(mut t: Paint, kind: f64, at: Area, a: Rgba, b: Rgba, own: [f64; 4], soft: f64 = 0.0, pic: i32 = -1) {
+    if (at.w <= 0.0 || at.h <= 0.0) && kind != MARK { return }
+    let c = t.clip
+    let k = t.thin / 255.0
+    let q: [f64; 24] = [
+        at.x, at.y, at.w, at.h, c.x, c.y, c.x + c.w, c.y + c.h, a.r.to_f64() / 255.0, a.g.to_f64() / 255.0, a.b.to_f64() / 255.0, a.a.to_f64() * k,
+        b.r.to_f64() / 255.0, b.g.to_f64() / 255.0, b.b.to_f64() / 255.0, b.a.to_f64() * k, own[0], own[1], own[2], own[3], kind, soft, t.bright, t.gray
+    ]
+    let n = (t.bits.len() / 24).to_i32(); for v in q { t.bits.push(v.to_f32()) }
+    let s = t.steps.len()
+    if s >= 4 && t.steps[s - 4] == 0 && (pic < 0 || t.steps[s - 1] < 0 || t.steps[s - 1] == pic) {
+        t.steps[s - 2] += 1; if pic >= 0 { t.steps[s - 1] = pic }
+    } else {
+        t.steps.push(0); t.steps.push(n); t.steps.push(1); t.steps.push(pic)
+    }
+}
+pub fn Paint.fill(mut t: Paint, at: Area, c: Rgba, round: f64 = 0.0) { if !is_clear(c) { t.add(FILL, at, c, CLEAR, [0.0, 0.0, 0.0, 0.0], round) } }
+priv fn Paint.step(mut t: Paint, k: i32, n: i32) { t.steps.push(k); t.steps.push(0); t.steps.push(n); t.steps.push(0) }
+/// This part of the page in whole pixels.
+pub fn Paint.whole(t: Paint, x: f64, y: f64, w: f64, h: f64) -> Area {
+    let a = std.f64.round(x * t.scale)
+    let b = std.f64.round(y * t.scale)
+    Area { x: a, y: b, w: std.f64.round((x + w) * t.scale) - a, h: std.f64.round((y + h) * t.scale) - b }
+}
+
+// ---- letters and symbols
+
+/// Draws letters from (x, y) on, in pixels, where y is the line they stand on.
+pub fn Paint.letters(mut t: Paint, s: str, f: Face, x: f64, y: f64, c: Rgba, sigma: f64 = 0.0) needs { TyrantsSheet } {
+    let part = std.f64.round((x - std.f64.floor(x)) * 4.0) / 4.0
+    let key = "${s}|${f.size}|${f.weight}|${f.gap}|${f.head}${f.slant}${f.even}${f.lining}|${part}|${sigma}"
+    let q = t.known.lookup(key) ?? { let n = f.numbers(); let o: [f64; 6] = [0.0; 6]; if TyrantsSheet.letters(std.bytes.of_str(s).view_of(), n[0..], t.scale, part, sigma, mut o) == 0 { t.restart() }; t.known.insert(move key, o); o }
+    t.add(SHEET, Area { x: std.f64.floor(x) - q[4], y: std.f64.round(y) - q[5], w: q[2], h: q[3] }, c, CLEAR, [q[0], q[1], 0.0, 0.0])
+}
+priv fn Paint.restart(mut t: Paint) { t.known = Map.new(); t.anew = true }
+/// Draws a symbol: lines for mac/text.m, which say how wide the drawing is.
+pub fn Paint.symbol(mut t: Paint, lines: str, across: f64, at: Area, c: Rgba, sigma: f64 = 0.0) needs { TyrantsSheet } {
+    let key = "${lines}|${at.w}|${at.h}|${sigma}"
+    let q = t.known.lookup(key) ?? { let o: [f64; 6] = [0.0; 6]; if TyrantsSheet.symbol(std.bytes.of_str(lines).view_of(), across, at.w, at.h, sigma, mut o) == 0 { t.restart() }; t.known.insert(move key, o); o }
+    t.add(SHEET, Area { x: at.x - q[4], y: at.y - q[5], w: q[2], h: q[3] }, c, CLEAR, [q[0], q[1], 0.0, 0.0])
+}
+priv fn css(c: Rgba) -> str { "rgba(${c.r},${c.g},${c.b},${c.a.to_f64() / 255.0})" }
+/// The lines of an `<svg>`: fill, line, width and path of each part.
+priv fn Page.lines_of(p: Page, n: u64, ink: str, mut out: str) {
+    for i in 0..p.nodes[n].kids.len() {
+        let k = p.nodes[n].kids[i]; if p.nodes[k].tag != "path" { continue }
+        let f = p.nodes[k].attr("fill") ?? "#000"; let s = p.nodes[k].attr("stroke") ?? "none"; let d = p.nodes[k].attr("d") ?? ""
+        out.push("${if f == "currentColor" { ink } else { f.clone() }}|${if s == "currentColor" { ink } else { s.clone() }}|${p.nodes[k].attr("stroke-width") ?? "1"}|${d.replace("\n", " ")}\n")
+    }
+}
+/// The picture of the title, from the drawing that the page of the web client shows in its tab.
+pub fn read_logo(svg: str) -> str {
+    let p = Page { w: 0.0, h: 0.0, nodes: read_markup(svg) }
+    let o = "#a32c1e|none|1|M19 0H81A19 19 0 0 1 100 19V81A19 19 0 0 1 81 100H19A19 19 0 0 1 0 81V19A19 19 0 0 1 19 0Z\n"
+    for i in 0..p.nodes.len() {
+        if p.nodes[i].id == "large" { for j in 0..p.nodes[i].kids.len() { let k = p.nodes[i].kids[j]; if p.nodes[k].tag == "path" { o.push("#fff1d5|none|1|${(p.nodes[k].attr("d") ?? "").replace("\n", " ")}|odd\n") } } }
+    }
+    o
+}
+pub fn Paint.with_logo(mut t: Paint, svg: str) { t.logo = read_logo(svg) }
+
+// ---- the page
+
+/// Paints the whole page anew.
+pub fn Page.paint(mut p: Page, mut t: Paint) needs { TyrantsText, TyrantsSheet } {
+    for _k in 0..2u64 {
+        t.begin(p.w, p.h); t.wanted.clear(); t.moving = false; p.seen.clear(); if p.nodes.len() > 0 { p.stack(mut t, 0) }; if !t.anew { return }
+    }
+}
+/// A window whose pixels are of another size: letters have to be drawn anew.
+pub fn Paint.rescale(mut t: Paint, k: f64) { if t.scale != k { t.scale = k; t.known = Map.new() } }
+/// Forgets the pieces, and starts on a window of this size.
+pub fn Paint.begin(mut t: Paint, w: f64, h: f64) {
+    t.anew = false
+    t.bits.clear()
+    t.steps.clear()
+    t.clip = Area { x: 0.0, y: 0.0, w: std.f64.round(w * t.scale), h: std.f64.round(h * t.scale) }
+    t.bright = 1.0
+    t.gray = 0.0
+    t.thin = 1.0
+    t.apart = false
+}
+/// Paints an element, and then what lies over it.
+priv fn Page.stack(mut p: Page, mut t: Paint, n: u64) needs { TyrantsText, TyrantsSheet } {
+    let over: Vec<Over> = []; p.draw(mut t, n, mut over, true); let clip = t.clip
+    for o in mut over { o.z = o.z * 100000 + o.n.to_i64() }; over.sort_by_key { o => o.z }
+    for o in over { t.clip = o.clip; p.stack(mut t, o.n) }; t.clip = clip
+}
+/// How strong something is that fades or rises, `age` seconds after it came.
+priv fn moved(s: Style, age: f64) -> f64 {
+    if s.anim.len() == 0 || s.anim.starts_with("none") { return 1.0 }
+    let q = split_spaces(s.anim)
+    let long = std.num.parse_f64((if q.len() > 1 { q[1].clone() } else { "1s" }).replace("s", "")) ?? 1.0
+    let k = std.f64.clamp(age / long, 0.0, 1.0)
+    if q[0] == "fade" { if k < 0.8 { 1.0 } else { 1.0 - ease((k - 0.8) * 5.0) } } else if q[0] == "rise" { ease(k) } else { 1.0 }
+}
+priv fn ease(k: f64) -> f64 {
+    let t = k
+    for _i in 0..8u64 { let x = 3.0 * (1.0 - t) * (1.0 - t) * t * 0.25 + 3.0 * (1.0 - t) * t * t * 0.25 + t * t * t; t = std.f64.clamp(t + (k - x), 0.0, 1.0) }
+    3.0 * (1.0 - t) * (1.0 - t) * t * 0.1 + 3.0 * (1.0 - t) * t * t + t * t * t
+}
+
+const GLOW: Rgba = Rgba { r: 255, g: 90, b: 67, a: 255 }
+priv fn mixed(u: u8, v: u8, k: f64) -> u8 { std.f64.round(u.to_f64() * (1.0 - k) + v.to_f64() * k).to_u8() }
+priv fn between(a: Rgba, b: Rgba, k: f64) -> Rgba {
+    let q = b.a.to_f64() * k
+    let m = q / std.f64.max(a.a.to_f64() * (1.0 - k) + q, 0.001)
+    Rgba { r: mixed(a.r, b.r, m), g: mixed(a.g, b.g, m), b: mixed(a.b, b.b, m), a: mixed(a.a, b.a, k) }
+}
+/// Paints an element without what lies over it: that is added to `over`. One that is painted for itself may be thin.
+priv fn Page.draw(mut p: Page, mut t: Paint, n: u64, mut over: Vec<Over>, alone: bool) needs { TyrantsText, TyrantsSheet } {
+    if !p.nodes[n].shown { return }
+    let st = p.nodes[n].style
+    if !alone && (p.styles[st].stands != .Static || p.styles[st].opacity < 1.0) { over.push(Over { z: p.styles[st].z, n, clip: t.clip }); return }
+    let age = p.now - (std.num.parse_f64(p.nodes[n].attr("data-born") ?? "-9") ?? -9.0)
+    let thin = p.styles[st].opacity * moved(p.styles[st], age)
+    if p.styles[st].anim.len() > 0 { t.moving = true }
+    if thin <= 0.0 { return }
+    let was = (t.bright, t.gray, t.thin, t.clip, t.apart); t.bright *= p.styles[st].bright; t.gray = std.f64.max(t.gray, p.styles[st].gray)
+    let group = thin < 1.0 && !t.apart && t.thin == 1.0; if group { t.apart = true; t.step(1, 0) } else { t.thin *= thin }
+    p.dress(mut t, n)
+    let e = p.styles[st].edge; let x = p.nodes[n].x; let y = p.nodes[n].y - p.nodes[n].scroll
+    if p.styles[st].clips { t.clip = t.clip.meet(t.whole(p.nodes[n].x + e[3], p.nodes[n].y + e[0], p.nodes[n].w - e[1] - e[3], p.nodes[n].h - e[0] - e[2])) }
+    if p.styles[st].list && p.nodes[n].tag == "li" && p.nodes[n].lines.len() > 0 {
+        let f = p.styles[st].face
+        let up = p.reach(f).0 * t.scale
+        let far = std.f64.floor(up * 2.0 / 3.0)
+        let d = std.f64.floor((far + 1.0) / 2.0)
+        t.fill(
+            Area {
+                x: std.f64.round(x * t.scale) - far - 7.0, y: std.f64.round((p.nodes[n].lines[0].y + y) * t.scale) + std.f64.floor(3.0 * (up - far) / 2.0), w: d,
+                h: d
+            },
+            p.styles[st].color, d / 2.0
+        )
+    }
+    if p.nodes[n].boxes.len() > 0 {
+        let b = p.nodes[n].boxes.clone(); for k in b { p.draw(mut t, k, mut over, false) }
+    } else {
+        p.draw_line(mut t, n, mut over); p.write(mut t, n, x, y)
+    }
+    for i in 0..p.nodes[n].loose.len() {
+        let k = p.nodes[n].loose[i]
+        if p.nodes[k].shown {
+            over.push(Over {
+                z: p.styles[p.nodes[k].style].z, n: k,
+                clip: if p.styles[p.nodes[k].style].stands == .Fixed { Area { x: 0.0, y: 0.0, w: p.w * t.scale, h: p.h * t.scale } } else { t.clip }
+            })
+        }
+    }
+    if group {
+        if over.len() > 0 { let mine = std.mem.replace(mut over, []); for o in mine { t.clip = o.clip; p.stack(mut t, o.n) } }
+        t.step(2, std.f64.round(thin * 1000.0).to_i32())
+    }
+    t.bright = was.0; t.gray = was.1; t.thin = was.2; t.clip = was.3; t.apart = was.4
+}
+/// What stands in the lines of a block, but not its letters.
+priv fn Page.draw_line(mut p: Page, mut t: Paint, n: u64, mut over: Vec<Over>) needs { TyrantsText, TyrantsSheet } {
+    let kids: Vec<u64> = []; p.kids_of(n, mut kids)
+    for k in kids {
+        if p.nodes[k].tag.len() == 0 { continue }
+        let s = p.styles[p.nodes[k].style]
+        if s.stands == .Absolute || s.stands == .Fixed { continue }
+        if s.shows == .Inline { if p.nodes[k].tag != "br" { p.dress(mut t, k); p.draw_line(mut t, k, mut over) } } else { p.draw(mut t, k, mut over, false) }
+    }
+}
+/// The letters of a block.
+priv fn Page.write(mut p: Page, mut t: Paint, n: u64, x: f64, y: f64) needs { TyrantsText, TyrantsSheet } {
+    let k = t.scale
+    for i in 0..p.nodes[n].lines.len() {
+        let l = p.nodes[n].lines[i].clone()
+        let s = l.style
+        let f = p.styles[s].face
+        let r = p.reach(f)
+        let ax = (x + l.x) * k
+        let ay = std.f64.round((y + l.y + r.0) * k)
+        if ay + (r.1 + 40.0) * k < t.clip.y || ay - (r.0 + 40.0) * k > t.clip.y + t.clip.h { continue }
+        let c = p.styles[s].color
+        let shades = p.styles[s].shadow.clone()
+        let j = shades.len()
+        while j > 0 { j -= 1; let d = shades[j]; t.letters(l.text, f, ax + d.x * k, ay + d.y * k, d.color, d.blur * k / 2.0) }
+        t.letters(l.text, f, ax, ay, c)
+        let of = p.styles[p.nodes[p.nodes[l.of].up].style]; let thick = std.f64.max(1.0, std.f64.floor(f.size * k / 10.0))
+        if of.under || p.styles[s].under {
+            t.fill(Area { x: std.f64.round(ax), y: ay + std.f64.ceil(f.size * k / 20.0), w: std.f64.round(ax + l.w * k) - std.f64.round(ax), h: thick }, c)
+        }
+        if of.strike {
+            t.fill(Area { x: std.f64.round(ax), y: ay - std.f64.round(f.size * k * 0.28), w: std.f64.round(ax + l.w * k) - std.f64.round(ax), h: thick }, c)
+        }
+    }
+}
+/// Everything of an element but its contents: shadow, ground, edges, and what a picture or a field shows.
+priv fn Page.dress(mut p: Page, mut t: Paint, n: u64) needs { TyrantsText, TyrantsSheet } {
+    let st = p.nodes[n].style
+    let k = t.scale
+    let at = t.whole(p.nodes[n].x, p.nodes[n].y, p.nodes[n].w, p.nodes[n].h)
+    let e: [f64; 4] = [0.0; 4]
+    for i in 0..4u64 { let w = p.styles[st].edge[i]; e[i] = if w > 0.0 { std.f64.max(1.0, std.f64.floor(w * k)) } else { 0.0 } }
+    let port = Area { x: t.clip.x / k, y: t.clip.y / k, w: t.clip.w / k, h: t.clip.h / k }
+    let q = p.nodes[n]
+    let of = if q.w > 0.0 { Area { x: q.x, y: q.y, w: q.w, h: q.h } } else { Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    p.seen.push((n, of.meet(port)))
+    let pad = Area { x: at.x + e[3], y: at.y + e[0], w: at.w - e[1] - e[3], h: at.h - e[0] - e[2] }
+    let round = if p.styles[st].round > 0.0 {
+        std.f64.min(std.f64.min(at.w, at.h) / 2.0, if p.styles[st].round > 1.0 { p.styles[st].round * k } else { 1e9 })
+    } else {
+        0.0
+    }
+    // the two that swell and ebb each second: `calling` and `pulse`
+    let glows = p.styles[st].anim.starts_with("calling")
+    let calls = glows || p.styles[st].anim.starts_with("pulse")
+    let beat = if p.now % 1.0 < 0.5 { ease(p.now % 1.0 * 2.0) } else { 1.0 - ease(p.now % 1.0 * 2.0 - 1.0) }
+    let boxes = p.styles[st].boxes.clone()
+    if glows { boxes.push(Shade { x: 0.0, y: 0.0, blur: 12.0 * beat, grow: 3.0 * beat, color: between(CLEAR, GLOW, beat), inside: false }) }
+    let j = boxes.len()
+    while j > 0 {
+        j -= 1; let d = boxes[j]; if d.inside { continue }
+        let b = Area { x: at.x + (d.x - d.grow) * k, y: at.y + (d.y - d.grow) * k, w: at.w + 2.0 * d.grow * k, h: at.h + 2.0 * d.grow * k }
+        let s = std.f64.max(0.02, d.blur * k / 2.0)
+        let r = std.f64.ceil(s * 3.0)
+        t.shade(Area { x: b.x - r, y: b.y - r, w: b.w + 2.0 * r, h: b.h + 2.0 * r }, d.color, b, s, at)
+    }
+    let fill = p.styles[st].fill
+    let behind = p.styles[st].behind.view_of()
+    let grain = false
+    for i in 0..behind.len() { if behind[i] is .Grain { grain = true } }
+    if calls { fill = between(fill, if glows { GLOW } else { Rgba { r: 122, g: 28, b: 16, a: 255 } }, beat) }
+    if !grain && p.nodes[n].tag != "html" && p.nodes[n].tag != "body" { t.fill(at, fill, round) } // what is under everything is black already
+    let j = behind.len(); let more: Vec<str> = []
+    while j > 0 {
+        j -= 1
+        match behind[j] {
+            .Grain => t.add(STONE, at, if is_clear(fill) { Rgba { r: 128, g: 128, b: 128, a: 255 } } else { fill }, CLEAR, [pad.x, pad.y, 192.0 * k, 0.0])
+            .Picture { src, x, y } => {
+                if t.pics.lookup(src) is .Some(q) {
+                    let m = std.f64.max(pad.w / q.w, pad.h / q.h)
+                    let w = q.w * m
+                    let h = q.h * m
+                    t.add(IMAGE, pad, WHITE_8, CLEAR, [pad.x + (pad.w - w) * x, pad.y + (pad.h - h) * y, w, h], if p.styles[st].fade_left { 1.0 } else { 0.0 }, q.id)
+                } else if src.len() > 0 {
+                    more.push(src.clone())
+                }
+            }
+            .Linear { stops, across } => {
+                let size = if across { pad.w } else { pad.h }; let from = if across { pad.x } else { pad.y }; let last = stops.len() - 1
+                for i in 0..last {
+                    let lo = if i == 0 { 0.0 } else { std.f64.round(stops[i].1 * size) }
+                    let hi = if i + 1 == last { size } else { std.f64.round(stops[i + 1].1 * size) }
+                    if hi <= lo { continue }
+                    t.add(
+                        ALONG,
+                        if across { Area { x: pad.x + lo, y: pad.y, w: hi - lo, h: pad.h } } else { Area { x: pad.x, y: pad.y + lo, w: pad.w, h: hi - lo } },
+                        stops[i].0, stops[i + 1].0,
+                        [from + stops[i].1 * size, from + std.f64.max(stops[i + 1].1, stops[i].1 + 0.0001) * size, if across { 1.0 } else { 0.0 }, 0.0]
+                    )
+                }
+            }
+            .Radial { stops, x, y } => {
+                let cx = pad.x + pad.w * x
+                let cy = pad.y + pad.h * y
+                let dx = std.f64.max(x, 1.0 - x) * pad.w
+                let dy = std.f64.max(y, 1.0 - y) * pad.h
+                t.add(ROUND, pad, stops[0].0, stops[stops.len() - 1].0, [cx, cy, std.f64.sqrt(dx * dx + dy * dy) * stops[stops.len() - 1].1, 0.0])
+            }
+        }
+    }
+    for q in move more { t.wanted.push(move q) }
+    let j = boxes.len()
+    while j > 0 {
+        j -= 1
+        let d = boxes[j]
+        if !d.inside { continue }
+        let v = std.f64.round(d.y * k)
+        if v > 0.0 {
+            t.fill(Area { x: pad.x, y: pad.y, w: pad.w, h: v }, d.color)
+        } else {
+            t.fill(Area { x: pad.x, y: pad.y + pad.h + v, w: pad.w, h: -v }, d.color)
+        }
+    }
+    if e[0] + e[1] + e[2] + e[3] > 0.0 {
+        let ink = p.styles[st].color
+        let c = p.styles[st].edge_color
+        let a = if e[0] > 0.0 { c[0] ?? ink } else { c[3] ?? ink }
+        let b = if e[2] > 0.0 { c[2] ?? ink } else { c[1] ?? ink }
+        if a == b { t.frame(at, e, a) } else { t.add(EDGE, at, a, b, e) }
+    }
+    p.show_field(mut t, n, at, pad)
+}
+/// Four sides in one colour.
+pub fn Paint.frame(mut t: Paint, at: Area, e: [f64; 4], c: Rgba) {
+    t.fill(Area { x: at.x, y: at.y, w: at.w, h: e[0] }, c); t.fill(Area { x: at.x, y: at.y + at.h - e[2], w: at.w, h: e[2] }, c)
+    let h = at.h - e[0] - e[2]; t.fill(Area { x: at.x, y: at.y + e[0], w: e[3], h }, c); t.fill(Area { x: at.x + at.w - e[1], y: at.y + e[0], w: e[1], h }, c)
+}
+priv fn Paint.shade(mut t: Paint, at: Area, c: Rgba, of: Area, sigma: f64, hole: Area) {
+    t.add(BLUR, at, c, CLEAR, [of.x, of.y, of.w, of.h], sigma)
+    let n = t.bits.len()
+    t.bits[n - 12] = hole.x.to_f32()
+    t.bits[n - 11] = hole.y.to_f32()
+    t.bits[n - 10] = (hole.x + hole.w).to_f32()
+    t.bits[n - 9] = (hole.y + hole.h).to_f32()
+}
+const WHITE_8: Rgba = Rgba { r: 255, g: 255, b: 255, a: 255 }
+priv fn gray(v: u8) -> Rgba { Rgba { r: v, g: v, b: v, a: 255 } }
+
+/// Pictures, symbols, and the fields that a browser draws by itself.
+priv fn Page.show_field(mut p: Page, mut t: Paint, n: u64, at: Area, pad: Area) needs { TyrantsText, TyrantsSheet } {
+    let tag = p.nodes[n].tag.clone(); let st = p.nodes[n].style; let k = t.scale; let ink = p.styles[st].color; let f = p.styles[st].face; let r = p.rim(n)
+    let mid = t.whole(p.nodes[n].x + r.l, p.nodes[n].y + r.t, p.nodes[n].w - r.l - r.r, p.nodes[n].h - r.t - r.b)
+    if tag == "img" || (tag == "canvas" && p.nodes[n].id != "mini") {
+        let src = p.nodes[n].attr("src") ?? ""; if src.len() == 0 { return }
+        if src.ends_with("icon.svg") {
+            if p.styles[st].drop is .Some(d) {
+                t.symbol(t.logo.clone(), 100.0, Area { x: mid.x + d.x * k, y: mid.y + d.y * k, w: mid.w, h: mid.h }, d.color, d.blur * k)
+            }
+            t.symbol(t.logo.clone(), 100.0, mid, WHITE_8)
+            return
+        }
+        let .Some(q) = t.pics.lookup(src) else { t.wanted.push(move src); return }
+        let m = if p.styles[st].cover { std.f64.max(mid.w / q.w, mid.h / q.h) } else { std.f64.min(mid.w / q.w, mid.h / q.h) }
+        let w = if p.styles[st].cover || p.styles[st].contain { q.w * m } else { mid.w }
+        let h = if p.styles[st].cover || p.styles[st].contain { q.h * m } else { mid.h }
+        let own: [f64; 4] = [mid.x + (mid.w - w) / 2.0, mid.y + (mid.h - h) / 2.0, w, h]
+        t.add(IMAGE, mid.meet(Area { x: own[0], y: own[1], w, h }), WHITE_8, CLEAR, own, 0.0, q.id)
+    } else if tag == "canvas" { t.step(3, n.to_i32()) // the map in the corner is drawn by its own hand
+    } else if tag == "svg" && p.nodes[n].has_class("chart") { p.draw_chart(mut t, n, mid)
+    } else if tag == "svg" {
+        let o = ""
+        p.lines_of(n, css(ink), mut o)
+        let v = split_spaces(p.nodes[n].attr("viewBox") ?? "0 0 24 24")
+        t.symbol(o, std.num.parse_f64(v[2]) ?? 24.0, mid, WHITE_8)
+    } else if tag == "select" {
+        let own = !is_clear(p.styles[st].fill)
+        if !own { t.fill(at, gray(133), 3.0 * k); t.fill(Area { x: at.x + k, y: at.y + k, w: at.w - 2.0 * k, h: at.h - 2.0 * k }, gray(59), 2.0 * k) }
+        let all = p.choices(n)
+        let i = p.chosen(n)
+        if i < all.len() {
+            let q = p.reach(f)
+            let was = t.clip
+            t.clip = was.meet(pad)
+            t.letters(all[i].1, f, (p.nodes[n].x + r.l + 4.0) * k, std.f64.round((p.nodes[n].y + (p.nodes[n].h - q.0 - q.1) / 2.0 + q.0) * k), ink)
+            t.clip = was
+        }
+        t.symbol(
+            "none|${css(ink)}|${1.7 / k}|M5.2 6.2L9 10L12.8 6.2", 18.0,
+            Area { x: at.x + at.w - 17.0 * k - 1.0, y: at.y + std.f64.floor(at.h / 2.0) - 8.0 * k, w: 18.0 * k, h: 18.0 * k }, WHITE_8
+        )
+    } else if tag == "input" {
+        let kind = p.nodes[n].attr("type") ?? "text"; let value = p.nodes[n].attr("value") ?? ""; let accent = read_color(p.cloth) ?? ink
+        if kind == "range" {
+            let lo = std.num.parse_f64(p.nodes[n].attr("min") ?? "0") ?? 0.0
+            let hi = std.num.parse_f64(p.nodes[n].attr("max") ?? "100") ?? 100.0
+            let v = std.f64.clamp(((std.num.parse_f64(value) ?? 0.0) - lo) / (hi - lo), 0.0, 1.0)
+            let y = at.y + at.h / 2.0
+            let x = std.f64.round(at.x + 8.0 * k + v * (at.w - 16.0 * k))
+            let was = t.clip
+            let rim = Area { x: at.x + k, y: y - 4.0 * k, w: at.w - 2.0 * k, h: 8.0 * k }
+            let mid = Area { x: rim.x + k, y: rim.y + k, w: rim.w - 2.0 * k, h: 6.0 * k }
+            t.fill(rim, gray(179), 4.0 * k)
+            t.fill(mid, gray(239), 3.0 * k)
+            t.clip = was.meet(Area { x: at.x, y: at.y, w: x - at.x, h: at.h })
+            t.fill(rim, accent, 4.0 * k)
+            t.fill(rim, Rgba { r: 119, g: 119, b: 119, a: 128 }, 4.0 * k)
+            t.fill(mid, accent, 3.0 * k)
+            t.clip = was
+            t.fill(Area { x: x - 7.5 * k, y: y - 7.5 * k, w: 15.0 * k, h: 15.0 * k }, accent, 7.5 * k)
+        } else if kind == "checkbox" {
+            let on = p.nodes[n].attr("checked").is_some()
+            t.fill(at, if on { accent } else { gray(133) }, 2.0 * k)
+            if !on {
+                t.fill(Area { x: at.x + k, y: at.y + k, w: at.w - 2.0 * k, h: at.h - 2.0 * k }, gray(59), k)
+            } else {
+                t.symbol("none|#fff|2|M3 6.500L5.500 9L10 4", 13.0, at, WHITE_8)
+            }
+        } else {
+            let empty = value.len() == 0
+            let s = if empty { p.nodes[n].attr("placeholder") ?? "" } else { value }
+            let q = p.reach(f)
+            let was = t.clip
+            t.clip = was.meet(mid)
+            let y = std.f64.round((p.nodes[n].y + p.whole((p.nodes[n].h - q.0 - q.1) / 2.0) + q.0) * k)
+            let w = p.text_width(f, s)
+            let x = p.nodes[n].x + r.l + (if p.styles[st].align == .Center { std.f64.max(0.0, (p.nodes[n].w - r.l - r.r - w) / 2.0) } else { std.f64.min(0.0, p.nodes[n].w - r.l - r.r - 2.0 - w) })
+            if !empty && p.nodes[n].attr("data-focus") == .Some("all") {
+                let a = std.f64.round(x * k)
+                t.fill(Area { x: a, y: y - q.0 * k, w: std.f64.ceil((x + w) * k) - a, h: (q.0 + q.1) * k }, Rgba { r: 66, g: 87, b: 116, a: 255 })
+            }
+            t.letters(s, f, x * k, y, if empty { gray(117) } else { ink })
+            if p.nodes[n].attr("data-focus") == .Some("1") {
+                t.moving = true
+                if p.now % 1.0 < 0.5 {
+                    t.fill(Area { x: std.f64.round((x + (if empty { 0.0 } else { w })) * k), y: y - q.0 * k, w: k, h: (q.0 + q.1) * k }, ink)
+                }
+            }
+            t.clip = was
+        }
+    }
+}
+
+priv fn Node.number(n: Node, k: str) -> f64 { std.num.parse_f64(n.attr(k) ?? "0") ?? 0.0 }
+const RIM: Rgba = Rgba { r: 42, g: 39, b: 36, a: 255 }
+/// The lines, dots, squares, symbols and words of a chart, in the order they are written. A path is a row of places here.
+priv fn Page.draw_chart(mut p: Page, mut t: Paint, n: u64, at: Area) needs { TyrantsText, TyrantsSheet } {
+    let k = at.w / std.f64.max(1.0, std.num.parse_f64(split_spaces(p.nodes[n].attr("viewBox") ?? "0 0 1 1")[2]) ?? 1.0)
+    let dim = read_color("#b9b2a4") ?? WHITE_8
+    for j in 0..p.nodes[n].kids.len() {
+        let e = p.nodes[n].kids[j]
+        let q = p.nodes[e]
+        let x = at.x + q.number("x") * k
+        let y = at.y + q.number("y") * k
+        let fill = read_color(q.attr("fill") ?? "") ?? dim
+        match q.tag {
+            "path" => {
+                let d = split_spaces(q.attr("d") ?? "")
+                let c = read_color(q.attr("stroke") ?? "") ?? dim
+                let wide = q.number("stroke-width") * k
+                let last: Option<(f64, f64)> = .None
+                for i in 0..d.len() / 2 {
+                    let u = at.x + (std.num.parse_f64(d[i * 2]) ?? 0.0) * k
+                    let v = at.y + (std.num.parse_f64(d[i * 2 + 1]) ?? 0.0) * k
+                    if last is .Some(b) { t.line(b.0, b.1, u, v, wide, c) }
+                    // the joints are round
+                    if wide >= 1.5 { t.fill(Area { x: u - wide / 2.0, y: v - wide / 2.0, w: wide, h: wide }, c, wide / 2.0) }; last = .Some((u, v))
+                }
+            }
+            "circle" => {
+                let r = q.number("r") * k
+                let u = at.x + q.number("cx") * k
+                let v = at.y + q.number("cy") * k
+                let o = r + k
+                t.fill(Area { x: u - o, y: v - o, w: 2.0 * o, h: 2.0 * o }, RIM, o)
+                let r = r - k
+                t.fill(Area { x: u - r, y: v - r, w: 2.0 * r, h: 2.0 * r }, fill, r)
+            }
+            "rect" => t.fill(Area { x, y, w: q.number("width") * k, h: q.number("height") * k }, fill)
+            "text" => if q.kids.len() > 0 {
+                let f = Face { size: 14.0 }
+                let s = p.nodes[q.kids[0]].text.clone()
+                let w = p.text_width(f, s) * k
+                t.letters(s, f, match q.attr("text-anchor") ?? "" { "end" => x - w, "middle" => x - w / 2.0, _ => x }, y, fill)
+            }
+            "g" => if q.kids.len() > 0 {
+                let o = ""
+                p.lines_of(q.kids[0], css(p.styles[q.style].color), mut o)
+                let w = q.number("width") * k
+                t.symbol(o, 24.0, Area { x: std.f64.round(x), y: std.f64.round(y), w, h: w }, WHITE_8)
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn roll(mut s: u32) -> f64 { s = ((s.to_u64() * 48271) % 2147483647).to_u32(); s.to_f64() / 2147483647.0 }
+/// The chiselled grain that every panel shares, as `apps/web/src/page/grain.ts` paints it.
+pub fn paint_grain() -> Vec<u8> {
+    let seed: u32 = 12345; let n: Vec<f64> = Vec.filled(36864, 0.0); let g: Vec<f64> = Vec.filled(4096, 0.0)
+    for k in 0..5u64 {
+        let s = 3u64 << k; let a = 0.5 / (1.0 + k.to_f64() * 0.4); for i in 0..4096u64 { g[i] = roll(mut seed) }; let m = (192 + s - 1) / s
+        for i in 0..36864u64 {
+            let x = i % 192
+            let y = i / 192
+            let u = x / s
+            let v = y / s
+            let f = (x % s).to_f64() / s.to_f64()
+            let h = (y % s).to_f64() / s.to_f64()
+            let p = u % m
+            let q = (u + 1) % m
+            let r = (v % m) * 64
+            let t = ((v + 1) % m) * 64
+            n[i] += a * ((g[r + p] * (1.0 - f) + g[r + q] * f) * (1.0 - h) + (g[t + p] * (1.0 - f) + g[t + q] * f) * h - 0.5)
+        }
+    }
+    let o: Vec<u8> = Vec.filled(147456, 255u8)
+    for i in 0..36864u64 {
+        let v = std.f64.clamp(122.0 + n[i] * 62.0 + (n[i] - n[(i + 193) % 36864]) * 170.0 + (roll(mut seed) - 0.5) * 14.0, 0.0, 255.0).to_u8()
+        for j in 0..3u64 { o[i * 4 + j] = v }
+    }
+    o
+}
+/// Reads a picture file and gives it to the graphics card.
+pub fn load_pic(file: [u8]) -> Option<Pic> needs { TyrantsSheet, TyrantsGfx } {
+    let size: [i32; 2] = [0, 0]; let none: Vec<u8> = []; if TyrantsSheet.picture(file, mut size, mut none) == 0 { return .None }
+    let px: Vec<u8> = Vec.filled((size[0] * size[1] * 4).to_u64(), 0u8)
+    let _ = TyrantsSheet.picture(file, mut size, mut px)
+    .Some(Pic { id: TyrantsGfx.texture(px.view_of(), size[0], size[1], 3), w: size[0].to_f64(), h: size[1].to_f64() })
+}

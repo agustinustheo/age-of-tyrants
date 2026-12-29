@@ -152,6 +152,14 @@ pub fn remove_seat(mut m: Match, i: u64) {
     }
     if rem { m.changed() }
 }
+/// The host changes the seat of a computer player.
+pub fn edit_seat(mut m: Match, i: u64, faction: Option<tyrants.sim.FactionId> = .None, team: Option<i64> = .None, level: Option<tyrants.sim.DifficultyId> = .None) {
+    if !can_edit_room(m) { return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if i < l.seats.len() && l.seats[i].k == .Cpu { if faction is .Some(f) { l.seats[i].f = f }; if team is .Some(t) { l.seats[i].m = clamp_whole(t, 1i64, SEATS, l.seats[i].m) }; if level is .Some(d) { l.seats[i].d = .Some(d) } }
+        m.lob = .Some(l); m.changed()
+    }
+}
 pub fn why_not_start(size: tyrants.sim.MapSizeId, seats: [Seat]) -> Option<str> {
     if behind_seat(size, seats) is .Some(old) {
         let nm = opt_str_or_empty(old.n)

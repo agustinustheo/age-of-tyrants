@@ -1,0 +1,144 @@
+/// Decides what the camera of a watched battle shows and for how long. It gets stories from the scout and answers with a shot.
+///
+/// The rules:
+/// - It shows the story with the highest score. In quiet times the player who has not been seen for longest gains points, so everyone
+///   is seen in turn, and a scene that was just shown loses some.
+/// - Every shot has a shortest time. Only something far bigger ends it sooner, and never in the first seconds.
+/// - A quiet shot has a longest time. A fight goes on until it is over, or until something clearly bigger happens.
+/// - After a fight it stays a moment for what is left.
+/// - An army that is about to meet the enemy is shown before it does, and its fight belongs to the same shot.
+/// - It does not go back at once to a place it just left, and it cuts only so often in a minute.
+namespace tyrants.client
+
+/// A story on the screen: when it began, when it was last there, which one it is, and when the caption last changed.
+pub struct Shot { pub story: Story, pub start: f64, seen: f64, pub n: i32, told: f64, pub text: str }
+
+/// Shortest and longest time of a shot, in seconds of watching.
+priv fn time_of(k: Kind) -> (f64, f64) {
+    match k {
+        .Fight | .Raid => (7.0, 1e9)
+        .Siege | .Stand => (8.0, 1e9)
+        .March => (6.0, 16.0)
+        .Sail => (6.0, 12.0)
+        .Fall | .Age | .Built => (5.0, 7.0)
+        .Defeat => (5.5, 7.0)
+        .End => (1e9, 1e9), .First => (5.0, 7.5), .Hold | .Muster => (6.0, 9.0), .Relic | .Town => (5.5, 9.0), .Build | .Work => (6.0, 10.0)
+    }
+}
+/// No shot is shorter, whatever happens; most changes of picture in a minute, unless what it shows is over; a score from which nothing
+/// may be missed; and seconds a caption stays at least.
+const SHORTEST: f64 = 3.5
+const CUTS: u64 = 9
+const HUGE: f64 = 84.0
+const CAPTION: f64 = 4.0
+
+priv fn apart(a: Story, b: Story) -> f64 { std.f64.hypot(a.x - b.x, a.z - b.z) }
+priv fn is_moment(k: Kind) -> bool { k is .Age | .Built | .First | .Fall | .Defeat }
+/// Scenes of the same kind in the same town look alike, whatever the building is called.
+priv fn scene_of(s: Story) -> str { if s.kind == .Build { "${s.who[0]}:build" } else { s.key.clone() } }
+
+pub struct Director {
+    pub shot: Shot, pub on: bool = false
+    /// Only stories about this player, or 0 for all.
+    pub only: i32 = 0
+    now: f64 = 0.0, n: i32 = 0
+    /// When each player was last seen, and each scene; and fights that have been on for long, which are worth less for a while.
+    saw: Vec<(i32, f64)> = [], shown: Map<str, f64> = Map.new(), tired: Vec<(str, f64)> = [], changes: Vec<f64> = [], last: Option<(f64, f64, f64)> = .None
+}
+pub fn no_story() -> Story { Story { key: "", kind: .Town, x: 0.0, z: 0.0, r: 1.0, who: [0], score: 0.0, text: "" } }
+pub fn Director.new() -> Director { Director { shot: Shot { story: no_story(), start: 0.0, seen: 0.0, n: 0, told: 0.0, text: "" } } }
+
+/// What this story is worth to the viewer now.
+fn Director.worth(d: Director, s: Story) -> f64 {
+    let cur = d.on && d.shot.story.key == s.key; let v = s.score
+    if s.heat == 0 {
+        let seen: f64 = -60.0
+        for i in 0..d.saw.len() { if d.saw[i].0 == s.who[0] { seen = d.saw[i].1 } }
+        if d.only == 0 { v += std.f64.min(26.0, (d.now - seen) * 0.42) }
+        if !cur && d.shown.lookup(scene_of(s)) is .Some(t) { v -= 16.0 * std.f64.max(0.0, 1.0 - (d.now - t) / 100.0) }
+    // a Wonder stands still: look in on it now and then
+    } else if s.kind == .Hold && s.score < 97.0 && !cur { v -= 45.0 * std.f64.max(0.0, 1.0 - (d.now - (d.shown.lookup(s.key.clone()) ?? -99.0)) / 40.0) }
+    let tired: f64 = 0.0
+    for i in 0..d.tired.len() { if d.tired[i].0 == s.key { tired = d.tired[i].1 } }
+    v -= std.f64.min(if s.score >= 90.0 { 30.0 } else { 45.0 }, tired)
+    if !cur && d.last is .Some(l) && d.now - l.2 < 12.0 && std.f64.hypot(l.0 - s.x, l.1 - s.z) < 14.0 { v -= 14.0 } // not back and forth
+    v
+}
+/// Goes on by dt seconds. There is a new shot when its `n` has changed.
+pub fn Director.update(mut d: Director, dt: f64, all: [Story]) {
+    d.now += dt; let mine: Vec<u64> = []; for i in 0..all.len() { if d.only == 0 || all[i].who.contains(d.only) { mine.push(i) } }
+    if d.on { d.go_on(all, mine.view_of(), dt) }
+    let best: Option<u64> = .None; let top: f64 = -1e9
+    for i in 0..mine.len() {
+        let k = mine[i]; if d.on && all[k].key == d.shot.story.key { continue }; let v = d.worth(all[k]); if v > top { top = v; best = .Some(k) }
+    }
+    if best is .Some(k) && (!d.on || d.may_leave(all[k])) {
+        if d.on { d.last = .Some((d.shot.story.x, d.shot.story.z, d.now)) }
+        d.changes.push(d.now)
+        d.n += 1
+        d.shot = Shot { story: all[k].clone(), start: d.now, seen: d.now, n: d.n, told: d.now, text: all[k].text.clone() }
+        d.on = true
+    }
+}
+/// Follows the story of the running shot.
+fn Director.go_on(mut d: Director, all: [Story], mine: [u64], dt: f64) {
+    let was = d.shot.story.clone(); let next: Option<u64> = .None; let calm = !is_moment(was.kind)
+    for i in 0..mine.len() { if all[mine[i]].key == was.key { next = .Some(mine[i]); break } }
+    if was.heat > 0 || next is .None { // an army has met the enemy, or a fight went on under another name: the same shot
+        let grown: Option<u64> = .None
+        let top: f64 = -1e9
+        for i in 0..mine.len() {
+            let s = all[mine[i]]; if s.heat == 2 && s.key != was.key && apart(s, was) < 9.0 && s.score > top { top = s.score; grown = .Some(mine[i]) }
+        }
+        if grown is .Some(g) && calm && (next is .None || top > all[next ?? 0].score) { next = grown; d.shown.insert(scene_of(all[g]), d.now) }
+    }
+    if next is .None && calm && was.kind != .Hold { // one that lost its name when it split or met another is still the same army
+        for i in 0..mine.len() {
+            let s = all[mine[i]]; if s.heat > 0 && was.heat > 0 && s.who[0] == was.who[0] && apart(s, was) < 14.0 { next = .Some(mine[i]); break }
+        }
+    }
+    if next is .Some(k) {
+        let s = all[k].clone()
+        d.shot.seen = d.now
+        if s.text != d.shot.text && d.now - d.shot.told > CAPTION { d.shot.text = s.text.clone(); d.shot.told = d.now }
+        if s.heat == 2 && d.now - d.shot.start > 30.0 {
+            let had = false
+            for i in 0..d.tired.len() { if d.tired[i].0 == s.key { d.tired[i].1 += dt * 0.7; had = true } }
+            if !had { d.tired.push((s.key.clone(), dt * 0.7)) }
+        }
+        d.shot.story = move s
+    }
+    for i in 0..was.who.len() {
+        let had = false; for k in 0..d.saw.len() { if d.saw[k].0 == was.who[i] { d.saw[k].1 = d.now; had = true } }; if !had { d.saw.push((was.who[i], d.now)) }
+    }
+    d.shown.insert(scene_of(was), d.now); let left: Vec<(str, f64)> = []
+    for i in 0..d.tired.len() {
+        let v = d.tired[i].1
+        if d.tired[i].0 == d.shot.story.key { left.push(d.tired[i].clone()) } else if v >= dt * 0.6 { left.push((d.tired[i].0.clone(), v - dt * 0.6)) }
+    }
+    d.tired = left
+}
+fn Director.may_leave(mut d: Director, next: Story) -> bool {
+    let story = d.shot.story.clone(); let age = d.now - d.shot.start; let time = time_of(story.kind); let ends = next.kind == .End
+    // nobody turns away from an army that is about to strike
+    let most = if story.kind == .March && (story.eta ?? 99.0) < 25.0 { time.1 * 2.0 } else { time.1 }
+    let gone = d.now - d.shot.seen
+    let mine = d.worth(story) - gone * 12.0
+    let other = d.worth(next)
+    if age < SHORTEST || story.kind == .End { return story.kind != .End && ends }
+    // another corner of the same battle: no reason to jump to and fro
+    let same = story.heat == 2 && next.heat == 2 && apart(story, next) < 40.0
+    for i in 0..next.who.len() { if !story.who.contains(next.who[i]) { same = false } }
+    let late: Vec<f64> = []
+    for i in 0..d.changes.len() { if d.now - d.changes[i] < 60.0 { late.push(d.changes[i]) } }
+    d.changes = late
+    let n = d.changes.len()
+    if ends { return true }; if n >= CUTS && gone == 0.0 { return false }
+    if next.score >= HUGE && other > mine + 12.0 && !same { return true }
+    // from quiet life to a fight it may go a little sooner
+    let tight = n >= CUTS - 1
+    if age < (if tight { time.0 + 5.0 } else { time.0 }) { return !tight && story.heat == 0 && next.heat == 2 && other > mine + 20.0 && age > 4.5 }
+    if gone > 0.0 { return is_moment(story.kind) || gone > (match story.heat { 0 => 0.8, 1 => 1.5, _ => 3.5 }) }
+    if age > most { return true }; if same && age < 14.0 { return false }
+    other > mine + (if same { 22.0 } else if story.heat == 2 { 14.0 } else { 11.0 })
+}

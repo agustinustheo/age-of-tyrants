@@ -1,15 +1,15 @@
 # Age of Tyrants in Blood
 
-A full, deterministic, wire-compatible implementation of **Age of Tyrants** in [Blood](https://github.com/anomalyco/blood) (`0.0.23`), covering the simulation, map generators, computer players, JSON save/copy formats, multiplayer lockstep & spectator protocol, room rules, verification CLI, and a playable native GPU client reusing `@tyrants/assets`.
+A full, deterministic, wire-compatible implementation of **Age of Tyrants** in [Blood](https://github.com/anomalyco/blood) (`0.0.23`), covering the simulation, map generators, computer players, JSON save/copy formats, multiplayer lockstep & spectator protocol, room rules, verification CLI, and a client for the Mac that looks and plays like the web client.
 
 ## Workspace Layout
 
-| Package          | Path            | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------- | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tyrants.sim`    | `blood/sim/`    | Pure deterministic simulation (`caps: []`): exact IEEE-754 trig & Mulberry32 PRNG, all 16 data tables, classic (rules 1–4) & vast (rules 5) map generation, A* navigation & shared flow fields, combat, economy, villager auto-work (`steady`), all 19 computer AI modules, JSON saves (`v1`–`v5`), exact spectator `WorldCopy`, and FNV-1a canonical hashing.                                                                                                                                                                                                                          |
-| `tyrants.net`    | `blood/net/`    | Wire-compatible multiplayer stack (`packages/net` & `packages/rooms` parity): relay/match JSON codecs, SHA-256 hash-lock seat proof chain, gzip+base64 state compression, room admission & rate-limit rules, live WebSocket client (`http.WsConn`), lockstep turn clock, host migration, desync repair, live spectator sync, and `MatchWorld` adapter for `tyrants.sim.World`.                                                                                                                                                                                                          |
-| `tyrants.client` | `blood/client/` | Playable native GPU desktop client (`pkg/ui` + `pkg/image`): decodes `@tyrants/assets` JPEG artwork and plays MP3 SFX/music (macOS `AVFoundation`/`AppKit` bridge with portable C stubs for Linux/Windows), painterly domain-warped terrain + water/foam + feathered Fog of War + 2×-supersampled Z-buffered 3D sprite baker/atlas across all 8 faction styles, minimap, interactive medieval HUD, screens & dialogs (Title, Skirmish/Watch Setup, Saves, Online Rooms/Lobby, Tech Tree, Guide, End Screen), read-only Watch Mode camera director, and `--headless-render` PNG capture. |
-| `tyrants.cli`    | `blood/cli/`    | Cross-engine verification and live multiplayer interoperability runner.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Package          | Path            | Role                                                                                                                                                                                                                                                                                                                                                                                  |
+| ---------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tyrants.sim`    | `blood/sim/`    | Pure deterministic simulation (`caps: []`): exact IEEE-754 trig & Mulberry32 PRNG, all 16 data tables, classic (rules 1–4) & vast (rules 5) map generation, A* navigation & shared flow fields, combat, economy, villager auto-work (`steady`), all 19 computer AI modules, JSON saves (`v1`–`v5`), exact spectator `WorldCopy`, and FNV-1a canonical hashing.                        |
+| `tyrants.net`    | `blood/net/`    | Wire-compatible multiplayer stack (`packages/net` & `packages/rooms` parity): relay/match JSON codecs, SHA-256 hash-lock seat proof chain, gzip+base64 state compression, room admission & rate-limit rules, live WebSocket client (`http.WsConn`), lockstep turn clock, host migration, desync repair, live spectator sync, and `MatchWorld` adapter for `tyrants.sim.World`.        |
+| `tyrants.client` | `blood/client/` | The game for the Mac, drawn with Metal, that looks like the one in the browser: the 3D models of `packages/models` become sprites, land, water and fog have the shaders of the web, and the panels, menus and dialogs are pages with the style sheets of `apps/web`, laid out and painted by a small engine of its own. Also sound, saved battles, watching and playing with friends. |
+| `tyrants.cli`    | `blood/cli/`    | Cross-engine verification and live multiplayer interoperability runner.                                                                                                                                                                                                                                                                                                               |
 
 ## Setup
 
@@ -29,23 +29,49 @@ Run any Blood command through the serialized wrapper (`blood/scripts/blood.sh` r
 
 ## Build & Play
 
-Build the native GPU client and verification CLI:
+The client needs a Mac with Metal. Elsewhere it builds, but only says so. It draws the models of `packages/models`, which this script writes to `blood/target/models.bin`. Run it once, and again when a model changes:
+
+```sh
+./blood/scripts/models.sh
+```
+
+Build the client and the verification CLI:
 
 ```sh
 ./blood/scripts/blood.sh build tyrants.client.main --release -o target/tyrants-client
 ./blood/scripts/blood.sh build tyrants.cli.main --release -o target/tyrants-cli
 ```
 
-Launch the playable native client from the repository root:
+Start the game from the root of the repository or from `blood/`. `--help` lists all options:
 
 ```sh
-./blood/target/tyrants-client                # Title screen (1280x800 native GPU window)
-./blood/target/tyrants-client --skirmish     # Jump straight into a Skirmish battle
-./blood/target/tyrants-client --watch        # Jump straight into Watch Mode
-./blood/target/tyrants-client --load <file>  # Load a JSON save (compatible with the web client)
+./blood/target/tyrants-client
+./blood/target/tyrants-client --load <file>  # a battle saved to a file, here or in the browser
 ./blood/target/tyrants-client --server http://localhost:5173 --host
-./blood/target/tyrants-client --headless-render battle blood/target/shot.png
 ```
+
+Saved battles and settings are in `~/Library/Application Support/Age of Tyrants`, or in the folder that `--home` names.
+
+### Pictures without a window
+
+`--picture` draws one picture and stops, always the same one for the same options. `--do` plays by hand first, through the same code as a real mouse and keyboard:
+
+```sh
+./blood/target/tyrants-client --picture setup.png --screen setup --scale 2
+./blood/target/tyrants-client --picture town.png --load <file> --do 'key KeyH; key KeyQ; wait 2'
+```
+
+### Where things are
+
+| Files in `client/src`                                             | Contents                                                              |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `app`                                                             | Start-up, the loop, and what the game asks the computer for           |
+| `game`, `orders`, `input`, `hands`                                | The state, what the player does, and the mouse and keyboard           |
+| `screens`, `saves`, `online`, `dialogs`, `hud`, `minimap`, `news` | What the pages say, in the words and markup of `apps/web`             |
+| `page`, `layout`, `paint`                                         | Markup and style sheets, where everything goes, and how it is painted |
+| `view`, `gfx`, `camera`                                           | The battlefield, and the studio that turns models into sprites        |
+| `show`, `scout`, `director`, `crane`                              | A battle that is watched                                              |
+| `mac/`                                                            | The window, Metal, text and sound. `stub/` is for other computers     |
 
 ## Cross-Engine Compatibility Verification
 
