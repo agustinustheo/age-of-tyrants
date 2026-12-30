@@ -165,15 +165,15 @@ priv fn painted(n: std.json.DocNode) -> Painted {
 }
 
 pub const MODELS_HELP: str = "Run apps/desktop/scripts/models.sh once in a checkout with pnpm: it makes apps/desktop/target/models.bin."
-/// The file next to the program, or in the checkout it was built in.
-priv fn models_path() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+/// The file next to the program or in the app, or in the checkout.
+priv fn models_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, TyrantsText } {
     let set = std.sys.Env.var("TYRANTS_MODELS") ?? ""
-    let all: Vec<str> = [move set, "models.bin", "target/models.bin", "apps/desktop/target/models.bin"]
-    for i in 0..all.len() { if all[i].len() > 0 && (std.sys.Fs.exists(all[i]) ?? false) { return .Some(all[i].clone()) } }
+    let all: [str; 3] = [move set, std.path.join(text_file(2), "models.bin"), "target/models.bin"]
+    for i in 0..3u64 { if all[i].len() > 0 && (std.sys.Fs.exists(all[i]) ?? false) { return .Some(all[i].clone()) } }
     .None
 }
 /// Opens the graphics card and the file of models, or says why not.
-pub fn Studio.open() -> Result<Studio, str> needs { std.sys.Fs, std.sys.Env, TyrantsGfx } {
+pub fn Studio.open() -> Result<Studio, str> needs { std.sys.Fs, std.sys.Env, TyrantsGfx, TyrantsText } {
     if TyrantsGfx.open() == 0 { return .Err("This computer has no graphics card with Metal.") }
     let .Some(path) = models_path() else { return .Err("The 3D models are missing. ${MODELS_HELP}") }
     let bad = "${path} cannot be read. ${MODELS_HELP}"

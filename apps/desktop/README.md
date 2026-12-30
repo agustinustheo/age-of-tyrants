@@ -42,7 +42,7 @@ Build the client and the verification CLI:
 ./apps/desktop/scripts/blood.sh build tyrants.cli.main --release -o target/tyrants-cli
 ```
 
-Start the game from the root of the repository or from `apps/desktop/`. `--help` lists all options:
+Start the game. `--help` lists all options:
 
 ```sh
 ./apps/desktop/target/tyrants-client
@@ -51,6 +51,16 @@ Start the game from the root of the repository or from `apps/desktop/`. `--help`
 ```
 
 Saved battles and settings are in `~/Library/Application Support/Age of Tyrants`, or in the folder that `--home` names.
+
+### An app to open from the Finder
+
+This makes `apps/desktop/target/Age of Tyrants.app`, with the models, pictures and sounds in it. It needs nothing of this folder, so it can go to Applications:
+
+```sh
+./apps/desktop/scripts/app.sh
+```
+
+It is for Macs with Apple silicon and macOS 15 or newer. To give it to others, name a Developer ID certificate in `SIGN`, and have Apple notarize the app. Otherwise their Macs block it.
 
 ### Pictures without a window
 

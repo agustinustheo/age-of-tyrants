@@ -72,7 +72,7 @@ pub struct App {
 }
 /// Opens everything but the window. It says why when that does not work.
 pub fn App.open(o: Asked) -> std.Result<App, str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, TyrantsGfx, TyrantsText, TyrantsWindow } {
-    let .Some(root) = find_assets_dir() else { return .Err("The pictures and sounds are missing. Start the game in the folder apps/desktop, or set TYRANTS_ASSETS to packages/assets.") }
+    let .Some(root) = find_assets_dir() else { return .Err("The pictures and sounds are missing. Set TYRANTS_ASSETS to the folder packages/assets.") }
     let s = match move Studio.open() { .Ok(s) => s, .Err(why) => return .Err(why) }
     let v = match move View.new(move s, o.size[0], o.size[1]) { .Ok(v) => v, .Err(why) => return .Err(why) }
     let home = if o.home.len() > 0 { o.home.clone() } else { home_dir() }

@@ -101,6 +101,16 @@ static const char *key(NSEvent *e) { return e.keyCode < 128 && KEYS[e.keyCode] ?
 - (BOOL)windowShouldClose:(NSWindow *)w { (void)w; add(CLOSE); return NO; }
 - (void)windowDidResignKey:(NSNotification *)n { (void)n; mods = 0; add(BLUR); }
 @end
+/// The bar at the top of the window, under its buttons. The system moves the window by it.
+@interface Header : NSView
+@end
+@implementation Header
+- (NSView *)hitTest:(NSPoint)p { (void)p; return nil; }
+- (void)drawRect:(NSRect)r {
+    (void)r;
+    draw_header(NSGraphicsContext.currentContext.CGContext, self.bounds.size, NSMaxX([self.window standardWindowButton:NSWindowZoomButton].frame) + 12);
+}
+@end
 @interface Tail : NSObject <NSApplicationDelegate>
 @end
 @implementation Tail
@@ -129,6 +139,9 @@ int32_t tyrants_window_open(int32_t w, int32_t h) {
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h) styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
         window.releasedWhenClosed = NO;
         window.title = @"Age of Tyrants";
+        window.titleVisibility = NSWindowTitleHidden;
+        window.titlebarAppearsTransparent = YES;
+        window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
         window.backgroundColor = NSColor.blackColor;
         window.contentMinSize = NSMakeSize(640, 420);
         window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
@@ -138,6 +151,11 @@ int32_t tyrants_window_open(int32_t w, int32_t h) {
         window.contentView = f;
         window.delegate = f;
         [window makeFirstResponder:f];
+        NSView *top = [window standardWindowButton:NSWindowCloseButton].superview;
+        Header *h = [[Header alloc] initWithFrame:top.bounds];
+        h.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        h.clipsToBounds = YES;
+        [top addSubview:h positioned:NSWindowBelow relativeTo:nil];
         [window center];
         [NSApp finishLaunching];
         [window makeKeyAndOrderFront:nil];

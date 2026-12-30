@@ -13,3 +13,5 @@ void gfx_sheet(int x, int y, int w, int h, const uint8_t *px);
 void gfx_window(CAMetalLayer *to);
 /// Paints a drawn symbol: each line has a fill, a line colour, its width, and the path. In text.m.
 void draw_symbol(CGContextRef c, const char *lines);
+/// Paints the header of the window in the colours of the icon, with its skull and the name of the game from `x` on. In text.m.
+void draw_header(CGContextRef c, CGSize s, double x);

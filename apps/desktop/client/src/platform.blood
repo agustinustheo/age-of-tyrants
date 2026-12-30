@@ -3,13 +3,14 @@ namespace tyrants.client
 
 pub fn art_path(root: str, name: str) -> str { "${root}/art/${name}.jpg" }
 priv fn has_art(d: str) -> bool needs { std.sys.Fs } { d.len() > 0 && (std.sys.Fs.exists(art_path(d, "title")) ?? false) }
-/// The folder of `packages/assets`, or `TYRANTS_ASSETS`.
-pub fn find_assets_dir() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+/// `TYRANTS_ASSETS`, what is in the app, or the folder of `packages/assets`: from `target`, and from where the tests run.
+pub fn find_assets_dir() -> Option<str> needs { std.sys.Fs, std.sys.Env, TyrantsText } {
     if std.sys.Env.var("TYRANTS_ASSETS") is .Some(d) && has_art(d) { return .Some(d) }
-    let near: [str; 4] = ["../packages/assets", "packages/assets", "../../packages/assets", "../../../packages/assets"]
-    for i in 0..4u64 { if has_art(near[i]) { return .Some(near[i].clone()) } }; .None
+    let own = text_file(2)
+    let near: [str; 3] = [own.clone(), "${own}/../../../packages/assets", "../../packages/assets"]
+    for i in 0..3u64 { if has_art(near[i]) { return .Some(near[i].clone()) } }; .None
 }
-/// The style sheets and the mark of the game, which come with the program: 0 and 1.
+/// What comes with the program: 0 for the style sheets, 1 for the mark of the game, and 2 for the folder with everything else.
 pub fn text_file(which: i32) -> str needs { TyrantsText } {
     let none: Vec<u8> = []
     let n = TyrantsText.file(which, mut none)

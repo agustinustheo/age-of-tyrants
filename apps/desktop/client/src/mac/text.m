@@ -33,12 +33,16 @@ static const uint8_t SHEETS[] = {
 }, LOGO[] = {
 #embed "../../../../web/public/icon.svg"
 };
-/// Copies a text that comes with the program: 0 for the style sheets, 1 for the picture of the title. Returns its length.
+/// Copies a text that comes with the program: 0 for the style sheets, 1 for the picture of the title, and 2 for the folder with the rest: the
+/// Resources of the app, or where the program is when it is not in one. Returns its length.
 uint64_t tyrants_text_file(int32_t which, uint8_t *out, uint64_t n) {
-    const uint8_t *from = which ? LOGO : SHEETS;
-    const uint64_t len = which ? sizeof LOGO : sizeof SHEETS;
-    if (n >= len) memcpy(out, from, len);
-    return len;
+    @autoreleasepool {
+        const char *rest = NSBundle.mainBundle.resourcePath.fileSystemRepresentation ?: "";
+        const void *from = which == 2 ? (const void *)rest : which ? LOGO : SHEETS;
+        const uint64_t len = which == 2 ? strlen(rest) : which ? sizeof LOGO : sizeof SHEETS;
+        if (n >= len) memcpy(out, from, len);
+        return len;
+    }
 }
 
 /// `f` is size, weight, space between letters, and head, slant, even and lining as 0 or 1.
@@ -278,6 +282,33 @@ void draw_symbol(CGContextRef c, const char *lines) {
         }
         CGPathRelease(p);
     }
+}
+void draw_header(CGContextRef c, CGSize s, double x) {
+    NSString *icon = [[NSString alloc] initWithBytes:LOGO length:sizeof LOGO encoding:NSUTF8StringEncoding];
+    NSString *(^between)(NSString *, NSString *, NSString *) = ^(NSString *in, NSString *a, NSString *b) { return [[in componentsSeparatedByString:a][1] componentsSeparatedByString:b][0]; };
+    NSString *small = between(icon, @"<g id=\"small\"", @"</g>"), *bone = between(small, @"fill=\"", @"\"");
+    CGFloat red[4], ink[4];
+    if (!colour(between(icon, @"fill=\"", @"\"").UTF8String, red) || !colour(bone.UTF8String, ink)) return;
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGGradientRef fade = CGGradientCreateWithColorComponents(rgb, (CGFloat[]){red[0], red[1], red[2], 1, red[0] * .3, red[1] * .3, red[2] * .3, 1}, NULL, 2);
+    CGContextDrawLinearGradient(c, fade, CGPointZero, CGPointMake(s.width, 0), 0);
+    CGGradientRelease(fade);
+    CGColorSpaceRelease(rgb);
+
+    const double size = 18;
+    CGContextSaveGState(c);
+    CGContextTranslateCTM(c, x, (s.height + size) / 2);
+    CGContextScaleCTM(c, size / 100, -size / 100);
+    NSArray<NSString *> *d = [[small stringByReplacingOccurrencesOfString:@"\n" withString:@" "] componentsSeparatedByString:@" d=\""];
+    for (NSUInteger i = 1; i < d.count; i++) draw_symbol(c, [NSString stringWithFormat:@"%@||0|%@|", bone, [d[i] componentsSeparatedByString:@"\""][0]].UTF8String);
+    CGContextRestoreGState(c);
+
+    const char *name = "Age of Tyrants";
+    CTLineRef l = line((const uint8_t *)name, strlen(name), (double[]){18, 700, 0, 1, 0, 0, 0}, 1);
+    CGContextSetRGBFillColor(c, ink[0], ink[1], ink[2], 1);
+    CGContextSetTextPosition(c, x + size + 7, s.height / 2 - 5);
+    CTLineDraw(l, c);
+    CFRelease(l);
 }
 /// Puts a drawn symbol on the sheet, w by h pixels large. `across` is how wide the drawing says it is.
 int32_t tyrants_text_symbol(const uint8_t *s, uint64_t n, double across, double w, double h, double sigma, double *out, uint64_t outs) {
