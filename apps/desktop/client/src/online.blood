@@ -509,7 +509,7 @@ priv fn Game.refused(mut g: Game) -> bool needs { std.sys.Net, std.sys.Poll, std
     let said = text.clone()
     let keeps = m.twin > 0.0 || (m.outdated && !m.watches)
     if !m.watches && !keeps && m.lob is .Some(l) && !l.out.contains(m.tag) && (l.cfg_json.is_some() || l.seats.len() >= 6) {
-        let code = g.net.code.clone(); if g.set.seat is .Some(s) && s.code == code { g.set.seat = .None }; g.enter(Visit { code, watch: true }); return true
+        let code = g.net.code.clone(); if g.set.seat is .Some(s) && s.code == code { g.forget() }; g.enter(Visit { code, watch: true }); return true
     }
     if !keeps { g.forget() }; g.drop_link(); g.find(said); true
 }
