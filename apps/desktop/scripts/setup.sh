@@ -9,7 +9,6 @@ REPO="${BLOOD_TOOLCHAIN_REPO:-anomalyco/blood}"
 DEST="$ROOT/.toolchain/blood-${VER}"
 
 BIN_NAME="blood"
-STD_REL="bin/std-store"
 ARCHIVE_EXT="tar.gz"
 case "$(uname -sm)" in
   "Darwin arm64")
@@ -24,19 +23,29 @@ case "$(uname -sm)" in
     HOST="linux-arm64"
     EXPECTED_SHA256="d91624e00ac7560d213b17b6e0e44bd147710971a15a4fbd6985bf6efb506d7e"
     ;;
+  "MINGW64_NT-"*" x86_64") # Git Bash on Windows
+    HOST="windows-x86_64"
+    EXPECTED_SHA256="5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc"
+    ARCHIVE_EXT="zip"
+    ;;
   *)
     printf 'setup.sh: unsupported host %s\n' "$(uname -sm)" >&2
     exit 1
     ;;
 esac
 
+# The packages that package.lock names. A computer that has them already does nothing here.
+fetch() { "$ROOT/scripts/blood.sh" pkg fetch; }
+
 if [[ -n "${BLOOD_BIN:-}" && -x "${BLOOD_BIN}" ]]; then
   printf 'Using BLOOD_BIN=%s\n' "$BLOOD_BIN" >&2
+  fetch
   exit 0
 fi
 
-if [[ -x "$DEST/bin/$BIN_NAME" && -s "$DEST/$STD_REL/sysroot.k2" ]]; then
+if [[ -x "$DEST/bin/$BIN_NAME" ]]; then
   printf 'Blood %s already installed at %s\n' "$VER" "$DEST" >&2
+  fetch
   exit 0
 fi
 
@@ -50,6 +59,7 @@ do
   if [[ -x "$candidate/$BIN_NAME" && -s "$candidate/std-store/sysroot.k2" ]]; then
     if "$candidate/$BIN_NAME" --version 2>/dev/null | grep -q "blood ${VER}"; then
       printf 'Found existing Blood %s toolchain at %s\n' "$VER" "$candidate" >&2
+      fetch
       exit 0
     fi
   fi
@@ -71,8 +81,13 @@ else
 fi
 
 mkdir -p "$TMP_DL/extract/bin"
-tar -xzf "$TMP_DL/$ARCHIVE" -C "$TMP_DL/extract/bin"
+if [[ "$ARCHIVE_EXT" == zip ]]; then
+  unzip -q "$TMP_DL/$ARCHIVE" -d "$TMP_DL/extract" # has a bin of its own
+else
+  tar -xzf "$TMP_DL/$ARCHIVE" -C "$TMP_DL/extract/bin"
+fi
 chmod +x "$TMP_DL/extract/bin/$BIN_NAME"
 rm -rf "$DEST"
 mv "$TMP_DL/extract" "$DEST"
 printf 'Installed Blood %s to %s\n' "$VER" "$DEST" >&2
+fetch

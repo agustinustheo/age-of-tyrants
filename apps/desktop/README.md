@@ -19,6 +19,8 @@ Install the pinned Blood `0.0.23` compiler and standard library (reuses an exist
 ./apps/desktop/scripts/setup.sh
 ```
 
+On Linux it needs Clang 16 or newer as well: `sudo apt install clang lld`. On Windows run it in Git Bash, with LLVM and the C++ build tools of Visual Studio installed.
+
 Run any Blood command through the serialized wrapper (`apps/desktop/scripts/blood.sh` resolves `BLOOD_BIN` / `BLOOD_STD_STORE` and serializes store access):
 
 ```sh
@@ -111,3 +113,7 @@ Verify Blood ↔ TypeScript save & `WorldCopy` round-trips:
 ./apps/desktop/target/tyrants-cli save-roundtrip packages/sim/test/fixtures/old-save.json /tmp/blood-save.json 100
 ./apps/desktop/target/tyrants-cli copy-roundtrip packages/sim/test/fixtures/old-save.json /tmp/blood-copy.json 100
 ```
+
+### Linux and Windows
+
+`.github/workflows/desktop.yml` does all of this on both. It costs minutes, so it only runs when someone puts the label `test desktop` on a pull request, or starts it by hand once it is on `main`. To run it again, take the label off and put it back.
