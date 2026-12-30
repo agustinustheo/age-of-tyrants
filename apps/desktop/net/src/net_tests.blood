@@ -247,10 +247,10 @@ test "lockstep with loss, pause, chat, speed, proof replay, AI takeover, migrati
 }
 
 test "multi-chunk S repair, spectator exact copy, drift, spoof, rematch, and version refusals" {
-    let h1 = start_pair(88u32, 1.5, WS_PIECE, 5500u64); if move std.mem.replace(mut h1.peers[1].w, .None) is .Some(w) { w.food[1] += 77i64; h1.peers[1].w = .Some(w) }
+    let h1 = start_pair(88u32, 1.5, 2600u64, 5500u64); if move std.mem.replace(mut h1.peers[1].w, .None) is .Some(w) { w.food[1] += 77i64; h1.peers[1].w = .Some(w) }
     h1.peers[1].corrupt_s = 20i32; mock_go(mut h1, 12.0); h1.peers[1].corrupt_s = 0i32; mock_go(mut h1, 12.0)
     assert h1.peers[0].m.drift >= 1i64 && h1.peers[1].m.resynced >= 1i64 && !h1.peers[1].m.halt && h1.peers[1].seen_s > 3i64
-    let h2 = start_pair(99u32, 1.5, WS_PIECE, 5500u64); h2.peers[1].drop_s = 1i64; if move std.mem.replace(mut h2.peers[1].w, .None) is .Some(w) { w.food[1] += 33i64; h2.peers[1].w = .Some(w) }
+    let h2 = start_pair(99u32, 1.5, 2600u64, 5500u64); h2.peers[1].drop_s = 1i64; if move std.mem.replace(mut h2.peers[1].w, .None) is .Some(w) { w.food[1] += 33i64; h2.peers[1].w = .Some(w) }
     mock_go(mut h2, 12.0); assert h2.peers[1].m.resynced == 1i64 && !h2.peers[1].m.halt
 
     let hs = start_pair(55u32, 2.0, 1200u64, 3000u64); give_order(mut hs.peers[0].m, "gather", "[40]"); mock_go(mut hs, 2.0)

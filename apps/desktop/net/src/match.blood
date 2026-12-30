@@ -489,7 +489,7 @@ priv fn reload_all<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>,
     m.synced = n; if !m.host && i64_slice_contains(to.view_of(), m.slot) { m.halt = true; m.timers[T_SNAP] = m.now; return }
     let text = match with_world_opt(mut w, { mut ww => ww.save_json() }) { .Some(s) => s, .None => return }
     let _ = with_world(mut w, false, { mut ww => ww.reload_json(text) })
-    if m.host { let p = Parcel { n: n, to: to.clone(), d: split_chunks(squeeze(text), CHUNK) }; m.blob = .Some(p.clone()); ship(mut m, p, .None) }
+    if m.host { let p = Parcel { n: n, to: to.clone(), d: split_chunks(squeeze(text), m.link_piece) }; m.blob = .Some(p.clone()); ship(mut m, p, .None) }
 }
 priv fn ship(mut m: Match, p: Parcel, only: Option<[i64]>) {
     let z = p.d.len().to_i64()

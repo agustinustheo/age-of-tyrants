@@ -872,6 +872,10 @@ pub fn World.from_save_json(json: str) -> World fails { SaveParseError } {
 
 pub fn reload_world_json(mut w: World, json: str) fails { SaveParseError } {
     let doc = std.json.Doc.parse(json) catch { e => fail save_err(e.format()) }
+    // it may come from another player, so all of it is checked before the world changes
+    if !(read_save_node(doc.root(), false) is .Ok) { fail save_err("damaged") }
+    let cfg = parse_battle_config_node(req(doc.root(), "cfg")?)?
+    if cfg.size != w.n || req(doc.root(), "players")?.len() != w.players.len() { fail save_err("another battle") }
     w.nav = Nav.new(w.n, w.map.ter.clone()); w.nav.amph_used = false
     for oc in mut w.occ { oc = 0i32 }
     w.ent_reset(); w.units = []; w.blds = []; w.ress = []; w.finds = Finds.new(w.n); w.budget = 0i32

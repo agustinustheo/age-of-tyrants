@@ -1,7 +1,7 @@
 /// Wire protocol: room codes, hash-lock proofs, gzip squeeze, field checks, relay & match messages, and battle setup.
 namespace tyrants.net
 
-pub const CODE_LETTERS: str = "fhjklmqrwxy2346789"; pub const PROOF_STEPS: u64 = 1000u64; pub const PROOF_MISSED: u64 = 50u64; pub const SQUEEZE_MAX_OUT: u64 = 67_108_864u64
+pub const CODE_LETTERS: str = "fhjklmqrwxy2346789"; pub const PROOF_STEPS: u64 = 1000u64; pub const PROOF_MISSED: u64 = 50u64; pub const SQUEEZE_MAX_OUT: u64 = 33_554_432u64
 pub const OUR_LAND: u64 = 5u64; pub const OLD_LAND: u64 = 4u64; pub const RELAY_PATH: str = "/play"; pub const BEAT: u64 = 4000u64
 pub const LEFT: u16 = 4000u16; pub const SIGN: str = "{\"b\":1}"; pub const SEATS: i64 = 6i64; pub const TURN: i64 = 4i64
 pub const CHUNK: u64 = 2600u64; pub const LONG_TURN: i64 = 1_000_000_000i64

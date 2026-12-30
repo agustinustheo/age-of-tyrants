@@ -10,7 +10,7 @@ pub struct Net {
     pub called: f64 = -99.0, pub behind: f64 = 0.0, pub wants_start: bool = false
     pub server: str = "https://ageoftyrants.mitrateklabs.com", pub m: Option<tyrants.net.Match> = .None, link: Option<tyrants.net.WsSocketLink> = .None,
     spare: Option<tyrants.sim.World> = .None, rooms: Option<Vec<tyrants.net.OpenRoom>> = .None
-    found: bool = false, failed: bool = false, look_at: f64 = 0.0, asked: Option<Visit> = .None, code: str = "", note: str = "", note_t: f64 = -1.0, since: f64 = 0.0, key: str = "", ended: str = "", copied: bool = false, kept: str = "", kept_t: f64 = 0.0, ad: str = "", got: f64 = -1.0, was_up: bool = true, wait: str = ""
+    found: bool = false, failed: bool = false, full: bool = false, look_at: f64 = 0.0, asked: Option<Visit> = .None, code: str = "", note: str = "", note_t: f64 = -1.0, since: f64 = 0.0, key: str = "", ended: str = "", copied: bool = false, kept: str = "", kept_t: f64 = 0.0, ad: str = "", got: f64 = -1.0, was_up: bool = true, wait: str = ""
 }
 /// Milliseconds the server may take to answer, seconds after which a host who says nothing is not going to, and seconds between two notes
 /// of where this player is.
@@ -115,7 +115,7 @@ priv fn alone(l: tyrants.net.WsSocketLink) -> bool { let n: u64 = 0; for p in l.
 
 /// Opens the list of battles.
 pub fn Game.find(mut g: Game, note: str = "") {
-    g.net.note = note.clone(); g.net.note_t = -1.0; g.net.failed = false; g.net.found = false; g.net.asked = .None; g.net.look_at = g.now + 0.04; g.go(.Friends)
+    g.net.note = note.clone(); g.net.note_t = -1.0; g.net.failed = false; g.net.full = false; g.net.found = false; g.net.asked = .None; g.net.look_at = g.now + 0.04; g.go(.Friends)
 }
 priv fn Game.put_your_name(g: Game, mut o: str) {
     let on = g.field == .Name
@@ -130,7 +130,8 @@ pub fn Game.put_finder(g: Game, mut o: str) {
     }
     g.put_your_name(mut o)
     if n.failed {
-        o.push("<p>The game cannot reach the server at ${esc(n.server)}. Check your internet connection, or start the game with <code>--server</code> and the address of another one.</p><div class=\"row\">${friend_btn("retry", "Try again")}</div></div>")
+        let why = if n.full { why_not(.Refused(.Today), "") } else { "The game cannot reach the server at ${esc(n.server)}. Check your internet connection, or start the game with <code>--server</code> and the address of another one." }
+        o.push("<p>${why}</p><div class=\"row\">${friend_btn("retry", "Try again")}</div></div>")
         return
     }
     if !n.found { o.push("<p>Looking for the server…</p></div>"); return }
@@ -321,8 +322,9 @@ pub fn Game.check_seat(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.C
 pub fn Game.seek(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if g.place != .Friends || g.now < g.net.look_at || g.net.failed || g.net.asked.is_some() { return }
     match tyrants.net.look_around(g.net.server, ANSWER) {
-        .Some(.List(all)) => { g.net.rooms = .Some(all.clone()); g.net.found = true }
-        .Some(_) => { g.net.rooms = .None; g.net.found = true }
+        .Some(r) => if r.no == .Some(.Today) { g.net.failed = true; g.net.full = true } else {
+            g.net.rooms = match r.rooms { .List(all) => .Some(all.clone()), _ => .None }; g.net.found = true
+        }
         .None => g.net.failed = true
     }
     g.net.look_at = g.now + 5.0
@@ -347,7 +349,7 @@ pub fn Game.enter(mut g: Game, move to: Visit) needs { std.sys.Net, std.sys.Poll
     }
     for _k in 0..2u64 {
         let how: tyrants.net.Arrival = if code.len() == 0 { .Open } else { .Join { code: code.clone(), back: to.back, watch, was: .None, pass: .None } }
-        let l = match try tyrants.net.WsSocketLink.connect(g.net.server, how, ANSWER) { .Ok(l) => l, .Err(_) => { g.find(); g.net.failed = true; return } }
+        let l = match try tyrants.net.WsSocketLink.connect(g.net.server, how, ANSWER) { .Ok(l) => l, .Err(e) => { g.find(); g.net.failed = true; g.net.full = tyrants.net.full_today(e); return } }
         let t0 = std.sys.Clock.now(); while l.id is .None && l.gone is .None && std.sys.Clock.now() - t0 < ANSWER * 1000000 { let _ = l.poll_step(50) }
         if l.id.is_some() { g.sit(move l, to.back, watch); return }
         let no: tyrants.net.Failure = l.gone ?? .Lost; tyrants.net.close_ws_link(move l, 500)
@@ -483,9 +485,11 @@ pub fn Game.beat(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, 
     }
     g.note_seat(); g.advertise()
 }
+/// Gives up the place in the battle. Whoever watches has none, but maybe one in another battle.
+priv fn Game.forget(mut g: Game) { if !g.net.watches { g.set.seat = .None; g.wishes.push(.Keep) } }
 /// The room cannot be reached again.
 priv fn Game.lose(mut g: Game, why: tyrants.net.Failure) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    if g.place == .Room { let text = why_not(why, g.net.code); g.set.seat = .None; g.wishes.push(.Keep); g.drop_link(); g.find(text); return }
+    if g.place == .Room { let text = why_not(why, g.net.code); g.forget(); g.drop_link(); g.find(text); return }
     g.net.wait = match why {
         .Refused(r) => if r is .Today | .Idle {
             why_not(why, g.net.code)
@@ -505,9 +509,9 @@ priv fn Game.refused(mut g: Game) -> bool needs { std.sys.Net, std.sys.Poll, std
     let said = text.clone()
     let keeps = m.twin > 0.0 || (m.outdated && !m.watches)
     if !m.watches && !keeps && m.lob is .Some(l) && !l.out.contains(m.tag) && (l.cfg_json.is_some() || l.seats.len() >= 6) {
-        let code = g.net.code.clone(); g.set.seat = .None; g.enter(Visit { code, watch: true }); return true
+        let code = g.net.code.clone(); if g.set.seat is .Some(s) && s.code == code { g.set.seat = .None }; g.enter(Visit { code, watch: true }); return true
     }
-    if !keeps { g.set.seat = .None }; g.wishes.push(.Keep); g.drop_link(); g.find(said); true
+    if !keeps { g.forget() }; g.drop_link(); g.find(said); true
 }
 /// Writes down where this player sits, to come back to.
 priv fn Game.note_seat(mut g: Game) {

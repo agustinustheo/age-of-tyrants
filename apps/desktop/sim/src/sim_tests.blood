@@ -183,6 +183,9 @@ test "golden 2: fresh worlds save/validate/reload round-trip on all 5 map types,
         assert ((doc.root().get("v") ?? doc.root()).as_i64() ?? -1i64).to_i32() == format_of(lands[i])
         reload_world_json(mut w, saved) catch { _ => { assert false; return } }
         assert checksum(w) == sb && hash_world(w) == hb
+        // a bad host may send anything for repair
+        let other = save_world_json(World.new_fresh(make_test_cfg(maps[i], sizes[i] + 16i32, 7i32, lands[i], .Some(.High), .None)))
+        assert !w.reload_json(other) && !w.reload_json("{}") && hash_world(w) == hb
         let w2 = World.from_save_json(saved) catch { _ => { assert false; return } }
         assert checksum(w2) == sb && hash_world(w2) == hb
     }

@@ -116,7 +116,7 @@ priv fn order_elem_i64_list(raw: str, idx: u64) -> Vec<i64> {
 
 // -- Live WebSocket client transport (`link/socket.ts`)
 
-pub const WS_SILENCE_MS: u64 = 10_400u64; pub const WS_PATIENCE_MS: u64 = 8_000u64; pub const WS_HOPE_MS: u64 = 100_000u64
+pub const WS_SILENCE_MS: u64 = 10_400u64; pub const WS_PATIENCE_MS: u64 = 8_000u64; pub const WS_HOPE_MS: u64 = 100_000u64; pub const WS_ENOUGH: u64 = 4u64
 pub const WS_PIECE: u64 = 16_000u64; pub const WS_TRIES: [u64; 5] = [250u64, 600u64, 1200u64, 2000u64, 3000u64]
 
 @derive(Copy, Eq, Show)
@@ -130,6 +130,8 @@ pub fn socket_url(server: str, hello: Arrival) -> str {
     let e = st; while e < server.len() { let b = server.byte(e); if b == 47u8 || b == 63u8 || b == 35u8 { break }; e += 1u64 }
     "$scheme${server[st..e]}${address_for(hello)}"
 }
+/// Has the server used up what it may do in a day? Cloudflare then refuses every connection, and says so with this status.
+pub fn full_today(e: http.WsConnError) -> bool { e is .Protocol(.BadUpgrade { status, .. }) && status == 429 }
 priv fn ws_now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000u64 }
 priv fn ws_deadline_ms(ms: u64) -> u64 needs { std.sys.Clock } { std.sys.Clock.now() + ms * 1_000_000u64 }
 priv fn abort_opt_conn(move c_opt: Option<http.WsConn>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { if move c_opt is .Some(c) { c.abort() } }
@@ -158,10 +160,15 @@ pub fn WsSocketLink.connect(server: str, hello: Arrival, timeout_ms: u64 = WS_PA
 }
 pub fn WsSocketLink.reconnect(mut link: WsSocketLink, server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if link.gone is .Some(_) || link.id is .None || link.code.len() == 0u64 { return false }
+    if link.conn is .Some(_) || ws_now_ms() < link.retry_at_ms { return false } // it still waits for an answer, or for its next try
     let hello = Arrival.Join { code: link.code.clone(), back: !link.watch, watch: link.watch, was: if link.secret.len() > 0u64 { .Some(link.secret.clone()) } else { .None }, pass: if link.pass.len() > 0u64 { .Some(link.pass.clone()) } else { .None } }
     match try ws_dial(server, hello, timeout_ms) {
         .Ok(c) => { let now = ws_now_ms(); put_conn(mut link.conn, move c); link.heard_ms = now; link.spoke_ms = now; true }
-        .Err(_) => { ws_mark_broken(mut link, ws_now_ms()); false }
+        .Err(e) => {
+            ws_mark_broken(mut link, ws_now_ms())
+            if link.tries >= WS_ENOUGH && full_today(e) { link.gone = .Some(.Refused(.Today)) }
+            false
+        }
     }
 }
 priv fn ws_mark_broken(mut link: WsSocketLink, now_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
@@ -239,7 +246,7 @@ pub fn WsSocketLink.close(mut link: WsSocketLink, timeout_ms: u64 = 2000u64) nee
 pub fn close_ws_link(move link: WsSocketLink, timeout_ms: u64 = 2000u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { close_opt_conn(move link.conn, LEFT, timeout_ms) }
 
 priv fn query_relay(server: str, hello: Arrival, timeout_ms: u64) -> Option<FromRelay> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let link = match try WsSocketLink.connect(server, hello, timeout_ms) { .Ok(l) => l, .Err(_) => return .None }; let deadline = ws_deadline_ms(timeout_ms)
+    let link = match try WsSocketLink.connect(server, hello, timeout_ms) { .Ok(l) => l, .Err(e) => return if full_today(e) { read_from_relay("{\"no\":\"today\"}") } else { .None } }; let deadline = ws_deadline_ms(timeout_ms)
     loop {
         let ev_opt: Option<http.WsEvent> = match move std.mem.replace(mut link.conn, .None) {
             .Some(c) => match try c.next_event(deadline) { .Ok(ev) => { put_conn(mut link.conn, move c); ev }, .Err(_) => { c.abort(); close_ws_link(move link, 1000u64); return .None } }
@@ -252,9 +259,9 @@ priv fn query_relay(server: str, hello: Arrival, timeout_ms: u64) -> Option<From
         }
     }
 }
-/// The open battles, or `Null` from a server that does not list them. None when it does not answer.
-pub fn look_around(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<RoomsField> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { .Some(query_relay(server, .List, timeout_ms)?.rooms) }
-pub fn find_rooms(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<Vec<OpenRoom>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { match look_around(server, timeout_ms)? { .List(list) => .Some(list.clone()), _ => .None } }
+/// `rooms` has the open battles, or `Null` from a server that does not list them. None when it does not answer.
+pub fn look_around(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<FromRelay> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { query_relay(server, .List, timeout_ms) }
+pub fn find_rooms(server: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<Vec<OpenRoom>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { match look_around(server, timeout_ms)?.rooms { .List(list) => .Some(list.clone()), _ => .None } }
 /// How the room with this code is.
 pub fn ask_room(server: str, code: str, timeout_ms: u64 = WS_PATIENCE_MS) -> Option<RoomStatus> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } { query_relay(server, .Ask { code: code.clone() }, timeout_ms)?.is_status }
 pub fn pump_ws_link<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, mut link: WsSocketLink, now: f64, poll_timeout_ms: u64 = 16u64, budget_ms: f64 = 14.0) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
