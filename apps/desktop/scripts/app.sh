@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [[ "$(uname -s)" == Darwin ]] || { echo "app.sh: this needs a Mac." >&2; exit 1; }
 ID=com.mitrateklabs.ageoftyrants
-VERSION="$(plutil -extract version raw ../../package.json)"
+VERSION="$(<version)"
 SIGN="${SIGN:--}"
 
 ./scripts/models.sh
