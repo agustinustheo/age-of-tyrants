@@ -11,7 +11,7 @@
     "host": "turbo run build --filter=!@tyrants/docs --output-logs=errors-only && node apps/server/dist/main.js --host",
     "cloudflare": "turbo run build --filter=!@tyrants/docs --output-logs=errors-only && node apps/cloudflare/deploy.ts",
     "cloudflare:docs": "turbo run build --filter=@tyrants/docs --output-logs=errors-only && node apps/cloudflare/deploy.ts docs",
-    "test": "turbo run test",
+    "test": "node scripts/ported.ts && turbo run test",
     "typecheck": "turbo run typecheck && tsc -p scripts",
     "lint": "oxlint --deny-warnings",
     "format": "prettier --write .",
@@ -23,7 +23,8 @@
     "calls": "node scripts/calls.ts",
     "teams": "node scripts/teams.ts",
     "person": "node packages/sim/test/play-person.ts",
-    "watching": "node scripts/watch.ts"
+    "watching": "node scripts/watch.ts",
+    "ported": "node scripts/ported.ts"
   },
   "devDependencies": {
     "@tyrants/sim": "workspace:*",

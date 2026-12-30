@@ -114,6 +114,22 @@ Verify Blood ↔ TypeScript save & `WorldCopy` round-trips:
 ./apps/desktop/target/tyrants-cli copy-roundtrip packages/sim/test/fixtures/old-save.json /tmp/blood-copy.json 100
 ```
 
-### Linux and Windows
+### On every kind of computer
 
-`.github/workflows/desktop.yml` does all of this on both. It costs minutes, so it only runs when someone puts the label `test desktop` on a pull request, or starts it by hand once it is on `main`. To run it again, take the label off and put it back.
+`.github/workflows/desktop.yml` does all of this on a Mac, Linux and Windows. On the Mac it also makes the finished app and has it draw a picture. In the public repository it runs for every pull request and every push to `main`. In the private one it costs minutes, so there it only runs when someone puts the label `test desktop` on a pull request, or starts it by hand. To run it again, take the label off and put it back.
+
+## Keeping up with the web version
+
+Models, pictures, sounds and style sheets are the same files, so a change to them is in both. The rules, the online play and the pages are copies by hand. `ported.txt` has the state of each file they were copied from. When one changes, `pnpm test` and the CI fail and say which, and the website is not published:
+
+```sh
+pnpm ported
+```
+
+Make the same change in Blood and run the checks above. When there is nothing to change here, because it only concerns browsers for example, that is fine too. Then note the files as done, by name, and commit `ported.txt` with the rest:
+
+```sh
+node scripts/ported.ts packages/sim/src/combat.ts
+```
+
+A number that is different in battle also fails `verify-all`, once the recordings are new. For what a player sees, compare `--picture` with the page in a browser.
