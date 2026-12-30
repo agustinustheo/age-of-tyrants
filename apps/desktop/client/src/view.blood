@@ -788,12 +788,12 @@ priv fn View.draw_orders(mut v: View, w: tyrants.sim.World, o: Extras) needs { T
 /// Draws one picture. `alpha` is how far it is between the last two ticks, and `dt` the seconds since the last one.
 pub fn View.frame(mut v: View, w: tyrants.sim.World, alpha: f64, dt: f64, now: f64, o: Extras) needs { TyrantsGfx } {
     v.time += dt
-    if v.cam.shake > 0.01 {
+    if dt > 0.0 && v.cam.shake > 0.01 {
         let a = (v.rnd() - 0.5) * v.cam.shake * 0.3; let b = (v.rnd() - 0.5) * v.cam.shake * 0.3; aim_camera(mut v.cam, a, b)
     } else {
         aim_camera(mut v.cam)
     }
-    v.cam.shake *= 0.84
+    v.cam.shake *= std.f64.pow(0.84, dt * 60.0)
     v.update_fog(w, std.f64.min(1.0, dt * 5.0)); v.shown.clear(); v.hover = if o.clean { 0 } else { o.hover }
     v.s.begin(v.cam.zoom, now); v.far = v.cam.zoom < 0.4; for i in 0..4u64 { v.marks[i].clear() }; v.low.clear(); v.high.clear(); v.lines.clear()
     let sel = o.sel.view_of()

@@ -204,12 +204,12 @@ static double number(const char **s) {
     bool dot = false;
     while ((*a >= '0' && *a <= '9') || (*a == '.' && !dot)) dot |= *a++ == '.';
     const double v = strtod([[NSString alloc] initWithBytes:*s length:(NSUInteger)(a - *s) encoding:NSASCIIStringEncoding].UTF8String, NULL);
-    *s = a > *s ? a : *s + 1;
+    *s = a > *s || !*a ? a : *s + 1;
     return v;
 }
 static double flag(const char **s) {
     while (**s == ' ' || **s == ',') ++*s;
-    return *(*s)++ == '1';
+    return **s && *(*s)++ == '1';
 }
 /// Part of an ellipse from the point where the path is to (x, y), as SVG asks for it.
 static void arc(CGMutablePathRef p, double rx, double ry, double turn, bool large, bool sweep, double x, double y) {
@@ -285,7 +285,10 @@ void draw_symbol(CGContextRef c, const char *lines) {
 }
 void draw_header(CGContextRef c, CGSize s, double x) {
     NSString *icon = [[NSString alloc] initWithBytes:LOGO length:sizeof LOGO encoding:NSUTF8StringEncoding];
-    NSString *(^between)(NSString *, NSString *, NSString *) = ^(NSString *in, NSString *a, NSString *b) { return [[in componentsSeparatedByString:a][1] componentsSeparatedByString:b][0]; };
+    NSString *(^between)(NSString *, NSString *, NSString *) = ^(NSString *in, NSString *a, NSString *b) {
+        NSArray<NSString *> *parts = [in componentsSeparatedByString:a];
+        return parts.count > 1 ? [parts[1] componentsSeparatedByString:b][0] : @"";
+    };
     NSString *small = between(icon, @"<g id=\"small\"", @"</g>"), *bone = between(small, @"fill=\"", @"\"");
     CGFloat red[4], ink[4];
     if (!colour(between(icon, @"fill=\"", @"\"").UTF8String, red) || !colour(bone.UTF8String, ink)) return;
