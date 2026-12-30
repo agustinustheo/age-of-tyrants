@@ -1,11 +1,15 @@
 name: Desktop
 
-# The Blood game on computers that are not a Mac. There it has no window yet, so this is about its rules and online play.
-# It costs minutes, so somebody has to ask for it: with the label on a pull request, or by hand.
+# Builds the desktop app on every kind of computer and plays the battles of the browser with it. On a Mac it makes the finished
+# app. Elsewhere the game has no window yet, so there it is about its rules and online play.
+# In the public repository this is free and always runs. In the private one it costs minutes, so somebody has to ask for it:
+# with the label on a pull request, or by hand.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
-    types: [labeled]
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
@@ -16,7 +20,9 @@ concurrency:
 
 jobs:
   smoke:
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'test desktop'
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.label.name == 'test desktop' ||
+      (github.repository == 'agustinustheo/age-of-tyrants' && github.event.action != 'labeled')
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 40
@@ -24,6 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { name: Mac, on: macos-15 }
           - { name: Linux, on: ubuntu-24.04 }
           - { name: Windows, on: windows-2025 }
     defaults:
@@ -45,7 +52,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo 'C:\Program Files\LLVM\bin' >>"$GITHUB_PATH"
-          else
+          elif [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update -q && sudo apt-get install -qy clang lld
           fi
       - run: ./apps/desktop/scripts/setup.sh
@@ -53,7 +60,15 @@ jobs:
         run: |
           ./apps/desktop/scripts/blood.sh build tyrants.cli.main --release -o target/tyrants-cli
           ./apps/desktop/scripts/blood.sh build tyrants.client.main --release -o target/tyrants-client
+      - name: The finished app draws a picture
+        if: runner.os == 'macOS'
+        run: |
+          ./apps/desktop/scripts/app.sh
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/apps/desktop/target/Age of Tyrants.app/Contents/MacOS/Age of Tyrants" --picture setup.png --screen setup
+          sips -g pixelWidth setup.png | grep pixelWidth
       - name: The game starts, and says that it has no window here
+        if: runner.os != 'macOS'
         working-directory: apps/desktop
         run: |
           said="$(./target/tyrants-client 2>&1 || true)"
