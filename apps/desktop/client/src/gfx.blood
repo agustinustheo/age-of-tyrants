@@ -1,5 +1,5 @@
 /// The graphics card: models out of `target/models.bin`, sprite sheets baked from them, and the list of draws of a frame.
-/// Ported from `packages/models` and `apps/web/src/view/sprites`; `mac/gfx.m` and `mac/gfx.metal` carry it out.
+/// Ported from `packages/models` and `apps/web/src/view/sprites`; `mac/gfx.m` and `mac/gfx.metal` carry it out on a Mac, `pc/gfx.c` and `pc/gfx.glsl` elsewhere.
 namespace tyrants.client
 
 pub extern service TyrantsGfx {
@@ -174,7 +174,7 @@ priv fn models_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, TyrantsTex
 }
 /// Opens the graphics card and the file of models, or says why not.
 pub fn Studio.open() -> Result<Studio, str> needs { std.sys.Fs, std.sys.Env, TyrantsGfx, TyrantsText } {
-    if TyrantsGfx.open() == 0 { return .Err("This computer has no graphics card with Metal.") }
+    if TyrantsGfx.open() == 0 { return .Err("This computer cannot draw the game. A Mac needs a graphics card with Metal, other computers one with OpenGL 3.3 and its newest driver.") }
     let .Some(path) = models_path() else { return .Err("The 3D models are missing. ${MODELS_HELP}") }
     let bad = "${path} cannot be read. ${MODELS_HELP}"
     let file = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return .Err(bad) }

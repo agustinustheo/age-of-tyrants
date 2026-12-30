@@ -14,3 +14,4 @@ apps/desktop/.blood/
 apps/desktop/target/
 apps/desktop/pkg/
 
+apps/desktop/client/native/

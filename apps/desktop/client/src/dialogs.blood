@@ -83,6 +83,7 @@ priv fn Game.put_help(g: Game, mut o: str) {
     o.push("<p style=\"max-width:70ch\">To see computer players fight each other, open New battle and choose Watch. There is more about all of this in the <a data-a=\"docs\" href=\"#\">docs</a>.</p><h3>Counters</h3><p style=\"max-width:70ch\">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>")
     let all: Vec<(str, str)> = []
     for k in CONTROLS { all.push(k.clone()) }
+    if !(std.os.target() is .MacOs) { all.push(("Full screen", "F11")) }
     all.push(("Report a bug", "F8"))
     all.push(("Talk, when playing with friends", "Enter"))
     all.push(("Touch", "Tap to order, drag to scroll, hold to box, pinch to zoom"))

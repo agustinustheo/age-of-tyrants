@@ -282,3 +282,15 @@ uint64_t tyrants_window_day(double ms, uint8_t *out, uint64_t n) {
         return give([NSString stringWithFormat:@"%@ at %@", when, time], out, n);
     }
 }
+/// Says why the game cannot begin: whoever opened it from the Finder sees no other text of it.
+void tyrants_window_fault(const uint8_t *s, uint64_t n) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"Age of Tyrants";
+        a.informativeText = str(s, n);
+        [NSApp activateIgnoringOtherApps:YES];
+        [a runModal];
+    }
+}

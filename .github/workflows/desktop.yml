@@ -1,7 +1,7 @@
 name: Desktop
 
-# Builds the desktop app on every kind of computer and plays the battles of the browser with it. On a Mac it makes the finished
-# app. Elsewhere the game has no window yet, so there it is about its rules and online play.
+# Builds the desktop app on every kind of computer, plays the battles of the browser with it, and draws pictures with the finished game.
+# What it makes for Linux and Windows can be downloaded from the run: that is what a release gives to players.
 # In the public repository this is free and always runs. In the private one it costs minutes, so somebody has to ask for it:
 # with the label on a pull request, or by hand.
 on:
@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - { name: Mac, on: macos-15 }
-          - { name: Linux, on: ubuntu-24.04 }
+          - { name: Linux, on: ubuntu-22.04 } # an old one, so that the game also starts on others
           - { name: Windows, on: windows-2025 }
     defaults:
       run:
@@ -53,9 +53,18 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             echo 'C:\Program Files\LLVM\bin' >>"$GITHUB_PATH"
           elif [[ "$RUNNER_OS" == Linux ]]; then
-            sudo apt-get update -q && sudo apt-get install -qy clang lld
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+            echo 'deb [signed-by=/usr/share/keyrings/llvm.gpg] https://apt.llvm.org/jammy/ llvm-toolchain-jammy-20 main' | sudo tee /etc/apt/sources.list.d/llvm.list
+            sudo apt-get update -q
+            sudo apt-get install -qy --no-install-recommends clang-20 lld-20 xvfb xdotool openbox imagemagick libgl1-mesa-dri libgl-dev libegl-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev \
+              libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev libdbus-1-dev libibus-1.0-dev
+            echo /usr/lib/llvm-20/bin >>"$GITHUB_PATH"
           fi
       - run: ./apps/desktop/scripts/setup.sh
+      - name: Libraries
+        id: libraries
+        if: runner.os != 'macOS'
+        run: ./apps/desktop/scripts/native.sh
       - name: Build
         run: |
           ./apps/desktop/scripts/blood.sh build tyrants.cli.main --release -o target/tyrants-cli
@@ -67,13 +76,20 @@ jobs:
           cd "$RUNNER_TEMP"
           "$GITHUB_WORKSPACE/apps/desktop/target/Age of Tyrants.app/Contents/MacOS/Age of Tyrants" --picture setup.png --screen setup
           sips -g pixelWidth setup.png | grep pixelWidth
-      - name: The game starts, and says that it has no window here
+      - name: The finished game
         if: runner.os != 'macOS'
-        working-directory: apps/desktop
-        run: |
-          said="$(./target/tyrants-client 2>&1 || true)"
-          echo "$said"
-          grep -q Metal <<<"$said"
+        run: ./apps/desktop/scripts/pack.sh
+      - name: It draws pictures, and opens a window that listens
+        if: runner.os != 'macOS'
+        run: ./apps/desktop/scripts/try.sh "$RUNNER_TEMP/shots"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && runner.os != 'macOS' && github.repository == 'agustinustheo/age-of-tyrants' }}
+        with:
+          name: ${{ matrix.name }}
+          path: |
+            apps/desktop/target/Age-of-Tyrants-Blood-*
+            ${{ runner.temp }}/shots
+          compression-level: 0
       - name: The same battles as in the browser
         run: ./apps/desktop/target/tyrants-cli verify-all packages/sim/test/fixtures
       - name: A match over a server
@@ -84,5 +100,5 @@ jobs:
           for _ in {1..30}; do curl -fs http://127.0.0.1:5199/healthz && break; sleep 1; done
           ./apps/desktop/target/tyrants-cli net-smoke ws://127.0.0.1:5199 360
       - name: Tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.libraries.outcome != 'failure' }}
         run: ./apps/desktop/scripts/blood.sh test --release

@@ -142,7 +142,15 @@ priv fn read_info(text: str) -> Option<SaveInfo> {
 /// The folder of everything this game keeps on this computer, or `TYRANTS_HOME`.
 pub fn home_dir() -> str needs { std.sys.Env } {
     if std.sys.Env.var("TYRANTS_HOME") is .Some(d) && d.len() > 0 { return d }
-    std.path.join(std.sys.Env.var("HOME") ?? ".", "Library/Application Support/Age of Tyrants")
+    let own = std.sys.Env.var("HOME") ?? "."
+    match std.os.target() {
+        .MacOs => std.path.join(own, "Library/Application Support/Age of Tyrants")
+        .Windows => std.path.join(std.sys.Env.var("APPDATA") ?? own, "Age of Tyrants")
+        _ => {
+            let data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+            std.path.join(if data.len() > 0 { data } else { std.path.join(own, ".local/share") }, "age-of-tyrants")
+        }
+    }
 }
 /// Finds the saves.
 pub fn Shelf.open(mut s: Shelf, home: str) needs { std.sys.Fs, TyrantsWindow } { s.dir = std.path.join(home, "saves"); s.refill() }
