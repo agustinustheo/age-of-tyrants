@@ -54,9 +54,7 @@ fi
 for candidate in \
   "$HOME/.blood/toolchains/v${VER}/bin" \
   "$HOME/.blood/bin" \
-  "$HOME/.local/blood" \
-  "/Users/theo/Projects/bloodshot/.toolchain/blood-${VER}-f3fc22cb0/bin"
-do
+  "$HOME/.local/blood"; do
   if [[ -x "$candidate/$BIN_NAME" && -s "$candidate/std-store/sysroot.k2" ]]; then
     if "$candidate/$BIN_NAME" --version 2>/dev/null | grep -q "blood ${VER}"; then
       printf 'Found existing Blood %s toolchain at %s\n' "$VER" "$candidate" >&2

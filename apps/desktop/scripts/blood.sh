@@ -14,9 +14,7 @@ resolve_blood() {
     "$ROOT/.toolchain/blood-${VER}/bin/blood" \
     "$HOME/.blood/toolchains/v${VER}/bin/blood" \
     "$HOME/.blood/bin/blood" \
-    "$HOME/.local/blood/blood" \
-    "/Users/theo/Projects/bloodshot/.toolchain/blood-${VER}-f3fc22cb0/bin/blood"
-  do
+    "$HOME/.local/blood/blood"; do
     if [[ -x "$candidate" ]]; then
       printf '%s\n' "$candidate"
       return 0
