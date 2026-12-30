@@ -32,6 +32,7 @@ pub extern service TyrantsWindow {
     fn link(url: [u8]) = "tyrants_window_link"
     fn file(name: [u8], mut out: [u8]) -> u64 = "tyrants_window_file"
     fn day(ms: f64, mut out: [u8]) -> u64 = "tyrants_window_day"
+    fn fault(why: [u8]) = "tyrants_window_fault"
 }
 @derive(Copy, Eq, Show)
 pub enum Act { Key, KeyUp, Text, Down, Up, Move, Wheel, Pinch, Size, Blur, Close, Out }

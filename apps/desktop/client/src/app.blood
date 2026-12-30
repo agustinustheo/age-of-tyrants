@@ -439,7 +439,7 @@ pub fn App.act(mut a: App, step: str) needs {
     let at = numbers_of(q[1])
     let i = Input {
         act: .Move, x: at[0], y: if at.len() > 1 { at[1] } else { 0.0 }, button: if q[0] == "right" { 2 } else { 0 },
-        mods: Mods { shift: false, ctrl: false, alt: false, meta: false }, dx: 0.0, dy: 0.0, n: 1, fine: false, text: q[1].clone()
+        mods: Mods { shift: false, ctrl: false, alt: false, meta: false }, dx: 0.0, dy: if at.len() > 2 { at[2] } else { 0.0 }, n: 1, fine: false, text: q[1].clone()
     }
     let acts: Vec<Act> = match q[0] {
         "down" => [.Move, .Down]
@@ -447,6 +447,7 @@ pub fn App.act(mut a: App, step: str) needs {
         "click" | "right" => [.Move, .Down, .Up]
         "key" => [.Key, .KeyUp]
         "text" => [.Text]
+        "wheel" => [.Move, .Wheel]
         "wait" | "press" => []
         _ => [.Move]
     }
@@ -472,12 +473,17 @@ pub fn write_png(path: str, px: [u8], w: u32, h: u32) -> bool needs { std.sys.Fs
     png.truncate(TyrantsSheet.png(px, w.to_i32(), h.to_i32(), mut png))
     try { std.sys.Fs.write(path, png)?; true } catch { std.sys.IoError { .. } => false }
 }
+/// Says why the game stops. Whoever opened it with the mouse reads it in a window.
+priv fn fault(o: Asked, why: str) needs { std.sys.Stdio, TyrantsWindow } {
+    std.sys.Stdio.eprintln(why)
+    if o.picture.len() == 0 { TyrantsWindow.fault(std.bytes.of_str(why).view_of()) }
+}
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio } {
     provide { http.DnsLookup, TyrantsWindow, TyrantsSound, TyrantsGfx, TyrantsText, TyrantsSheet } {
         let o = read_args(std.os.args().view_of())
         if o.help { std.sys.Stdio.eprintln(USAGE); return 0 }
         if o.wrong.len() > 0 { std.sys.Stdio.eprintln("What is ${o.wrong}?\n${USAGE}"); return 2 }
-        let a = match move App.open(o) { .Ok(a) => a, .Err(why) => { std.sys.Stdio.eprintln(why); return 1 } }; a.s.silent = o.mute || o.picture.len() > 0
+        let a = match move App.open(o) { .Ok(a) => a, .Err(why) => { fault(o, why); return 1 } }; a.s.silent = o.mute || o.picture.len() > 0
         let bad = if o.picture.len() == 0 && TyrantsWindow.open(o.size[0].to_i32(), o.size[1].to_i32()) == 0 {
             "The window did not open."
         } else {
@@ -485,7 +491,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, 
         }
         if bad.len() == 0 { if o.picture.len() > 0 { bad = a.picture(o) } else { a.run() } }
         close_app(move a)
-        if bad.len() > 0 { std.sys.Stdio.eprintln(bad); return 1 }
+        if bad.len() > 0 { fault(o, bad); return 1 }
         0
     }
 }

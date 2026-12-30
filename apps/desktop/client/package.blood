@@ -16,12 +16,18 @@ Package {
             frameworks: ["AVFoundation", "AppKit", "CoreText", "Foundation", "ImageIO", "Metal", "QuartzCore", "UniformTypeIdentifiers"]
         }
         linux: Link {
-            c_sources: ["src/stub/tyrants_stub.c"]
+            c_sources: ["src/pc/window.c", "src/pc/sound.c", "src/pc/gfx.c", "src/pc/text.c"]
+            include_dirs: ["native/include"]
             c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"]
+            lib_dirs: ["native/lib"]
+            libs: ["SDL3", "harfbuzz", "m", "dl", "pthread"]
         }
         windows: Link {
-            c_sources: ["src/stub/tyrants_stub.c"]
-            c_flags: ["-std=c23", "-Wall", "-Wextra", "-Werror"]
+            c_sources: ["src/pc/window.c", "src/pc/sound.c", "src/pc/gfx.c", "src/pc/text.c"]
+            include_dirs: ["native/include"]
+            c_flags: ["-std=c23", "-D_CRT_SECURE_NO_WARNINGS", "-Wall", "-Wextra", "-Werror"]
+            lib_dirs: ["native/lib"]
+            libs: ["SDL3", "harfbuzz", "advapi32", "cfgmgr32", "gdi32", "imm32", "ole32", "oleaut32", "setupapi", "shell32", "user32", "uuid", "version", "winmm"]
         }
     } }
 }
