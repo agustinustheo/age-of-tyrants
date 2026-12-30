@@ -27,6 +27,7 @@ case "$(uname -sm)" in
     HOST="windows-x86_64"
     EXPECTED_SHA256="5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc"
     ARCHIVE_EXT="zip"
+    DEST="$HOME/.blood/toolchains/v${VER}" # some names in it are so long that a path may not be
     ;;
   *)
     printf 'setup.sh: unsupported host %s\n' "$(uname -sm)" >&2
@@ -65,8 +66,8 @@ do
   fi
 done
 
-mkdir -p "$ROOT/.toolchain"
-TMP_DL="$(mktemp -d "${TMPDIR:-/tmp}/blood-tyrants.XXXXXX")"
+mkdir -p "$(dirname "$DEST")"
+TMP_DL="$(mktemp -d "$(dirname "$DEST")/new.XXXXXX")"
 trap 'rm -rf "$TMP_DL"' EXIT
 
 ARCHIVE="blood-${VER}-${HOST}.${ARCHIVE_EXT}"
@@ -82,7 +83,7 @@ fi
 
 mkdir -p "$TMP_DL/extract/bin"
 if [[ "$ARCHIVE_EXT" == zip ]]; then
-  unzip -q "$TMP_DL/$ARCHIVE" -d "$TMP_DL/extract" # has a bin of its own
+  (cd "$TMP_DL/extract" && "$SYSTEMROOT/System32/tar.exe" -xf "../$ARCHIVE") # has a bin of its own
 else
   tar -xzf "$TMP_DL/$ARCHIVE" -C "$TMP_DL/extract/bin"
 fi
