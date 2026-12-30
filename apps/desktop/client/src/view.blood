@@ -1,0 +1,948 @@
+/// The battlefield as `apps/web/src/view` draws it: a fixed isometric camera, painted ground, and sprites sorted by where they
+/// stand. It never changes the simulation. `gfx.blood` holds the sheets; this says what is on them and what is on the screen.
+namespace tyrants.client
+
+// ---- which pictures each unit, building and tree needs
+
+/// Pictures of a unit in each of 8 directions: standing, walking, a swing, and falling; and the first frame of each.
+const WALK: u64 = 8
+const ATK: u64 = 6
+const DIE: u64 = 3
+const PER: u64 = 18
+const F_WALK: u64 = 1
+const F_ATK: u64 = 9
+const F_DIE: u64 = 15
+/// Frames of a building: three stages of work, rubble, and the turning mill. The finished one is 0.
+const BF_RUBBLE: u64 = 4
+const BF_SPIN: u64 = 5
+/// A villager on the way home has a model for each load, and one who spears fish has another. They come after the units.
+const HAUL: [str; 8] = ["haulBerries", "haulGrain", "haulMeat", "haulFish", "haulWood", "haulGold", "haulStone", "fisher"]
+const FISHER: u64 = 42
+/// The poses of a fisher: drawn back, on the way, in the water, held there, drawn out, nearly ready. One that comes twice is drawn once.
+const THRUST: [f64; 6] = [3.0, 4.0, 5.0, 5.0, 4.0, 6.0]
+const THRUST_AS: [u64; 6] = [0, 1, 2, 2, 1, 5]
+/// The hand and the points of the spear while it is in the water, before a villager who stands at 0.
+const HAND: [f64; 3] = [-0.215, 0.45, 0.33]
+const NATURE: [str; 12] = ["oak", "redwood", "fern", "palm", "pine", "stump", "tuft", "bush", "gold", "stone", "fish", "relic"]
+const STUMP: u64 = 5
+const TUFT: u64 = 6
+const BUSH: u64 = 7
+const FISH: u64 = 10
+
+/// What the pictures need to know of a unit and of a building.
+@derive(Copy)
+priv struct Body { r: f64, h: f64, speed: f64, domain: tyrants.sim.Domain, animal: bool, volley: bool, meat: bool }
+@derive(Copy)
+priv struct Plot { w: f64, d: f64, h: f64, walk: bool, water: bool, wall: bool, gate: bool, shoots: bool, mill: bool, dock: bool }
+
+priv fn unit_frames(look: u64, d: Body, vr: u64, only: Option<u64>) -> (Vec<Frame>, Bake) {
+    let fisher = look == FISHER; let load = look >= tyrants.sim.UNIT_COUNT && !fisher; let air = d.domain == .Air; let sea = d.domain == .Water
+    let out: Vec<Frame> = []; let from = only ?? 0; let to = if only is .Some(k) { k + 1 } else { 8 }
+    for k in from..to {
+        let b = Frame { yaw: k.to_f64() * std.f64.PI / 4.0, vr: if fisher { 1.0 } else { vr.to_f64() } }; let rest = out.len()
+        let f = b; f.phase = if air { 0.6 } else { 0.0 }; f.time = 0.4; if fisher { f.vr = 2.0 }; out.push(f)
+        for i in 0..WALK {
+            let t = i.to_f64() / 8.0; let f = b; f.phase = t * 6.2832; f.mv = 1.0; f.time = t * 1.396; f.pitch = if air { 0.08 } else { 0.0 }; out.push(f)
+        }
+        for i in 0..ATK {
+            let f = b; f.atk = (i.to_f64() + 0.5) / 6.0; f.time = 0.4 + i.to_f64() * 0.1; f.phase = if air { i.to_f64() / 6.0 * 6.2832 } else { 0.0 }
+            if fisher { f.vr = THRUST[i]; if THRUST_AS[i] < i { f.same = .Some(rest + F_ATK + THRUST_AS[i]) } }
+            else if d.volley || load { f.same = .Some(rest) } // archers on the howdah do the shooting, and nobody works with a load in hand
+            out.push(f)
+        }
+        for i in 1..=DIE {
+            let t = i.to_f64() / 3.0
+            let f = b
+            f.roll = (if sea { 0.4 } else { 1.45 }) * t
+            f.y = if sea { -0.12 * i.to_f64() } else { d.r * 0.32 * t }
+            f.time = 0.4
+            if fisher || load || vr > 0 { f.same = .Some(rest) } // whoever falls lets go of tools and loads
+            out.push(f)
+        }
+    }
+    (out, Bake { shadow: !air && !sea, flap: air, margin: if fisher { 0.14 } else if air { 0.4 } else if d.r > 0.5 { 0.3 } else { 0.22 }, poses: fisher })
+}
+
+priv fn building_frames(d: Plot, rot: u8) -> (Vec<Frame>, Bake) {
+    let b = Frame { yaw: if rot != 0 { std.f64.PI / 2.0 } else { 0.0 } }; let size = std.f64.max(d.w, d.d); let out: Vec<Frame> = []
+    let poles: Option<(f64, f64)> = if d.wall { .None } else { .Some((size, std.f64.min(1.0, d.h / size * 1.05))) }
+    let f = b; f.time = 0.4; out.push(f)
+    for clip in [0.07f64, d.h * 0.3, d.h * 0.62] { let f = b; f.clip = clip; f.extra = poles; out.push(f) }
+    let f = b; f.clip = std.f64.min(0.3, d.h * 0.3); out.push(f)
+    if d.mill { for i in 0..8u64 { let f = b; f.time = i.to_f64() / 8.0 * (std.f64.PI / 2.0) / 0.9; out.push(f) } }
+    (out, Bake { deep: d.dock, shadow: !d.dock })
+}
+
+priv fn nature_frames(kind: u64, v: u64) -> (Vec<Frame>, Bake) {
+    let yaw = v.to_f64() * 2.0; let tree = kind < STUMP; let out: Vec<Frame> = [Frame { yaw }]
+    if tree { for roll in [0.5f64, 1.1, 1.5] { out.push(Frame { yaw, roll }) } }
+    if kind == FISH { for i in 1..4u64 { out.push(Frame { yaw: i.to_f64() * 0.39, time: i.to_f64() }) } }
+    (out, Bake { shadow: kind != FISH && kind != TUFT, leaf: tree || kind == BUSH, margin: 0.14 })
+}
+
+// ---- what lies on the field or flies over it
+
+/// How the picture of one unit moves on from frame to frame: place in the walk, direction, height (which follows the ground a
+/// little late), its own rhythm, how much it moves, and whether its spear is in the water.
+@derive(Copy)
+priv struct Stride { is: bool = false, ph: f64 = 0.0, k: i32 = -1, y: f64 = 0.0, n: f64 = 0.0, mv: f64 = 0.0, wet: bool = false }
+@derive(Copy)
+priv struct Corpse { id: tyrants.sim.UnitId, woman: bool, x: f64, z: f64, k: u64, t: f64 = 0.0, c: Rgb }
+@derive(Copy)
+priv struct Felled { k: u64, n: u64, x: f64, z: f64, t: f64 = 0.0 }
+@derive(Copy)
+priv struct Ruin { id: tyrants.sim.BuildingId, st: tyrants.sim.FactionId, rot: u8, x: f64, y: f64, z: f64, w: f64, t: f64 = 0.0 }
+@derive(Copy)
+priv struct Grass { x: f64, y: f64, z: f64, v: u64, c: Rgb }
+priv struct Clump { all: Vec<Grass>, x: f64, z: f64 }
+/// What was hidden a moment ago: nothing that stands still changes often.
+@derive(Copy)
+priv struct Known { t: f64 = -9.0, is: bool = false }
+
+@derive(Copy, Eq)
+pub enum Puff { Dust, Smoke, Fire, Blast, Foam, Drop, Spark, Chip, Heal, Amber, Ghost, Trail }
+/// Seconds, size at the start and the end, colour, strength, how fast it spreads and rises, and what pulls it down.
+priv struct PuffLook { life: f64, from: f64, to: f64, color: str, alpha: f64, spread: f64, rise: f64, pull: f64 }
+priv fn puffs(life: f64, from: f64, to: f64, color: str, alpha: f64, spread: f64, rise: f64, pull: f64) -> PuffLook {
+    PuffLook { life, from, to, color: color.clone(), alpha, spread, rise, pull }
+}
+priv fn puff_look(k: Puff) -> PuffLook {
+    match k {
+        .Dust => puffs(0.7, 0.14, 0.42, "#bfa274", 0.5, 0.25, 0.3, 0.0), .Smoke => puffs(1.9, 0.2, 0.7, "#57504c", 0.7, 0.25, 0.9, 0.0)
+        .Fire => puffs(0.55, 0.2, 0.05, "#ff9a2e", 1.0, 0.15, 1.2, 0.0), .Blast => puffs(0.35, 0.3, 0.8, "#ffd26a", 1.0, 0.4, 0.5, 0.0)
+        .Foam => puffs(0.9, 0.1, 0.26, "#e8f1ee", 0.6, 0.2, 0.05, 0.0), .Drop => puffs(0.5, 0.05, 0.03, "#eaf6fa", 0.95, 0.45, 1.25, -5.0)
+        .Spark => puffs(0.28, 0.04, 0.02, "#fff0a8", 1.0, 1.6, 1.4, -5.0), .Chip => puffs(0.6, 0.045, 0.035, "#c69a63", 1.0, 1.5, 2.2, -7.0)
+        .Heal => puffs(1.0, 0.08, 0.03, "#fff0a0", 1.0, 0.2, 0.9, 0.0), .Amber => puffs(1.1, 0.08, 0.03, "#ffc04a", 1.0, 0.25, 0.9, 0.0)
+        .Ghost => puffs(1.3, 0.1, 0.2, "#8dff6a", 0.7, 0.2, 0.8, 0.0), .Trail => puffs(0.6, 0.06, 0.2, "#a39d97", 0.5, 0.1, 0.2, 0.0)
+    }
+}
+priv struct Particle { low: bool, x: f64, y: f64, z: f64, vx: f64, vy: f64, vz: f64, t: f64, life: f64, a: f64, b: f64, c: Rgb, o: f64, g: f64 }
+/// Most dots in a layer, and most lines.
+const DOTS: u64 = 1000
+const LINES: u64 = 500
+
+/// Something on the screen, with the box around it, for the pointer and the health bars. What has the lowest `k` is picked first.
+pub struct Shown {
+    pub at: tyrants.sim.EntityRef, pub id: i32, pub k: f64, pub x: f64, pub y: f64, pub z: f64, pub r: f64, pub d: f64, pub h: f64,
+    pic: Option<(u64, u64)> = .None
+}
+/// A circle that shows how far something shoots.
+@derive(Copy)
+pub struct Reach { pub x: f64, pub y: f64, pub z: f64, pub r: f64 }
+
+/// What the page adds to the picture: what is selected and under the pointer, flags of rally points, rings where orders were
+/// given, buildings about to be placed, and the speed of the battle.
+pub struct Extras {
+    pub sel: Vec<i32> = [], pub hover: i32 = 0, pub rally: Vec<(f64, f64)> = [], pub marks: Vec<OrderMark> = [], pub ghosts: Vec<GhostPlacement> = []
+    pub reach: Option<Reach> = .None
+    /// Nothing but the picture: units behind a house stay hidden.
+    pub clean: bool = false, pub speed: f64 = 1.0
+}
+/// Seconds a ring lasts where an order was given.
+pub const MARK_TIME: f64 = 0.55
+
+pub struct View {
+    pub s: Studio, pub cam: Camera
+    /// The player who looks; whether they see everything; and whether to keep what falls out of sight, for a camera that jumps.
+    pub me: i32 = 1, pub reveal: bool = false, pub everywhere: bool = false
+    /// Everything on the screen in the last frame.
+    pub shown: Vec<Shown> = [], pub reach: Option<Reach> = .None
+    units: Vec<Body>, blds: Vec<Plot>, unit_model: Vec<[u64; 2]>, bld_model: Vec<u64>, nature_model: Vec<u64>, scaffold: Vec<u64>
+    biome: tyrants.sim.Biome = .Steppe, colors: Vec<Rgb> = [], styles: Vec<tyrants.sim.FactionId> = []
+    tufts: Vec<Clump> = [], strides: Vec<Stride> = [], hidden: Vec<Known> = [], corpses: Vec<Corpse> = [], felled: Vec<Felled> = [], ruins: Vec<Ruin> = [],
+    parts: Vec<Particle> = []
+    low: Vec<f32> = [], high: Vec<f32> = [], lines: Vec<f32> = [], marks: [Vec<f32>; 4] = [[], [], [], []]
+    /// The fog, its fade for each tile, and the depth of the water.
+    fog: i32 = -1, fog_px: Vec<u8> = [], fade: Vec<f32> = [], height: i32 = -1, ground: i32 = -1, water: bool = false
+    time: f64 = 0.0, far: bool = false, hover: i32 = 0, w: u64 = 0, h: u64 = 0
+    /// State of the dice, 0 for dice that always show the middle, as pictures for a comparison need them.
+    pub dice: u64 = 88172645463325252
+}
+
+@overflow(wrap)
+priv fn View.rnd(mut v: View) -> f64 {
+    if v.dice == 0 { return 0.5 }
+    v.dice = v.dice ^ (v.dice << 13); v.dice = v.dice ^ (v.dice >> 7); v.dice = v.dice ^ (v.dice << 17); (v.dice >> 11).to_f64() / 9007199254740992.0
+}
+
+pub fn View.new(move s: Studio, w: f64, h: f64) -> Result<View, str> {
+    let units: Vec<Body> = []; let blds: Vec<Plot> = []; let um: Vec<[u64; 2]> = []; let bm: Vec<u64> = []; let nm: Vec<u64> = []; let sm: Vec<u64> = []
+    let bad = "The 3D models are from another version of the game. ${MODELS_HELP}"
+    for i in 0..tyrants.sim.UNIT_COUNT + 8 {
+        let id = tyrants.sim.UnitId.from_index(i) ?? .Villager
+        let name = if i < tyrants.sim.UNIT_COUNT { id.as_str() } else { HAUL[i - tyrants.sim.UNIT_COUNT].clone() }
+        let .Some(m) = s.find("u${name}") else { return .Err(bad) }
+        um.push([m, s.find("u${name}Woman") ?? m]); let d = tyrants.sim.unit_def(id)
+        units.push(Body { r: d.r, h: d.h, speed: d.speed, domain: d.domain, animal: d.cat == .Animal, volley: d.volley.is_some(), meat: (d.food ?? 0.0) != 0.0 })
+    }
+    for i in 0..tyrants.sim.BUILDING_COUNT {
+        let id = tyrants.sim.BuildingId.from_index(i) ?? .Tc; let d = tyrants.sim.building_def(id)
+        blds.push(Plot { w: d.w, d: d.d, h: d.h, walk: d.walk, water: d.water, wall: d.wall, gate: d.gate, shoots: d.range.is_some(), mill: id == .Mill, dock: id == .Dock })
+        for f in 0..tyrants.sim.FACTION_COUNT {
+            let .Some(m) = s.find("b${id.as_str()}${(tyrants.sim.FactionId.from_index(f) ?? .Iron).as_str()}") else { return .Err(bad) }; bm.push(m)
+        }
+    }
+    for f in 0..tyrants.sim.FACTION_COUNT {
+        let .Some(m) = s.find("bscaffold${(tyrants.sim.FactionId.from_index(f) ?? .Iron).as_str()}") else { return .Err(bad) }; sm.push(m)
+    }
+    for i in 0..12u64 { for k in 0..3u64 { let .Some(m) = s.find("n${NATURE[i]}${k}") else { return .Err(bad) }; nm.push(m) } }
+    .Ok(View { s: move s, cam: Camera.new(48.0, 48.0, 1.0, w, h), units, blds, unit_model: um, bld_model: bm, nature_model: nm, scaffold: sm })
+}
+
+// ---- a battle begins
+
+priv fn trees_of(b: tyrants.sim.Biome) -> [u64; 5] {
+    match b { .Steppe => [0, 0, 0, 1, 2], .Forest => [0, 1, 1, 2, 0], .Desert => [3, 3, 2, 3, 2], .Snow => [4, 4, 4, 4, 4] }
+}
+
+pub fn View.start(mut v: View, w: tyrants.sim.World, me: i32) needs { TyrantsGfx } {
+    v.strides.clear(); v.hidden.clear(); v.corpses.clear(); v.felled.clear(); v.ruins.clear(); v.parts.clear(); v.shown.clear(); v.s.trim()
+    v.me = me; v.biome = tyrants.sim.map_def(w.map.kind).biome; let n = w.n.to_u64()
+    v.colors.clear()
+    v.styles.clear()
+    for i in 0..w.players.len() { v.colors.push(rgb_of(w.players[i].color)); v.styles.push(tyrants.sim.faction_def(w.players[i].faction).style) }
+    TyrantsGfx.drop_texture(v.fog); TyrantsGfx.drop_texture(v.height)
+    v.fog_px = Vec.filled(n * n * 4, 0u8)
+    v.fade = Vec.filled(n * n * 2, 0.0f32)
+    v.fog = TyrantsGfx.texture(v.fog_px.view_of(), w.n, w.n, 1)
+    v.update_fog(w, 1.0)
+    v.paint_ground(w)
+    v.water = for i in 0..w.map.ter.len() { if w.map.ter[i] == tyrants.sim.TER_WATER || w.map.ter[i] == tyrants.sim.TER_SHALLOW { break true } } else { false }
+    let deep: Vec<u8> = []
+    for i in 0..(n + 1) * (n + 1) { put_bytes(mut deep, [std.f64.clamp((w.map.hgt[i].to_f64() + 1.2) / 1.6 * 255.0, 0.0, 255.0).to_u8(), 0, 0, 255]) }
+    v.height = TyrantsGfx.texture(deep.view_of(), w.n + 1, w.n + 1, 1)
+    v.grow_tufts(w)
+    let at = me.to_u64()
+    let s = w.map.starts[if at >= 1 && at <= w.map.starts.len() { at - 1 } else { 0 }]
+    v.cam.tx = s.x.to_f64()
+    v.cam.tz = s.z.to_f64() + 1.0
+}
+priv fn put_bytes(mut out: Vec<u8>, b: [u8]) { for i in 0..b.len() { out.push(b[i]) } }
+
+priv fn faded(a: f64, end: f64) -> f64 { if std.f64.abs(end - a) < 0.004 { end } else { a } }
+/// What has never been seen is black, what is out of sight now is dim. `k` is how far to fade towards what the player sees now.
+priv fn View.update_fog(mut v: View, w: tyrants.sim.World, k: f64) needs { TyrantsGfx } {
+    let p = v.me.to_u64(); let vis = w.players[p].vis.view_of(); let exp = w.players[p].exp.view_of(); let all = v.reveal; let fades = false
+    for i in 0..v.fade.len() / 2 {
+        let e = if all || exp.len() == 0 || exp[i] != 0 { 1.0 } else { 0.0 }; let l = if all || vis.len() == 0 || vis[i] != 0 { 1.0 } else { 0.0 }
+        let g = v.fade[i * 2].to_f64(); let h = v.fade[i * 2 + 1].to_f64()
+        if g == e && h == l { continue } // most of a large map stays as it is
+        fades = true; v.fade[i * 2] = faded(g + (e - g) * k, e).to_f32(); v.fade[i * 2 + 1] = faded(h + (l - h) * k, l).to_f32()
+        v.fog_px[i * 4] = (v.fade[i * 2] * 255.0f32).to_u8(); v.fog_px[i * 4 + 1] = (v.fade[i * 2 + 1] * 255.0f32).to_u8()
+    }
+    if fades { TyrantsGfx.repaint(v.fog, v.fog_px.view_of()) }
+}
+
+priv fn View.paint_ground(mut v: View, w: tyrants.sim.World) needs { TyrantsGfx } {
+    let b = biome_palette(v.biome); let n = w.n; let m = (n * 2 + 1).to_u64(); let fz = tyrants.sim.Noise.new(w.cfg.seed % 9973)
+    let pal: [Rgb; 6] = [
+        b.g.rgb01().light(), b.dirt.rgb01().light(), b.sand.rgb01().light(), b.sand.rgb01().light().mix(b.shal.rgb01().light(), 0.4),
+        b.dirt.rgb01().light().mix(b.deep.rgb01().light(), 0.65), b.forest.rgb01().light()
+    ]
+    let g2 = b.g2.rgb01().light(); let rk = b.rock.rgb01().light(); let at: [(f64, f64); 5] = [(-0.4, -0.4), (0.4, -0.4), (-0.4, 0.4), (0.4, 0.4), (0.0, 0.0)]
+    let pos: Vec<f32> = Vec.with_capacity(m * m * 3); let col: Vec<f32> = Vec.with_capacity(m * m * 3)
+    for j in 0..m {
+        for i in 0..m {
+            let x = i.to_f64() / 2.0; let z = j.to_f64() / 2.0; let h = w.height(x, z); put(mut pos, [x, h, z])
+            let du = (fz.eval(x * 0.8 + 9.0, z * 0.8, 2) - 0.5) * 1.5; let dv = (fz.eval(x * 0.8, z * 0.8 + 9.0, 2) - 0.5) * 1.5
+            let g = std.f64.clamp((fz.eval(x * 0.16, z * 0.16, 3) - 0.35) * 3.0, 0.0, 1.0); let o = Rgb { r: 0.0, g: 0.0, b: 0.0 }
+            for k in 0..5u64 {
+                let q = tyrants.sim.imax(0, tyrants.sim.imin(n - 1, (x + at[k].0 + du).to_i32()))
+                let p = tyrants.sim.imax(0, tyrants.sim.imin(n - 1, (z + at[k].1 + dv).to_i32()))
+                let t = w.map.ter[(p * n + q).to_u64()]
+                let c = if t == 0 { pal[0].mix(g2, g) } else { pal[t.to_u64()] }
+                o = Rgb { r: o.r + c.r, g: o.g + c.g, b: o.b + c.b }
+            }
+            let sl = std.f64.hypot(w.height(x + 0.5, z) - h, w.height(x, z + 0.5) - h)
+            let s = if h > 0.2 { std.f64.clamp((sl - 0.2) * 6.0, 0.0, 0.8) } else { 0.0 }
+            put(mut col, [o.r / 5.0 * (1.0 - s) + rk.r * s, o.g / 5.0 * (1.0 - s) + rk.g * s, o.b / 5.0 * (1.0 - s) + rk.b * s])
+        }
+    }
+    let idx: Vec<u32> = Vec.with_capacity((m - 1) * (m - 1) * 6); let nrm: Vec<f32> = Vec.filled(m * m * 3, 0.0f32)
+    for j in 0..m - 1 {
+        for i in 0..m - 1 {
+            let a = j * m + i; let quad: [u64; 6] = [a, a + m, a + 1, a + 1, a + m, a + m + 1]
+            for t in 0..2u64 {
+                let p = quad[t * 3] * 3; let q = quad[t * 3 + 1] * 3; let r = quad[t * 3 + 2] * 3
+                let cx = pos[r].to_f64() - pos[q].to_f64()
+                let cy = pos[r + 1].to_f64() - pos[q + 1].to_f64()
+                let cz = pos[r + 2].to_f64() - pos[q + 2].to_f64()
+                let ax = pos[p].to_f64() - pos[q].to_f64()
+                let ay = pos[p + 1].to_f64() - pos[q + 1].to_f64()
+                let az = pos[p + 2].to_f64() - pos[q + 2].to_f64()
+                for c in [p, q, r] {
+                    nrm[c] = (nrm[c].to_f64() + cy * az - cz * ay).to_f32()
+                    nrm[c + 1] = (nrm[c + 1].to_f64() + cz * ax - cx * az).to_f32()
+                    nrm[c + 2] = (nrm[c + 2].to_f64() + cx * ay - cy * ax).to_f32()
+                }
+            }
+            for k in 0..6u64 { idx.push(quad[k].to_u32()) }
+        }
+    }
+    let out: Vec<u8> = Vec.with_capacity(m * m * 36 + idx.len() * 4)
+    for i in 0..m * m {
+        let k = i * 3
+        let nx = nrm[k].to_f64()
+        let ny = nrm[k + 1].to_f64()
+        let nz = nrm[k + 2].to_f64()
+        let l = std.f64.sqrt(nx * nx + ny * ny + nz * nz)
+        let l = if l > 0.0 { l } else { 1.0 }
+        for f in [pos[k], pos[k + 1], pos[k + 2], (nx / l).to_f32(), (ny / l).to_f32(), (nz / l).to_f32(), col[k], col[k + 1], col[k + 2]] {
+            out.push_u32_le(f.to_bits())
+        }
+    }
+    for i in 0..idx.len() { out.push_u32_le(idx[i]) }
+    let c = (m * m).to_i32(); let k = idx.len().to_i32()
+    if v.ground < 0 {
+        let look: [f32; 12] = [0.0f32; 12]; v.ground = TyrantsGfx.mesh(out.view_of(), c, k, -1, look[0..])
+    } else {
+        TyrantsGfx.remesh(v.ground, out.view_of(), c, k)
+    }
+}
+
+/// Grass tufts and reeds, kept per 8x8 tiles so that whole clumps can be left out.
+priv fn View.grow_tufts(mut v: View, w: tyrants.sim.World) {
+    let b = biome_palette(v.biome); let n = w.n; let fz = tyrants.sim.Noise.new(77); let cs: [Rgb; 3] = [b.tuft0.rgb01(), b.tuft1.rgb01(), b.tuft2.rgb01()]
+    let reed = rgb_of("#6f8a3c"); let dens = b.dens_u8.to_f64() / 100.0; let s: i32 = w.cfg.seed | 1; v.tufts.clear(); let cz: i32 = 0
+    while cz < n {
+        let cx: i32 = 0
+        while cx < n {
+            let all: Vec<Grass> = []
+            for z in cz..tyrants.sim.imin(n, cz + 8) { for x in cx..tyrants.sim.imin(n, cx + 8) {
+                let t = w.map.ter[(z * n + x).to_u64()]; if t == tyrants.sim.TER_WATER || t == tyrants.sim.TER_SAND { continue }
+                let wet = t == tyrants.sim.TER_SHALLOW
+                let q = dens * (if wet { 0.35 } else if t == tyrants.sim.TER_DIRT { 0.3 } else if t == tyrants.sim.TER_FOREST { 0.5 } else { std.f64.max(0.0, (fz.eval(x.to_f64() * 0.14, z.to_f64() * 0.14, 2) - 0.3) * 2.6) })
+                while q > 0.0 {
+                    if park(mut s) < q {
+                        let tx = x.to_f64() + park(mut s); let tz = z.to_f64() + park(mut s); let kind = (park(mut s) * 3.0).to_u64()
+                        all.push(Grass {
+                            x: tx, y: if wet { -0.28 } else { w.height(tx, tz) }, z: tz, v: if kind > 2 { 2 } else { kind },
+                            c: if wet { reed } else { cs[(park(mut s) * 2.9999999).to_u64()] }
+                        })
+                    }
+                    q -= 1.0
+                }
+            } }
+            if all.len() > 0 { v.tufts.push(Clump { all: move all, x: cx.to_f64() + 4.0, z: cz.to_f64() + 4.0 }) }
+            cx += 8
+        }
+        cz += 8
+    }
+}
+priv fn park(mut s: i32) -> f64 { s = tyrants.sim.js_imul(s, 48271) & 0x7fffffff; s.to_f64() / 2147483647.0 }
+
+// ---- sheets by what they show
+
+/// Mixes the number of a unit, so that people who were trained one after another do not take turns: about half are women.
+@overflow(wrap)
+pub fn is_woman(id: i32) -> bool {
+    let h = (id ^ 0x5bd1e995i32).to_u32() * 0x9e3779b1u32; h = (h ^ (h >> 15u32)) * 0x85ebca6bu32; ((h ^ (h >> 13u32)) & 1u32) == 1u32
+}
+/// The pictures of a unit or of what a villager does, and the number of the first one in them: up close every direction has a sheet of its own.
+priv fn View.unit(mut v: View, look: u64, woman: bool, vr: u64, dir: u64) -> (u64, u64) needs { TyrantsGfx } {
+    let d = v.units[look]; let ground = d.domain != .Air && d.domain != .Water; let g = if woman { 1u64 } else { 0u64 }
+    let i = v.s.sheet(
+        (1u64 << 36) | (look << 16) | (g << 8) | vr, .Some(dir), true, Layer { at: if d.domain == .Air { 90 } else { 70 }, unit: ground, shadow: ground },
+        [v.unit_model[look][g]], { only => unit_frames(look, d, vr, only) }
+    )
+    (i, if v.s.is_near(i) { dir * PER } else { 0 })
+}
+priv fn View.building(mut v: View, b: tyrants.sim.BuildingId, st: tyrants.sim.FactionId, rot: u8, close: bool = true) -> u64 needs { TyrantsGfx } {
+    let i = b.index(); let f = st.index(); let d = v.blds[i]
+    v.s.sheet(
+        (2u64 << 36) | (i << 16) | (f << 8) | rot.to_u64(), .None, close, Layer { at: if d.walk { 20 } else { 50 }, flat: d.walk },
+        [v.bld_model[i * 8 + f], v.scaffold[f]], { _ => building_frames(d, rot) }
+    )
+}
+priv fn View.nature(mut v: View, k: u64, n: u64) -> u64 needs { TyrantsGfx } {
+    v.s.sheet(
+        (3u64 << 36) | (k << 8) | n, .None, true, Layer { at: if k == TUFT { 30 } else { 50 }, flat: k == TUFT, shadow: k != TUFT && k != FISH },
+        [v.nature_model[k * 3 + n]], { _ => nature_frames(k, n) }
+    )
+}
+
+// ---- dust, smoke, fire and sparks, and the lines of arrows and flags
+
+pub fn View.puff(mut v: View, x: f64, y: f64, z: f64, k: Puff, s: f64 = 1.0) {
+    if v.parts.len() >= DOTS - 60 || (v.far && (k == .Drop || k == .Spark || k == .Chip || k == .Trail || k == .Heal)) { return }
+    let l = puff_look(k); let vx = (v.rnd() - 0.5) * l.spread * 2.0; let vy = l.rise * (0.6 + v.rnd() * 0.7); let vz = (v.rnd() - 0.5) * l.spread * 2.0
+    v.parts.push(Particle {
+        low: k == .Foam || k == .Dust, x, y, z, vx, vy, vz, t: 0.0, life: l.life * (0.7 + v.rnd() * 0.6), a: l.from * s, b: l.to * s,
+        c: rgb_of(if k == .Dust && v.biome == .Snow { "#e6edf2" } else { l.color }), o: l.alpha, g: l.pull
+    })
+}
+priv fn View.dot(mut v: View, x: f64, y: f64, z: f64, size: f64, color: str) {
+    let c = rgb_of(color); if v.high.len() < DOTS * 8 { put(mut v.high, [x, y, z, size, c.r, c.g, c.b, 2.0]) }
+}
+priv fn View.line(mut v: View, a: (f64, f64, f64), b: (f64, f64, f64), c: Rgb, width: f64) {
+    if v.lines.len() < LINES * 12 { put(mut v.lines, [a.0, a.1, a.2, width, b.0, b.1, b.2, 0.0, c.r, c.g, c.b, 1.0]) }
+}
+/// A spear breaks the water where the one in the picture meets it: a ring of foam and a few drops. The deeper they stand, the closer it is.
+priv fn View.splash(mut v: View, x0: f64, y0: f64, z0: f64, k: u64) {
+    let dip = 0.82
+    let across = 0.08
+    let tip: [f64; 3] = [
+        HAND[0] + std.f64.sin(across) * std.f64.cos(dip) * 0.72, HAND[1] - std.f64.sin(dip) * 0.72, HAND[2] + std.f64.cos(across) * std.f64.cos(dip) * 0.72
+    ]
+    let y = tyrants.sim.WATER_Y
+    let t = std.f64.clamp((HAND[1] - (y - y0)) / (HAND[1] - tip[1]), 0.3, 1.0)
+    let side = HAND[0] + (tip[0] - HAND[0]) * t
+    let ahead = HAND[2] + (tip[2] - HAND[2]) * t
+    let s = std.f64.sin(k.to_f64() * D4); let c = std.f64.cos(k.to_f64() * D4); let x = x0 + side * c + ahead * s; let z = z0 - side * s + ahead * c
+    for i in 0..4u64 { let a = i.to_f64() * 1.571 + v.rnd(); v.puff(x + std.f64.sin(a) * 0.05, y, z + std.f64.cos(a) * 0.05, .Foam, 0.55) }
+    for _i in 0..5u64 { v.puff(x, y + 0.03, z, .Drop) }
+}
+/// Moves everything on and draws it.
+priv fn View.step_parts(mut v: View, dt: f64) {
+    v.parts.retain { p => p.t + dt < p.life }
+    for p in mut v.parts {
+        p.t += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt
+        let k = p.t / p.life; let one: [f64; 8] = [p.x, p.y, p.z, p.a + (p.b - p.a) * k, p.c.r, p.c.g, p.c.b, p.o * (1.0 - k * k)]
+        if p.low { if v.low.len() < DOTS * 8 { put(mut v.low, one) } } else if v.high.len() < DOTS * 8 { put(mut v.high, one) }
+    }
+}
+
+// ---- marks on the ground, by their number in `gfx.metal`
+
+const RING: u64 = 0
+const SHADE: u64 = 1
+const OUTLINE: u64 = 2
+const PLOT: u64 = 3
+priv fn View.mark(mut v: View, kind: u64, x: f64, y: f64, z: f64, s: f64, color: Rgb, d: f64) {
+    if v.marks[kind].len() >= 700 * 8 { return }
+    let c = color.light(); put(mut v.marks[kind], [x, y, z, s, std.f64.pow(c.r, 1.0 / 2.2), std.f64.pow(c.g, 1.0 / 2.2), std.f64.pow(c.b, 1.0 / 2.2), d])
+}
+
+// ---- what can hardly be seen because something taller stands in front of it
+
+/// How high the solid part of a building reaches. `part` leaves out thin tips and battlements.
+priv fn height_of(d: Plot, b: tyrants.sim.Building, part: f64) -> f64 { if b.done { d.h * part } else { std.f64.max(0.5, d.h * 0.62 * b.prog) } }
+/// Does something else stand between this point and the camera?
+priv fn View.covered(v: View, w: tyrants.sim.World, id: i32, wild: bool, x: f64, y: f64, z: f64) -> bool {
+    let n = w.n.to_f64(); let a = x; let b = y; let c = z
+    while b < 4.5 {
+        a -= FWD_X * 0.35; b -= FWD_Y * 0.35; c -= FWD_Z * 0.35; if a < 0.0 || c < 0.0 || a >= n || c >= n { return false }
+        let o = w.occ[(c.to_i32() * w.n + a.to_i32()).to_u64()]; if o == 0 || o == id { continue }
+        let h = 0.0; let ex = 0.0; let ez = 0.0
+        match w.get_ref(o) {
+            .Some(.Building(i)) => { h = height_of(v.blds[w.blds[i].type_id.index()], w.blds[i], 0.9); ex = w.blds[i].x; ez = w.blds[i].z }
+            .Some(.Resource(i)) => { if w.ress[i].type_id == .Tree && !wild { h = 1.5 }; ex = w.ress[i].x; ez = w.ress[i].z }
+            _ => continue
+        }
+        if w.height(ex, ez) + h > b { return true }
+    }
+    false
+}
+/// Is most of its top behind something else? From which share on it is, `from` says.
+priv fn View.is_hidden(mut v: View, w: tyrants.sim.World, id: i32, x: f64, z: f64, r: f64, d: f64, h: f64, wild: bool, from: f64) -> bool {
+    let i = id.to_u64(); if v.hidden.len() <= i { v.hidden.reserve(i + 1 - v.hidden.len()); while v.hidden.len() <= i { v.hidden.push(Known {}) } }
+    let k = v.hidden[i]; if v.time - k.t <= 0.5 && v.time >= k.t { return k.is }
+    let y = w.height(x, z) + h; let n: f64 = 0.0
+    let part: [f64; 3] = [-0.7, 0.0, 0.7]
+    for a in part { for b in part { if v.covered(w, id, wild, x + a * r, y, z + b * d) { n += 1.0 } } }
+    v.hidden[i] = Known { t: v.time - (id % 8).to_f64() * 0.03, is: n / 9.0 >= from }; v.hidden[i].is
+}
+
+// ---- drawing
+
+const D4: f64 = 0.7853981633974483
+/// Height of flyers.
+const FLY: f64 = 3.2
+/// How strongly something hidden shows through. A building site is needed more and shows in full.
+const LOST: f64 = 0.7
+/// One of the 8 directions a sprite has.
+priv fn facing(dir: f64) -> u64 { let k = tyrants.sim.js_round(dir / D4).to_i64() % 8; (if k < 0 { k + 8 } else { k }).to_u64() }
+/// The model of a tree and which one of it, from its number between 0 and 1.
+priv fn View.tree_of(v: View, n: f64) -> (u64, u64) { (trees_of(v.biome)[(n * 97.0).to_u64() % 5], (n * 31.0).to_u64() % 3) }
+/// Does the player see this spot now?
+pub fn View.sees(v: View, w: tyrants.sim.World, x: f64, z: f64) -> bool {
+    if v.reveal { return true }
+    let m = w.n.to_f64() - 1.0
+    let t = std.f64.clamp(z, 0.0, m).to_i32() * w.n + std.f64.clamp(x, 0.0, m).to_i32()
+    let vis = w.players[v.me.to_u64()].vis.view_of()
+    vis.len() == 0 || vis[t.to_u64()] != 0
+}
+priv fn has(sel: [i32], id: i32) -> bool { for i in 0..sel.len() { if sel[i] == id { return true } }; false }
+/// The colour of a ring around something: mine, an enemy's, or anyone else's.
+priv fn View.side_color(v: View, w: tyrants.sim.World, owner: i32) -> Rgb {
+    if owner == v.me { WHITE } else { rgb_of(if owner != 0 && w.foe(v.me, owner) { "#ff5a43" } else { "#ffe27a" }) }
+}
+
+priv fn View.draw_tufts(mut v: View, w: tyrants.sim.World) needs { TyrantsGfx } {
+    if v.cam.zoom < 0.45 { return } // from further away tufts are only noise
+    let at: [u64; 3] = [v.nature(TUFT, 0), v.nature(TUFT, 1), v.nature(TUFT, 2)]
+    for i in 0..v.tufts.len() {
+        if !in_view(v.cam, v.tufts[i].x, v.tufts[i].z, 6.0) { continue }
+        for k in 0..v.tufts[i].all.len() {
+            let t = v.tufts[i].all[k]
+            if w.occ[(t.z.to_i32() * w.n + t.x.to_i32()).to_u64()] == 0 { add_sprite(mut v.s.sheets[at[t.v]].all, t.x, t.y, t.z, 0, t.c) }
+        }
+    }
+}
+
+priv fn View.draw_resources(mut v: View, w: tyrants.sim.World, sel: [i32]) needs { TyrantsGfx } {
+    let exp = w.players[v.me.to_u64()].exp.view_of(); let water = tyrants.sim.WATER_Y
+    for i in 0..w.ress.len() {
+        let r = w.ress[i]; if r.dead || !in_view(v.cam, r.x, r.z, 3.0) { continue }
+        if !v.reveal && exp.len() > 0 && exp[(r.z.to_i32() * w.n + r.x.to_i32()).to_u64()] == 0 { continue }
+        let n = r.v; let fish = r.type_id == .Fish; let y = if fish { water } else { w.height(r.x, r.z) }; let hover = v.hover == r.id
+        match r.type_id {
+            .Tree => {
+                let t = v.tree_of(n); let x = r.x + (n - 0.5) * 0.3; let z = r.z + ((n * 7.0) % 1.0 - 0.5) * 0.3; let s = v.nature(t.0, t.1)
+                add_sprite(mut v.s.sheets[s].all, x, y, z, 0, WHITE, n * 0.01); if hover { add_sprite(mut v.s.sheets[s].rim, x, y, z, 0, WHITE) }
+                v.shown.push(Shown { at: .Resource(i), id: r.id, k: 1.0, x: r.x, y, z: r.z, r: 0.3, d: 0.3, h: 1.6 })
+            }
+            .Carcass => {
+                let k = facing(r.dir ?? 0.0); let s = v.unit((r.a ?? .Dryo).index(), false, 0, k); let f = k * PER + F_DIE + DIE - 1 - s.1
+                add_sprite(mut v.s.sheets[s.0].all, r.x, y, r.z, f, Rgb { r: 0.75, g: 0.6, b: 0.5 }, -0.2)
+                if hover { add_sprite(mut v.s.sheets[s.0].rim, r.x, y, r.z, f, WHITE) }
+                v.shown.push(Shown { at: .Resource(i), id: r.id, k: 0.5, x: r.x, y, z: r.z, r: 0.5, d: 0.5, h: 0.5 })
+            }
+            _ => {
+                let k: u64 = match r.type_id { .Berry => BUSH, .Gold => 8, .Stone => 9, .Fish => FISH, _ => 11 }
+                let s = v.nature(k, (n * 31.0).to_u64() % 3); let f: u64 = if fish { (v.time * 2.0 + n * 9.0).to_u64() % 4 } else { 0 }
+                add_sprite(mut v.s.sheets[s].all, r.x, y, r.z, f, WHITE, n * 0.01); if hover { add_sprite(mut v.s.sheets[s].rim, r.x, y, r.z, f, WHITE) }
+                if !fish && v.is_hidden(w, r.id, r.x, r.z, 0.45, 0.45, 0.5, true, 0.6) {
+                    add_sprite(mut v.s.sheets[s].seen, r.x, y, r.z, f, WHITE, n * 0.01, LOST)
+                }
+                v.shown.push(Shown { at: .Resource(i), id: r.id, k: if k == 11 { 0.2 } else { 0.6 }, x: r.x, y: y - 0.1, z: r.z, r: 0.5, d: 0.5, h: 0.6 })
+            }
+        }
+        if has(sel, r.id) { v.mark(RING, r.x, std.f64.max(y, water), r.z, 0.55, WHITE, 0.55) }
+    }
+}
+
+priv fn View.draw_ruins(mut v: View, dt: f64) needs { TyrantsGfx } {
+    let kept = 0u64
+    for i in 0..v.ruins.len() {
+        let b = v.ruins[i]; b.t += dt; if b.t >= 14.0 { continue }
+        v.ruins[kept] = b; kept += 1; if !in_view(v.cam, b.x, b.z, 5.0) { continue }
+        let s = v.building(b.id, b.st, b.rot)
+        add_sprite(mut v.s.sheets[s].all, b.x, b.y, b.z, BF_RUBBLE, Rgb { r: 0.35, g: 0.3, b: 0.27 }, -b.w / 2.0, std.f64.min(1.0, (14.0 - b.t) / 4.0))
+    }
+    v.ruins.truncate(kept)
+}
+
+/// Fire on a damaged building, the forge's smoke, and the lights of the Pale Covenant.
+priv fn View.smoulder(mut v: View, b: tyrants.sim.Building, y: f64, dt: f64) {
+    let d = v.blds[b.type_id.index()]; let h = d.h; let bw = b.w.to_f64(); let bd = b.d.to_f64()
+    if !d.walk && b.hp < b.max * 0.7 {
+        if v.rnd() >= dt * 16.0 * (1.0 - b.hp / b.max) { return }
+        let x = b.x + (v.rnd() - 0.3) * bw * 0.6; let z = b.z + (v.rnd() - 0.3) * bd * 0.6; let fy = y + h * (0.25 + v.rnd() * 0.4)
+        v.puff(x, fy, z, .Fire); if v.rnd() < 0.6 { v.puff(x, fy + 0.3, z, .Smoke) }
+    } else if b.type_id == .Blacksmith { if v.rnd() < dt * 3.0 { v.puff(b.x - 0.6, y + 1.7, b.z - 0.55, .Smoke) } }
+    else if v.styles[b.owner.to_u64()] == .Pale && (b.type_id == .Castle || b.type_id == .Shrine || b.type_id == .Tc) && v.rnd() < dt * 4.0 {
+        let x = b.x + (v.rnd() - 0.5) * bw; v.puff(x, y + 0.3, b.z + bd * 0.5, .Ghost)
+    }
+}
+
+priv fn View.draw_buildings(mut v: View, w: tyrants.sim.World, sel: [i32], dt: f64) needs { TyrantsGfx } {
+    let me = v.me
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]; let bw = b.w.to_f64(); let bd = b.d.to_f64(); if b.dead || !in_view(v.cam, b.x, b.z, 5.0 + bw) { continue }
+        let seen = v.reveal || tyrants.sim.sees_bld(w, me, b); if !seen && ((b.known ?? 0) & (1 << me)) == 0 { continue }
+        let d = v.blds[b.type_id.index()]
+        let walk = d.walk
+        let wall = d.wall && !d.gate
+        let tall = if b.done { d.h * 0.85 } else { 0.6 }
+        let h = height_of(d, b, 0.85)
+        let y = if d.water { 0.0 } else { w.height(b.x, b.z) }; let hurt = if w.tick.to_f64() - (b.last_hit ?? -99.0) < 3.0 { 0.3 } else { 0.0 }
+        let fr: u64 = if b.done {
+            if b.type_id == .Mill { BF_SPIN + (v.time * 5.0 + b.id.to_f64()).to_u64() % 8 } else { 0 }
+        } else if b.prog < 0.25 {
+            1
+        } else if b.prog < 0.6 {
+            2
+        } else {
+            3
+        }
+        let st = v.styles[b.owner.to_u64()]; let s = v.building(b.type_id, st, b.rot); let c = v.colors[b.owner.to_u64()]; let chosen = has(sel, b.id)
+        let bias = (b.id % 32).to_f64() * 0.001; let slope = if b.w > b.d { 1.0 } else if b.d > b.w { -1.0 } else { 0.0 }
+        add_sprite(mut v.s.sheets[s].all, b.x, y, b.z, fr, c, bias, 1.0, hurt, slope)
+        // where a site is, and what nobody would find, always shows through. Another one does when it is selected, but not one
+        // piece of a long wall: its own neighbours stand before it
+        let first = !walk && (v.is_hidden(w, b.id, b.x, b.z, bw / 2.0, bd / 2.0, h, false, if wall { 0.3 } else { 0.6 }) || !b.done)
+        if first || (!walk && !wall && chosen) {
+            add_sprite(mut v.s.sheets[s].seen, b.x, y, b.z, fr, c, bias, if b.done && !chosen { LOST } else { 1.0 }, 0.0, slope)
+        }
+        if v.hover == b.id { add_sprite(mut v.s.sheets[s].rim, b.x, y, b.z, fr, c) }
+        let pic = v.building(b.type_id, st, b.rot, false)
+        v.shown.push(Shown {
+            at: .Building(i), id: b.id, k: if walk { 1.2 } else if first { 0.8 } else { 1.0 }, x: b.x, y, z: b.z, r: bw / 2.0, d: bd / 2.0, h: tall,
+            pic: .Some((pic, fr))
+        })
+        if chosen { let c = v.side_color(w, b.owner); v.mark(OUTLINE, b.x, y, b.z, bw + 0.1, c, bd + 0.1) }
+        if b.done && seen { v.smoulder(b, y, dt) }
+    }
+}
+
+/// How far one walk cycle carries each creature: the height of its hips.
+priv fn hip(id: tyrants.sim.UnitId) -> f64 {
+    match id {
+        .Breacher => 0.7
+        .Spinethrower => 0.72
+        .Powderback => 0.6
+        .SiegeWarden => 1.9
+        .MarshRanger => 0.5
+        .Flanker => 0.94
+        .JadeCrest => 1.0
+        .DuneRunner => 0.96
+        .RoyalGuard => 1.2
+        .Frostclaw => 1.32
+        .TyrantRider => 1.62
+        .BoneTyrant => 1.52
+        .RiverReaper => 1.55
+        .Proto => 0.54
+        .Dryo => 0.46
+        .Pachy => 0.62
+        .WildRaptor => 0.58
+        .Skyback => 1.42
+        .Skylancer => 1.45, .Skybomber => 1.25, .StormQuetzal => 1.15, .TideRider => 1.4, _ => 0.38
+    }
+}
+pub fn View.unit_y(v: View, w: tyrants.sim.World, u: tyrants.sim.Unit, x: f64, z: f64) -> f64 {
+    let d = v.units[u.type_id.index()]; let h = w.height(x, z)
+    match d.domain {
+        .Air => std.f64.max(h, 0.0) + FLY
+        .Water => tyrants.sim.WATER_Y
+        .Amph => if h < -0.45 { tyrants.sim.WATER_Y - 0.22 * (d.r / 0.7) } else { h }
+        .Land => h
+    }
+}
+/// What a unit looks like, and the tools it holds: a villager at work has them, one on the way home a load, and one at the shore a spear.
+priv fn look_of(u: tyrants.sim.Unit) -> (u64, u64) {
+    let plain = u.type_id.index(); let relic = (u.relic ?? 0) != 0; if u.type_id != .Villager { return (plain, if relic { 6 } else { 0 }) }
+    if u.carry is .Value(c) && c.n >= 1.0 && u.sw < 0.0 {
+        let home = match u.ord {
+            .None => true
+            .Some(.Gather(g)) => g.ph == 1
+            .Some(.Move(_)) => true
+            .Some(.Target(t)) => t.kind == .Deposit || t.kind == .Garrison
+            _ => false
+        }
+        if home {
+            let from: u64 = match c.r {
+                .Some(.Berry) => 0
+                .Some(.Farm) => 1
+                .Some(.Carcass) => 2
+                .Some(.Fish) => 3
+                .Some(.Tree) => 4
+                .Some(.Gold) => 5
+                .Some(.Stone) => 6
+                .None => match c.k { .F => 0, .W => 4, .G => 5, .S => 6 }
+            }
+            return (tyrants.sim.UNIT_COUNT + from, 0)
+        }
+    }
+    if relic { return (plain, 6) }
+    match u.ord {
+        .Some(.Target(t)) => (plain, if t.kind == .Build || t.kind == .Repair { 3 } else { 0 }), .Some(.Attack(_)) => (plain, 5)
+        .Some(.Gather(g)) => match g.res { .Fish => (FISHER, 0), .Tree => (plain, 1), .Gold | .Stone => (plain, 2), .Berry | .Farm => (plain, 4), .Carcass => (plain, 5) }
+        _ => (plain, 0)
+    }
+}
+
+priv fn View.draw_units(mut v: View, w: tyrants.sim.World, sel: [i32], alpha: f64, dt: f64, speed: f64) needs { TyrantsGfx } {
+    let me = v.me; let t = v.time; let water = tyrants.sim.WATER_Y
+    for i in 0..w.units.len() {
+        let u = w.units[i]; if u.inside != 0 || u.dead { continue }
+        let x = u.px + (u.x - u.px) * alpha
+        let z = u.pz + (u.z - u.pz) * alpha
+        let d = v.units[u.type_id.index()]
+        let air = d.domain == .Air
+        let sea = d.domain == .Water
+        let r = d.r
+        let tall = d.h
+        let at = u.id.to_u64()
+        if v.strides.len() <= at { v.strides.reserve(at + 1 - v.strides.len()); while v.strides.len() <= at { v.strides.push(Stride {}) } }
+        let s = v.strides[at]; if !s.is { s.is = true; s.y = std.f64.NAN; s.ph = v.rnd() * 6.0; s.n = v.rnd() * 10.0 }
+        let sp = if (u.mv ?? 0) != 0 { std.f64.hypot(u.x - u.px, u.z - u.pz) / 0.05 } else { 0.0 }
+        s.mv += (std.f64.min(1.0, sp / (d.speed * 0.5)) - s.mv) * std.f64.min(1.0, dt * 12.0)
+        s.ph += if air { dt * (if r > 0.8 { 4.0 } else { 6.5 }) } else if sea { dt * (0.6 + sp * 2.4) } else { dt * speed * sp * 2.75 / hip(u.type_id) }
+        v.strides[at] = s
+        if !in_view(v.cam, x, z, 4.0 + tall) || (!v.reveal && u.owner != me && !tyrants.sim.sees_unit(w, me, u)) { continue }
+        if s.k < 0 || std.f64.abs(((u.dir / D4 - s.k.to_f64()) % 8.0 + 12.0) % 8.0 - 4.0) > 0.62 { s.k = facing(u.dir).to_i32() } // stops direction flicker
+        let k = s.k.to_u64(); let uy = v.unit_y(w, u, x, z); s.y = if std.f64.is_nan(s.y) { uy } else { s.y + (uy - s.y) * std.f64.min(1.0, dt * 9.0) }
+        let y = s.y + (if air { std.f64.sin(t * 1.3 + s.n) * 0.1 } else if sea { std.f64.sin(t * 1.4 + s.n) * 0.025 } else { 0.0 })
+        let look = look_of(u); let fisher = look.0 == FISHER; let step = std.f64.floor(s.ph / 6.2832 * 8.0).to_i64() % 8
+        let act = if u.sw >= 0.0 && s.mv < 0.5 {
+            let a = ((u.sw + alpha * 0.05) / 0.75 * 6.0).to_u64(); F_ATK + (if a > 5 { 5 } else { a })
+        } else if s.mv > 0.15 || air || u.type_id == .TideRider {
+            F_WALK + (if step < 0 { step + 8 } else { step }).to_u64()
+        } else {
+            0
+        }
+        let flash = if w.tick.to_f64() - (u.last_hit ?? -99.0) < 3.0 { 0.45 } else { 0.0 }
+        let c = if u.owner == 0 && d.animal { Rgb { r: 0.6, g: 0.5, b: 0.4 } } else { v.colors[u.owner.to_u64()] }
+        let pic = v.unit(look.0, is_woman(u.id), look.1, k); let f = k * PER + act - pic.1
+        add_sprite(mut v.s.sheets[pic.0].all, x, y, z, f, c, (u.id % 64).to_f64() * 0.0006, if u.hid ?? false { 0.5 } else { 1.0 }, flash)
+        if v.hover == u.id { add_sprite(mut v.s.sheets[pic.0].rim, x, y, z, f, c) }
+        let wet = fisher && act == F_ATK + 2; if wet && !s.wet { v.splash(x, y, z, k) }
+        s.wet = wet; v.strides[at] = s; let ground = std.f64.max(water, w.height(x, z))
+        if air { v.mark(SHADE, x, ground, z, r * 0.9, rgb_of("#000000"), r * 0.9) }
+        let wide = std.f64.max(0.2, u.r * 0.8)
+        v.shown.push(Shown { at: .Unit(i), id: u.id, k: 0.0, x, y: if air { y - 0.3 } else { y }, z, r: wide, d: wide, h: tall })
+        if has(sel, u.id) { let c = v.side_color(w, u.owner); v.mark(RING, x, ground, z, u.r + 0.16, c, u.r + 0.16) }
+        let sn = std.f64.sin(u.dir); let cs = std.f64.cos(u.dir)
+        if s.mv > 0.5 && sea && v.rnd() < dt * 9.0 { v.puff(x - sn * r, water + 0.05, z - cs * r, .Foam) }
+        else if s.mv > 0.6 && r > 0.4 && !air && !sea && v.rnd() < dt * 6.0 * r {
+            v.puff(x - sn * 0.3, y + 0.05, z - cs * 0.3, if y < water { .Foam } else { .Dust })
+        }
+    }
+}
+
+priv fn View.draw_corpses(mut v: View, w: tyrants.sim.World, dt: f64) needs { TyrantsGfx } {
+    let kept = 0u64
+    for i in 0..v.corpses.len() {
+        let c = v.corpses[i]; c.t += dt; if c.t >= 10.0 { continue }
+        v.corpses[kept] = c; kept += 1; if !in_view(v.cam, c.x, c.z, 5.0) { continue }
+        let dom = v.units[c.id.index()].domain
+        let air = dom == .Air
+        let sea = dom == .Water
+        let last = if air { 0.8 } else { 0.5 }
+        let n = (c.t / last * 3.0).to_u64()
+        let g = std.f64.max(tyrants.sim.WATER_Y, w.height(c.x, c.z)); let f = std.f64.min(1.0, c.t / last); let s = v.unit(c.id.index(), c.woman, 0, c.k)
+        add_sprite(
+            mut v.s.sheets[s.0].all, c.x, if air { g + FLY * (1.0 - f * f) } else if sea { tyrants.sim.WATER_Y - c.t * 0.1 } else { g }, c.z,
+            c.k * PER + F_DIE + (if n > 2 { 2 } else { n }) - s.1, c.c, -0.3, std.f64.min(1.0, ((if sea { 3.0 } else { 10.0 }) - c.t) / 2.5)
+        )
+    }
+    v.corpses.truncate(kept); kept = 0
+    for i in 0..v.felled.len() {
+        let c = v.felled[i]; c.t += dt; if c.t >= 14.0 { continue }
+        v.felled[kept] = c; kept += 1; if !in_view(v.cam, c.x, c.z, 5.0) { continue }
+        let y = w.height(c.x, c.z); let s = v.nature(STUMP, 0); add_sprite(mut v.s.sheets[s].all, c.x, y, c.z, 0, WHITE, -0.1)
+        if c.t < 3.0 {
+            let n = (c.t * 4.5).to_u64()
+            let s = v.nature(c.k, c.n)
+            add_sprite(mut v.s.sheets[s].all, c.x, y, c.z, 1 + (if n > 2 { 2 } else { n }), WHITE, 0.0, std.f64.min(1.0, 3.0 - c.t))
+        }
+    }
+    v.felled.truncate(kept)
+}
+
+/// The way of a missile: how high it flies in the middle, or nothing for a bomb that falls.
+@derive(Copy)
+priv struct Arc { from: (f64, f64, f64), to: (f64, f64, f64), up: Option<f64> }
+priv fn Arc.at(p: Arc, q: f64) -> (f64, f64, f64) {
+    let a = p.from
+    let b = p.to
+    let y = if p.up is .Some(up) { a.1 + (b.1 - a.1) * q + up * 4.0 * q * (1.0 - q) } else { a.1 + (b.1 - a.1) * q * q }
+    (a.0 + (b.0 - a.0) * q, y, a.2 + (b.2 - a.2) * q)
+}
+/// Arrows, stones, shells and bombs in flight.
+priv fn View.draw_missiles(mut v: View, w: tyrants.sim.World, alpha: f64) {
+    for i in 0..w.projs.len() {
+        let p = w.projs[i]; let k = (p.t + alpha * 0.05) / p.total_t; if k < 0.0 || k > 1.0 { continue }
+        let from = match w.get_ref(p.from) { .Some(.Unit(j)) => v.units[w.units[j].type_id.index()].h * 0.7, _ => 0.7 }
+        let water = tyrants.sim.WATER_Y
+        let ya = std.f64.max(water, w.height(p.sx, p.sz)) + (if p.fa { FLY - 0.2 } else if p.fb { 2.2 } else { from })
+        let yb = std.f64.max(water, w.height(p.x, p.z)) + (if p.air { FLY } else { 0.35 })
+        let dist = std.f64.hypot(p.x - p.sx, p.z - p.sz)
+        let arc = dist * (match p.kind { .Bomb | .Fire => 0.0, .Cannon => 0.06, .Rock => 0.32, .Arrow | .Javelin => 0.14 })
+        let path = Arc { from: (p.sx, ya, p.sz), to: (p.x, yb, p.z), up: if p.kind == .Bomb { .None } else { .Some(arc) } }
+        let a = path.at(k)
+        if !in_view(v.cam, a.0, a.2, 3.0) || !v.sees(w, a.0, a.2) { continue }
+        match p.kind {
+            .Fire => v.puff(a.0, a.1, a.2, .Fire)
+            .Arrow => v.line(path.at(std.f64.max(0.0, k - 0.42 / std.f64.max(0.6, dist))), a, rgb_of("#efe2bd"), 1.3)
+            .Javelin => v.line(path.at(std.f64.max(0.0, k - 0.6 / std.f64.max(0.6, dist))), a, rgb_of("#c9a572"), 2.0)
+            .Rock => v.dot(a.0, a.1, a.2, 0.12, "#8b867c")
+            .Cannon => { v.dot(a.0, a.1, a.2, 0.09, "#19181b"); if v.rnd() < 0.5 { v.puff(a.0, a.1, a.2, .Trail) } }
+            .Bomb => { v.dot(a.0, a.1, a.2, 0.09, "#19181b"); v.puff(a.0, a.1 + 0.15, a.2, .Spark) }
+        }
+    }
+}
+
+/// Flags of rally points, rings where orders were given, and buildings about to be placed.
+priv fn View.draw_orders(mut v: View, w: tyrants.sim.World, o: Extras) needs { TyrantsGfx } {
+    let water = tyrants.sim.WATER_Y; let mine = v.me.to_u64()
+    for i in 0..o.rally.len() {
+        let x = o.rally[i].0; let z = o.rally[i].1; let y = std.f64.max(water, w.height(x, z)); let f = std.f64.sin(v.time * 5.0) * 0.04; let c = v.colors[mine]
+        v.line((x, y, z), (x, y + 1.0, z), rgb_of("#5a3a22"), 2.0)
+        for k in 0..6u64 { let h = k.to_f64() * 0.05; v.line((x, y + 1.0 - h, z), (x + 0.3, y + 0.97 - h + f, z - 0.3), c, 3.0) }
+    }
+    for i in 0..o.marks.len() {
+        let m = o.marks[i]; let s = 0.5 * (1.0 - m.age / MARK_TIME) + 0.1; v.mark(RING, m.x, std.f64.max(water, w.height(m.x, m.z)), m.z, s, m.color.rgb01(), s)
+    }
+    // those in front first: they hide the others, so that a line of walls is no thicker where two of them meet
+    let order: Vec<u64> = []
+    for i in 0..o.ghosts.len() { order.push(i) }
+    order.sort_by_key { i => -(o.ghosts[i].tx + o.ghosts[i].tz).to_i64() * 4096 + i.to_i64() }
+    for n in 0..order.len() {
+        let g = o.ghosts[order[n]]
+        let d = v.blds[g.type_id.index()]
+        let gw = if g.rot != 0 { d.d } else { d.w }
+        let gd = if g.rot != 0 { d.w } else { d.d }
+        let sea = d.water
+        let x = g.tx.to_f64() + gw / 2.0
+        let z = g.tz.to_f64() + gd / 2.0
+        let y = if sea { 0.0 } else { w.height(x, z) }
+        let s = v.building(g.type_id, v.styles[mine], g.rot)
+        add_sprite(mut v.s.sheets[s].plan, x, y, z, 0, v.colors[mine], 0.5, 0.65, if g.ok { 0.0 } else { 0.7 })
+        v.mark(PLOT, x, std.f64.max(y, water), z, gw, rgb_of(if g.ok { "#8dff9a" } else { "#ff4a35" }), gd)
+        if d.shoots { v.reach = .Some(Reach { x, y, z, r: (w.players[mine].bs[g.type_id.index()].range ?? 0.0) + gw / 2.0 }) }
+    }
+}
+
+/// Draws one picture. `alpha` is how far it is between the last two ticks, and `dt` the seconds since the last one.
+pub fn View.frame(mut v: View, w: tyrants.sim.World, alpha: f64, dt: f64, now: f64, o: Extras) needs { TyrantsGfx } {
+    v.time += dt
+    if dt > 0.0 && v.cam.shake > 0.01 {
+        let a = (v.rnd() - 0.5) * v.cam.shake * 0.3; let b = (v.rnd() - 0.5) * v.cam.shake * 0.3; aim_camera(mut v.cam, a, b)
+    } else {
+        aim_camera(mut v.cam)
+    }
+    v.cam.shake *= std.f64.pow(0.84, dt * 60.0)
+    v.update_fog(w, std.f64.min(1.0, dt * 5.0)); v.shown.clear(); v.hover = if o.clean { 0 } else { o.hover }
+    v.s.begin(v.cam.zoom, now); v.far = v.cam.zoom < 0.4; for i in 0..4u64 { v.marks[i].clear() }; v.low.clear(); v.high.clear(); v.lines.clear()
+    let sel = o.sel.view_of()
+    v.draw_tufts(w)
+    v.draw_resources(w, sel)
+    v.draw_ruins(dt)
+    v.draw_buildings(w, sel, dt)
+    v.draw_units(w, sel, alpha, dt, o.speed)
+    v.draw_corpses(w, dt)
+    v.draw_missiles(w, alpha)
+    v.reach = o.reach; v.draw_orders(w, o); v.step_parts(dt)
+    let b = biome_palette(v.biome)
+    let deep = b.deep.rgb01().light()
+    let shal = b.shal.rgb01().light()
+    let fog = light_of("#0d0b0a")
+    let s = sun()
+    let scene: Vec<f32> = []
+    put_camera(mut scene, v.cam)
+    put(
+        mut scene,
+        [fog.r, fog.g, fog.b, 1.0, s.0, s.1, s.2, 0.0, deep.r, deep.g, deep.b, 0.0, shal.r, shal.g, shal.b, 0.0, v.cam.w, v.cam.h, v.cam.zoom, w.n.to_f64(), v.time, 1.0, match v.biome { .Desert => 1.0, .Snow => 2.0, _ => 0.0 }, 0.0]
+    )
+    let d = Draws {}; let one: [f32; 1] = [0.0f32]; d.add(0, .Ground, v.ground, one[0..], 1); if v.water { d.add(10, .Water, 0, one[0..], 1) }
+    let at: [u32; 4] = [35, 34, 35, 85]; for i in 0..4u64 { d.add(at[i], .Marks, i.to_i32(), v.marks[i].view_of(), 8) }
+    d.add_sheets(v.s, !o.clean)
+    d.add(45, .Dots, 0, v.low.view_of(), 8)
+    d.add(100, .Dots, 0, v.high.view_of(), 8)
+    d.add(101, .Lines, 0, v.lines.view_of(), 12)
+    let list = d.list(); TyrantsGfx.frame(v.cam.w.to_i32(), v.cam.h.to_i32(), scene.view_of(), d.data.view_of(), list.view_of(), v.fog, v.height)
+}
+
+// ---- what an event of the simulation looks like: dust, sparks, smoke, a fallen unit, a shaking screen
+
+priv fn View.many(mut v: View, x: f64, y: f64, z: f64, n: f64, k: Puff, s: f64 = 1.0, h: f64 = 0.3, size: f64 = 1.0) {
+    let i = 0.0
+    while i < n { let px = x + (v.rnd() - 0.5) * s; let py = y + h * (0.4 + v.rnd()); let pz = z + (v.rnd() - 0.5) * s; v.puff(px, py, pz, k, size); i += 1.0 }
+}
+priv fn View.shake(mut v: View, by: f64, most: f64 = 0.5) { v.cam.shake = std.f64.min(most, v.cam.shake + by) }
+
+pub fn View.event(mut v: View, w: tyrants.sim.World, e: tyrants.sim.GameEvent) {
+    if e is .Gone { res_type, x, z, v: n, .. } {
+        if res_type == .Tree && v.sees(w, x, z) { let t = v.tree_of(n); v.felled.push(Felled { k: t.0, n: t.1, x, z }) }; return
+    }
+    let at: (f64, f64) = match e {
+        .Herd {
+            x, z, ..
+        } | .Relic { x, z, .. } | .Heal { x, z, .. } | .Chant { x, z, .. } | .Converted { x, z, .. } | .Clash { x, z, .. } | .Shot { x, z, .. } | .Boom { x, z, .. } => (x, z)
+        .Die { x, z, .. } | .Raise { x, z } | .Ruin { x, z, .. } | .Work { x, z, .. } | .Built { x, z, .. } => (x, z)
+        _ => return
+    }
+    let x = at.0; let z = at.1; if !v.sees(w, x, z) { return }
+    let near = in_view(v.cam, x, z, 5.0); if !near && !v.everywhere { return }
+    let y = std.f64.max(tyrants.sim.WATER_Y, w.height(x, z))
+    match e {
+        .Die { type_id, dir, owner, id, .. } => {
+            let d = v.units[type_id.index()]; if d.meat { return } // it leaves a carcass
+            let r = d.r; let sea = d.domain == .Water
+            v.corpses.push(Corpse { id: type_id, woman: is_woman(id), x, z, k: facing(dir), c: v.colors[owner.to_u64()] })
+            if near { v.many(x, y, z, 3.0 + r * 7.0, if sea { .Foam } else { .Dust }, r, 0.2); if r > 0.9 { v.shake(0.3) } }
+        }
+        .Ruin { type_id, w: bw, owner, done, .. } => {
+            let wide = bw.to_f64(); let d = v.blds[type_id.index()]
+            if done && !d.walk {
+                let rot: u8 = if wide != d.w { 1 } else { 0 }
+                let gy = if d.water { 0.0 } else { w.height(x, z) }
+                v.ruins.push(Ruin { id: type_id, st: v.styles[owner.to_u64()], rot, x, y: gy, z, w: wide })
+            }
+            if !near { return }
+            v.many(x, y, z, if done { 12.0 * wide } else { 5.0 }, .Dust, wide, 1.0, 1.6)
+            if done { v.many(x, y, z, 5.0 * wide, .Smoke, wide, 1.0, 1.4) }
+            if bw > 1 { v.shake(0.12 * wide, 0.6) }
+        }
+        _ => {
+            if !near { return }
+            match e {
+                .Boom { kind, r, .. } => {
+                    if kind == .Rock {
+                        v.many(x, y, z, 9.0, .Dust, r)
+                    } else {
+                        v.many(x, y, z, 10.0, .Smoke, r, 0.4, 1.2); v.many(x, y, z, 6.0, .Blast, r, 0.3, 1.2); v.shake(0.15)
+                    }
+                    v.many(x, y, z, 8.0, .Chip, 0.3)
+                }
+                .Shot { kind, .. } => if kind == .Cannon { v.many(x, y, z, 7.0, .Smoke, 0.3, 1.6); v.many(x, y, z, 1.0, .Blast, 0.1, 1.5) }
+                .Clash { big, b, .. } => v.many(x, y, z, if big { 5.0 } else { 2.0 }, if b { .Chip } else { .Spark }, 0.2, 0.6)
+                .Work { k, .. } => match k {
+                    .Build | .Gather(.Tree) | .Gather(.Stone) => v.many(x, y, z, 1.0, .Chip, 0.3, 0.4)
+                    .Gather(.Gold) => v.many(x, y, z, 1.0, .Spark, 0.3, 0.4)
+                    _ => {}
+                }
+                .Heal { .. } => v.many(x, y, z, 1.0, .Heal, 0.2, 0.8), .Chant { .. } => v.many(x, y, z, 3.0, .Amber, 0.6, 0.4)
+                .Converted { .. } | .Relic { .. } => v.many(x, y, z, 16.0, .Amber, 0.8, 0.4)
+                .Raise { .. } => v.many(x, y, z, 12.0, .Ghost, 0.5, 0.2), .Built { .. } => v.many(x, y, z, 10.0, .Dust, 2.0)
+                _ => {}
+            }
+        }
+    }
+}
+
+// ---- what is under the pointer
+
+/// Is this building's own picture under the pointer?
+priv fn View.drawn(mut v: View, q: Shown, pic: (u64, u64), mx: f64, my: f64) -> bool needs { TyrantsGfx } {
+    let s = screen_at(v.cam, q.x, q.y, q.z)
+    let z = v.cam.zoom
+    let a = (v.s.sheets[pic.0].n + pic.1) * 4
+    let ax = v.s.sheets[pic.0].tab[a].to_f64()
+    let ay = v.s.sheets[pic.0].tab[a + 1].to_f64()
+    v.s.solid_at(
+        pic.0, pic.1, std.f64.floor((mx - std.f64.floor(s.0 + 0.5)) / z + ax).to_i64(),
+        std.f64.floor((v.cam.h - my - std.f64.floor(v.cam.h - s.1 + 0.5)) / z + ay).to_i64()
+    )
+}
+/// How far along the line of sight the box around something begins, or nothing when the line passes beside it.
+priv fn enters(q: Shown, o: (f64, f64, f64), g: f64) -> Option<f64> {
+    let a = 0.0; let b = 1e9
+    for s in [(o.0, FWD_X, q.x - q.r - g, q.x + q.r + g), (o.1, FWD_Y, q.y, q.y + q.h + g), (o.2, FWD_Z, q.z - q.d - g, q.z + q.d + g)] {
+        let p = (s.2 - s.0) / s.1; let r = (s.3 - s.0) / s.1; a = std.f64.max(a, std.f64.min(p, r)); b = std.f64.min(b, std.f64.max(p, r))
+    }
+    if a > b { .None } else { .Some(a) }
+}
+priv fn sorted(move all: Vec<(f64, u64)>) -> Vec<u64> {
+    all.sort_by_key { h => (h.0 * 65536.0).to_i64() }; let o: Vec<u64> = []; for i in 0..all.len() { o.push(all[i].1) }; o
+}
+/// Everything under the pointer, by its place in `shown`, what is picked first at the front. Units come first, also when something
+/// hides them, and then what stands closest to the camera. `grow` is how many pixels beside a unit still count when nothing else is there.
+pub fn View.under(mut v: View, w: tyrants.sim.World, mx: f64, my: f64, grow: f64) -> Vec<u64> needs { TyrantsGfx } {
+    let e = ray(v.cam, mx, my)
+    let o = (e.0 - FWD_X * 300.0, e.1 - FWD_Y * 300.0, e.2 - FWD_Z * 300.0)
+    let hits: Vec<(f64, u64)> = []
+    let near: Vec<(f64, u64)> = []
+    let reach = grow / (PPU * v.cam.zoom)
+    let g = ground_at(v.cam, w.map, mx, my)
+    for i in 0..v.shown.len() {
+        let q = v.shown[i]
+        if q.pic is .Some(p) {
+            if v.drawn(q, p, mx, my) || (std.f64.abs(g.0 - q.x) <= q.r && std.f64.abs(g.1 - q.z) <= q.d) {
+                hits.push(((q.x - o.0) * FWD_X + (q.y - o.1) * FWD_Y + (q.z - o.2) * FWD_Z + q.k * 40.0, i))
+            }
+        } else if enters(q, o, 0.0) is .Some(a) { hits.push((a + q.k * 40.0, i)) }
+        else if q.k == 0.0 && reach > 0.0 && enters(q, o, reach) is .Some(_) {
+            let s = screen_at(v.cam, q.x, q.y + q.h / 2.0, q.z); near.push((std.f64.hypot(s.0 - mx, s.1 - my), i))
+        }
+    }
+    if hits.len() == 0 { return sorted(move near) }
+    let out = sorted(move hits)
+    if v.cam.zoom < 0.5 && v.shown[out[0]].at is .Resource(_) { // units are too small to be hit beside trees
+        let beside: Vec<(f64, u64)> = []; for i in 0..near.len() { if near[i].0 < 7.0 + PPU * v.cam.zoom / 2.0 { beside.push(near[i]) } }
+        let all = sorted(move beside); for i in 0..out.len() { all.push(out[i]) }; return all
+    }
+    out
+}

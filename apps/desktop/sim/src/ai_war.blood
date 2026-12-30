@@ -1,0 +1,1097 @@
+/// AI army production/tactics, raiders, and allied rescue.
+namespace tyrants.sim
+
+// ---- ai_army ----
+
+priv const WAVE_FORMATIONS: [FormationId; 4] = [.Line, .Box, .Stagger, .Flank]
+priv const ARMY_NEXT: f64 = 4.0
+priv const ARMY_FLOCK: f64 = 34.0
+priv const ARMY_PATIENCE: f64 = 140.0
+priv const ARMY_APART: f64 = 40.0
+priv const ARMY_TOGETHER_KEEN: i32 = 5i32
+priv const ARMY_TOGETHER_SLOW: i32 = 8i32
+priv const ARMY_WON: f64 = 2.0
+priv const ARMY_RAMS: i32 = 4i32
+priv const ARMY_ENOUGH: i32 = 16i32
+priv const ARMY_LATE: f64 = 1500.0
+priv const ARMY_FIGHT: f64 = 13.0
+priv const ARMY_FRONTS: f64 = 34.0
+priv const ARMY_NEAR: f64 = 9.0
+
+pub fn ai_raise_army(mut w: World, mut t: AiTurn) {
+    let p_u = t.pid.to_u64()
+    let has_ferries = match w.players[p_u].ai { .Some(ai) => match ai.ferries { .Some(fs) => fs.len() > 0u64, .None => false }, .None => false }
+    if has_ferries || t.abroad.len() > 0u64 { t.reserved.set(.W, t.reserved.amount(.W) + 120.0) }
+    if w.players[p_u].pop < w.players[p_u].cap && !t.saving {
+        let mil: Vec<i32> = []
+        for i in 0..t.units.len() {
+            if w.unit_idx(t.units[i]) is .Some(ui) { if is_military(w.units[ui].type_id) && w.units[ui].inside == 0i32 { mil.push(t.units[i]) } }
+        }
+        train_army(mut w, mut t, mil.view_of())
+    }
+}
+
+priv fn crosses_water(type_id: UnitId) -> bool { unit_domain(type_id) != .Land }
+priv fn in_bands(w: World, t: AiTurn) -> bool { (t.d.bands ?? false) || (w.limits.wide && t.no_land) }
+priv fn goes_alone(kind: AttackKind) -> bool { kind == .Raid || kind == .Air || kind == .Sea }
+
+priv fn just_after_ally(w: World, pid: i32) -> bool {
+    let team = w.players[pid.to_u64()].team
+    for i in 1..w.players.len() {
+        if w.players[i].id != pid && w.players[i].team == team {
+            if w.players[i].ai is .Some(qai) {
+                if qai.began is .Some(began) && w.time - began < ARMY_APART + ((pid * 7i32) % 20i32).to_f64() { return true }
+            }
+        }
+    }
+    false
+}
+
+priv fn are_there(w: World, us: [i32], at: PointF, n: f64) -> bool {
+    let count: i32 = 0i32; let lim = 9.0 + n / 8.0
+    for i in 0..us.len() { if w.unit_idx(us[i]) is .Some(ui) && hypot(w.units[ui].x - at.x, w.units[ui].z - at.z) < lim { count += 1i32 } }
+    count.to_f64() >= fmin(us.len().to_f64(), n) * 0.6
+}
+
+priv fn outnumbers(w: World, foe: i32, force_len: i32, times: f64 = 1.0) -> bool {
+    let guards: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == foe && is_military(w.units[ui].type_id) && unit_domain(w.units[ui].type_id) != .Water {
+            guards += 1i32
+        }
+    }
+    force_len >= 8i32 && force_len.to_f64() > guards.to_f64() * times
+}
+
+pub fn ai_command_army(mut w: World, mut t: AiTurn) {
+    let p_u = t.pid.to_u64()
+    if w.players[p_u].ai is .None { return }
+    let away = ai_helpers(w, t.pid); let army: Vec<i32> = []; let ships: Vec<i32> = []
+    for i in 0..t.units.len() {
+        let id = t.units[i]
+        if away.contains(id) { continue }
+        if w.unit_idx(id) is .Some(ui) {
+            let ut = w.units[ui].type_id
+            if is_military(ut) && w.units[ui].inside == 0i32 { if unit_domain(ut) == .Water { ships.push(id) } else { army.push(id) } }
+        }
+    }
+    let fleet: Vec<i32> = if ai_has_fleet(w, t) { [] } else { move ships }
+    ai_scout(mut w, mut t, army.view_of())
+    let overseas = w.limits.wide && t.no_land; let raid = ai_raiders_of(w, t)
+    let scout_id = match w.players[p_u].ai { .Some(ai) => ai.scout ?? 0i32, .None => 0i32 }
+    let force: Vec<i32> = []
+    for i in 0..army.len() {
+        let id = army[i]
+        if (id != scout_id || w.time > w.limits.scouting.to_f64())
+            && (!overseas || raid.land is .Some(_) || match w.unit_idx(id) { .Some(ui) => crosses_water(w.units[ui].type_id), .None => false })
+        { force.push(id) }
+    }
+    let invasion = ai_invades(w, t); let pop_cap = w.cfg.pop_cap ?? 200i32
+    let eager = if overseas && w.players[p_u].pop >= pop_cap - 12i32 { if invasion { AI_INV_FULL } else { 0.3 } } else { 1.0 }
+    if raid.land is .Some(land_pt) {
+        let raider_p = match t.threat { .Some(th) => th.p ?? 0i32, .None => 0i32 }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.raider = .Some(raider_p); w.players[p_u].ai = .Some(move ai) }
+        defend(mut w, mut t, force.view_of(), fleet.view_of(), land_pt)
+        ai_call_off(mut w, t)
+        return
+    }
+    let is_attacking = match w.players[p_u].ai { .Some(ai) => ai.attack != 0u8, .None => false }
+    if !is_attacking {
+        let both: Vec<i32> = []
+        for i in 0..army.len() { both.push(army[i]) }
+        for i in 0..fleet.len() { both.push(fleet[i]) }
+        ai_guard_shore(mut w, mut t, both.view_of(), raid.sea.view_of())
+    }
+    let raider_opt: Option<i32> = match w.players[p_u].ai { .Some(ai) => ai.raider, .None => .None }
+    if raider_opt is .Some(raider_pid) {
+        let has_pact = match w.players[p_u].ai { .Some(ai) => ai.pact is .Some(_), .None => false }
+        if !is_attacking && !has_pact { ai_strike_back(mut w, t, force.view_of(), raider_pid) }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.raider = .None; w.players[p_u].ai = .Some(move ai) }
+    }
+    if is_attacking { carry_on_attack(mut w, mut t, force.view_of(), fleet.view_of()); return }
+    if match w.players[p_u].ai { .Some(ai) => ai.plan is .None, .None => false } {
+        let pl = ai_plan_next(mut w, t, force.view_of(), fleet.view_of())
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.plan = .Some(move pl); w.players[p_u].ai = .Some(move ai) }
+    }
+    let plan = match w.players[p_u].ai { .Some(ai) => ai.plan ?? AttackPlan { kind: .Push, size: 1.0 }, .None => AttackPlan { kind: .Push, size: 1.0 } }
+    let agreed = ai_pact_calls(mut w, t)
+    if agreed || ai_joins_fight(mut w, mut t, force.view_of()) {
+        if !invasion || ai_strikes_now(mut w, t) {
+            let new_plan = AttackPlan { kind: if agreed { plan.kind } else { .Push }, size: plan.size }
+            if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.plan = .Some(new_plan.clone()); w.players[p_u].ai = .Some(move ai) }
+            start_attack(mut w, mut t, new_plan, force.view_of(), fleet.view_of(), true)
+            end_muster(mut w, t.pid, force.len() > 0u64)
+        }
+        return
+    }
+    let (ai_target, ai_rest_opt, ai_wave, ai_foe, has_pact, has_muster): (f64, Option<f64>, i32, i32, bool, bool) = match w.players[p_u].ai {
+        .Some(ai) => (ai.target, ai.rest, ai.wave, ai.foe, ai.pact is .Some(_), ai.muster is .Some(_))
+        .None => (0.0, .None, 0i32, 0i32, false, false)
+    }
+    let size = fmax(ai_target * plan.size, if invasion { ai_least_force(w, t) } else { 0.0 })
+    let most = match t.d.most { .Some(m) => if m != 0.0 { m } else { if overseas { ARMY_FLOCK } else { 70.0 } }, .None => if overseas { ARMY_FLOCK } else { 70.0 } }
+    let need = fmin(size, most) * eager
+    let ready = if invasion { ai_strikers(w, t, force.view_of(), army.view_of()).to_f64() } else { force.len().to_f64() }
+    let bands = t.d.bands ?? false
+    let tired = (!overseas || invasion) && w.time > (ai_rest_opt ?? 0.0) + (if bands || invasion { 2.0 } else { 1.0 }) * ARMY_PATIENCE
+    let press = !overseas && !has_pact && force.len().to_i32() >= ARMY_ENOUGH && ai_presses_on(w, t)
+    if press && plan.kind != .Big && plan.kind != .Counter {
+        plan.kind = .Push
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.plan is .Some(pl) { let up = pl; up.kind = .Push; ai.plan = .Some(up) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    }
+    let now = press || (!bands && w.time > ARMY_LATE && force.len().to_i32() >= ARMY_ENOUGH && outnumbers(w, ai_foe, force.len().to_i32(), ARMY_WON) && plan.kind != .Raid)
+    let called = invasion && has_muster; let able = now || called || goes_alone(plan.kind) || ready >= need * (if tired { 0.6 } else { 1.0 })
+        || (overseas && ai_wave > 0i32 && (if invasion { ai_surely_wins(w, t, force.view_of()) } else { outnumbers(w, ai_foe, force.len().to_i32()) }))
+    let wait_until = match ai_rest_opt { .Some(rv) => if rv != 0.0 { rv } else { t.d.calm ?? 0.0 }, .None => t.d.calm ?? 0.0 }
+    if !has_pact && (able || (!overseas && ai_enough_together(w, t, plan, force.len().to_i32(), need))) && (now || called || w.time > wait_until) && (w.players[p_u].age > 0u8 || w.players[p_u].ai_level == .Some(.Brutal)) {
+        let alone = called || (ai_ask_allies(mut w, mut t, force.view_of()) == .No && able)
+        if alone && (called || plan.kind == .Counter || !just_after_ally(w, t.pid)) && (!invasion || ai_strikes_now(mut w, t)) {
+            start_attack(mut w, mut t, plan, force.view_of(), fleet.view_of())
+            end_muster(mut w, t.pid, force.len() > 0u64)
+        }
+    } else if ai_due(w, t, 10i32) {
+        let far: Vec<u64> = []
+        for i in 0..force.len() {
+            if w.unit_idx(force[i]) is .Some(ui) && w.units[ui].ord is .None && hypot(w.units[ui].x - t.home.x, w.units[ui].z - t.home.z) > 14.0 { far.push(ui) }
+        }
+        if far.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) {
+            let half = w.n.to_f64() / 2.0; let sx = if half > t.home.x { 1.0 } else if half < t.home.x { -1.0 } else { 0.0 }
+            let sz = if half > t.home.z { 1.0 } else if half < t.home.z { -1.0 } else { 0.0 }
+            move_group(mut w, far.view_of(), t.home.x + 5.0 * sx, t.home.z + 5.0 * sz, .Move)
+        }
+    }
+}
+
+priv fn end_muster(mut w: World, pid: i32, has_force: bool) {
+    let p_u = pid.to_u64()
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        if ai.attack != 0u8 || !has_force { ai.muster = .None }
+        if !has_force { ai.pact = .None }
+        w.players[p_u].ai = .Some(move ai)
+    }
+}
+
+priv fn ai_scout(mut w: World, mut t: AiTurn, army: [i32]) {
+    let p_u = t.pid.to_u64()
+    let found_id: Option<i32> = match w.players[p_u].ai {
+        .Some(ai) => match ai.scout { .Some(sid) => if t.units.contains(sid) { .Some(sid) } else { .None }, .None => .None }
+        .None => .None
+    }
+    if found_id is .None { for i in 0..army.len() { if w.unit_idx(army[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) == .Air { found_id = .Some(army[i]); break } } }
+    if found_id is .None { for i in 0..army.len() { if w.unit_idx(army[i]) is .Some(ui) && w.units[ui].type_id == .Flanker { found_id = .Some(army[i]); break } } }
+    let .Some(uid) = found_id else { return }
+    let .Some(ui) = w.unit_idx(uid) else { return }
+    let flies = unit_domain(w.units[ui].type_id) == .Air
+    if w.time >= w.limits.scouting.to_f64() && !(t.naval && t.no_land && flies && w.limits.wide) { return }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.scout = .Some(uid); w.players[p_u].ai = .Some(move ai) }
+    if w.units[ui].ord is .Some(_) { return }
+    let n = w.n; let nf = n.to_f64(); let ux = w.units[ui].x; let uz = w.units[ui].z; let best: Option<PointF> = .None; let bs: f64 = 1.0e9
+    for _i in 0..24i32 {
+        let x = 2.0 + w.r.next() * (nf - 4.0); let z = 2.0 + w.r.next() * (nf - 4.0)
+        if w.players[p_u].exp[(js_to_i32(z) * n + js_to_i32(x)).to_u64()] != 0u8 { continue }
+        let s = hypot(x - t.home.x, z - t.home.z) + hypot(x - ux, z - uz) * 0.5
+        if s < bs { bs = s; best = .Some(PointF { x, z }) }
+    }
+    if best is .Some(bpt) && ai_act(mut w, mut t, AI_SEND) { let one: [u64; 1] = [ui]; move_group(mut w, one, bpt.x, bpt.z, .Move) }
+}
+
+priv fn collect_defenders(w: World, t: AiTurn, list: [i32], flen: f64, threat: PointF, mut g: Vec<u64>) {
+    for i in 0..list.len() {
+        if w.unit_idx(list[i]) is .Some(ui) {
+            let ux = w.units[ui].x; let uz = w.units[ui].z
+            let go_def = match w.units[ui].ord {
+                .None => hypot(ux - threat.x, uz - threat.z) > ARMY_NEAR
+                .Some(.Move(mv)) => mv.kind == .Move || (mv.kind == .Amove && hypot(ux - t.home.x, uz - t.home.z) < 35.0 && hypot(mv.x - threat.x, mv.z - threat.z) > ARMY_NEAR + flen / 8.0)
+                _ => false
+            }
+            if go_def { g.push(ui) }
+        }
+    }
+}
+
+priv fn defend(mut w: World, mut t: AiTurn, force: [i32], fleet: [i32], threat: PointF) {
+    let g: Vec<u64> = []; let flen = force.len().to_f64()
+    collect_defenders(w, t, force, flen, threat, mut g)
+    collect_defenders(w, t, fleet, flen, threat, mut g)
+    if g.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, g.view_of(), threat.x, threat.z, .Amove) }
+}
+
+priv fn carry_on_attack(mut w: World, mut t: AiTurn, force: [i32], fleet: [i32]) {
+    let p_u = t.pid.to_u64()
+    let (plan, ai_start, ai_wave, ai_foe, ids_opt) = match w.players[p_u].ai {
+        .Some(ai) => (ai.plan ?? AttackPlan { kind: .Push, size: 1.0 }, ai.start ?? 0.0, ai.wave, ai.foe, ai.band.clone())
+        .None => return
+    }
+    let until = plan.until ?? 1.0e308
+    if plan.step == .Some(.Feint) { if w.time > until { let _ = send_army(mut w, mut t, plan, force) }; return }
+    let band: Vec<i32> = match ids_opt {
+        .Some(ids) => {
+            let out: Vec<i32> = []
+            for i in 0..force.len() { if ids.contains(force[i]) { out.push(force[i]) } }
+            for i in 0..fleet.len() { if ids.contains(fleet[i]) { out.push(fleet[i]) } }
+            out
+        }
+        .None => { let out: Vec<i32> = []; for i in 0..force.len() { out.push(force[i]) }; out }
+    }
+    let all_in = plan.kind == .Big; let won = !(t.d.bands ?? false) && plan.kind != .Raid && outnumbers(w, ai_foe, band.len().to_i32(), ARMY_WON)
+    let min_frac = if all_in && t.no_land { 0.0 } else if ai_invades(w, t) { AI_INV_STAY } else if in_bands(w, t) { 0.45 } else { 0.3 }
+    let check_len = if all_in && !in_bands(w, t) { force.len().to_f64() } else { band.len().to_f64() }
+    let strong = (won && band.len() > 0u64) || (check_len > ai_start * min_frac && (all_in || !(t.d.keen ?? false) || t.no_land || !is_losing(w, t, band.view_of())))
+    let is_raid = plan.kind == .Raid; let at_opt: Option<PointF> = if is_raid && plan.x is .Some(_) { camp_at(w, ai_foe, plan) }
+        else if plan.kind == .Sea { ai_goal_at_sea(w, t, band.view_of()) }
+        else { foe_spot(mut w, t.pid, band.view_of()) }
+    if !strong || at_opt is .None || (is_raid && w.time > until) {
+        if !ai_act(mut w, mut t, AI_SEND) { return }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            ai.attack = 0u8; ai.last = .Some(plan.kind); ai.plan = .None; ai.pact = .None; w.players[p_u].ai = .Some(move ai)
+        }
+        move_group(mut w, ai_idxs_of(w, band.view_of()).view_of(), t.home.x + 4.0, t.home.z + 5.0, .Move)
+        return
+    }
+    let .Some(at) = at_opt else { return }
+    if plan.step == .Some(.Round) {
+        let meet = PointF { x: plan.x ?? at.x, z: plan.z ?? at.z }
+        let here = w.time > until || are_there(w, band.view_of(), meet, ai_start)
+        if ai_all_there(mut w, t, here) && here && ai_act(mut w, mut t, AI_SEND) {
+            if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+                if ai.plan is .Some(pl) { let up = pl; up.step = .None; ai.plan = .Some(up) }
+                w.players[p_u].ai = .Some(move ai)
+            }
+            move_group(mut w, ai_idxs_of(w, band.view_of()).view_of(), at.x, at.z, .Amove, WAVE_FORMATIONS[(ai_wave % 4i32).to_u64()])
+        }
+    } else if ai_due(w, t, if won { 3i32 } else { 6i32 }) {
+        if ids_opt is .Some(ids) && !in_bands(w, t) && !goes_alone(plan.kind) {
+            let more: Vec<i32> = []
+            for i in 0..force.len() {
+                if !ids.contains(force[i]) { if w.unit_idx(force[i]) is .Some(ui) && w.units[ui].ord is .None { more.push(force[i]) } }
+            }
+            if more.len().to_i32() >= (if t.d.keen ?? false { ARMY_TOGETHER_KEEN } else { ARMY_TOGETHER_SLOW }) && ai_act(mut w, mut t, AI_SEND) {
+                if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+                    if std.mem.replace(mut ai.band, .None) is .Some(rb) { for i in 0..more.len() { rb.push(more[i]) }; ai.band = .Some(move rb) }
+                    ai.start = .Some((ai.start ?? 0.0) + more.len().to_f64()); w.players[p_u].ai = .Some(move ai)
+                }
+                move_group(mut w, ai_idxs_of(w, more.view_of()).view_of(), at.x, at.z, .Amove)
+            }
+        }
+        let g: Vec<u64> = []
+        for i in 0..band.len() {
+            if w.unit_idx(band[i]) is .Some(ui) {
+                if match w.units[ui].ord { .None => true, .Some(.Move(mv)) => mv.kind == .Move, _ => false } { g.push(ui) }
+            }
+        }
+        if g.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, g.view_of(), at.x, at.z, .Amove, .Line) }
+        if !goes_alone(plan.kind) {
+            let f: Vec<i32> = []
+            for i in 0..fleet.len() { if w.unit_idx(fleet[i]) is .Some(ui) && w.units[ui].ord is .None { f.push(fleet[i]) } }
+            if f.len() > 0u64 {
+                if ai_goal_at_sea(w, t, f.view_of()) is .Some(afloat) && ai_act(mut w, mut t, AI_SEND) {
+                    move_group(mut w, ai_idxs_of(w, f.view_of()).view_of(), afloat.x, afloat.z, .Amove)
+                }
+            }
+        }
+    }
+}
+
+priv fn unit_worth_idx(w: World, ui: u64) -> f64 {
+    let cost = w.players[0u64].us[w.units[ui].type_id.index()].cost; let sum = cost.f + cost.w + cost.g + cost.s
+    sum * (w.units[ui].hp / w.units[ui].max)
+}
+
+priv fn is_losing(w: World, t: AiTurn, band: [i32]) -> bool {
+    let first_opt: Option<PointF> = .None
+    for i in 0..band.len() {
+        if w.unit_idx(band[i]) is .Some(ui) {
+            if match w.units[ui].ord { .Some(.Attack(_)) => true, _ => (w.units[ui].tgt ?? 0i32) != 0i32 } {
+                first_opt = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }); break
+            }
+        }
+    }
+    let .Some(first) = first_opt else { return false }
+    let allies_worth: f64 = 0.0; let has_allies = false
+    for ui in 0..w.units.len() {
+        let uo = w.units[ui].owner
+        if !w.units[ui].dead && uo != t.pid && uo != 0i32 && !w.foe(uo, t.pid) && is_military(w.units[ui].type_id) && hypot(w.units[ui].x - first.x, w.units[ui].z - first.z) < ARMY_FRONTS {
+            has_allies = true; allies_worth += unit_worth_idx(w, ui)
+        }
+    }
+    let lim = if has_allies { ARMY_FRONTS } else { ARMY_FIGHT }
+    let foes_worth: f64 = 0.0
+    for ui in 0..w.units.len() {
+        let uo = w.units[ui].owner
+        if !w.units[ui].dead && uo != 0i32 && w.foe(uo, t.pid) && is_military(w.units[ui].type_id) && hypot(w.units[ui].x - first.x, w.units[ui].z - first.z) < lim && sees_ref(w, t.pid, .Unit(ui)) {
+            foes_worth += unit_worth_idx(w, ui)
+        }
+    }
+    let band_worth: f64 = 0.0
+    for i in 0..band.len() {
+        if w.unit_idx(band[i]) is .Some(ui) && hypot(w.units[ui].x - first.x, w.units[ui].z - first.z) < lim { band_worth += unit_worth_idx(w, ui) }
+    }
+    foes_worth > (band_worth + allies_worth) * 1.6
+}
+
+priv fn camp_at(w: World, foe: i32, plan: AttackPlan) -> Option<PointF> {
+    let .Some(px) = plan.x else { return .None }
+    let .Some(pz) = plan.z else { return .None }
+    for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == foe && w.blds[bi].x == px && w.blds[bi].z == pz { return .Some(PointF { x: px, z: pz }) } }
+    .None
+}
+
+priv fn start_attack(mut w: World, mut t: AiTurn, plan_in: AttackPlan, force: [i32], fleet: [i32], keeps_foe: bool = false) {
+    let p_u = t.pid.to_u64()
+    let ai_foe = match w.players[p_u].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    ai_pick_foe(mut w, t.pid, .Some(if plan_in.kind == .Counter || keeps_foe { ai_foe } else { 0i32 }))
+    if !goes_alone(plan_in.kind) && plan_in.kind != .Feint {
+        if send_army(mut w, mut t, plan_in, force) {
+            if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) { ai.wave += 1i32; w.players[p_u].ai = .Some(move ai) }
+        }
+        return
+    }
+    let party_opt = ai_party_of(mut w, t, plan_in.kind, force, fleet)
+    let camp_opt: Option<PointF> = if plan_in.kind == .Sea { .None } else {
+        match ai_camp_of(mut w, t) { .Some(bid) => match w.bld_idx(bid) { .Some(bi) => .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }), .None => .None }, .None => .None }
+    }
+    let at_opt: Option<PointF> = match camp_opt {
+        .Some(cp) => .Some(cp)
+        .None => match party_opt {
+            .None => .None
+            .Some(party) => if plan_in.kind == .Raid { .None } else if plan_in.kind == .Sea { ai_goal_at_sea(w, t, party.view_of()) } else { foe_spot(mut w, t.pid, party.view_of()) }
+        }
+    }
+    if party_opt is .None || at_opt is .None {
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.plan is .Some(pl) { let up = pl; up.kind = .Push; ai.plan = .Some(up) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+        return
+    }
+    let .Some(party) = party_opt else { return }
+    let .Some(at) = at_opt else { return }
+    if !ai_act(mut w, mut t, AI_SEND) { return }
+    if plan_in.kind == .Raid && camp_opt is .Some(camp) {
+        let way = match w.unit_idx(party[0u64]) {
+            .Some(ui) => hypot(w.units[ui].x - camp.x, w.units[ui].z - camp.z) / w.players[p_u].u_speed[w.units[ui].type_id.index()]
+            .None => 0.0
+        }
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.plan is .Some(pl) { let up = pl; up.x = .Some(camp.x); up.z = .Some(camp.z); up.until = .Some(w.time + way * 1.4 + 45.0); ai.plan = .Some(up) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    } else if plan_in.kind == .Feint {
+        let until = w.time + 15.0 + w.r.next() * 20.0
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+            if ai.plan is .Some(pl) { let up = pl; up.step = .Some(.Feint); up.until = .Some(until); ai.plan = .Some(up) }
+            w.players[p_u].ai = .Some(move ai)
+        }
+    }
+    let party_len = party.len().to_f64(); let idxs = ai_idxs_of(w, party.view_of())
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.wave += 1i32; ai.attack = 1u8; ai.began = .Some(w.time); ai.start = .Some(party_len); ai.band = .Some(move party)
+        w.players[p_u].ai = .Some(move ai)
+    }
+    move_group(mut w, idxs.view_of(), at.x, at.z, .Amove)
+}
+
+priv fn send_army(mut w: World, mut t: AiTurn, plan_in: AttackPlan, force: [i32]) -> bool {
+    let p_u = t.pid.to_u64()
+    let (ai_target, ai_wave, drawn_opt, pact_opt) = match w.players[p_u].ai {
+        .Some(ai) => (ai.target, ai.wave, if plan_in.kind == .Feint { ai.band.clone() } else { Option<Vec<i32>>.None }, ai.pact)
+        .None => return false
+    }
+    let lim = if t.d.bands ?? false {
+        let take = js_to_i32(std.f64.ceil(fmin(ai_target * plan_in.size, t.d.most ?? 70.0)))
+        if take < 0i32 { 0u64 } else if take.to_u64() < force.len() { take.to_u64() } else { force.len() }
+    } else { force.len() }
+    let band: Vec<i32> = []
+    for i in 0..lim { band.push(force[i]) }
+    let .Some(at) = foe_spot(mut w, t.pid, band.view_of()) else { return false }
+    if !ai_act(mut w, mut t, AI_SEND) { return false }
+    let round_opt: Option<PointF> = match pact_opt {
+        .Some(pact) => match (pact.x, pact.z) { (.Some(px), .Some(pz)) => .Some(PointF { x: px, z: pz }), _ => .None }
+        .None => ai_way_round(mut w, t, band.view_of())
+    }
+    let round_until: Option<f64> = match round_opt {
+        .Some(rd) => match pact_opt {
+            .Some(pact) => .Some(pact.strike + 45.0)
+            .None => .Some(w.time + 30.0 + match w.unit_idx(band[0u64]) { .Some(ui) => hypot(rd.x - w.units[ui].x, rd.z - w.units[ui].z) / 0.7, .None => 0.0 })
+        }
+        .None => .None
+    }
+    let band_len = band.len().to_f64()
+    let movers: Vec<i32> = match drawn_opt {
+        .Some(drawn) => { let out: Vec<i32> = []; for i in 0..band.len() { if !drawn.contains(band[i]) { out.push(band[i]) } }; out }
+        .None => band.clone()
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.attack = 1u8; ai.began = .Some(w.time); ai.start = .Some(band_len); ai.band = .Some(move band)
+        if plan_in.kind != .Counter {
+            let most = match t.d.most { .Some(m) => if m != 0.0 { m } else { 70.0 }, .None => 70.0 }
+            let grow = match t.d.grow { .Some(g) => if g != 0.0 { g } else { 1.14 }, .None => 1.14 }
+            ai.target = fmin(most, ai.target * grow + 2.0)
+        }
+        if ai.plan is .Some(pl) {
+            let up = pl
+            match round_opt {
+                .Some(rd) => { up.x = .Some(rd.x); up.z = .Some(rd.z); up.step = .Some(.Round); up.until = round_until }
+                .None => { up.step = .None }
+            }
+            ai.plan = .Some(up)
+        }
+        w.players[p_u].ai = .Some(move ai)
+    }
+    let dest = round_opt ?? at
+    move_group(mut w, ai_idxs_of(w, movers.view_of()).view_of(), dest.x, dest.z, .Amove, WAVE_FORMATIONS[(ai_wave % 4i32).to_u64()])
+    true
+}
+
+pub fn ai_pick_foe(mut w: World, pid: i32, keep_opt: Option<i32> = .None) {
+    let p_u = pid.to_u64()
+    let (ai_home, keep) = match w.players[p_u].ai {
+        .Some(ai) => (ai.home, match keep_opt { .Some(kv) => kv, .None => if ai.attack != 0u8 { ai.foe } else { match ai.pact { .Some(p) => p.foe, .None => 0i32 } } })
+        .None => return
+    }
+    let stays = for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == keep { break true } } else { false }
+    let foe: i32 = if !stays && ai_is_loyal(w, pid) { ai_chosen_foe(w, pid) ?? 0i32 } else { 0i32 }
+    let m: f64 = if foe != 0i32 { -1.0 } else { 1.0e9 }
+    let my_team = w.players[p_u].team; let n_players = (w.players.len() - 1u64).to_i32()
+    for qi in 1..w.players.len() {
+        let qid = w.players[qi].id
+        if qid != 0i32 && !w.players[qi].dead && w.players[qi].team != my_team && m >= 0.0 {
+            let at_opt: Option<PointF> = .None
+            for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == qid && w.blds[bi].type_id == .Tc { at_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break } }
+            if at_opt is .None { for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == qid { at_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break } } }
+            if at_opt is .None && w.limits.wide { for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == qid && w.units[ui].inside == 0i32 { at_opt = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }); break } } }
+            let .Some(at) = at_opt else { continue }
+            let turn = if w.limits.vast { (((qid - pid + n_players) % n_players).to_f64()) * ARMY_NEXT } else { 0.0 }
+            let d = (hypot(at.x - ai_home.x, at.z - ai_home.z) + turn) * (1.0 + 0.6 * attackers_count(w, my_team, qid).to_f64()) - (if qid == keep && stays { 1.0e6 } else { 0.0 })
+            if d < m { m = d; foe = qid }
+        }
+    }
+    let reach_val: Option<bool> = .None
+    if foe != 0i32 {
+        let foe_bld: Option<Rect> = .None
+        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(w.blds[bi].type_id) { foe_bld = .Some(rect_of_ref(w, .Building(bi))); break } }
+        let my_tc: Option<PointF> = .None
+        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc { my_tc = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break } }
+        if foe_bld is .Some(fr) && my_tc is .Some(tc) {
+            reach_val = .Some(match w.nav.nearest(tc.x, tc.z + 3.0, DOM_LAND, 0i32, -1i32, 9i32) { .Some(q) => w.nav.touches(fr, DOM_LAND, w.nav.comp_at(q.x, q.z, DOM_LAND)), .None => true })
+        }
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(ai) {
+        ai.foe = foe
+        if reach_val is .Some(rv) { ai.reach = rv }
+        w.players[p_u].ai = .Some(move ai)
+    }
+}
+
+priv fn attackers_count(w: World, my_team: i32, qid: i32) -> i32 {
+    let n: i32 = 0i32
+    for i in 1..w.players.len() {
+        if !w.players[i].dead && w.players[i].team != my_team { if w.players[i].ai is .Some(oai) && oai.attack != 0u8 && oai.foe == qid { n += 1i32 } }
+    }
+    n
+}
+
+priv fn foe_spot(mut w: World, pid: i32, force: [i32]) -> Option<PointF> {
+    if force.len() == 0u64 { return .None }
+    let cx: f64 = 0.0; let cz: f64 = 0.0; let cnt: f64 = 0.0
+    for i in 0..force.len() { if w.unit_idx(force[i]) is .Some(ui) { cx += w.units[ui].x; cz += w.units[ui].z; cnt += 1.0 } }
+    if cnt > 0.0 { cx = cx / cnt; cz = cz / cnt }
+    let foe = match w.players[pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let best: Option<PointF> = .None; let m: f64 = 1.0e9
+    for bi in 0..w.blds.len() {
+        let bt = w.blds[bi].type_id
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(bt) && bt != .Farm {
+            let d = hypot(w.blds[bi].x - cx, w.blds[bi].z - cz) - (if bt == .Tc { 8.0 } else { 0.0 })
+            if d < m { m = d; best = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) }
+        }
+    }
+    if best is .Some(bp) { return .Some(bp) }
+    ai_pick_foe(mut w, pid)
+    let new_foe = match w.players[pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    ai_last_of(w, new_foe, force)
+}
+
+priv fn count_mil_unit(w: World, military: [i32], ut: UnitId) -> i32 {
+    let c: i32 = 0i32
+    for i in 0..military.len() { if w.unit_idx(military[i]) is .Some(ui) && w.units[ui].type_id == ut { c += 1i32 } }
+    c
+}
+
+priv fn train_army(mut w: World, mut t: AiTurn, military: [i32]) {
+    let p_u = t.pid.to_u64(); let age = w.players[p_u].age; let fac = w.players[p_u].faction; let taste = faction_def(fac).ai
+    let unique = faction_unique(fac)
+    let (ai_foe, ai_attack) = match w.players[p_u].ai { .Some(ai) => (ai.foe, ai.attack != 0u8), .None => (0i32, false) }
+    let foe_len: i32 = 0i32; let mounted_n: i32 = 0i32; let flying_n: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == ai_foe && is_military(w.units[ui].type_id) {
+            foe_len += 1i32
+            if (unit_tags(w.units[ui].type_id) & TAG_MOUNTED) != 0u8 { mounted_n += 1i32 }
+            if unit_cat(w.units[ui].type_id) == .Air { flying_n += 1i32 }
+        }
+    }
+    let mounted = mounted_n.to_f64() / (foe_len + 1i32).to_f64(); let flying = flying_n.to_f64() / (foe_len + 1i32).to_f64()
+    let limit = match t.d.troops { .Some(tr) => if tr != 0.0 { tr * (1.0 + age.to_f64()) } else { 90.0 }, .None => 90.0 }
+    if (age == 0u8 && t.villagers.len() < 14u64) || military.len().to_f64() > limit { return }
+    let ships = ai_wants_ships(w, t); let full = w.players[p_u].pop >= (w.cfg.pop_cap ?? 200i32) - 8i32
+    let min_home = if t.no_land { if ai_invades(w, t) { AI_INV_FOOT[age.to_u64()] } else { 6i32 } } else { 0i32 }
+    let rams = count_mil_unit(w, military, .Breacher) + count_mil_unit(w, military, .Spinethrower) + count_mil_unit(w, military, .Powderback)
+    let ending = ai_attack && !(t.d.bands ?? false) && rams < ARMY_RAMS && ai_count(w, t, .Siege) > 0i32 && military.len().to_i32() >= ARMY_ENOUGH && outnumbers(w, ai_foe, military.len().to_i32(), ARMY_WON)
+    let star: Option<Favourite> = if ships || ending { .None } else { ai_favourite(w, t, military) }
+    let order_blds: Vec<i32> = []
+    match star {
+        .Some(fav) => {
+            for i in 0..fav.at.len() { order_blds.push(fav.at[i]) }
+            for i in 0..t.done.len() { if !fav.at.contains(t.done[i]) { order_blds.push(t.done[i]) } }
+        }
+        .None => { for i in 0..t.done.len() { order_blds.push(t.done[i]) } }
+    }
+    let has_fish = for ri in 0..w.ress.len() { if !w.ress[ri].dead && w.ress[ri].type_id == .Fish { break true } } else { false }
+    let fish_lim: u64 = if w.map.kind == .Isles { 7u64 } else { 4u64 }
+    let has_fleet = ai_has_fleet(w, t)
+    for bi_idx in 0..order_blds.len() {
+        let bid = order_blds[bi_idx]; let .Some(bi) = w.bld_idx(bid) else { continue }
+        let btype = w.blds[bi].type_id
+        if (ships && full && btype != .Dock) || (ending && btype != .Siege) || w.blds[bi].q.len() > (if age > 1u8 { 1u64 } else { 0u64 }) { continue }
+        let raw_wishes: Vec<(UnitId, f64)> = match btype {
+            .Barracks => if t.no_land && count_mil_unit(w, military, .Spearman) + count_mil_unit(w, military, .Militia) > min_home { [] } else { [(.Spearman, 1.0 + mounted * 6.0), (.Militia, taste.infantry)] }
+            .Range => if t.no_land && count_mil_unit(w, military, .Archer) + count_mil_unit(w, military, .Skirmisher) > min_home + 2i32 { [] } else { [(.Archer, 2.0 + taste.archer), (.Skirmisher, 1.0 + flying * 8.0), (.DuneRunner, taste.archer)] }
+            .Stable => if t.no_land { [] } else { [(.Flanker, if age < 2u8 { 3.0 } else { 1.0 }), (.RoyalGuard, taste.cavalry * 2.0)] }
+            .Siege => [(.Breacher, if count_mil_unit(w, military, .Breacher) < 4i32 { 3.0 } else { 0.0 }), (.Spinethrower, if count_mil_unit(w, military, .Spinethrower) < 4i32 { 2.0 } else { 0.0 }), (.Powderback, if count_mil_unit(w, military, .Powderback) < 5i32 { 5.0 } else { 0.0 })]
+            .Aerie => [(.Skyback, if count_mil_unit(w, military, .Skyback) < (if t.no_land { 8i32 } else { 3i32 }) { 1.0 } else { 0.0 }), (.Skylancer, (taste.air + (if t.no_land { 3.0 } else { 0.0 })) * 1.5 + flying * 5.0), (.Skybomber, (taste.air + (if t.no_land { 3.0 } else { 0.0 })) * 1.6)]
+            .Castle => if w.limits.wide && t.no_land && unit_domain(unique) == .Land && military.len() > 30u64 { [] } else { [(unique, 5.0)] }
+            .Shrine => {
+                let shamans: i32 = 0i32
+                for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == t.pid && w.units[ui].type_id == .Shaman { shamans += 1i32 } }
+                [(.Shaman, if shamans < 2i32 { 1.0 } else { 0.0 })]
+            }
+            .Dock => {
+                if t.fishers.len() < fish_lim && has_fish { [(.FishingShip, 5.0)] }
+                else if ships { [(.Transport, 5.0)] }
+                else if has_fleet {
+                    if age != 0u8 {
+                        let ws: Vec<(UnitId, f64)> = [(.MarshRanger, if t.no_land { 2.0 } else { 0.5 })]; let sw = ai_ship_wishes(w, t)
+                        for i in 0..sw.len() { ws.push(sw[i]) }
+                        ws
+                    } else { [] }
+                } else if age != 0u8 {
+                    [(.MarshRanger, if t.no_land { 5.0 } else { 1.5 }), (.Galley, if t.no_land { 3.0 } else if count_mil_unit(w, military, .Galley) < 4i32 { 1.5 } else { 0.0 }), (.FireShip, if count_mil_unit(w, military, .FireShip) < 3i32 { 0.8 } else { 0.0 }), (.TideRider, if count_mil_unit(w, military, .TideRider) < 4i32 { 1.0 } else { 0.0 }), (.CannonGalleon, if t.no_land && count_mil_unit(w, military, .CannonGalleon) < 4i32 { 3.0 } else { 0.0 })]
+                } else { [] }
+            }
+            _ => []
+        }
+        let wishes: Vec<(UnitId, f64)> = []; let total_w: f64 = 0.0
+        for i in 0..raw_wishes.len() {
+            if raw_wishes[i].1 > 0.0 && unit_ok(w.players[p_u], raw_wishes[i].0) is .None { wishes.push(raw_wishes[i]); total_w += raw_wishes[i].1 }
+        }
+        if wishes.len() == 0u64 { continue }
+        let r = w.r.next() * total_w; let pick = wishes[0u64].0
+        for i in 0..wishes.len() { r -= wishes[i].1; if r <= 0.0 { pick = wishes[i].0; break } }
+        if star is .Some(fav) && fav.at.contains(bid) && w.r.next() < AI_SURE { pick = fav.unit_type }
+        let cost = w.players[p_u].us[pick.index()].cost
+        let free = btype == .Dock || (btype == .Siege && rams < ARMY_RAMS / 2i32) || (match star { .Some(fav) => pick == fav.unit_type, .None => false }) || ai_leaves(w, t, cost, star)
+        if free && ai_afford(w, t, cost) && ai_click(mut w, mut t, PointF { x: w.blds[bi].x, z: w.blds[bi].z }) { let _ = train(mut w, t.pid, bid, pick) }
+    }
+}
+
+pub fn ai_fetch_relics(mut w: World, mut t: AiTurn) {
+    let p_u = t.pid.to_u64()
+    for i in 0..t.units.len() {
+        let .Some(mui) = w.unit_idx(t.units[i]) else { continue }
+        if w.units[mui].type_id != .Shaman || w.units[mui].ord is .Some(_) || w.units[mui].inside != 0i32 { continue }
+        let shrine_opt: Option<i32> = .None
+        for bi in 0..t.done.len() { if w.bld_idx(t.done[bi]) is .Some(bidx) && w.blds[bidx].type_id == .Shrine { shrine_opt = .Some(t.done[bi]); break } }
+        if (w.units[mui].relic ?? 0u8) != 0u8 {
+            if shrine_opt is .Some(sh_id) {
+                if !ai_act(mut w, mut t, AI_SEND) { return }
+                w.units[mui].ord = .Some(.Target(TargetOrder { kind: .Garrison, id: sh_id })); continue
+            }
+        }
+        let mx = w.units[mui].x; let mz = w.units[mui].z; let best_id: Option<i32> = .None; let best_d: f64 = 1.0e308
+        for ri in 0..w.ress.len() {
+            if !w.ress[ri].dead && w.ress[ri].type_id == .Relic {
+                let rx = w.ress[ri].x; let rz = w.ress[ri].z
+                if w.players[p_u].exp[(js_to_i32(rz) * w.n + js_to_i32(rx)).to_u64()] != 0u8 && reachable(w, mui, .Resource(ri)) {
+                    let d = hypot(rx - mx, rz - mz)
+                    if d < best_d { best_d = d; best_id = .Some(w.ress[ri].id) }
+                }
+            }
+        }
+        if best_id is .Some(rid) && ai_act(mut w, mut t, AI_SEND) { w.units[mui].ord = .Some(.Target(TargetOrder { kind: .Relic, id: rid })) }
+    }
+}
+
+// ---- ai_raiders ----
+
+priv const AI_RAID_NEAR: f64 = 14.0
+priv const AI_RAID_WALK: f64 = 24.0
+priv const AI_RAID_THERE: f64 = 3.0
+priv const AI_RAID_EACH: i32 = 2i32
+priv const AI_RAID_SHOT: f64 = 4.0
+
+pub struct Raiders { pub land: Option<PointF>, pub sea: Vec<i32> }
+
+priv fn r_off(a: PointF, b: PointF) -> f64 { hypot(a.x - b.x, a.z - b.z) }
+
+priv fn home_land(w: World, t: AiTurn) -> i32 {
+    match w.nav.nearest(t.home.x, t.home.z + 3.0, DOM_LAND, 0i32, -1i32, 10i32) {
+        .Some(q) => w.nav.comp_at(q.x, q.z, DOM_LAND), .None => 0i32
+    }
+}
+
+priv fn sort_units_by_dist(mut ids: Vec<i32>, w: World, to: PointF) {
+    for i in 1..ids.len() {
+        let key = ids[i]
+        let kd = match w.unit_idx(key) { .Some(ui) => hypot(w.units[ui].x - to.x, w.units[ui].z - to.z), .None => 1.0e9 }
+        let j = i
+        while j > 0u64 {
+            let pd = match w.unit_idx(ids[j - 1u64]) { .Some(ui) => hypot(w.units[ui].x - to.x, w.units[ui].z - to.z), .None => 1.0e9 }
+            if kd < pd { ids[j] = ids[j - 1u64]; j -= 1u64 } else { break }
+        }
+        ids[j] = key
+    }
+}
+
+priv fn sort_points_by_dist(mut pts: Vec<PointF>, to: PointF) {
+    for i in 1..pts.len() {
+        let key = pts[i]; let kd = r_off(key, to); let j = i
+        while j > 0u64 && kd < r_off(pts[j - 1u64], to) { pts[j] = pts[j - 1u64]; j -= 1u64 }
+        pts[j] = key
+    }
+}
+
+pub fn ai_raiders_of(w: World, t: AiTurn) -> Raiders {
+    let .Some(th) = t.threat else { return Raiders { land: .None, sea: [] } }
+    let th_pt = PointF { x: th.x, z: th.z }; let pid = t.pid; let near: Vec<i32> = []; let sea: Vec<i32> = []
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner != 0i32 && !w.units[ui].dead && w.foe(pid, w.units[ui].owner)
+            && is_military(w.units[ui].type_id) && w.units[ui].inside == 0i32
+            && hypot(w.units[ui].x - th_pt.x, w.units[ui].z - th_pt.z) < AI_RAID_NEAR
+            && sees_ref(w, pid, .Unit(ui))
+        {
+            let id = w.units[ui].id; near.push(id)
+            if is_afloat(w, .Unit(ui)) { sea.push(id) }
+        }
+    }
+    let land = home_land(w, t); let ashore: Vec<i32> = []
+    for i in 0..near.len() {
+        let id = near[i]
+        if !sea.contains(id) && w.unit_idx(id) is .Some(ui)
+            && (unit_domain(w.units[ui].type_id) == .Air || w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_LAND) == land)
+        { ashore.push(id) }
+    }
+    let on_land = land == 0i32 || w.nav.touches(Rect { x0: th_pt.x, z0: th_pt.z, x1: th_pt.x, z1: th_pt.z }, DOM_LAND, land, 2i32)
+    if ashore.len() > 0u64 {
+        sort_units_by_dist(mut ashore, w, th_pt)
+        let target_pt = if on_land { th_pt } else {
+            match w.unit_idx(ashore[0u64]) { .Some(ui) => PointF { x: w.units[ui].x, z: w.units[ui].z }, .None => th_pt }
+        }
+        return Raiders { land: .Some(target_pt), sea }
+    }
+    let by_afloat = match w.get_ref(th.id) { .Some(er) => er is .Unit(_) && is_afloat(w, er), .None => false }
+    Raiders { land: if on_land && !(sea.len() > 0u64 || by_afloat) { .Some(th_pt) } else { .None }, sea }
+}
+
+pub fn ai_guard_shore(mut w: World, mut t: AiTurn, force: [i32], ships: [i32]) {
+    if ships.len() == 0u64 || !ai_due(w, t, 4i32) { return }
+    let sorted_ships: Vec<i32> = []
+    for i in 0..ships.len() { sorted_ships.push(ships[i]) }
+    sort_units_by_dist(mut sorted_ships, w, t.home)
+    let .Some(first_ui) = w.unit_idx(sorted_ships[0u64]) else { return }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let crossing: Vec<u64> = []
+    for i in 0..force.len() {
+        if w.unit_idx(force[i]) is .Some(ui) {
+            let d = hypot(w.units[ui].x - first_pt.x, w.units[ui].z - first_pt.z)
+            if w.units[ui].ord is .None && d < AI_RAID_WALK * 1.5
+                && unit_domain(w.units[ui].type_id) != .Land && d > AI_RAID_THERE * 2.0
+            { crossing.push(ui) }
+        }
+    }
+    if crossing.len() >= ships.len() && ai_act(mut w, mut t, AI_SEND) { move_group(mut w, crossing.view_of(), first_pt.x, first_pt.z, .Amove) }
+    let .Some(at) = w.nav.nearest(first_pt.x, first_pt.z, DOM_LAND, home_land(w, t), w.players[t.pid.to_u64()].team, (AI_RAID_SHOT + 1.0).to_i32()) else { return }
+    let archer_count: u64 = 0u64; let late: Vec<u64> = []
+    for i in 0..force.len() {
+        if w.unit_idx(force[i]) is .Some(ui) {
+            let ut = w.units[ui].type_id
+            if unit_domain(ut) == .Land && unit_cat(ut) == .Archer {
+                let dist = hypot(w.units[ui].x - at.x, w.units[ui].z - at.z)
+                if dist < AI_RAID_WALK {
+                    archer_count += 1u64
+                    if w.units[ui].ord is .None && dist > AI_RAID_THERE { late.push(ui) }
+                }
+            }
+        }
+    }
+    if archer_count >= ships.len() * AI_RAID_EACH.to_u64() && late.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) {
+        move_group(mut w, late.view_of(), at.x, at.z, .Amove)
+    }
+}
+
+pub fn ai_raid_from_water(w: World, t: AiTurn, sea: i32, port: PointF, most: f64) -> Option<PointF> {
+    if t.threat is .None { return .None }
+    let raiders = ai_raiders_of(w, t); let sea_pts: Vec<PointF> = []
+    for i in 0..raiders.sea.len() {
+        if w.unit_idx(raiders.sea[i]) is .Some(ui) {
+            let pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            if w.nav.comp_at(pt.x, pt.z, DOM_WATER) == sea && r_off(pt, port) < most { sea_pts.push(pt) }
+        }
+    }
+    if sea_pts.len() > 0u64 { sort_points_by_dist(mut sea_pts, port); return .Some(sea_pts[0u64]) }
+    match raiders.land {
+        .Some(land) => if r_off(land, port) < most { w.nav.nearest(land.x, land.z, DOM_WATER, sea, -1i32, (AI_RAID_SHOT + 1.0).to_i32()) } else { .None }
+        .None => .None
+    }
+}
+
+pub fn ai_last_of(w: World, foe: i32, band: [i32]) -> Option<PointF> {
+    if band.len() == 0u64 { return .None }
+    let .Some(first_ui) = w.unit_idx(band[0u64]) else { return .None }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let crosses = for i in 0..band.len() {
+        if w.unit_idx(band[i]) is .Some(ui) && unit_domain(w.units[ui].type_id) != .Land { break true }
+    } else { false }
+    let land = w.nav.comp_at(first_pt.x, first_pt.z, DOM_LAND); let best: Option<PointF> = .None; let m: f64 = 1.0e9
+    for ui in 0..w.units.len() {
+        if w.units[ui].dead || w.units[ui].owner != foe || w.units[ui].inside != 0i32 || unit_cat(w.units[ui].type_id) == .Animal { continue }
+        let ux = w.units[ui].x; let uz = w.units[ui].z
+        let there = !is_afloat(w, .Unit(ui)) && (unit_domain(w.units[ui].type_id) == .Air || w.nav.comp_at(ux, uz, DOM_LAND) == land)
+        if !there && !crosses { continue }
+        let d = hypot(ux - first_pt.x, uz - first_pt.z) + if there { 0.0 } else { 1000.0 }
+        if d < m { m = d; best = .Some(PointF { x: ux, z: uz }) }
+    }
+    best
+}
+
+pub fn ai_goal_at_sea(w: World, t: AiTurn, fleet: [i32]) -> Option<PointF> {
+    if fleet.len() == 0u64 { return .None }
+    let .Some(first_ui) = w.unit_idx(fleet[0u64]) else { return .None }
+    let first_pt = PointF { x: w.units[first_ui].x, z: w.units[first_ui].z }
+    let sea = w.nav.comp_at(first_pt.x, first_pt.z, DOM_WATER); let pid = t.pid
+    let foe = match w.players[pid.to_u64()].ai { .Some(ai) => ai.foe, .None => 0i32 }
+    let fighters: Vec<PointF> = []; let ships: Vec<PointF> = []
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner != 0i32 && w.foe(pid, w.units[ui].owner)
+            && unit_domain(w.units[ui].type_id) == .Water && sees_ref(w, pid, .Unit(ui))
+            && w.nav.comp_at(w.units[ui].x, w.units[ui].z, DOM_WATER) == sea
+        {
+            let pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            if is_military(w.units[ui].type_id) { fighters.push(pt) }
+            ships.push(pt)
+        }
+    }
+    let docks: Vec<PointF> = []; let shore: Vec<PointF> = []; let shot_m = AI_RAID_SHOT.to_i32()
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == foe && !bld_wall(w.blds[bi].type_id)
+            && w.nav.touches(rect_of_ref(w, .Building(bi)), DOM_WATER, sea, shot_m)
+        {
+            let pt = PointF { x: w.blds[bi].x, z: w.blds[bi].z }
+            if w.blds[bi].type_id == .Dock { docks.push(pt) }
+            shore.push(pt)
+        }
+    }
+    let goals: Vec<PointF> = if fighters.len() > 0u64 { move fighters }
+        else if ships.len() > 0u64 { move ships }
+        else if docks.len() > 0u64 { move docks } else { move shore }
+    if goals.len() == 0u64 { return .None }
+    sort_points_by_dist(mut goals, first_pt)
+    .Some(goals[0u64])
+}
+
+// ---- ai_rescue ----
+
+priv const AI_RESC_GUARD: f64 = 0.4
+priv const AI_RESC_MARCH: f64 = 0.5
+priv const AI_RESC_UNASKED: f64 = 0.75
+priv const AI_RESC_ARMY: i32 = 4i32
+priv const AI_RESC_PARTY: i32 = 2i32
+priv const AI_RESC_HOPELESS: f64 = 1.5
+priv const AI_RESC_TOWN: f64 = 30.0
+priv const AI_RESC_NEAR: f64 = 14.0
+priv const AI_RESC_LEASH: f64 = 24.0
+priv const AI_RESC_DANGER: f64 = 18.0
+priv const AI_RESC_DOUBT: f64 = 25.0
+priv const AI_RESC_CALM: f64 = 12.0
+priv const AI_RESC_HUNT: f64 = 35.0
+priv const AI_RESC_FAST: f64 = 1.35
+
+priv fn resc_share(lvl: DifficultyId) -> f64 { match lvl { .Easy => 0.5, _ => 0.65 } }
+priv fn resc_far(a: PointF, b: PointF) -> f64 { hypot(a.x - b.x, a.z - b.z) }
+
+priv fn resc_is_fighting_idx(w: World, ui: u64) -> bool {
+    match w.units[ui].ord { .Some(.Attack(_)) => true, .Some(.Move(m)) => m.kind == .Amove && (w.units[ui].tgt ?? 0i32) != 0i32, _ => false }
+}
+
+pub fn ai_helpers_of(ai: Mind) -> Vec<i32> {
+    let out: Vec<i32> = []
+    if ai.aid is .Some(aids) { for i in 0..aids.len() { for j in 0..aids[i].ids.len() { out.push(aids[i].ids[j]) } } }
+    out
+}
+
+pub fn ai_helpers(w: World, pid: i32) -> Vec<i32> { match w.players[pid.to_u64()].ai { .Some(ai) => ai_helpers_of(ai), .None => [] } }
+
+priv fn resc_deadline(w: World, us: [u64], to: PointF) -> f64 {
+    let longest: f64 = 0.0
+    for i in 0..us.len() {
+        let ui = us[i]; let sp = w.players[w.units[ui].owner.to_u64()].u_speed[w.units[ui].type_id.index()]
+        longest = fmax(longest, resc_far(PointF { x: w.units[ui].x, z: w.units[ui].z }, to) / sp)
+    }
+    w.time + 40.0 + 4.0 * longest
+}
+
+priv fn resc_friends(w: World, pid: i32, at: PointF) -> i32 {
+    let n: i32 = 0i32
+    for ui in 0..w.units.len() {
+        let uo = w.units[ui].owner
+        if !w.units[ui].dead && uo != 0i32 && !w.foe(uo, pid) && w.units[ui].inside == 0i32 && is_military(w.units[ui].type_id) && resc_far(PointF { x: w.units[ui].x, z: w.units[ui].z }, at) < AI_RESC_DANGER { n += 1i32 }
+    }
+    n
+}
+
+priv fn resc_members_of(w: World, pid: i32, ids: [i32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..ids.len() {
+        if w.unit_idx(ids[i]) is .Some(ui) && w.units[ui].owner == pid && !w.units[ui].dead && w.units[ui].inside == 0i32 { out.push(ui) }
+    }
+    out
+}
+
+priv fn resc_march(mut w: World, us: [u64], to: PointF, kind: MoveKind = .Move) {
+    move_group(mut w, us, to.x, to.z, kind)
+    let fast: Vec<u64> = []; let slow: Vec<u64> = []
+    for i in 0..us.len() {
+        let ui = us[i]
+        if w.players[w.units[ui].owner.to_u64()].u_speed[w.units[ui].type_id.index()] >= AI_RESC_FAST { fast.push(ui) } else { slow.push(ui) }
+    }
+    for gi in 0..2u64 {
+        let g = if gi == 0u64 { fast.view_of() } else { slow.view_of() }
+        if g.len() == 0u64 { continue }
+        let pace = w.players[w.units[g[0u64]].owner.to_u64()].u_speed[w.units[g[0u64]].type_id.index()]
+        for i in 1..g.len() { pace = fmin(pace, w.players[w.units[g[i]].owner.to_u64()].u_speed[w.units[g[i]].type_id.index()]) }
+        for i in 0..g.len() {
+            let ui = g[i]
+            w.units[ui].ord = match std.mem.replace(mut w.units[ui].ord, .None) {
+                .Some(.Move(m)) => { let mc = m.clone(); if (mc.kind == .Move || mc.kind == .Amove) && mc.v is .Some(_) { mc.v = .Some(pace) }; .Some(.Move(move mc)) }
+                other => move other
+            }
+        }
+    }
+}
+
+priv fn resc_say(pid: i32, had: i32, n: i32, why: Option<CallRefusal>) -> CallAnswer {
+    CallAnswer { p: pid, n, had: if had != 0i32 { .Some(had) } else { .None }, why }
+}
+
+priv fn unit_hits_any(w: World, ui: u64, foes: [EntityRef]) -> bool {
+    for i in 0..foes.len() { if can_hit_ref(w, ui, foes[i]) && reachable(w, ui, foes[i]) { return true } }
+    false
+}
+
+pub fn ai_answer_call(mut w: World, pid: i32, to_pid: i32, raid: Raid, called: bool = true) -> CallAnswer {
+    let p_u = pid.to_u64(); let lvl = w.players[p_u].ai_level ?? .Normal; let home = PointF { x: 0.0, z: 0.0 }
+    let attack: u8 = 0u8; let scout_id: i32 = 0i32; let away: Vec<i32> = []; let crews: Vec<i32> = []
+    let band: Vec<i32> = []; let there: Vec<u64> = []
+    if w.players[p_u].ai is .Some(ai) {
+        home = ai.home; attack = ai.attack; scout_id = ai.scout ?? 0i32; away = ai_helpers_of(ai)
+        if ai.ferries is .Some(fs) { for i in 0..fs.len() { for j in 0..fs[i].crew.len() { crews.push(fs[i].crew[j]) } } }
+        if !called && ai.attack != 0u8 { if ai.band is .Some(bd) { for i in 0..bd.len() { band.push(bd[i]) } } }
+        if ai.aid is .Some(aids) { for i in 0..aids.len() { if aids[i].to == to_pid { there = resc_members_of(w, pid, aids[i].ids.view_of()); break } } }
+    } else { return resc_say(pid, 0i32, 0i32, .Some(.Few)) }
+    let had = there.len().to_i32(); let at = PointF { x: raid.x, z: raid.z }
+    let army: Vec<u64> = []
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == pid && !w.units[ui].dead && is_military(w.units[ui].type_id) && !unit_is_siege(w.units[ui].type_id) { army.push(ui) }
+    }
+    if raid_on(w, pid) is .Some(own) && resc_far(PointF { x: own.x, z: own.z }, home) < AI_RESC_TOWN {
+        let guard: u64 = 0u64
+        for i in 0..army.len() { if w.units[army[i]].inside == 0i32 && resc_far(PointF { x: w.units[army[i]].x, z: w.units[army[i]].z }, home) < AI_RESC_TOWN { guard += 1u64 } }
+        if own.foes.len() > guard { return resc_say(pid, had, 0i32, .Some(.Attacked)) }
+    }
+    let share = resc_share(lvl) * if called { 1.0 } else { AI_RESC_UNASKED }
+    let spare = js_to_i32(std.f64.floor(army.len().to_f64() * share)) - away.len().to_i32(); let foes_f = raid.foes.len().to_f64()
+    let wanted = if called { js_to_i32(std.f64.ceil(foes_f * 1.5)) + 3i32 } else { raid.foes.len().to_i32() + 2i32 }
+    let need = imax(if called { 6i32 } else { 4i32 }, wanted) - had; let free: Vec<u64> = []
+    for i in 0..army.len() {
+        let ui = army[i]; let uid = w.units[ui].id
+        if w.units[ui].inside == 0i32 && !away.contains(uid) && !crews.contains(uid) && !band.contains(uid) && uid != scout_id && unit_cat(w.units[ui].type_id) != .Siege { free.push(ui) }
+    }
+    let ready: Vec<u64> = []
+    for i in 0..free.len() { if !resc_is_fighting_idx(w, free[i]) { ready.push(free[i]) } }
+    let able: Vec<(u64, f64, bool)> = []; let at_home: i32 = 0i32
+    for i in 0..ready.len() {
+        let ui = ready[i]
+        if unit_hits_any(w, ui, raid.foes.view_of()) {
+            let pt = PointF { x: w.units[ui].x, z: w.units[ui].z }
+            let is_h = resc_far(pt, home) < AI_RESC_TOWN
+            if is_h { at_home += 1i32 }
+            able.push((ui, resc_far(pt, at) / w.players[p_u].u_speed[w.units[ui].type_id.index()], is_h))
+        }
+    }
+    let ai_s: u64 = 1u64
+    while ai_s < able.len() {
+        let key = able[ai_s]; let j = ai_s
+        while j > 0u64 && key.1 < able[j - 1u64].1 { able[j] = able[j - 1u64]; j -= 1u64 }
+        able[j] = key; ai_s += 1u64
+    }
+    let left_home = js_to_i32(std.f64.floor(at_home.to_f64() * (1.0 - AI_RESC_GUARD)))
+    let left_march = if called { js_to_i32(std.f64.floor((able.len().to_i32() - at_home).to_f64() * (if attack != 0u8 { 1.0 - AI_RESC_MARCH } else { 1.0 }))) } else { 0i32 }
+    let cap_send = imin(spare, need); let sent: Vec<u64> = []
+    for i in 0..able.len() {
+        if sent.len().to_i32() < cap_send {
+            if able[i].2 { if left_home > 0i32 { left_home -= 1i32; sent.push(able[i].0) } }
+            else if left_march > 0i32 { left_march -= 1i32; sent.push(able[i].0) }
+        }
+    }
+    if sent.len().to_i32() < AI_RESC_PARTY || foes_f > (resc_friends(w, pid, at) + sent.len().to_i32()).to_f64() * AI_RESC_HOPELESS { sent = [] }
+    if had == 0i32 && sent.len() == 0u64 {
+        if army.len().to_i32() < AI_RESC_ARMY || free.len() == 0u64 { return resc_say(pid, had, 0i32, .Some(.Few)) }
+        if ready.len() > 0u64 && able.len() == 0u64 { return resc_say(pid, had, 0i32, .Some(.Way)) }
+        return resc_say(pid, had, 0i32, .Some(if attack != 0u8 { .Away } else { .Few }))
+    }
+    let all: Vec<u64> = []
+    for i in 0..there.len() { all.push(there[i]) }
+    for i in 0..sent.len() { all.push(sent[i]) }
+    let aid = Aid { x: at.x, z: at.z, to: to_pid, ids: ai_ids_of(w, all.view_of()), step: .Go, seen: w.time, until: resc_deadline(w, all.view_of(), at) }
+    let can_march = false
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(mind) {
+        if mind.attack != 0u8 && sent.len() > 0u64 { mind.start = .Some(fmax(1.0, (mind.start ?? 0.0) - sent.len().to_f64())) }
+        let next_aids: Vec<Aid> = []
+        if mind.aid is .Some(old_aids) { for i in 0..old_aids.len() { if old_aids[i].to != to_pid { next_aids.push(old_aids[i].clone()) } } }
+        next_aids.push(move aid); mind.aid = .Some(move next_aids)
+        can_march = match mind.hands { .Some(hs) => hs.left >= AI_SEND, .None => true }
+        w.players[p_u].ai = .Some(move mind)
+    }
+    if can_march {
+        resc_march(mut w, all.view_of(), at)
+        if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(mind) {
+            if std.mem.replace(mut mind.hands, .None) is .Some(hs) { hs.left = hs.left - AI_SEND; mind.hands = .Some(move hs) }
+            w.players[p_u].ai = .Some(move mind)
+        }
+    }
+    resc_say(pid, had, sent.len().to_i32(), .None)
+}
+
+priv fn resc_order(mut w: World, mut t: AiTurn, us: [u64], to: PointF, kind: MoveKind = .Move) {
+    if us.len() > 0u64 && ai_act(mut w, mut t, AI_SEND) { resc_march(mut w, us, to, kind) }
+}
+
+priv fn resc_travel(mut w: World, mut t: AiTurn, us: [u64], to: PointF) {
+    let free_hold: Vec<u64> = []; let free_rest: Vec<u64> = []; let tick_f = w.tick.to_f64(); let fresh = 3.0 / DT
+    for i in 0..us.len() {
+        let ui = us[i]; let uo = w.units[ui].owner; let ux = w.units[ui].x; let uz = w.units[ui].z; let beset = false
+        if w.units[ui].last_hit is .Some(lh) && tick_f - lh < fresh {
+            for fi in 0..w.units.len() {
+                if !w.units[fi].dead && w.units[fi].owner != 0i32 && w.foe(w.units[fi].owner, uo) && can_hit_unit(w, ui, fi) && resc_far(PointF { x: w.units[fi].x, z: w.units[fi].z }, PointF { x: ux, z: uz }) < 6.0 {
+                    beset = true; break
+                }
+            }
+        }
+        let is_move = w.units[ui].ord is .Some(.Move(m)) && m.kind == .Move
+        if beset { if is_move || w.units[ui].ord is .None { free_hold.push(ui) } }
+        else if !is_move { free_rest.push(ui) }
+    }
+    resc_order(mut w, mut t, free_hold.view_of(), to, .Amove)
+    resc_order(mut w, mut t, free_rest.view_of(), to)
+}
+
+priv fn resc_stays(mut w: World, mut t: AiTurn, mut aid: Aid, us: [u64]) -> bool {
+    let pid = t.pid; let aid_pt = PointF { x: aid.x, z: aid.z }
+    let near: Vec<u64> = []
+    for i in 0..us.len() { if resc_far(PointF { x: w.units[us[i]].x, z: w.units[us[i]].z }, aid_pt) < AI_RESC_NEAR { near.push(us[i]) } }
+    let foes: Vec<u64> = []
+    for fi in 0..w.units.len() {
+        let fo = w.units[fi].owner
+        if fo != 0i32 && w.foe(fo, pid) && is_military(w.units[fi].type_id) && !w.units[fi].dead && w.units[fi].inside == 0i32 && resc_far(PointF { x: w.units[fi].x, z: w.units[fi].z }, aid_pt) < AI_RESC_DANGER && sees_ref(w, pid, .Unit(fi)) {
+            for i in 0..us.len() { if can_hit_unit(w, us[i], fi) && reachable(w, us[i], .Unit(fi)) { foes.push(fi); break } }
+        }
+    }
+    if aid.step == .Go {
+        if near.len() > 0u64 { aid.step = .Stay; aid.seen = w.time }
+        else if w.time > aid.until { return false }
+        else if foes.len() > 0u64 { aid.seen = w.time }
+    }
+    if near.len() > 0u64 && foes.len().to_f64() > resc_friends(w, pid, aid_pt).to_f64() * AI_RESC_HOPELESS { return false }
+    if aid.step == .Stay {
+        for i in 0..us.len() { if resc_far(PointF { x: w.units[us[i]].x, z: w.units[us[i]].z }, aid_pt) < AI_RESC_LEASH && resc_is_fighting_idx(w, us[i]) { aid.seen = w.time; break } }
+    }
+    if w.time - aid.seen > (if foes.len() > 0u64 { AI_RESC_HUNT } else if aid.step == .Go { AI_RESC_DOUBT } else { AI_RESC_CALM }) { return false }
+    let far_out: Vec<u64> = []
+    for i in 0..us.len() {
+        let leash = if resc_is_fighting_idx(w, us[i]) { AI_RESC_LEASH } else { AI_RESC_NEAR }
+        if resc_far(PointF { x: w.units[us[i]].x, z: w.units[us[i]].z }, aid_pt) >= leash { far_out.push(us[i]) }
+    }
+    resc_travel(mut w, mut t, far_out.view_of(), aid_pt)
+    let near_move: Vec<u64> = []; let idle: Vec<u64> = []
+    for i in 0..near.len() {
+        let ui = near[i]
+        if w.units[ui].ord is .Some(.Move(m)) && m.kind == .Move { near_move.push(ui) }
+        if w.units[ui].ord is .None { idle.push(ui) }
+    }
+    resc_order(mut w, mut t, near_move.view_of(), aid_pt, .Amove)
+    let next_pt: Option<PointF> = .None; let best_d: f64 = 1.0e9
+    for fi in 0..foes.len() {
+        let fui = foes[fi]
+        for i in 0..idle.len() {
+            if can_hit_unit(w, idle[i], fui) && reachable(w, idle[i], .Unit(fui)) {
+                let fp = PointF { x: w.units[fui].x, z: w.units[fui].z }
+                let d = resc_far(fp, aid_pt)
+                if d < best_d { best_d = d; next_pt = .Some(fp) }
+                break
+            }
+        }
+    }
+    if next_pt is .Some(np) { resc_order(mut w, mut t, idle.view_of(), np, .Amove) }
+    true
+}
+
+priv fn resc_outnumbered(w: World, t: AiTurn) -> bool {
+    let .Some(raid) = raid_on(w, t.pid) else { return false }
+    if resc_far(PointF { x: raid.x, z: raid.z }, t.home) >= AI_RESC_TOWN { return false }
+    let away = ai_helpers(w, t.pid); let guards: u64 = 0u64
+    for i in 0..t.units.len() {
+        let id = t.units[i]
+        if !away.contains(id) {
+            if w.unit_idx(id) is .Some(ui) && is_military(w.units[ui].type_id) && w.units[ui].inside == 0i32 && resc_far(PointF { x: w.units[ui].x, z: w.units[ui].z }, t.home) < AI_RESC_TOWN { guards += 1u64 }
+        }
+    }
+    raid.foes.len() > guards
+}
+
+priv fn resc_carry_on(mut w: World, mut t: AiTurn, mut aid: Aid, overrun: bool) -> bool {
+    let us = resc_members_of(w, t.pid, aid.ids.view_of())
+    if us.len() == 0u64 { return false }
+    let caller_dead = !(aid.to >= 0i32 && aid.to.to_u64() < w.players.len() && !w.players[aid.to.to_u64()].dead)
+    if aid.step != .Home && (!resc_stays(mut w, mut t, mut aid, us.view_of()) || overrun || caller_dead) {
+        if !ai_act(mut w, mut t, AI_SEND) { return true }
+        aid.step = .Home; aid.until = resc_deadline(w, us.view_of(), t.home)
+        resc_march(mut w, us.view_of(), t.home)
+    }
+    if aid.step == .Home {
+        let going: Vec<u64> = []
+        for i in 0..us.len() {
+            let ui = us[i]
+            if resc_far(PointF { x: w.units[ui].x, z: w.units[ui].z }, t.home) >= AI_RESC_NEAR && !(unit_cat(w.units[ui].type_id) == .Ship && w.units[ui].ord is .None) { going.push(ui) }
+        }
+        us = move going
+        resc_travel(mut w, mut t, us.view_of(), t.home)
+    }
+    aid.ids = ai_ids_of(w, us.view_of())
+    us.len() > 0u64 && (aid.step != .Home || w.time < aid.until)
+}
+
+pub fn ai_help_allies(mut w: World, mut t: AiTurn) {
+    let p_u = t.pid.to_u64()
+    if !(match w.players[p_u].ai { .Some(ai) => ai.aid is .Some(_), .None => false }) { return }
+    let overrun = resc_outnumbered(w, t); let .Some(mind) = std.mem.replace(mut w.players[p_u].ai, .None) else { return }
+    let aids = std.mem.replace(mut mind.aid, .None) ?? []; w.players[p_u].ai = .Some(move mind); let kept: Vec<Aid> = []
+    for i in 0..aids.len() {
+        let aid = aids[i].clone()
+        if resc_carry_on(mut w, mut t, mut aid, overrun) { kept.push(move aid) }
+    }
+    if std.mem.replace(mut w.players[p_u].ai, .None) is .Some(m2) {
+        m2.aid = if kept.len() > 0u64 { .Some(move kept) } else { .None }
+        w.players[p_u].ai = .Some(move m2)
+    }
+}

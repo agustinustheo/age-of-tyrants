@@ -1,0 +1,224 @@
+/// The screens outside of a battle, as `apps/web/src/screens` writes them: the title, and the choices for a battle to play or to watch.
+namespace tyrants.client
+
+// ---- pieces that several screens share
+
+/// A button for the game, or with `friend` for playing with friends. `extra` goes into the tag as it is.
+pub fn btn(id: str, text: str, look: str = "") -> str { "<button type=\"button\" class=\"btn ${look}\" data-a=\"${id}\">${text}</button>" }
+pub fn friend_btn(id: str, text: str, look: str = "", off: bool = false, more: str = "") -> str {
+    "<button type=\"button\" class=\"btn ${look}\" data-n=\"${id}\" ${if off { "disabled=\"\"" } else { more.clone() }}>${text}</button>"
+}
+pub fn dropdown(kind: str, id: str, now: str, choices: [(str, str)], extra: str = "") -> str {
+    let o = "<select data-${kind}=\"${id}\" ${extra}>"
+    for i in 0..choices.len() { let c = choices[i]; o.push("<option value=\"${c.0}\"${if c.0 == now { " selected=\"\"" } else { "" }}>${esc(c.1)}</option>") }
+    o.push("</select>")
+    o
+}
+pub fn name_of(choices: [(str, str)], v: str) -> str { for i in 0..choices.len() { if choices[i].0 == v { return choices[i].1.clone() } }; "" }
+pub const MAPS: [tyrants.sim.MapId; 5] = [.Plains, .River, .Isles, .Dunes, .Fjord]
+pub const SIZES: [tyrants.sim.MapSizeId; 3] = [.Small, .Standard, .Large]
+pub const SKILLS: [tyrants.sim.DifficultyId; 4] = [.Easy, .Normal, .Hard, .Brutal]
+pub fn map_choices() -> Vec<(str, str)> { let o: Vec<(str, str)> = []; for m in MAPS { o.push((m.as_str(), tyrants.sim.map_def(m).name)) }; o }
+pub fn size_choices() -> Vec<(str, str)> { let o: Vec<(str, str)> = []; for m in SIZES { o.push((m.as_str(), tyrants.sim.map_size_def(m).name)) }; o }
+pub fn level_choices() -> Vec<(str, str)> { let o: Vec<(str, str)> = []; for m in SKILLS { o.push((m.as_str(), tyrants.sim.difficulty_def(m).name)) }; o }
+pub fn faction_choices() -> Vec<(str, str)> {
+    let o: Vec<(str, str)> = []; for f in tyrants.sim.all_faction_defs() { o.push((f.id.as_str(), f.name.clone())) }; o
+}
+pub fn start_choices() -> Vec<(str, str)> { [("standard", "Standard"), ("high", "High resources"), ("tyrant", "Tyrant Age, everything open")] }
+pub fn speed_choices() -> Vec<(str, str)> { [("1", "Slow"), ("1.5", "Normal"), ("2", "Fast"), ("3", "Very fast")] }
+pub fn side_choices() -> Vec<(str, str)> { let o: Vec<(str, str)> = []; for i in 1..7i32 { o.push(("$i", "Side $i")) }; o }
+priv fn numbers(a: i32, b: i32) -> Vec<(str, str)> { let o: Vec<(str, str)> = []; for i in a..b { o.push(("$i", "$i")) }; o }
+/// The address of a painting: of a faction by its id, or "title".
+pub fn painting(name: str) -> str { "art:${name}" }
+
+/// Where to look in each painting, in % from the left, when there is no room for its whole width.
+const LOOK_AT: [i32; 8] = [32, 15, 75, 100, 75, 85, 65, 80]
+const STONES: [str; 8] = ["#46423f", "#4c4a35", "#75664d", "#3e3f45", "#515b62", "#434d58", "#5a4740", "#655641"]
+const CLOTHS: [str; 8] = ["#a32c1e", "#2a7343", "#0f766d", "#744096", "#2f7ba8", "#2a52a8", "#2d7d5a", "#a85f12"]
+/// The panels take the colours of a faction: cloth for the trim, stone for the ground.
+pub fn Game.theme(g: Game) -> (str, str) {
+    let f = if g.place == .Room {
+        g.net.faction() ?? g.set.play.faction
+    } else if g.battle() && !g.is_show {
+        g.w.players[g.me.to_u64()].faction
+    } else {
+        g.set.play.faction
+    }
+    (CLOTHS[f.index()].clone(), STONES[f.index()].clone())
+}
+/// What a faction is like, with a painting of it.
+pub fn lore(id: tyrants.sim.FactionId) -> str {
+    let f = tyrants.sim.faction_def(id)
+    let u = tyrants.sim.unit_def(f.unique)
+    let o = "<div class=\"lore\"><img alt=\"\" src=\"${unit_pic(f.unique, f.color)}\"><div><h3>${f.name}</h3><em>${f.motto}</em><ul>"
+    for p in f.perks { o.push("<li>${p}</li>") }
+    o.push("<li><b>${u.name}:</b> ${u.desc}</li></ul></div><div class=\"scene\" style=\"background-image:url(${painting(id.as_str())});background-position-x:${LOOK_AT[id.index()]}%\"></div></div>")
+    o
+}
+/// The small map beside the choices. `colors` are those of the players in turn, white for the rest.
+pub fn preview_of(map: str, size: str, players: i32, seed: i32, colors: Vec<str>) -> str {
+    "<canvas width=\"600\" height=\"300\" src=\"land:${map},${size},${players},${seed},${std.text.join(colors, ",")}\"></canvas>"
+}
+
+// ---- the screens
+
+pub fn Game.put_screen(g: Game, mut o: str) {
+    match g.place {
+        .Title => g.put_title(mut o)
+        .Setup => if g.to_watch { g.put_watch_setup(mut o) } else { g.put_setup(mut o) }
+        .Saves => {
+            o.push("<div class=\"saves-screen\"><h2>Saved battles ${btn("title", "Back")}</h2><div class=\"saves\">")
+            g.put_saves(mut o)
+            o.push("</div></div>")
+        }
+        .Friends => g.put_finder(mut o)
+        .Room => g.put_room(mut o)
+        _ => {}
+    }
+}
+priv fn Game.put_title(g: Game, mut o: str) {
+    o.push("<div class=\"title\" style=\"--art:url(${painting("title")})\"><h1><img class=\"mark\" src=\"./icon.svg\" alt=\"\">Age of<br>Tyrants</h1><div><p>Raise a walled town through four ages and lead armoured dinosaurs to war.</p>")
+    if g.note.len() > 0 { o.push("<p role=\"alert\"><b>${esc(g.note)}</b></p>") }; let s = g.saves.latest(); o.push("<div id=\"latest\">")
+    if s is .Some(i) && i.about is .Some(a) {
+        o.push("<button type=\"button\" class=\"btn go latest\" data-a=\"load\"><img alt=\"\" src=\"save:${esc(i.id)}|${i.when}\"><span><b>${if g.busy == "load" { "Loading…" } else { "Continue" }}</b><span>${esc(place_name(a))}</span><small>${esc(age_name(a))}, saved ${esc(i.day)}</small></span></button>")
+    }
+    o.push("</div><div class=\"row\">")
+    if g.set.seat is .Some(q) { o.push(friend_btn("back", "Return to your friends’ ${if q.waiting { "room" } else { "battle" }}", "go")) }
+    o.push("${btn("setup", "New battle", if s.is_none() { "go" } else { "" })}${btn("saves", "Saved battles")}${friend_btn("friends", "Play with friends")}<a class=\"btn\" data-a=\"docs\">Help</a></div></div></div>")
+}
+/// Play or watch. It stays in the same place, whatever is chosen.
+priv fn parts_of(watch: bool) -> str {
+    "<div class=\"parts\" role=\"group\"><button type=\"button\" data-a=\"toPlay\" aria-pressed=\"${!watch}\">Play</button><button type=\"button\" data-a=\"toWatch\" aria-pressed=\"${watch}\">Watch</button></div>"
+}
+priv fn pick(name: str, id: str, now: str, choices: [(str, str)]) -> str { "<label>${name}${dropdown("o", id, now, choices)}</label>" }
+priv fn Game.go_button(g: Game, id: str, text: str, off: bool = false) -> str {
+    "<button type=\"button\" class=\"btn go\" data-a=\"${id}\"${if off { " disabled=\"\"" } else { "" }}>${if g.busy == id { "Drawing the armies…" } else { text.clone() }}</button>"
+}
+priv fn Game.put_setup(g: Game, mut o: str) {
+    let q = g.set.play
+    o.push("<div class=\"setup\"><h2><span>Choose your banner</span>${parts_of(false)}${btn("title", "Back")}</h2><div class=\"banners\"><div class=\"facs\">")
+    for f in tyrants.sim.all_faction_defs() {
+        o.push("<button type=\"button\" class=\"fac\" style=\"--c:${f.color}\" aria-pressed=\"${f.id == q.faction}\" data-f=\"${f.id.as_str()}\"><img src=\"${painting(f.id.as_str())}\" alt=\"\"><span>${f.name}</span></button>")
+    }
+    let color = tyrants.sim.faction_def(q.faction).color
+    let even = q.even && q.foes > 1
+    o.push("</div>${lore(q.faction)}</div><div class=\"opts\">${preview_of(q.map.as_str(), q.size.as_str(), q.foes + 1, q.seed, [color])}")
+    o.push("${pick("Map", "map", q.map.as_str(), map_choices())}<small>${tyrants.sim.map_def(q.map).desc}</small>${pick("Map size", "size", q.size.as_str(), size_choices())}<small>${tyrants.sim.map_size_def(q.size).desc}</small>${pick(if even { "Other players" } else { "Opponents" }, "foes", "${q.foes}", numbers(1, 6))}")
+    if q.foes > 1 { o.push(pick("Sides", "teams", if q.even { "even" } else { "ffa" }, [("ffa", "Everyone for themselves"), ("even", "Even teams")])) }
+    if even { o.push("<small>${sides_of(q)}</small>") }
+    o.push("${pick("Difficulty", "diff", q.diff.as_str(), level_choices())}<small>${tyrants.sim.difficulty_def(q.diff).desc}</small>${pick("Start", "start", q.start.as_str(), start_choices())}${pick("Speed", "speed", "${num(q.speed)}", speed_choices())}${g.go_button("go", "March")}</div></div>")
+}
+/// The colours of the seats: none for those that get any faction.
+priv fn seat_colors(o: WatchOptions) -> Vec<str> {
+    let of: Vec<Option<tyrants.sim.FactionId>> = []
+    for i in 0..o.players.to_u64() { of.push(o.seats[i].faction) }
+    let c = tyrants.sim.battle_colors(of)
+    let out: Vec<str> = []
+    for i in 0..c.len() { out.push(if c[i] is .Some(s) { s.clone() } else { "" }) }
+    out
+}
+priv fn Game.put_watch_setup(g: Game, mut o: str) {
+    let q = g.set.watch; let colors = seat_colors(q); let who: Vec<(str, str)> = [("random", "Any faction")]; for f in faction_choices() { who.push(f.clone()) }
+    o.push("<div class=\"setup watch\"><h2><span>Choose who fights</span>${parts_of(true)}${btn("title", "Back")}</h2><div class=\"seats\">")
+    for i in 0..q.players.to_u64() {
+        let s = q.seats[i]; let at = "data-seat=\"${i}\""; let f = if s.faction is .Some(f) { f.as_str() } else { "random" }; let c = colors[i].clone()
+        o.push("<div class=\"seat\" style=\"--c:${if c.len() > 0 { c } else { "#6d675d" }}\">${if s.faction.is_some() { image(painting(f)) } else { "<div class=\"any\">${svg("help")}</div>" }}${dropdown("o", "faction", f, who, at)}${dropdown("o", "level", s.level.as_str(), level_choices(), at)}${dropdown("o", "side", "${s.side}", side_choices(), at)}</div>")
+    }
+    let limits: Vec<(str, str)> = []
+    for m in TIME_LIMITS { limits.push(("$m", if m == 0 { "None" } else { "$m minutes" })) }
+    let ok = has_foes(q)
+    let why = if !ok {
+        "<b>Put the players on at least two sides.</b>"
+    } else if q.limit > 0 {
+        "Of battle time. Then the highest score wins."
+    } else {
+        "Some battles never end by themselves."
+    }
+    o.push("<p class=\"hint\">Computer players fight, and the camera finds the action by itself.</p></div><div class=\"opts\">${preview_of(q.map.as_str(), q.size.as_str(), q.players, g.set.play.seed, colors)}${pick("Map", "map", q.map.as_str(), map_choices())}<small>${tyrants.sim.map_def(q.map).desc}</small>${pick("Map size", "size", q.size.as_str(), size_choices())}")
+    o.push("${pick("Players", "players", "${q.players}", numbers(2, 7))}${pick("Start", "start", q.start.as_str(), start_choices())}${pick("Time limit", "limit", "${q.limit}", limits)}<small>${why}</small>${g.go_button("watchGo", "Watch", !ok)}</div></div>")
+}
+
+// ---- what is chosen
+
+/// A choice on the setup screen, or in one seat of a battle to watch.
+pub fn Game.choose_option(mut g: Game, id: str, v: str, seat: Option<str>) {
+    let n = (std.num.parse_f64(v) ?? 0.0).to_i32(); let f = tyrants.sim.FactionId.from_str(v)
+    if g.to_watch {
+        if seat is .Some(s) {
+            let i = std.num.parse_u64(s) ?? 0
+            if i > 5 { return }
+            match id {
+                "faction" => g.set.watch.seats[i].faction = f
+                "level" => g.set.watch.seats[i].level = tyrants.sim.DifficultyId.from_str(v) ?? .Hard
+                "side" => g.set.watch.seats[i].side = n
+                _ => {}
+            }
+            return
+        }
+        match id {
+            "map" => g.set.watch.map = tyrants.sim.MapId.from_str(v) ?? .Plains
+            "size" => g.set.watch.size = tyrants.sim.MapSizeId.from_str(v) ?? .Standard
+            "start" => g.set.watch.start = tyrants.sim.StartId.from_str(v) ?? .Standard
+            "players" => g.set.watch.players = n
+            "limit" => g.set.watch.limit = n
+            _ => {}
+        }
+        return
+    }
+    match id {
+        "map" => g.set.play.map = tyrants.sim.MapId.from_str(v) ?? .Plains
+        "size" => g.set.play.size = tyrants.sim.MapSizeId.from_str(v) ?? .Standard
+        "foes" => g.set.play.foes = n
+        "teams" => g.set.play.even = v == "even"
+        "diff" => g.set.play.diff = tyrants.sim.DifficultyId.from_str(v) ?? .Easy
+        "start" => g.set.play.start = tyrants.sim.StartId.from_str(v) ?? .Standard
+        "speed" => g.set.play.speed = std.num.parse_f64(v) ?? 1.5
+        _ => {}
+    }
+}
+/// What the buttons of the menus and dialogs do: their name is in data-a.
+pub fn Game.act(mut g: Game, name: str) {
+    g.play("click"); if g.busy.len() > 0 { return }
+    match name {
+        "setup" | "again" | "watchSetup" => {
+            g.to_watch = name == "watchSetup"; g.set.play.seed = g.new_seed(); if g.net.on { g.wishes.push(.Leave) }; g.go(.Setup)
+        }
+        "toPlay" => g.to_watch = false
+        "toWatch" => g.to_watch = true
+        "title" => g.go(.Title)
+        "docs" => g.wishes.push(.Link("https://help.ageoftyrants.mitrateklabs.com/"))
+        "go" => g.wait_for("go", .March), "watchGo" => g.wait_for("watchGo", .Watch), "watchAgain" => g.wait_for("watchAgain", .WatchAgain)
+        "report" => g.wishes.push(.Link("https://github.com/agustinustheo/age-of-tyrants/issues"))
+        "load" => if g.saves.latest() is .Some(s) { g.busy = "load"; g.wishes.push(.Load(s.id.clone())) }
+        "saves" => if g.battle() { g.swap(.Saves) } else { g.go(.Saves) }
+        "shut" => g.shut()
+        "save" => g.swap(.Save)
+        "tofile" => g.wishes.push(.File { id: "", name: if g.dialog == .Save { g.typed.trim().clone() } else { "" } })
+        "quit" => g.leave(.Title)
+        "leave" => g.go_on()
+        "room" => g.wishes.push(.Again)
+        "resign" => { g.shut(); g.net.order("resign", "[]") }
+        "watch" => g.stay()
+        _ => {}
+    }
+}
+/// The button says what goes on, and the page gets a moment to show it before the work begins.
+pub fn Game.wait_for(mut g: Game, id: str, what: Later) { g.busy = id.clone(); g.later.push((what, g.now + 0.04)) }
+/// What the buttons in the list of saved battles do: their name is in data-save.
+pub fn Game.act_on_save(mut g: Game, what: str, id: str) {
+    g.play("click"); if g.busy.len() > 0 { return }; let s = g.saves.find(id)
+    match what {
+        "load" => { g.busy = "load:${id}"; g.saves.note = ""; g.wishes.push(.Load(id.clone())) }
+        "rename" => if s is .Some(i) {
+            g.saves.ask(.Some((id.clone(), .Rename)))
+            g.typed = if i.auto { if i.about is .Some(a) { fresh_name(place_name(a), g.saves.list) } else { "Old battle" } } else { i.name.clone() }
+            g.field = .Rename
+            g.picked = true
+        }
+        "delete" => g.saves.ask(.Some((id.clone(), .Delete))), "cancel" => { g.saves.ask(.None); g.field = .None }, "sure" => g.wishes.push(.Delete(id.clone()))
+        "name" => { g.field = .None; g.wishes.push(.Rename { id: id.clone(), name: g.typed.clone() }) }
+        "file" => if s is .Some(i) { g.wishes.push(.File { id: id.clone(), name: i.title() }) }
+        "bring" => g.wishes.push(.Bring)
+        _ => {}
+    }
+}

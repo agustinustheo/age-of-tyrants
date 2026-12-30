@@ -1,0 +1,748 @@
+/// The interface, written as the TypeScript game writes it: markup, and the very style sheets of `apps/web/src/styles`.
+/// This file reads both and finds the style of every element; `layout.blood` gives them their places, `paint.blood` draws them.
+/// It knows what those sheets use and nothing more.
+namespace tyrants.client
+
+// ---- markup
+
+/// An element, or a piece of text when it has no tag. The numbers are its box on the page, once it is laid out.
+pub struct Node {
+    pub tag: str = "", pub id: str = "", pub classes: Vec<str> = [], pub attrs: Vec<(str, str)> = [], pub text: str = ""
+    pub up: u64 = 0, pub kids: Vec<u64> = []
+    /// What is laid out inside: its children, with loose text wrapped where only boxes may stand.
+    pub boxes: Vec<u64> = [], pub style: u64 = 0, pub shown: bool = false
+    pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0
+    pub lines: Vec<Piece> = []
+    /// Where its first and last line stand, below its top.
+    pub first: f64 = 0.0, pub base: f64 = 0.0
+    /// How high everything inside is, and how far it is scrolled.
+    pub full: f64 = 0.0, pub scroll: f64 = 0.0
+    /// The question the layout answered last: a second one like it costs nothing.
+    asked: [f64; 3] = [-1.0, -1.0, -1.0]
+    /// What layout.blood keeps: its place in the box that holds it, how wide it wants to be, what stands apart from the rest, and whether
+    /// margins inside may reach out of it.
+    rx: f64 = 0.0, ry: f64 = 0.0, rw: f64 = 0.0, least: f64 = 0.0, most: f64 = -1.0, loose: Vec<u64> = [], free: bool = false
+}
+/// Text on a line, from the top left corner of its block.
+pub struct Piece { pub text: str, pub style: u64, pub of: u64, pub x: f64, pub y: f64, pub w: f64 }
+
+pub fn Node.attr(n: Node, k: str) -> Option<str> { for i in 0..n.attrs.len() { if n.attrs[i].0 == k { return .Some(n.attrs[i].1.clone()) } }; .None }
+pub fn Node.has_class(n: Node, c: str) -> bool { for i in 0..n.classes.len() { if n.classes[i] == c { return true } }; false }
+
+/// This element or the nearest around it that is "#id", ".class", "[attribute]" or a tag.
+pub fn Page.closest(p: Page, n: u64, what: str) -> Option<u64> {
+    let i = n
+    let b = what.byte(0)
+    let k = if b == 35 || b == 46 { what[1..what.len()].clone() } else if b == 91 { what[1..what.len() - 1].clone() } else { what.clone() }
+    loop {
+        let q = p.nodes[i]
+        if (if b == 35 { q.id == k } else if b == 46 { q.has_class(k) } else if b == 91 { q.attr(k).is_some() } else { q.tag == k }) { return .Some(i) }
+        if i == 0 { return .None }; i = q.up
+    }
+}
+/// What it, or the nearest around it, says under this name.
+pub fn Page.said(p: Page, n: u64, k: str) -> Option<str> { if p.closest(n, "[${k}]") is .Some(i) { p.nodes[i].attr(k) } else { .None } }
+/// The element under this point of the window that takes the pointer.
+pub fn Page.hit(p: Page, x: f64, y: f64) -> Option<u64> {
+    let i = p.seen.len()
+    while i > 0 {
+        i -= 1
+        let q = p.seen[i]
+        let a = q.1
+        if q.0 < p.nodes.len() && x >= a.x && y >= a.y && x < a.x + a.w && y < a.y + a.h && p.styles[p.nodes[q.0].style].pointer { return .Some(q.0) }
+    }
+    .None
+}
+
+priv fn is_space(b: u8) -> bool { b == 32 || b == 10 || b == 9 || b == 13 }
+priv fn is_blank(s: str) -> bool { for i in 0..s.len() { if !is_space(s.byte(i)) { return false } }; true }
+priv fn at(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+/// The place of this byte from `i` on, or the end.
+priv fn seek(s: str, b: u8, from: u64) -> u64 { let i = from; while i < s.len() && s.byte(i) != b { i += 1 }; i }
+pub fn split_spaces(s: str) -> Vec<str> {
+    let o: Vec<str> = []; let i = 0u64
+    while i < s.len() {
+        while i < s.len() && is_space(s.byte(i)) { i += 1 }
+        let j = i
+        while i < s.len() && !is_space(s.byte(i)) { i += 1 }
+        if i > j { o.push(s[j..i].clone()) }
+    }
+    o
+}
+/// Text that is safe inside markup.
+pub fn esc(s: str) -> str { s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;") }
+priv fn plain(s: str) -> str {
+    if !s.contains("&") {
+        s.clone()
+    } else {
+        s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ").replace("&amp;", "&")
+    }
+}
+
+/// Reads markup into nodes. The first one is the root.
+pub fn read_markup(s: str) -> Vec<Node> {
+    let all: Vec<Node> = [Node { tag: "html" }]; let up = 0u64; let i = 0u64
+    while i < s.len() {
+        if s.byte(i) != 60 {
+            let j = seek(s, 60, i); let k = all.len(); all.push(Node { text: plain(s[i..j].clone()), up }); all[up].kids.push(k); i = j; continue
+        }
+        if at(s, i + 1) == 47 { i = seek(s, 62, i) + 1; up = all[up].up; continue }
+        let j = i + 1; while j < s.len() && !is_space(s.byte(j)) && s.byte(j) != 62 { j += 1 }
+        let n = Node { tag: s[i + 1..j].clone(), up }; i = j; let closed = false
+        while i < s.len() && s.byte(i) != 62 {
+            if is_space(s.byte(i)) || s.byte(i) == 47 { closed = s.byte(i) == 47; i += 1; continue }
+            let j = i; while j < s.len() && s.byte(j) != 61 && s.byte(j) != 62 && !is_space(s.byte(j)) { j += 1 }
+            let k = s[i..j].clone(); let v = ""; i = j
+            if at(s, i) == 61 { let e = seek(s, 34, i + 2); v = plain(s[i + 2..e].clone()); i = e + 1 }
+            if k == "id" { n.id = move v } else if k == "class" { n.classes = split_spaces(v) } else { n.attrs.push((move k, move v)) }
+        }
+        i += 1; let k = all.len(); let void = closed || n.tag == "img" || n.tag == "br" || n.tag == "input"
+        all.push(move n); all[up].kids.push(k); if !void { up = k }
+    }
+    all
+}
+
+// ---- style sheets
+
+/// One element of a selector: `.seat select[data-o="faction"]:hover` has two.
+priv struct Simple {
+    tag: str = "", id: str = "", classes: Vec<str> = [], attrs: Vec<(str, Option<str>)> = [], states: Vec<State> = [], close: bool = false, next: bool = false
+}
+priv struct State { is: Is, of: Vec<Select> = [], a: i64 = 0, b: i64 = 0 }
+@derive(Copy, Eq)
+priv enum Is { Hover, Active, Empty, First, Last, Nth, Disabled, Has, Not, Any, Never }
+priv struct Select { parts: Vec<Simple>, weight: u64 }
+priv struct Rule { of: Vec<Select>, says: Vec<Says>, when: str }
+priv struct Says { what: str, how: str, loud: bool }
+pub struct Sheets { rules: Vec<Rule> = [], by: Map<str, Vec<u64>> = Map.new(), moves: Vec<(str, str)> = [] }
+
+/// Parts between commas or spaces, but not those inside brackets.
+priv fn parts(s: str, by: u8) -> Vec<str> {
+    let o: Vec<str> = []; let deep = 0i64; let j = 0u64
+    for i in 0..s.len() + 1 {
+        let b = at(s, i); if b == 40 { deep += 1 } else if b == 41 { deep -= 1 }
+        if i == s.len() || (deep == 0 && (b == by || (by == 32 && is_space(b)))) { let t = s[j..i].trim(); if t.len() > 0 { o.push(t.clone()) }; j = i + 1 }
+    }
+    o
+}
+priv fn is_name(b: u8) -> bool { (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 45 || b == 95 }
+/// The end of the brackets that open at `i`.
+priv fn closing(s: str, from: u64) -> u64 {
+    let i = from
+    let deep = 0i64
+    while i < s.len() { let b = s.byte(i); if b == 40 { deep += 1 } else if b == 41 { deep -= 1; if deep == 0 { return i } }; i += 1 }
+    i
+}
+
+priv fn read_select(s: str) -> Select {
+    let all: Vec<Simple> = []; let now = Simple {}; let weight = 0u64; let any = false; let i = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if is_space(b) || b == 62 || b == 43 {
+            let close = false
+            let next = false
+            while i < s.len() && (is_space(s.byte(i)) || s.byte(i) == 62 || s.byte(i) == 43) {
+                if s.byte(i) == 62 { close = true } else if s.byte(i) == 43 { next = true }; i += 1
+            }
+            if any { all.push(std.mem.replace(mut now, Simple {})); any = false }; now.close = close; now.next = next; continue
+        }
+        any = true
+        if b == 91 {
+            let e = seek(s, 93, i); let q = seek(s, 61, i); weight += 100
+            if q < e {
+                now.attrs.push((s[i + 1..q].clone(), .Some(s[q + 1..e].clone().replace("\"", ""))))
+            } else {
+                now.attrs.push((s[i + 1..e].clone(), .None))
+            }
+            i = e + 1
+            continue
+        }
+        if b == 42 { i += 1; continue }
+        let j = if b == 35 || b == 46 { i + 1 } else if b == 58 { i + (if at(s, i + 1) == 58 { 2 } else { 1 }) } else { i }
+        let e = j
+        while e < s.len() && is_name(s.byte(e)) { e += 1 }
+        let name = s[j..e].clone(); i = e
+        if b == 35 { now.id = move name; weight += 10000 } else if b == 46 { now.classes.push(move name); weight += 100 }
+        else if b == 58 {
+            let arg = ""; if at(s, i) == 40 { let c = closing(s, i); arg = s[i + 1..c].clone(); i = c + 1 }
+            if name == "root" { now.tag = "html"; weight += 100; continue }
+            let is: Is = if name == "hover" { .Hover } else if name == "active" { .Active } else if name == "empty" { .Empty } else if name == "first-child" { .First } else if name == "last-child" { .Last } else if name == "nth-child" { .Nth } else if name == "disabled" { .Disabled } else if name == "has" { .Has } else if name == "not" { .Not } else if name == "is" { .Any } else {
+                .Never
+            }
+            let st = State { is }
+            if is == .Has || is == .Not || is == .Any {
+                let most = 0u64; for a in parts(arg, 44) { let x = read_select(a); if x.weight > most { most = x.weight }; st.of.push(move x) }; weight += most
+            } else {
+                weight += 100
+            }
+            if is == .Nth {
+                let k = arg.replace(" ", "")
+                if k.starts_with("n+") { st.a = 1; st.b = std.num.parse_i64(k[2..k.len()]) ?? 1 } else { st.b = std.num.parse_i64(k) ?? 1 }
+            }
+            now.states.push(move st)
+        } else { now.tag = move name; weight += 1; if e == j { i += 1 } }
+    }
+    if any { all.push(move now) }
+    Select { parts: move all, weight }
+}
+priv fn read_says(s: str) -> Vec<Says> {
+    let o: Vec<Says> = []
+    for p in parts(s, 59) {
+        let c = seek(p, 58, 0); if c >= p.len() { continue }
+        let how = p[c + 1..p.len()].trim().clone(); let loud = how.contains("!important"); if loud { how = how.replace("!important", "").trim().clone() }
+        o.push(Says { what: p[0..c].trim().clone(), how: move how, loud })
+    }
+    o
+}
+/// Adds a style sheet. Those added later win.
+pub fn Sheets.add(mut t: Sheets, css: str) {
+    let s = ""; let i = 0u64; let j = 0u64 // without its remarks
+    while i < css.len() {
+        if css.byte(i) == 47 && at(css, i + 1) == 42 {
+            s.push(css[j..i]); i += 2; while i < css.len() && !(css.byte(i) == 42 && at(css, i + 1) == 47) { i += 1 }; i += 2; j = i
+        } else {
+            i += 1
+        }
+    }
+    s.push(css[j..css.len()]); t.read(s, "")
+}
+priv fn Sheets.read(mut t: Sheets, s: str, when: str) {
+    let i = 0u64
+    while i < s.len() {
+        let o = seek(s, 123, i); if o >= s.len() { return }
+        let head = s[i..o].trim().clone()
+        let deep = 1i64
+        let e = o + 1
+        while e < s.len() && deep > 0 { if s.byte(e) == 123 { deep += 1 } else if s.byte(e) == 125 { deep -= 1 }; e += 1 }
+        let body = s[o + 1..e - 1].clone(); i = e
+        if head.starts_with("@media") { t.read(body, head[6..head.len()].trim()); continue }
+        if head.starts_with("@keyframes") { t.moves.push((head[10..head.len()].trim().clone(), move body)); continue }
+        let of: Vec<Select> = []; let k = t.rules.len()
+        for a in parts(head, 44) {
+            let x = read_select(a); let last = x.parts.len(); if last == 0 { continue }
+            let q = x.parts[last - 1]
+            let key = if q.id.len() > 0 { "#${q.id}" } else if q.classes.len() > 0 { ".${q.classes[0]}" } else if q.tag.len() > 0 { q.tag.clone() } else { "*" }
+            let list = t.by.lookup(key) ?? []
+            if list.len() == 0 || list[list.len() - 1] != k { list.push(k) }
+            t.by.insert(move key, move list)
+            of.push(move x)
+        }
+        t.rules.push(Rule { of: move of, says: read_says(body), when: when.clone() })
+    }
+}
+
+// ---- what a style says
+
+/// A length: pixels and a share of the room there is, at most `cap`.
+@derive(Copy, Eq, Show)
+pub struct Len { pub px: f64 = 0.0, pub pct: f64 = 0.0, pub cap: f64 = 1e9, pub is: LenIs = .Given }
+@derive(Copy, Eq, Show)
+pub enum LenIs { Given, Auto, Fr, Most, Least }
+pub const AUTO: Len = Len { is: .Auto }
+pub const ZERO: Len = Len {}
+pub fn Len.is_auto(l: Len) -> bool { l.is == .Auto }
+pub fn Len.of(l: Len, room: f64) -> f64 { std.f64.min(l.px + l.pct * room, l.cap) }
+priv fn px(v: f64) -> Len { Len { px: v } }
+
+@derive(Copy, Eq, Show)
+pub enum Shows { None, Block, Inline, InlineBlock, Flex, InlineFlex, Grid, Contents, Table, Rows, Row, Cell }
+@derive(Copy, Eq, Show)
+pub enum Stands { Static, Relative, Absolute, Fixed, Sticky }
+@derive(Copy, Eq, Show)
+pub enum Side { Normal, Start, Center, End, Stretch, Baseline, Between }
+@derive(Copy, Eq, Show)
+pub struct Track { pub min: Len, pub max: Len }
+/// How often the tracks repeat: 0 for as often as they fit.
+@derive(Copy, Eq, Show)
+pub struct Span { pub at: i64 = 0, pub to: i64 = 0, pub n: i64 = 1 }
+@derive(Copy, Eq, Show)
+pub struct Shade { pub x: f64, pub y: f64, pub blur: f64, pub grow: f64, pub color: Rgba, pub inside: bool }
+/// What is painted behind an element, over its colour.
+pub enum Behind { Grain, Picture { src: str, x: f64, y: f64 }, Linear { stops: Vec<(Rgba, f64)>, across: bool }, Radial { stops: Vec<(Rgba, f64)>, x: f64, y: f64 } }
+
+/// Letters: body or head, how large and heavy, and which numerals.
+@derive(Copy, Eq, Show)
+pub struct Face {
+    pub head: bool = false, pub size: f64 = 17.0, pub weight: i32 = 400, pub slant: bool = false, pub even: bool = false, pub lining: bool = false,
+    pub gap: f64 = 0.0
+}
+
+pub struct Style {
+    pub vars: Vec<(str, str)> = []
+    pub face: Face = Face {}, pub color: Rgba = Rgba { r: 255, g: 255, b: 255, a: 255 }
+    /// Pixels, or a multiple of the size of the letters when it is negative. 0 leaves it to the letters.
+    pub line: f64 = -1.3
+    pub align: Side = .Start, pub nowrap: bool = false, pub anywhere: bool = false, pub balance: bool = false, pub upper: bool = false, pub shadow: Vec<Shade> = [], pub pointer: bool = true, pub cursor: str = "default"
+    pub shows: Shows = .Inline, pub stands: Stands = .Static, pub inset: [Len; 4] = [AUTO, AUTO, AUTO, AUTO], pub z: i64 = 0
+    pub w: Len = AUTO, pub h: Len = AUTO, pub min_w: Len = AUTO, pub min_h: Len = AUTO, pub max_w: Len = AUTO, pub max_h: Len = AUTO, pub ratio: f64 = 0.0
+    pub margin: [Len; 4] = [ZERO, ZERO, ZERO, ZERO], pub pad: [Len; 4] = [ZERO, ZERO, ZERO, ZERO]
+    pub edge: [f64; 4] = [0.0, 0.0, 0.0, 0.0], pub edge_color: [Option<Rgba>; 4] = [.None, .None, .None, .None],
+    edge_on: [bool; 4] = [false, false, false, false], edge_w: [f64; 4] = [3.0, 3.0, 3.0, 3.0]
+    pub fill: Rgba = Rgba { r: 0, g: 0, b: 0, a: 0 }, pub behind: Vec<Behind> = [], pub boxes: Vec<Shade> = [], pub round: f64 = 0.0
+    pub clips: bool = false, pub scrolls: bool = false, pub dots: bool = false, pub cover: bool = false, pub contain: bool = false
+    pub opacity: f64 = 1.0, pub bright: f64 = 1.0, pub gray: f64 = 0.0, pub drop: Option<Shade> = .None, pub fade_left: bool = false, pub centered: bool = false,
+    pub strike: bool = false, pub under: bool = false
+    pub cols: Vec<Track> = [], pub rows: Vec<Track> = [], pub fit_cols: Option<Track> = .None, pub auto_row: Option<Track> = .None, pub col: Span = Span {},
+    pub row: Span = Span {}
+    pub gap_x: f64 = 0.0, pub gap_y: f64 = 0.0, pub wrap: bool = false, pub grow: f64 = 0.0, pub shrink: f64 = 1.0, pub basis: Len = AUTO, pub columns: i64 = 0,
+    pub inside: bool = false, pub list: bool = false
+    pub items: Side = .Normal, pub own: Side = .Normal, pub across: Side = .Normal, pub own_across: Side = .Normal, pub content: Side = .Normal,
+    pub justify: Side = .Normal
+    pub anim: str = ""
+}
+/// The style of a child before anything is said about it.
+pub fn Style.child(s: Style) -> Style {
+    Style {
+        vars: s.vars.clone(), face: s.face, color: s.color, line: s.line, align: s.align, nowrap: s.nowrap, anywhere: s.anywhere, balance: s.balance,
+        upper: s.upper, shadow: s.shadow.clone(), pointer: s.pointer, cursor: s.cursor.clone(), list: s.list
+    }
+}
+
+pub fn read_color(s: str) -> Option<Rgba> {
+    if s.starts_with("#") {
+        let n = s.len() - 1
+        if n == 3 || n == 4 { let h = "#"; for i in 1..s.len() { h.push(s[i..i + 1]); h.push(s[i..i + 1]) }; return .Some(parse_hex_rgba(h)) }
+        return .Some(parse_hex_rgba(s))
+    }
+    if s.starts_with("rgba(") {
+        let p = parts(s[5..s.len() - 1], 44)
+        if p.len() == 4 {
+            let q: [f64; 4] = [0.0; 4]
+            for i in 0..4u64 { q[i] = std.num.parse_f64(p[i]) ?? 0.0 }
+            return .Some(Rgba { r: q[0].to_u8(), g: q[1].to_u8(), b: q[2].to_u8(), a: std.f64.round(q[3] * 255.0).to_u8() })
+        }
+    }
+    if s == "transparent" { .Some(Rgba { r: 0, g: 0, b: 0, a: 0 }) } else { .None }
+}
+
+/// The page and everything known about it. `w` and `h` are the window, in the pixels style sheets count in.
+pub struct Page {
+    pub nodes: Vec<Node> = [], pub styles: Vec<Style> = [Style {}], pub sheets: Sheets = Sheets {}, known: Map<u64, u64> = Map.new(), pub w: f64, pub h: f64
+    /// Pixels of the screen in one of the page. A browser counts in those: letters and lines get whole ones, and lengths go in steps of 1/64.
+    pub scale: f64 = 1.0
+    /// Elements the pointer is over, from the innermost out, and whether it is pressed.
+    pub hover: Vec<u64> = [], pub down: bool = false, real: u64 = 0, pub now: f64 = 0.0
+    /// What was painted, in this order, with the part of the window it may fill: the last one under the pointer is what a click means.
+    pub seen: Vec<(u64, Area)> = []
+    widths: Map<str, f64> = Map.new()
+    /// Colours of the faction, as `apps/web/src/page/theme.ts` sets them.
+    pub cloth: str = "#a63524", pub stone: str = "#48443f"
+}
+
+/// Works out a length. Sizes of letters have to be known by then.
+priv struct Sum { s: str, i: u64 = 0 }
+priv fn Page.length(mut p: Page, s: str, f: Face) -> Len needs { TyrantsText } {
+    if s == "auto" || s == "none" || s == "normal" { return AUTO }
+    if s == "max-content" { return Len { is: .Most } }; if s == "min-content" { return Len { is: .Least } }
+    let c = Sum { s: s.clone() }; p.sum(mut c, f)
+}
+priv fn Page.sum(mut p: Page, mut c: Sum, f: Face) -> Len needs { TyrantsText } {
+    let a = p.product(mut c, f)
+    while true {
+        while is_space(at(c.s, c.i)) { c.i += 1 }; let b = at(c.s, c.i); if b != 43 && b != 45 { return a }
+        c.i += 1; let q = p.product(mut c, f); let k = if b == 43 { 1.0 } else { -1.0 }; a.px += q.px * k; a.pct += q.pct * k
+    }
+    a
+}
+priv fn Page.product(mut p: Page, mut c: Sum, f: Face) -> Len needs { TyrantsText } {
+    let a = p.atom(mut c, f)
+    while true {
+        while is_space(at(c.s, c.i)) { c.i += 1 }; let b = at(c.s, c.i); if b != 42 && b != 47 { return a }
+        c.i += 1; let q = p.atom(mut c, f); if b == 42 { a.px *= q.px; a.pct *= q.px } else { a.px /= q.px; a.pct /= q.px }
+    }
+    a
+}
+priv fn Page.atom(mut p: Page, mut c: Sum, f: Face) -> Len needs { TyrantsText } {
+    while is_space(at(c.s, c.i)) { c.i += 1 }
+    let b = at(c.s, c.i); let j = c.i
+    if b == 40 || (b >= 97 && b <= 122) {
+        while c.i < c.s.len() && c.s.byte(c.i) != 40 { c.i += 1 }
+        let name = c.s[j..c.i].clone()
+        let e = closing(c.s, c.i)
+        let of = parts(c.s[c.i + 1..e], 44)
+        c.i = e + 1
+        let v: Vec<Len> = []; for q in of { v.push(p.length(q, f)) }; if v.len() == 0 { return ZERO }
+        if name == "min" { let a = v[0]; for k in 1..v.len() { let q = v[k]; a = if a.pct != 0.0 { Len { cap: std.f64.min(a.cap, q.px), ..a } } else if q.pct != 0.0 { Len { cap: a.px, ..q } } else { px(std.f64.min(a.px, q.px)) } }; return a }
+        if name == "max" { let a = v[0]; for k in 1..v.len() { a = px(std.f64.max(a.px, v[k].px)) }; return a }
+        if name == "clamp" { return px(std.f64.max(v[0].px, std.f64.min(v[1].px, v[2].px))) }
+        return v[0]
+    }
+    if b == 45 || b == 43 { c.i += 1 }; while c.i < c.s.len() && ((c.s.byte(c.i) >= 48 && c.s.byte(c.i) <= 57) || c.s.byte(c.i) == 46) { c.i += 1 }
+    let n = std.num.parse_f64(c.s[j..c.i]) ?? 0.0
+    let u = c.i
+    while c.i < c.s.len() && (is_name(c.s.byte(c.i)) || c.s.byte(c.i) == 37) && c.s.byte(c.i) != 45 { c.i += 1 }
+    let unit = c.s[u..c.i].clone(); if c.i == j { c.i += 1 }
+    if unit == "%" { Len { pct: n / 100.0 } }
+    else if unit == "fr" { Len { px: n, is: .Fr } }
+    else if unit == "em" { px(n * f.size) }
+    else if unit == "vw" { px(n * p.w / 100.0) }
+    else if unit == "vh" { px(n * p.h / 100.0) }
+    else if unit == "ch" { px(n * p.text_width(f, "0")) } else { px(n) }
+}
+/// Puts in the values of `var(--name)`.
+priv fn filled(s: str, vars: Vec<(str, str)>) -> str {
+    let t = s.clone()
+    for _n in 0..8u64 {
+        let i = t.find("var(") catch { std.NotFound { .. } => return t }
+        let e = closing(t, i + 3)
+        let q = parts(t[i + 4..e], 44)
+        let v = if q.len() > 1 { q[1].clone() } else { "" }
+        for k in 0..vars.len() { if vars[k].0 == q[0] { v = vars[k].1.clone() } }
+        t = "${t[0..i]}${v}${t[e + 1..t.len()]}"
+    }
+    t
+}
+
+// ---- which rules are about an element
+
+priv fn Page.is_kid(p: Page, n: u64) -> (i64, i64) { // its place among the elements around it, and how many they are
+    let up = p.nodes[n].up
+    let k: i64 = 0
+    let me: i64 = 0
+    for i in 0..p.nodes[up].kids.len() { let q = p.nodes[up].kids[i]; if p.nodes[q].tag.len() > 0 { k += 1; if q == n { me = k } } }
+    (me, k)
+}
+/// The element before it, or 0.
+priv fn Page.before(p: Page, n: u64) -> u64 {
+    let last = 0u64
+    for i in 0..p.nodes[p.nodes[n].up].kids.len() {
+        let q = p.nodes[p.nodes[n].up].kids[i]; if q == n { return last }; if p.nodes[q].tag.len() > 0 { last = q }
+    }
+    last
+}
+priv fn Page.holds(p: Page, n: u64, s: Select) -> bool {
+    for i in 0..p.nodes[n].kids.len() { let k = p.nodes[n].kids[i]; if p.nodes[k].tag.len() > 0 && (p.fits(k, s) || p.holds(k, s)) { return true } }; false
+}
+priv fn Page.is_simple(p: Page, n: u64, q: Simple) -> bool {
+    let d = p.nodes[n]; if (q.tag.len() > 0 && q.tag != d.tag) || (q.id.len() > 0 && q.id != d.id) { return false }
+    for i in 0..q.classes.len() { if !d.has_class(q.classes[i]) { return false } }
+    for i in 0..q.attrs.len() {
+        let v = d.attr(q.attrs[i].0); if q.attrs[i].1 is .Some(w) { if (v ?? "\u{1}") != w { return false } } else if v is .None { return false }
+    }
+    for i in 0..q.states.len() {
+        let s = q.states[i]
+        let ok = match s.is {
+            .Hover => p.hover.contains(n), .Active => p.down && p.hover.contains(n), .Empty => d.kids.len() == 0, .Disabled => d.attr("disabled").is_some()
+            .First => p.is_kid(n).0 == 1
+            .Last => { let k = p.is_kid(n); k.0 == k.1 }
+            .Nth => { let k = p.is_kid(n).0; if s.a == 1 { k >= s.b } else { k == s.b } }
+            .Has => p.holds(n, s.of[0]), .Not => !p.fits_any(n, s.of), .Any => p.fits_any(n, s.of), .Never => false
+        }
+        if !ok { return false }
+    }
+    true
+}
+priv fn Page.fits_any(p: Page, n: u64, of: Vec<Select>) -> bool { for i in 0..of.len() { if p.fits(n, of[i]) { return true } }; false }
+priv fn Page.fits(p: Page, n: u64, s: Select) -> bool { let k = s.parts.len(); k > 0 && p.is_simple(n, s.parts[k - 1]) && p.fits_up(n, s, k - 1) }
+/// Do the parts before `k` fit what is around it?
+priv fn Page.fits_up(p: Page, n: u64, s: Select, k: u64) -> bool {
+    if k == 0 { return true }
+    if s.parts[k].next { let q = p.before(n); return q != 0 && p.is_simple(q, s.parts[k - 1]) && p.fits_up(q, s, k - 1) }
+    let q = n
+    while q != 0 { q = p.nodes[q].up; if p.is_simple(q, s.parts[k - 1]) && p.fits_up(q, s, k - 1) { return true }; if s.parts[k].close { return false } }
+    false
+}
+priv fn Page.is_media(p: Page, s: str) -> bool {
+    if s.len() == 0 { return true }
+    for q in s.split(" and ") {
+        let t = q.replace("(", "").replace(")", ""); let c = seek(t, 58, 0); if c >= t.len() { return false }
+        let k = t[0..c].trim(); let v = std.num.parse_f64(t[c + 1..t.len()].clone().replace("px", "").trim()) ?? -1.0; if v < 0.0 { return false }
+        if !(if k == "min-width" { p.w >= v } else if k == "max-width" { p.w <= v } else if k == "min-height" { p.h >= v } else { p.h <= v }) { return false }
+    }
+    true
+}
+
+/// Finds the style of an element and of everything in it.
+@overflow(wrap)
+pub fn Page.restyle(mut p: Page, n: u64, up: u64) needs { TyrantsText } {
+    if p.nodes[n].tag.len() == 0 { p.nodes[n].style = up; p.nodes[n].shown = true; return }
+    let hits: Vec<(u64, u64, u64)> = [] // weight, rule, selector
+    {
+        let d = p.nodes[n]; let keys: Vec<str> = ["*", d.tag.clone(), "#${d.id}"]; for i in 0..d.classes.len() { keys.push(".${d.classes[i]}") }
+        for k in keys { if p.sheets.by.get_view(k) is .Some(list) { for i in 0..list.len() {
+            let r = list[i]; let best = 0u64; if !p.is_media(p.sheets.rules[r].when) { continue }
+            for j in 0..p.sheets.rules[r].of.len() { let s = p.sheets.rules[r].of[j]; if s.weight + 1 > best && p.fits(n, s) { best = s.weight + 1 } }
+            if best > 0 { hits.push((best * 100000 + r, r, 0)) }
+        } } }
+    }
+    hits.sort_by_key { h => h.0.to_i64() }
+    let inline = p.nodes[n].attr("style") ?? ""; let key: u64 = 14695981039346656037 ^ up
+    for i in 0..hits.len() { if i > 0 && hits[i].1 == hits[i - 1].1 { continue }; key = (key ^ hits[i].1) * 1099511628211 }
+    for i in 0..inline.len() { key = (key ^ inline.byte(i).to_u64()) * 1099511628211 }
+    let tag = p.nodes[n].tag.clone(); for i in 0..tag.len() { key = (key ^ (tag.byte(i).to_u64() + 256)) * 1099511628211 }
+    if p.known.lookup(key) is .Some(k) { p.nodes[n].style = k }
+    else {
+        let says: Vec<(u64, str, str)> = []
+        for i in 0..hits.len() {
+            if i > 0 && hits[i].1 == hits[i - 1].1 { continue }
+            let r = p.sheets.rules[hits[i].1]
+            for j in 0..r.says.len() { says.push((if r.says[j].loud { 1 } else { 0 }, r.says[j].what.clone(), r.says[j].how.clone())) }
+        }
+        for q in read_says(inline) { says.push((0, q.what.clone(), q.how.clone())) }
+        let s = p.styles[up].child(); s.of_tag(tag); let par = (p.styles[up].face, p.styles[up].line)
+        if tag == "html" { s.vars.push(("--grain", "url(grain)")) }
+        for i in 0..says.len() {
+            if says[i].1.starts_with("--") {
+                let k = 0u64
+                while k < s.vars.len() && s.vars[k].0 != says[i].1 { k += 1 }
+                let v = filled(says[i].2, s.vars)
+                if k < s.vars.len() { s.vars[k].1 = move v } else { s.vars.push((says[i].1.clone(), move v)) }
+            }
+        }
+        if tag == "html" { for i in 0..s.vars.len() { if s.vars[i].0 == "--cloth" { s.vars[i].1 = p.cloth.clone() } else if s.vars[i].0 == "--stone" { s.vars[i].1 = p.stone.clone() } } }
+        for step in 0..3u64 { // letters first: other lengths are counted in them
+            for i in 0..says.len() {
+                let letters = says[i].1.starts_with("font")
+                if (step == 0) != letters || (step > 0 && says[i].0 != step - 1) || says[i].1.starts_with("--") { continue }
+                let how = filled(says[i].2, s.vars); p.say(mut s, says[i].1, how, par)
+            }
+        }
+        for i in 0..4u64 { s.edge[i] = if s.edge_on[i] { s.edge_w[i] } else { 0.0 } }
+        let k = p.styles.len(); p.styles.push(move s); p.known.insert(key, k); p.nodes[n].style = k
+    }
+    let st = p.nodes[n].style; let hidden = p.nodes[n].attr("hidden").is_some(); p.nodes[n].shown = p.styles[st].shows != .None && !hidden
+    if p.nodes[n].shown && tag != "svg" && tag != "select" { for i in 0..p.nodes[n].kids.len() { let k = p.nodes[n].kids[i]; p.restyle(k, st) } }
+}
+
+/// What a browser says about an element before any style sheet does.
+priv fn Style.of_tag(mut s: Style, t: str) {
+    if t == "div" || t == "p" || t == "h1" || t == "h2" || t == "h3" || t == "h4" || t == "header" || t == "footer" || t == "main" || t == "form" || t == "ul" || t == "html" || t == "body" || t == "dl" || t == "dt" || t == "dd" { s.shows = .Block }
+    else if t == "li" { s.shows = .Block; s.list = true }
+    else if t == "table" { s.shows = .Table }
+    else if t == "thead" || t == "tbody" { s.shows = .Rows }
+    else if t == "tr" { s.shows = .Row }
+    else if t == "td" || t == "th" { s.shows = .Cell }
+    else if t == "button" || t == "input" || t == "select" || t == "textarea" || t == "img" || t == "canvas" { s.shows = .InlineBlock }
+    if t == "b" || t == "h1" || t == "h2" || t == "h3" || t == "h4" || t == "th" { s.face.weight = 700 }
+    if t == "i" || t == "em" { s.face.slant = true }
+    if t == "u" { s.under = true }
+    if t == "s" { s.strike = true }
+    if t == "small" { s.face.size = s.face.size / 1.2 }
+    if t == "a" { s.under = true; s.cursor = "pointer" }
+    if t == "th" { s.align = .Center }
+    if t == "button" { s.align = .Center; s.line = 0.0; s.shadow = []; s.nowrap = false; s.upper = false; s.face.gap = 0.0 }
+    if t == "input" || t == "select" || t == "textarea" { s.line = 0.0; s.shadow = []; s.align = .Start; s.nowrap = true; s.face.gap = 0.0 }
+    if t == "select" { s.edge_on = [true; 4]; s.edge_w = [1.0; 4]; s.edge_color = [.Some(CLEAR); 4]; s.pad[0] = px(1.0); s.pad[2] = px(1.0) }
+    if t == "button" || t == "input" || t == "select" || t == "canvas" || t == "img" { s.inside = true }
+}
+
+priv fn side(s: str) -> Side {
+    if s == "center" { .Center }
+    else if s == "start" || s == "left" || s == "flex-start" { .Start }
+    else if s == "end" || s == "right" || s == "flex-end" { .End }
+    else if s == "stretch" { .Stretch }
+    else if s == "baseline" { .Baseline }
+    else if s == "space-between" { .Between } else {
+        .Normal
+    }
+}
+/// The four sides out of one to four values.
+priv fn four(n: u64) -> [u64; 4] { if n >= 4 { [0, 1, 2, 3] } else if n == 3 { [0, 1, 2, 1] } else if n == 2 { [0, 1, 0, 1] } else { [0, 0, 0, 0] } }
+priv fn side_of(s: str) -> u64 { if s == "top" { 0 } else if s == "right" { 1 } else if s == "bottom" { 2 } else { 3 } }
+
+priv fn Page.track(mut p: Page, s: str, f: Face) -> Track needs { TyrantsText } {
+    if s.starts_with("minmax(") { let q = parts(s[7..s.len() - 1], 44); return Track { min: p.length(q[0], f), max: p.length(q[1], f) } }
+    let l = p.length(s, f); Track { min: if l.is == .Fr { AUTO } else { l }, max: l }
+}
+priv fn Page.tracks(mut p: Page, mut s: Style, how: str) -> Vec<Track> needs { TyrantsText } {
+    let o: Vec<Track> = []; if how == "none" { return o }
+    for q in parts(how, 32) {
+        if q.starts_with("repeat(") {
+            let a = parts(q[7..q.len() - 1], 44); if a[0] == "auto-fill" { s.fit_cols = .Some(p.track(a[1], s.face)); continue }
+            let n = std.num.parse_u64(a[0]) ?? 1; for _i in 0..n { for t in parts(a[1], 32) { o.push(p.track(t, s.face)) } }
+        } else { o.push(p.track(q, s.face)) }
+    }
+    o
+}
+priv fn read_span(s: str) -> Span {
+    let o = Span {}; let k = 0u64
+    for q in s.split("/") {
+        let t = q.trim()
+        if t.starts_with("span") { o.n = std.num.parse_i64(t[4..t.len()].trim()) ?? 1 }
+        else if t != "auto" { let v = std.num.parse_i64(t) ?? 0; if k == 0 { o.at = v } else { o.to = v } }
+        k += 1
+    }
+    if o.to > o.at && o.at > 0 { o.n = o.to - o.at }; o
+}
+priv fn Page.shades(mut p: Page, s: Style, how: str) -> Vec<Shade> needs { TyrantsText } {
+    let o: Vec<Shade> = []; if how == "none" { return o }
+    for q in parts(how, 44) {
+        let d = Shade { x: 0.0, y: 0.0, blur: 0.0, grow: 0.0, color: s.color, inside: false }; let k = 0u64
+        for t in parts(q, 32) {
+            if t == "inset" { d.inside = true } else if read_color(t) is .Some(c) {
+                d.color = c
+            } else {
+                let v = p.length(t, s.face).px; if k == 0 { d.x = v } else if k == 1 { d.y = v } else if k == 2 { d.blur = v } else { d.grow = v }; k += 1
+            }
+        }
+        o.push(d)
+    }
+    o
+}
+priv fn Page.stops(mut p: Page, of: [str], f: Face) -> Vec<(Rgba, f64)> needs { TyrantsText } {
+    let o: Vec<(Rgba, f64)> = []
+    for i in 0..of.len() {
+        let q = parts(of[i], 32)
+        let c = read_color(q[0]) ?? Rgba { r: 0, g: 0, b: 0, a: 0 }
+        o.push((c, if q.len() > 1 { let l = p.length(q[1], f); if l.pct != 0.0 { l.pct } else { l.px } } else if i == 0 { 0.0 } else { 1.0 }))
+    }
+    o
+}
+priv fn unquoted(s: str) -> str { let t = s.trim(); let e = closing(t, 3); t[4..e].clone().replace("\"", "").replace("'", "") }
+priv fn Page.background(mut p: Page, mut s: Style, how: str) needs { TyrantsText } {
+    s.fill = Rgba { r: 0, g: 0, b: 0, a: 0 }; s.behind = []
+    for l in parts(how, 44) {
+        let at: Vec<f64> = []; let after = false
+        for t in parts(l, 32) {
+            if read_color(t) is .Some(c) {
+                s.fill = c
+            } else if t == "url(grain)" { s.behind.push(.Grain) } else if t.starts_with("url(") {
+                s.behind.push(.Picture { src: unquoted(t), x: 0.0, y: 0.0 })
+            }
+            else if t.starts_with("linear-gradient(") {
+                let a = parts(t[16..t.len() - 1], 44)
+                let across = a[0] == "90deg"
+                let stops = p.stops(if across { a.view_of()[1..a.len()] } else { a.view_of() }, s.face)
+                s.behind.push(.Linear { stops, across })
+            }
+            else if t.starts_with("radial-gradient(") {
+                let a = parts(t[16..t.len() - 1], 44)
+                let q = parts(a[0], 32)
+                let x = p.length(q[2], s.face).pct
+                let y = p.length(q[3], s.face).pct
+                let stops = p.stops(a.view_of()[1..a.len()], s.face)
+                s.behind.push(.Radial { stops, x, y })
+            }
+            else if t == "/" { after = true } else if !after && t.ends_with("%") { at.push(p.length(t, s.face).pct) }
+        }
+        if at.len() > 1 {
+            let n = s.behind.len()
+            if n > 0 {
+                if s.behind[n - 1] is .Picture { src, .. } { let q = src.clone(); s.behind[n - 1] = .Picture { src: q, x: at[0], y: at[1] } }
+            } else {
+                s.behind.push(.Picture { src: "", x: at[0], y: at[1] })
+            }
+        }
+    }
+}
+
+/// Carries out one line of a style sheet.
+priv fn Page.say(mut p: Page, mut s: Style, k: str, v: str, up: (Face, f64)) needs { TyrantsText } {
+    let f = s.face; let par = up.0
+    if k == "font" {
+        if v == "inherit" { s.face = par; s.line = up.1; return }
+        s.face = Face { weight: 400, size: f.size, head: v.contains("Gotisch"), gap: f.gap }; s.line = 0.0
+        for t in parts(v, 32) {
+            if t == "400" { s.face.weight = 400 }
+            else if t == "600" { s.face.weight = 600 }
+            else if t == "700" { s.face.weight = 700 }
+            else if t == "italic" { s.face.slant = true }
+            else if at(t, 0) >= 48 && at(t, 0) <= 57 || t.starts_with("clamp") {
+                let q = t.split("/"); s.face.size = p.length(q[0], par).px; if q.len() > 1 { s.line = p.line_of(q[1], s.face) }
+            }
+        }
+    }
+    else if k == "font-size" { let l = p.length(v, par); s.face.size = if l.pct != 0.0 { l.pct * par.size } else { l.px } }
+    else if k == "font-weight" { s.face.weight = (std.num.parse_i64(v) ?? 400).to_i32() }
+    else if k == "font-style" { s.face.slant = v == "italic" }
+    else if k == "font-variant-numeric" { s.face.even = v == "tabular-nums"; s.face.lining = v == "lining-nums" }
+    else if k == "letter-spacing" { s.face.gap = p.length(v, f).px }
+    else if k == "line-height" { s.line = p.line_of(v, f) }
+    else if k == "color" { if v == "inherit" { s.color = s.color } else if read_color(v) is .Some(c) { s.color = c } }
+    else if k == "background" { p.background(mut s, v) }
+    else if k == "background-color" { if read_color(v) is .Some(c) { s.fill = c } }
+    else if k == "background-image" { let old = s.behind.clone(); let x = 0.5; let y = 0.5; if old.len() > 0 { if old[0] is .Picture { x: a, y: b, .. } { x = a; y = b } }; s.behind = [.Picture { src: unquoted(v), x, y }] }
+    else if k == "background-position-x" { if s.behind.len() > 0 { if s.behind[0] is .Picture { src, y, .. } { let q = src.clone(); let b = y; s.behind[0] = .Picture { src: q, x: p.length(v, f).pct, y: b } } } }
+    else if k == "display" {
+        s.shows = if v == "none" { .None } else if v == "block" { .Block } else if v == "flex" { .Flex } else if v == "inline-flex" { .InlineFlex } else if v == "grid" { .Grid } else if v == "contents" { .Contents } else if v == "inline-block" { .InlineBlock } else if v == "table-cell" { .Cell } else {
+            .Inline
+        }
+    }
+    else if k == "position" { s.stands = if v == "fixed" { .Fixed } else if v == "absolute" { .Absolute } else if v == "relative" { .Relative } else if v == "sticky" { .Sticky } else { .Static } }
+    else if k == "inset" || k == "padding" || k == "margin" { let q = parts(v, 32); let o = four(q.len()); for i in 0..4u64 { let l = p.length(q[o[i]], f); if k == "inset" { s.inset[i] = l } else if k == "margin" { s.margin[i] = l } else { s.pad[i] = l } } }
+    else if k == "top" || k == "right" || k == "bottom" || k == "left" { s.inset[side_of(k)] = p.length(v, f) } else if k.starts_with("margin-") {
+        s.margin[side_of(k[7..k.len()])] = p.length(v, f)
+    } else if k.starts_with("padding-") {
+        s.pad[side_of(k[8..k.len()])] = p.length(v, f)
+    }
+    else if k == "width" { s.w = p.length(v, f) }
+    else if k == "height" { s.h = p.length(v, f) }
+    else if k == "min-width" { s.min_w = p.length(v, f) }
+    else if k == "min-height" { s.min_h = p.length(v, f) }
+    else if k == "max-width" { s.max_w = p.length(v, f) }
+    else if k == "max-height" { s.max_h = p.length(v, f) }
+    else if k == "aspect-ratio" { let q = v.split("/"); let a = std.num.parse_f64(q[0].trim()) ?? 1.0; s.ratio = if q.len() > 1 { a / (std.num.parse_f64(q[1].trim()) ?? 1.0) } else { a } }
+    else if k == "border-width" { let l = p.length(v, f).px; for i in 0..4u64 { s.edge_w[i] = l } }
+    else if k == "border-color" { let q = parts(v, 32); let o = four(q.len()); for i in 0..4u64 { s.edge_color[i] = read_color(q[o[i]]) } }
+    else if k == "border" || k == "border-top" || k == "border-bottom" || k == "border-left" || k == "border-right" {
+        for i in 0..4u64 {
+            if k != "border" && side_of(k[7..k.len()]) != i { continue }
+            s.edge_on[i] = false; s.edge_w[i] = 3.0; s.edge_color[i] = .None
+            for t in parts(v, 32) {
+                if t == "solid" { s.edge_on[i] = true } else if read_color(t) is .Some(c) {
+                    s.edge_color[i] = .Some(c)
+                } else {
+                    s.edge_w[i] = p.length(t, f).px
+                }
+            }
+        }
+    }
+    else if k == "border-radius" { s.round = 1.0 }
+    else if k == "opacity" { s.opacity = std.num.parse_f64(v) ?? 1.0 }
+    else if k == "z-index" { s.z = std.num.parse_i64(v) ?? 0 }
+    else if k == "overflow" { s.clips = v != "visible"; s.scrolls = v == "auto" }
+    else if k == "text-align" { s.align = side(v) }
+    else if k == "white-space" { s.nowrap = v == "nowrap" }
+    else if k == "text-overflow" { s.dots = v == "ellipsis" }
+    else if k == "overflow-wrap" { s.anywhere = v == "anywhere" }
+    else if k == "text-wrap" { s.balance = v == "balance" }
+    else if k == "text-transform" { s.upper = v == "uppercase" }
+    else if k == "text-decoration" { s.under = v == "underline"; s.strike = v == "line-through" }
+    else if k == "text-shadow" { s.shadow = p.shades(s, v) }
+    else if k == "box-shadow" { s.boxes = p.shades(s, v) }
+    else if k == "filter" {
+        for t in parts(v, 32) {
+            let q = closing(t, 0)
+            let o = seek(t, 40, 0)
+            if o >= t.len() { continue }
+            let a = t[o + 1..q].clone()
+            if t.starts_with("brightness") {
+                s.bright = std.num.parse_f64(a) ?? 1.0
+            } else if t.starts_with("grayscale") {
+                s.gray = std.num.parse_f64(a) ?? 0.0
+            } else if t.starts_with("drop-shadow") {
+                let d = p.shades(s, a); s.drop = .Some(d[0])
+            }
+        }
+    }
+    else if k == "mask" { s.fade_left = true }
+    else if k == "transform" { s.centered = v.contains("-50%") }
+    else if k == "object-fit" { s.cover = v == "cover"; s.contain = v == "contain" }
+    else if k == "cursor" { s.cursor = v.clone() }
+    else if k == "pointer-events" { s.pointer = v != "none" }
+    else if k == "grid-template-columns" { s.fit_cols = .None; s.cols = p.tracks(mut s, v) }
+    else if k == "grid-template-rows" { s.rows = p.tracks(mut s, v) }
+    else if k == "grid-template" { let q = v.split("/"); s.rows = p.tracks(mut s, q[0]); s.cols = p.tracks(mut s, q[1]) }
+    else if k == "grid-auto-rows" { s.auto_row = .Some(p.track(v, f)) }
+    else if k == "grid-column" { s.col = read_span(v) }
+    else if k == "grid-row" { s.row = read_span(v) }
+    else if k == "grid-area" { let q = v.split("/"); s.row = read_span("${q[0]}/${q[2]}"); s.col = read_span("${q[1]}/${q[3]}") }
+    else if k == "gap" { let q = parts(v, 32); s.gap_y = p.length(q[0], f).px; s.gap_x = p.length(q[q.len() - 1], f).px }
+    else if k == "column-gap" { s.gap_x = p.length(v, f).px }
+    else if k == "flex-wrap" { s.wrap = v == "wrap" }
+    else if k == "columns" { s.columns = std.num.parse_i64(v) ?? 0 }
+    else if k == "list-style" { s.list = v != "none" }
+    else if k == "flex" { let q = parts(v, 32); if v == "none" { s.grow = 0.0; s.shrink = 0.0 } else { s.grow = std.num.parse_f64(q[0]) ?? 0.0; s.shrink = if q.len() > 1 { std.num.parse_f64(q[1]) ?? 1.0 } else { 1.0 }; s.basis = if q.len() > 2 { p.length(q[2], f) } else { ZERO } } }
+    else if k == "align-items" { s.items = side(v) }
+    else if k == "align-self" { s.own = side(v) }
+    else if k == "justify-items" { s.across = side(v) }
+    else if k == "justify-self" { s.own_across = side(v) }
+    else if k == "align-content" { s.content = side(v) }
+    else if k == "justify-content" { s.justify = side(v) }
+    else if k == "place-items" { let q = parts(v, 32); s.items = side(q[0]); s.across = side(q[q.len() - 1]) }
+    else if k == "animation" { s.anim = v.clone() }
+    else if k == "animation-duration" { let q = parts(s.anim, 32); if q.len() > 1 { s.anim = s.anim.replace(q[1], v) } }
+}
+priv fn Page.line_of(mut p: Page, v: str, f: Face) -> f64 needs { TyrantsText } {
+    if v == "normal" { 0.0 } else if v.ends_with("px") { p.length(v, f).px } else { -(std.num.parse_f64(v) ?? 1.3) }
+}

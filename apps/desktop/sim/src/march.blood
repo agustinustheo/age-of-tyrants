@@ -1,0 +1,488 @@
+/// Group formation marching and shared waypoints matching `packages/sim/src/march.ts`.
+namespace tyrants.sim
+
+priv const LEG: f64 = 12.0
+priv const WIDEST: i32 = 40i32
+priv const SLOWEST: f64 = 0.3
+
+priv struct MarchGround { on: Vec<u8>, gw: i32, gx: i32, gz: i32 }
+
+priv fn iabs(x: i32) -> i32 { if x < 0i32 { -x } else { x } }
+
+@overflow(wrap)
+priv fn ground_new(w: World, x: f64, z: f64, dom: u8, team: i32, r_in: f64) -> MarchGround {
+    let r = imin(WIDEST, js_to_i32(std.f64.ceil(r_in))); let gw = 2i32 * r + 1i32; let gx = js_to_i32(x) - r; let gz = js_to_i32(z) - r
+    let far = Vec.filled<u8>((gw * gw).to_u64(), 0u8); let q0 = r * gw + r; let queue: Vec<i32> = [q0]; far[q0.to_u64()] = 1u8
+    let dx4: [i32; 4] = [-1i32, 1i32, 0i32, 0i32]; let dz4: [i32; 4] = [0i32, 0i32, -1i32, 1i32]; let k: u64 = 0u64
+    while k < queue.len() {
+        let i = queue[k]; k += 1u64; let iu = i.to_u64()
+        if far[iu] > 200u8 { break }
+        let a = i % gw; let b = i / gw; let steps = far[iu].to_f64()
+        for di in 0..4u64 {
+            let p = a + dx4[di]; let q = b + dz4[di]
+            if p < 0i32 || q < 0i32 || p >= gw || q >= gw { continue }
+            let idx = (q * gw + p).to_u64()
+            if far[idx] != 0u8 || !w.nav.pass_tile(gx + p, gz + q, dom, team) { continue }
+            if steps > (iabs(p - r) + iabs(q - r)).to_f64() * 1.6 + 6.0 { continue }
+            far[idx] = far[iu] + 1u8; queue.push(q * gw + p)
+        }
+    }
+    MarchGround { on: far, gw, gx, gz }
+}
+
+priv fn ground_has(g: MarchGround, x: f64, z: f64) -> bool {
+    let a = js_to_i32(x) - g.gx; let b = js_to_i32(z) - g.gz
+    a >= 0i32 && b >= 0i32 && a < g.gw && b < g.gw && g.on[(b * g.gw + a).to_u64()] > 0u8
+}
+
+priv fn ground_look(g: MarchGround, x: f64, z: f64, a: i32, b: i32, mut best: Option<PointF>, mut bd: f64, fits: (f64, f64) -> bool) {
+    let gw = g.gw
+    if a >= 0i32 && b >= 0i32 && a < gw && b < gw && g.on[(b * gw + a).to_u64()] != 0u8 {
+        let p = (g.gx + a).to_f64() + 0.5; let q = (g.gz + b).to_f64() + 0.5; let d = hypot(p - x, q - z)
+        if d < bd && fits(p, q) { bd = d; best = .Some(PointF { x: p, z: q }) }
+    }
+}
+
+priv fn ground_closest(g: MarchGround, x: f64, z: f64, fits: (f64, f64) -> bool) -> Option<PointF> {
+    let gw = g.gw; let cx = imax(0i32, imin(gw - 1i32, js_to_i32(x) - g.gx)); let cz = imax(0i32, imin(gw - 1i32, js_to_i32(z) - g.gz))
+    let best: Option<PointF> = .None; let bd: f64 = 1.0e9
+    ground_look(g, x, z, cx, cz, mut best, mut bd, fits)
+    let r: i32 = 1i32
+    while r < gw && r.to_f64() <= bd + 1.0 {
+        for k in (-r)..(r + 1i32) {
+            ground_look(g, x, z, cx + k, cz - r, mut best, mut bd, fits)
+            ground_look(g, x, z, cx + k, cz + r, mut best, mut bd, fits)
+            if k > -r && k < r {
+                ground_look(g, x, z, cx - r, cz + k, mut best, mut bd, fits)
+                ground_look(g, x, z, cx + r, cz + k, mut best, mut bd, fits)
+            }
+        }
+        r += 1i32
+    }
+    best
+}
+
+pub fn settle(w: World, slots: [Slot], x: f64, z: f64, dom: u8, form: FormationId) -> Vec<Slot> {
+    let res: Vec<Slot> = []
+    if slots.len() == 0u64 { return res }
+    let team = w.players[w.units[slots[0u64].ui].owner.to_u64()].team; let max_d: f64 = 0.0
+    for i in 0..slots.len() {
+        let d = fmax(std.f64.abs(slots[i].x - x), std.f64.abs(slots[i].z - z))
+        if i == 0u64 || d > max_d { max_d = d }
+    }
+    let ground = ground_new(w, x, z, dom, team, max_d + 6.0); let taken: Vec<Slot> = []; let out: Map<u64, Slot> = Map.new()
+    for i in 0..slots.len() {
+        let s = slots[i]
+        if ground_has(ground, s.x, s.z) { taken.push(s); out.insert(s.ui, s) }
+    }
+    let scales: [f64; 2] = [1.0, 0.6]
+    for i in 0..slots.len() {
+        let s = slots[i]
+        if out.contains(s.ui) { continue }
+        let ur = w.units[s.ui].r; let q_opt: Option<PointF> = .None
+        for si in 0..2u64 {
+            let sc = scales[si]
+            q_opt = ground_closest(ground, s.x, s.z, { p, q =>
+                for ti in 0..taken.len() {
+                    let ts = taken[ti]; let vr = w.units[ts.ui].r
+                    let room = if form == .Stagger { spread_of(fmax(ur, vr)) * 0.9 } else { ur + vr + 0.05 }
+                    if hypot(ts.x - p, ts.z - q) < room * sc { return false }
+                }
+                true
+            })
+            if q_opt is .Some(_) { break }
+        }
+        let q = q_opt ?? PointF { x, z }
+        let ns = Slot { ui: s.ui, x: q.x, z: q.z }
+        taken.push(ns); out.insert(s.ui, ns)
+    }
+    for i in 0..slots.len() { let ui = slots[i].ui; res.push(out.lookup(ui) ?? Slot { ui, x, z }) }
+    res
+}
+
+pub struct Way { pub way: Vec<PointF>, pub v0: Option<f64> = .None, pub wait: Option<i32> = .None }
+
+priv fn march_middle_of(w: World, list: [Slot], at_map: Map<u64, PointF>) -> PointF {
+    let x: f64 = 0.0; let z: f64 = 0.0; let len_f = list.len().to_f64()
+    for i in 0..list.len() {
+        let ui = list[i].ui; let pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }
+        x = x + pt.x / len_f; z = z + pt.z / len_f
+    }
+    PointF { x, z }
+}
+
+priv fn points_along(start: PointF, path: [PointF], form: f64) -> Vec<PointF> {
+    let out: Vec<PointF> = []; let x = start.x; let z = start.z
+    let gone: f64 = 0.0; let next: f64 = if form != 0.0 { form } else { LEG }; let p_len = path.len()
+    for i in 0..p_len {
+        let a = path[i].x; let b = path[i].z; let l = hypot(a - x, b - z); let from = gone
+        while next < from + l - 0.5 {
+            let k = (next - from) / l; out.push(PointF { x: x + (a - x) * k, z: z + (b - z) * k }); gone = next; next = next + LEG
+        }
+        gone = from + l
+        if gone > form + 1.0 && i < p_len - 1u64 { out.push(PointF { x: a, z: b }); next = gone + LEG }
+        x = a; z = b
+    }
+    while out.len() > 1u64 {
+        let last = out[out.len() - 1u64]
+        if hypot(last.x - x, last.z - z) < 3.0 { out.truncate(out.len() - 1u64) } else { break }
+    }
+    out
+}
+
+pub fn ways(mut w: World, slots: [Slot], at_map: Map<u64, PointF>, speed: f64) -> Map<u64, Way> {
+    let out: Map<u64, Way> = Map.new()
+    if slots.len() == 0u64 { return out }
+    let first = slots[0u64].ui; let dom_opt = domain_index(w.units[first].type_id)
+    let team = w.players[w.units[first].owner.to_u64()].team; let mid = march_middle_of(w, slots, at_map)
+    let near_lim = 9.0 + std.f64.sqrt(slots.len().to_f64()); let near: Vec<Slot> = []
+    for i in 0..slots.len() {
+        let ui = slots[i].ui; let pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }
+        if hypot(pt.x - mid.x, pt.z - mid.z) < near_lim { near.push(slots[i]) }
+    }
+    if near.len() < 2u64 { return out }
+    let start = march_middle_of(w, near.view_of(), at_map)
+    let sx = start.x; let sz = start.z; let gx: f64 = 0.0; let gz: f64 = 0.0; let near_f = near.len().to_f64()
+    for i in 0..near.len() { gx = gx + near[i].x / near_f; gz = gz + near[i].z / near_f }
+    let rel: Vec<PointF> = []
+    for i in 0..near.len() { rel.push(PointF { x: near[i].x - gx, z: near[i].z - gz }) }
+    let far = hypot(gx - sx, gz - sz)
+    if far < 4.0 { return out }
+    let shuffle: f64 = 0.0; let front: f64 = 0.0
+    for i in 0..near.len() {
+        let ui = near[i].ui; let pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }
+        let dx = pt.x - sx - rel[i].x; let dz = pt.z - sz - rel[i].z; shuffle = fmax(shuffle, hypot(dx, dz))
+        front = fmax(front, (dx * (gx - sx) + dz * (gz - sz)) / far)
+    }
+    let form: f64 = if shuffle < 0.8 { 0.0 } else { fmax(1.5, fmax(fmin(9.0, shuffle * 0.9), front + 1.0)) }
+    if far < form * 1.4 + 2.5 { return out }
+    let path: Vec<PointF> = [PointF { x: gx, z: gz }]
+    if dom_opt is .Some(dom) {
+        if !w.nav.pass(sx, sz, dom, team) {
+            let bd: f64 = 1.0e9; let mx = sx; let mz = sz
+            for i in 0..near.len() {
+                let ui = near[i].ui; let pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }
+                let d = hypot(pt.x - mx, pt.z - mz)
+                if d < bd && w.nav.pass(pt.x, pt.z, dom, team) { bd = d; sx = pt.x; sz = pt.z }
+            }
+        }
+        if !w.nav.pass(gx, gz, dom, team) {
+            let best_s = near[0u64]; let best_d = hypot(best_s.x - gx, best_s.z - gz)
+            for i in 1..near.len() {
+                let d = hypot(near[i].x - gx, near[i].z - gz)
+                if d < best_d { best_d = d; best_s = near[i] }
+            }
+            gx = best_s.x; gz = best_s.z
+        }
+        if w.nav.clear(sx, sz, gx, gz, dom, team) { w.budget -= 20i32; path = [PointF { x: gx, z: gz }] } else {
+            path = w.nav.find(sx, sz, Rect { x0: gx, z0: gz, x1: gx, z1: gz }, 0.72, dom, team, w.limits.way) ?? []
+            w.budget -= w.nav.exp + 40i32
+            if w.nav.partial || path.len() == 0u64 { return out }
+        }
+    }
+    let points = points_along(PointF { x: sx, z: sz }, path.view_of(), form)
+    if points.len() == 0u64 { return out }
+    let n_max = w.n.to_f64() - 0.5; let longest: f64 = 0.0; let legs: Vec<f64> = []; let ks: [f64; 3] = [1.0, 0.6, 0.3]
+    for i in 0..near.len() {
+        let ui = near[i].ui; let way: Vec<PointF> = []; let start_pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }
+        let px = start_pt.x; let pz = start_pt.z
+        for pi in 0..points.len() {
+            let cx = points[pi].x; let cz = points[pi].z; let q = PointF { x: cx, z: cz }
+            for ki in 0..3u64 {
+                let a = cx + rel[i].x * ks[ki]; let b = cz + rel[i].z * ks[ki]
+                if a < 0.5 || b < 0.5 || a > n_max || b > n_max { continue }
+                let ok = match dom_opt { .Some(dom) => w.nav.pass(a, b, dom, team) && w.nav.clear(px, pz, a, b, dom, team), .None => true }
+                if ok { q = PointF { x: a, z: b }; break }
+            }
+            way.push(q); px = q.x; pz = q.z
+        }
+        let leg = hypot(way[0u64].x - start_pt.x, way[0u64].z - start_pt.z); legs.push(leg)
+        let u_speed = w.players[w.units[ui].owner.to_u64()].u_speed[w.units[ui].type_id.index()]
+        longest = fmax(longest, leg / fmin(speed * 1.3, u_speed))
+        out.insert(ui, Way { way, v0: .None, wait: .None })
+    }
+    let sum_legs: f64 = 0.0
+    for i in 0..legs.len() { sum_legs = sum_legs + legs[i] }
+    let t_form = fmax(0.1, fmin(longest, (sum_legs / legs.len().to_f64() / speed) * 1.6))
+    if form != 0.0 {
+        let wait_ticks = js_to_i32(js_round((t_form * 1.08 + 0.4) / DT))
+        for i in 0..near.len() {
+            let ui = near[i].ui
+            if out.remove(ui) is .Some(wy) {
+                let u_speed = w.players[w.units[ui].owner.to_u64()].u_speed[w.units[ui].type_id.index()]
+                wy.v0 = .Some(fmax(speed * SLOWEST, fmin(u_speed, legs[i] / t_form))); wy.wait = .Some(wait_ticks)
+                out.insert(ui, move wy)
+            }
+        }
+    }
+    out
+}
+
+pub fn march(mut w: World, ui: u64, mut o: MoveOrder, reach: f64) -> Progress {
+    if o.wait is .Some(wt) && wt != 0i32 { o.go = .Some(w.tick + wt); o.wait = .None }
+    loop {
+        let .Some(way_vec) = std.mem.replace(mut o.way, .None) else { break }
+        if way_vec.len() == 0u64 { break }
+        let x = way_vec[0u64].x; let z = way_vec[0u64].z; let a = if way_vec.len() > 1u64 { way_vec[1u64].x } else { o.x }
+        let b = if way_vec.len() > 1u64 { way_vec[1u64].z } else { o.z }
+        let forming = o.v0 is .Some(_) && w.tick < (o.go ?? 0i32); let ux = w.units[ui].x; let uz = w.units[ui].z
+        let passed = !forming && (ux - x) * (a - x) + (uz - z) * (b - z) > 0.0; let near = if forming { 0.12 } else { 0.4 }
+        if !passed && hypot(ux - x, uz - z) >= near {
+            w.units[ui].vcap = .Some(o.v0 ?? o.v ?? 0.0)
+            if go(mut w, ui, Rect { x0: x, z0: z, x1: x, z1: z }, near) is .Go { o.way = .Some(move way_vec); return .Go }
+        }
+        if forming { o.way = .Some(move way_vec); return .Go }
+        let _ = way_vec.try_remove(0u64); o.way = .Some(move way_vec); o.v0 = .None; o.go = .None
+        w.units[ui].path = .None; w.units[ui].rp = .Some(0i32); w.units[ui].stuck = 0.0; w.units[ui].sn = 0.0
+    }
+    o.way = .None
+    if o.v is .Some(ov) { w.units[ui].vcap = .Some(ov) }
+    if o.kind != .Patrol && (w.tick + w.units[ui].id) % 5i32 == 0i32
+        && hypot(w.units[ui].x - o.x, w.units[ui].z - o.z) < 2.5 && is_taken(w, ui, o.x, o.z)
+    { if besides(w, ui, o.x, o.z) is .Some(q) { o.x = q.x; o.z = q.z; w.units[ui].path = .None; w.units[ui].rp = .Some(0i32) } }
+    go(mut w, ui, Rect { x0: o.x, z0: o.z, x1: o.x, z1: o.z }, reach)
+}
+
+pub fn end_of(u: Unit) -> PointF {
+    let i = u.q.len()
+    while i > 0u64 {
+        i -= 1u64
+        if u.q[i] is .Move(m) && (m.kind == .Move || m.kind == .Amove) { return PointF { x: m.x, z: m.z } }
+    }
+    if u.ord is .Some(.Move(m)) && (m.kind == .Move || m.kind == .Amove) { return PointF { x: m.x, z: m.z } }
+    PointF { x: u.x, z: u.z }
+}
+
+// ---- Orders (`orders.ts`) ----
+
+pub fn own_units(w: World, pid: i32, ids: [i32]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..ids.len() { if w.unit_idx(ids[i]) is .Some(ui) && w.units[ui].owner == pid && !w.units[ui].dead && w.units[ui].inside == 0i32 { out.push(ui) } }
+    out
+}
+
+pub fn drop_order(mut w: World, ui: u64) {
+    if w.units[ui].ord is .None { return }
+    if w.units[ui].ord is .Some(.Gather(g)) && g.id != 0i32 {
+        if w.bld_idx(g.id) is .Some(bi) && w.blds[bi].type_id == .Farm && w.blds[bi].wk == w.units[ui].id { w.blds[bi].wk = 0i32 }
+    }
+    w.units[ui].tgt = .Some(0i32); w.units[ui].spot = .Absent
+}
+
+pub fn give(mut w: World, ui: u64, move o: Option<Order>, queue: bool = false) {
+    let ord_opt = o
+    if queue && w.units[ui].ord is .Some(_) {
+        match ord_opt { .Some(ord) => { w.units[ui].q.push(move ord); return }, .None => ord_opt = .None }
+    }
+    drop_order(mut w, ui)
+    w.units[ui].q = []; w.units[ui].ord = move ord_opt; w.units[ui].path = .None; w.units[ui].stuck = 0.0; w.units[ui].sn = 0.0; w.units[ui].vcap = .Some(0.0)
+    if w.units[ui].sw >= 0.0 && !(w.units[ui].hit_done ?? false) { w.units[ui].sw = -1.0; w.units[ui].cd = fmin(w.units[ui].cd, 0.4) }
+}
+
+pub fn next_order(mut w: World, ui: u64) {
+    drop_order(mut w, ui)
+    w.units[ui].ord = if w.units[ui].q.len() > 0u64 { w.units[ui].q.try_remove(0u64) } else { .None }
+    w.units[ui].path = .None; w.units[ui].vcap = .Some(0.0); w.units[ui].stuck = 0.0; w.units[ui].sn = 0.0; w.units[ui].tgt = .Some(0i32)
+}
+
+priv fn standable(w: World, slots: [Slot], x: f64, z: f64, form: FormationId) -> Vec<Vec<Slot>> {
+    let out: Vec<Vec<Slot>> = []; if slots.len() == 0u64 { return out }
+    let first = slots[0u64].ui; let max_pos = w.n.to_f64() - 0.5
+    let .Some(dom) = domain_index(w.units[first].type_id) else {
+        let clamped: Vec<Slot> = []
+        for i in 0..slots.len() { let s = slots[i]; clamped.push(Slot { ui: s.ui, x: fmax(0.5, fmin(max_pos, s.x)), z: fmax(0.5, fmin(max_pos, s.z)) }) }
+        out.push(move clamped); return out
+    }
+    let team = w.players[w.units[first].owner.to_u64()].team; let lands: Vec<(i32, Vec<Slot>)> = []
+    for i in 0..slots.len() {
+        let s = slots[i]; let c = w.nav.comp_at(w.units[s.ui].x, w.units[s.ui].z, dom)
+        let found = for li in 0..lands.len() { if lands[li].0 == c { lands[li].1.push(s); break true } } else { false }
+        if !found { lands.push((c, [s])) }
+    }
+    let ix = fmax(0.5, fmin(max_pos, x)); let iz = fmax(0.5, fmin(max_pos, z))
+    for li in 0..lands.len() {
+        let c = lands[li].0; let to = w.nav.nearest(ix, iz, dom, c, team); let sx: f64 = 0.0; let sz: f64 = 0.0
+        if to is .None && w.limits.wide { to = w.nav.closest(x, z, dom, c, team); if to is .Some(t) { sx = t.x - x; sz = t.z - z } }
+        if to is .Some(t) {
+            let moved: Vec<Slot> = []
+            for si in 0..lands[li].1.len() { let s = lands[li].1[si]; moved.push(Slot { ui: s.ui, x: fmax(0.5, fmin(max_pos, s.x + sx)), z: fmax(0.5, fmin(max_pos, s.z + sz)) }) }
+            out.push(settle(w, moved.view_of(), t.x, t.z, dom, form))
+        }
+    }
+    out
+}
+
+pub fn move_group(mut w: World, us: [u64], x: f64, z: f64, kind: MoveKind, form: FormationId = .Line, queue: bool = false) {
+    let layers: Vec<(Domain, Vec<u64>)> = []
+    for i in 0..us.len() {
+        let ui = us[i]; let dom = unit_domain(w.units[ui].type_id)
+        let found = for li in 0..layers.len() { if layers[li].0 == dom { layers[li].1.push(ui); break true } } else { false }
+        if !found { layers.push((dom, [ui])) }
+    }
+    for li in 0..layers.len() {
+        let layer_len = layers[li].1.len(); let at_map: Map<u64, PointF> = Map.new()
+        let cx: f64 = 0.0; let cz: f64 = 0.0; let len_f = layer_len.to_f64()
+        for i in 0..layer_len {
+            let ui = layers[li].1[i]; let pt = if queue { end_of(w.units[ui]) } else { PointF { x: w.units[ui].x, z: w.units[ui].z } }
+            at_map.insert(ui, pt); cx += pt.x / len_f; cz += pt.z / len_f
+        }
+        let first_ui = layers[li].1[0u64]; let dir = if hypot(x - cx, z - cz) > 0.5 { atan2(x - cx, z - cz) } else { w.units[first_ui].dir }
+        let v = w.players[w.units[first_ui].owner.to_u64()].u_speed[w.units[first_ui].type_id.index()]
+        for i in 1..layer_len { let ui = layers[li].1[i]; v = fmin(v, w.players[w.units[ui].owner.to_u64()].u_speed[w.units[ui].type_id.index()]) }
+        let slots: Vec<Slot> = if layer_len > 1u64 { formation_slots(w, layers[li].1.view_of(), x, z, form, dir, at_map) } else { [Slot { ui: first_ui, x, z }] }
+        let groups = standable(w, slots.view_of(), x, z, form)
+        for gi in 0..groups.len() {
+            let g_len = groups[gi].len(); let has_ways = g_len > 1u64 && kind != .Patrol
+            let way_map: Map<u64, Way> = if has_ways { ways(mut w, groups[gi].view_of(), at_map, v) } else { Map.new() }
+            for si in 0..g_len {
+                let s = groups[gi][si]; let o = MoveOrder { kind, x: s.x, z: s.z, dir: .Some(dir) }
+                if kind == .Patrol { o.ax = .Some(w.units[s.ui].x); o.az = .Some(w.units[s.ui].z) }
+                if layer_len > 1u64 {
+                    o.v = .Some(v)
+                    if has_ways && way_map.get_view(s.ui) is .Some(wy) { o.way = .Some(wy.way.clone()); o.v0 = wy.v0; o.wait = wy.wait }
+                }
+                give(mut w, s.ui, .Some(.Move(move o)), queue)
+            }
+        }
+    }
+}
+
+pub fn can_hit_ref(w: World, ui: u64, er: EntityRef) -> bool {
+    let ut = w.units[ui].type_id; if !unit_has_atk(ut) { return false }
+    match er {
+        .Unit(ti) => !w.units[ti].dead && w.units[ti].inside == 0i32 && (unit_domain(w.units[ti].type_id) != .Air || unit_is_aa(ut))
+        .Building(bi) => !w.blds[bi].dead
+        .Resource(ri) => !w.ress[ri].dead
+    }
+}
+pub fn can_hit_unit(w: World, ui: u64, ti: u64) -> bool { can_hit_ref(w, ui, .Unit(ti)) }
+pub fn can_hit_bld(w: World, ui: u64, bi: u64) -> bool { can_hit_ref(w, ui, .Building(bi)) }
+
+pub fn unpen(mut w: World, pid: i32, ids: [i32]) {
+    let team = w.players[pid.to_u64()].team; let us = own_units(w, pid, ids)
+    for idx in 0..us.len() {
+        let ui = us[idx]; let .Some(dom) = domain_index(w.units[ui].type_id) else { continue }
+        let ux = w.units[ui].x; let uz = w.units[ui].z; if !w.nav.pocket(ux, uz, dom) { continue }
+        let .Some(q) = w.nav.roomy(ux, uz, dom, team, 5i32) else { continue }
+        let ok = true; let i: i32 = 0i32
+        while i <= 24i32 && ok {
+            let x = ux + ((q.x - ux) * i.to_f64()) / 24.0; let z = uz + ((q.z - uz) * i.to_f64()) / 24.0
+            if !w.nav.pass(x, z, dom, team) {
+                ok = match w.get_ref(w.occ[(js_to_i32(z) * w.n + js_to_i32(x)).to_u64()]) {
+                    .Some(.Resource(_)) => true
+                    .Some(.Building(bi)) => w.blds[bi].owner == pid && !bld_wall(w.blds[bi].type_id) && !bld_gate(w.blds[bi].type_id)
+                    _ => false
+                }
+            }
+            i += 1i32
+        }
+        if ok { w.units[ui].x = q.x; w.units[ui].z = q.z; w.units[ui].path = .None }
+    }
+}
+
+pub fn stop_units(mut w: World, pid: i32, ids: [i32]) {
+    let us = own_units(w, pid, ids); for i in 0..us.len() { give(mut w, us[i], .None); w.units[us[i]].ord = .None }
+}
+pub fn send_builders(mut w: World, pid: i32, ids: [i32], bid: i32, queue: bool = false) {
+    let us = own_units(w, pid, ids); for i in 0..us.len() { if w.units[us[i]].type_id == .Villager { give(mut w, us[i], .Some(.Target(TargetOrder { kind: .Build, id: bid })), queue) } }
+}
+
+// ---- Formations (`formation.ts`) ----
+
+@derive(Copy, Eq, Show)
+pub struct Slot { pub ui: u64, pub x: f64, pub z: f64 }
+priv const SPREAD: f64 = 2.3
+priv const HEX: f64 = 0.866
+pub fn spread_of(r: f64) -> f64 { SPREAD + r }
+pub fn rank_of(u_type: UnitId) -> i32 {
+    let c = unit_cat(u_type)
+    if c == .Siege { 3i32 } else if c == .Monk || c == .Villager { 2i32 } else if unit_range_base(u_type) > 1.5 { 1i32 } else { 0i32 }
+}
+priv fn room_beside(u_type: UnitId) -> f64 { if unit_cat(u_type) == .Siege { 0.5 } else { 0.2 } }
+priv fn sort_units_stable(mut xs: Vec<u64>, less: (u64, u64) -> bool) {
+    for i in 1..xs.len() { let key = xs[i]; let j = i; while j > 0u64 && less(key, xs[j - 1u64]) { xs[j] = xs[j - 1u64]; j -= 1u64 }; xs[j] = key }
+}
+priv fn sort_points_stable(mut xs: Vec<PointF>, less: (PointF, PointF) -> bool) {
+    for i in 1..xs.len() { let key = xs[i]; let j = i; while j > 0u64 && less(key, xs[j - 1u64]) { xs[j] = xs[j - 1u64]; j -= 1u64 }; xs[j] = key }
+}
+priv fn sort_in_ranks(w: World, mut group: Vec<u64>, ahead: Map<u64, f64>) {
+    sort_units_stable(mut group, { a, b =>
+        let ra = rank_of(w.units[a].type_id); let rb = rank_of(w.units[b].type_id); if ra != rb { return ra < rb }
+        let rad_a = w.units[a].r; let rad_b = w.units[b].r; if rad_a != rad_b { return rad_a < rad_b }
+        (ahead.lookup(b) ?? 0.0) < (ahead.lookup(a) ?? 0.0)
+    })
+}
+priv fn sort_by_lat(mut group: Vec<u64>, lat: Map<u64, f64>) { sort_units_stable(mut group, { a, b => (lat.lookup(a) ?? 0.0) < (lat.lookup(b) ?? 0.0) }) }
+priv fn next_row(w: World, list: [u64], i: u64, per: u64, lat: Map<u64, f64>) -> Vec<u64> {
+    let rank0 = rank_of(w.units[list[i]].type_id); let end = if i + per < list.len() { i + per } else { list.len() }
+    let row: Vec<u64> = []; for k in i..end { if rank_of(w.units[list[k]].type_id) == rank0 { row.push(list[k]) } }; sort_by_lat(mut row, lat); row
+}
+priv fn push_rows(w: World, group: [u64], cx: f64, cz: f64, per: u64, fx: f64, fz: f64, rx: f64, rz: f64, lat: Map<u64, f64>, ahead: Map<u64, f64>, mut out: Vec<Slot>) {
+    let list: Vec<u64> = []; for k in 0..group.len() { list.push(group[k]) }; sort_in_ranks(w, mut list, ahead)
+    let back: f64 = 0.0; let i: u64 = 0u64
+    while i < list.len() {
+        let row = next_row(w, list.view_of(), i, per, lat); i += row.len()
+        let rr = w.units[row[0u64]].r; let room = room_beside(w.units[row[0u64]].type_id)
+        for j in 1..row.len() { rr = fmax(rr, w.units[row[j]].r); room = fmax(room, room_beside(w.units[row[j]].type_id)) }
+        let sp = rr * 2.0 + room; back += rr; let r_len_f = row.len().to_f64()
+        for j in 0..row.len() { let s = (j.to_f64() - (r_len_f - 1.0) / 2.0) * sp; out.push(Slot { ui: row[j], x: cx + rx * s - fx * back, z: cz + rz * s - fz * back }) }
+        back += rr + room - 0.05
+    }
+}
+priv fn push_spread(w: World, us: [u64], x: f64, z: f64, per: u64, fx: f64, fz: f64, rx: f64, rz: f64, lat: Map<u64, f64>, ahead: Map<u64, f64>, mut out: Vec<Slot>) {
+    let list: Vec<u64> = []; for k in 0..us.len() { list.push(us[k]) }; sort_in_ranks(w, mut list, ahead)
+    let back: f64 = 0.0; let before: f64 = 0.0; let odd = false; let i: u64 = 0u64
+    while i < list.len() {
+        let row = next_row(w, list.view_of(), i, per, lat); i += row.len()
+        let rr = w.units[row[0u64]].r; for j in 1..row.len() { rr = fmax(rr, w.units[row[j]].r) }
+        let sp = spread_of(rr)
+        if before != 0.0 { back += if before == sp { sp * HEX } else { fmax(before, sp) }; odd = !odd }
+        let first = -(((row.len().to_i32() - 1i32) >> 1i32).to_f64()) - if odd { 0.5 } else { 0.0 }
+        for j in 0..row.len() { let s = (first + j.to_f64()) * sp; out.push(Slot { ui: row[j], x: x + rx * s - fx * back, z: z + rz * s - fz * back }) }
+        before = sp
+    }
+}
+pub fn formation_slots(w: World, us: [u64], x: f64, z: f64, form: FormationId, dir: f64, at_map: Map<u64, PointF>) -> Vec<Slot> {
+    let out: Vec<Slot> = []; let n = us.len(); if n == 0u64 { return out }
+    let fx = sin(dir); let fz = cos(dir); let rx = fz; let rz = -fx; let lat: Map<u64, f64> = Map.new(); let ahead: Map<u64, f64> = Map.new()
+    for i in 0..n { let ui = us[i]; let pt = at_map.lookup(ui) ?? PointF { x: w.units[ui].x, z: w.units[ui].z }; lat.insert(ui, pt.x * rx + pt.z * rz); ahead.insert(ui, pt.x * fx + pt.z * fz) }
+    let per = imax(3i32, js_to_i32(std.f64.ceil(std.f64.sqrt(n.to_f64() * 2.4)))).to_u64()
+    if form == .Stagger { push_spread(w, us, x, z, imax(3i32, js_to_i32(std.f64.ceil(std.f64.sqrt(n.to_f64() * 1.6)))).to_u64(), fx, fz, rx, rz, lat, ahead, mut out) }
+    else if form == .Box && n > 4u64 {
+        let m = js_to_i32(std.f64.ceil(std.f64.sqrt(n.to_f64()))); let half_m = (m - 1i32).to_f64() / 2.0
+        let cells: Vec<PointF> = []; for b in 0i32..m { for a in 0i32..m { cells.push(PointF { x: a.to_f64() - half_m, z: b.to_f64() - half_m }) } }
+        sort_points_stable(mut cells, { p, q => let rp = fmax(std.f64.abs(p.x), std.f64.abs(p.z)); let rq = fmax(std.f64.abs(q.x), std.f64.abs(q.z)); if rq != rp { rq < rp } else { q.z < p.z } })
+        let max_r = w.units[us[0u64]].r; for k in 1..n { max_r = fmax(max_r, w.units[us[k]].r) }
+        let sp = max_r * 1.7 + 0.3; let list: Vec<u64> = []; for k in 0..n { list.push(us[k]) }; sort_in_ranks(w, mut list, ahead)
+        let i: u64 = 0u64
+        while i < n {
+            let rank0 = rank_of(w.units[list[i]].type_id); let same: Vec<u64> = []
+            for k in 0..n { if rank_of(w.units[list[k]].type_id) == rank0 { same.push(list[k]) } }
+            sort_units_stable(mut same, { a, b => (ahead.lookup(b) ?? 0.0) < (ahead.lookup(a) ?? 0.0) })
+            let mine: Vec<PointF> = []; for k in i..(i + same.len()) { mine.push(cells[k]) }
+            sort_points_stable(mut mine, { p, q => if q.z != p.z { q.z < p.z } else { p.x < q.x } })
+            i += same.len(); let k: u64 = 0u64
+            while k < mine.len() {
+                let row_z = mine[k].z; let row_cells: Vec<PointF> = []; for m_i in 0..mine.len() { if mine[m_i].z == row_z { row_cells.push(mine[m_i]) } }
+                let row_units: Vec<u64> = []; for j in k..(k + row_cells.len()) { row_units.push(same[j]) }; sort_by_lat(mut row_units, lat)
+                for j in 0..row_cells.len() { let c = row_cells[j]; out.push(Slot { ui: row_units[j], x: x + rx * c.x * sp + fx * c.z * sp, z: z + rz * c.x * sp + fz * c.z * sp }) }
+                k += row_cells.len()
+            }
+        }
+    } else if form == .Flank && n > 3u64 {
+        let left: Vec<u64> = []; let right: Vec<u64> = []
+        for r_val in 0i32..4i32 {
+            let kind: Vec<u64> = []; for k in 0..n { if rank_of(w.units[us[k]].type_id) == r_val { kind.push(us[k]) } }; sort_by_lat(mut kind, lat)
+            let half: u64 = if left.len() <= right.len() { js_to_i32(std.f64.ceil(kind.len().to_f64() / 2.0)).to_u64() } else { (kind.len().to_i32() >> 1i32).to_u64() }
+            for k in 0..half { left.push(kind[k]) }; for k in half..kind.len() { right.push(kind[k]) }
+        }
+        let gap = fmax(3.0, std.f64.sqrt(n.to_f64()) * 0.9 + 1.5); let wing = imax(2i32, js_to_i32(std.f64.ceil(per.to_f64() / 2.0))).to_u64()
+        push_rows(w, left.view_of(), x - rx * gap, z - rz * gap, wing, fx, fz, rx, rz, lat, ahead, mut out)
+        push_rows(w, right.view_of(), x + rx * gap, z + rz * gap, wing, fx, fz, rx, rz, lat, ahead, mut out)
+    } else { push_rows(w, us, x, z, per, fx, fz, rx, rz, lat, ahead, mut out) }
+    out
+}
+pub fn formation_slots_here(w: World, us: [u64], x: f64, z: f64, form: FormationId, dir: f64) -> Vec<Slot> {
+    let at_map: Map<u64, PointF> = Map.new(); for i in 0..us.len() { let ui = us[i]; at_map.insert(ui, PointF { x: w.units[ui].x, z: w.units[ui].z }) }
+    formation_slots(w, us, x, z, form, dir, at_map)
+}

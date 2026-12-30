@@ -1,0 +1,240 @@
+/// Cross-engine verification and live multiplayer interoperability CLI for Age of Tyrants.
+namespace tyrants.cli
+
+priv fn out_ln(s: str) needs { std.sys.Stdio } { let w = std.io.StdoutWriter.new(); w.write_str("$s\n") catch { e => err_ln("stdout: $e") }; w.flush() catch { e => err_ln("flush: $e") } }
+priv fn err_ln(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+priv fn now_sec(t0: u64) -> f64 needs { std.sys.Clock } { let c = std.sys.Clock.now(); if c <= t0 { 0.0 } else { (c - t0).to_f64() / 1_000_000_000.0 } }
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000u64 }
+priv fn join_path(dir: str, name: str) -> str { if dir.ends_with("/") { "$dir$name" } else { "$dir/$name" } }
+priv fn parse_u64_def(s: str, def: u64) -> u64 { let p: Option<i64> = try std.num.parse_i64(s); match p { .Some(v) => if v >= 0i64 { v.to_u64() } else { def }, .None => def } }
+priv fn read_str(tag: str, path: str) -> Option<str> needs { std.sys.Fs, std.sys.Stdio } {
+    .Some(std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => { err_ln("$tag: read $path failed"); return .None } })
+}
+priv fn parse_doc(tag: str, path: str, raw: str) -> Option<std.json.Doc> needs { std.sys.Stdio } {
+    .Some(std.json.Doc.parse(raw) catch { e => { err_ln("$tag: parse $path: ${e.format()}"); return .None } })
+}
+priv fn load_save(tag: str, raw: str) -> Option<tyrants.sim.World> needs { std.sys.Stdio } {
+    .Some(tyrants.sim.World.from_save_json(raw) catch { e => { err_ln("$tag: from_save_json: ${e.msg}"); return .None } })
+}
+
+priv fn cmd_verify_tables(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let path = join_path(dir, "maps-and-tables.json")
+    let raw = match read_str("tables", path) { .Some(s) => s, .None => return false }
+    let doc = match parse_doc("tables", path, raw) { .Some(d) => d, .None => return false }
+    let .Some(data) = doc.root().get("data") else { err_ln("tables: missing 'data'"); return false }
+    let names: [str; 16] = ["AGES", "BUILDINGS", "BUILD_MENU", "DIFFICULTY", "FACTIONS", "FORMATIONS", "LEADERS", "MAPS", "MAP_SIZE", "PLAYER_COLORS", "RES", "STANCES", "TECHS", "TRAINS", "UNITS", "MAP_SIZES"]
+    let ok_n = 0u64; let bad_n = 0u64
+    for i in 0u64..names.len() {
+        let nm = names[i]; let exp = match data.get(nm) { .Some(n) => n.as_str() ?? "", .None => "" }
+        let got = tyrants.sim.canonical_hash_b36(match nm {
+            "AGES" => tyrants.sim.ages_to_json(), "BUILDINGS" => tyrants.sim.buildings_to_json(), "BUILD_MENU" => tyrants.sim.build_menu_to_json()
+            "DIFFICULTY" => tyrants.sim.difficulty_to_json(), "FACTIONS" => tyrants.sim.factions_to_json(), "FORMATIONS" => tyrants.sim.formations_to_json()
+            "LEADERS" => tyrants.sim.leaders_to_json(), "MAPS" => tyrants.sim.maps_to_json(), "MAP_SIZE" => tyrants.sim.map_size_to_json()
+            "PLAYER_COLORS" => tyrants.sim.player_colors_to_json(), "RES" => tyrants.sim.res_to_json(), "STANCES" => tyrants.sim.stances_to_json()
+            "TECHS" => tyrants.sim.techs_to_json(), "TRAINS" => tyrants.sim.trains_to_json(), "UNITS" => tyrants.sim.units_to_json(), _ => tyrants.sim.map_sizes_to_json()
+        })
+        if got == exp && exp.len() > 0u64 { ok_n += 1u64 } else { bad_n += 1u64; err_ln("FAIL table $nm: got=$got expected=$exp") }
+    }
+    out_ln("tables: $ok_n/16 passed ($bad_n failed)"); bad_n == 0u64
+}
+
+priv fn map_canonical_json(m: tyrants.sim.GameMap) -> str {
+    let o: str = "{\"N\":${m.n},\"hgt\":["; for i in 0u64..m.hgt.len() { if i > 0u64 { o.push(",") }; tyrants.sim.push_js_f64(mut o, m.hgt[i].to_f64()) }
+    o.push("],\"kind\":"); tyrants.sim.push_json_str(mut o, tyrants.sim.MapId.as_str(m.kind)); o.push(",\"seed\":${m.seed},\"starts\":[")
+    for i in 0u64..m.starts.len() { if i > 0u64 { o.push(",") }; o.push("{\"x\":${m.starts[i].x},\"z\":${m.starts[i].z}}") }
+    o.push("],\"ter\":["); for i in 0u64..m.ter.len() { if i > 0u64 { o.push(",") }; std.text.push_i64(mut o, m.ter[i].to_i64()) }
+    o.push("],\"things\":[")
+    for i in 0u64..m.things.len() {
+        if i > 0u64 { o.push(",") }; let t = m.things[i]; o.push("{"); if t.owner is .Some(ow) { o.push("\"owner\":$ow,") }
+        o.push("\"t\":"); tyrants.sim.push_json_str(mut o, tyrants.sim.ThingKind.as_str(t.t)); o.push(",\"x\":${t.x},\"z\":${t.z}}")
+    }
+    o.push("]}"); o
+}
+
+priv fn cmd_verify_maps(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let t0 = now_ms(); let path = join_path(dir, "maps-and-tables.json")
+    let raw = std.sys.Fs.read(path) catch { e => { err_ln("maps: read $path: $e"); return false } }
+    let maps = std.json.Cursor.new(raw.view_of()).field("maps") catch { std.json.Bad { .. } => { err_ln("maps: missing 'maps'"); return false } }
+    let ok_n = 0u64; let bad_n = 0u64
+    loop {
+        let .Some(f) = (maps.next_field() catch { std.json.Bad { .. } => { err_ln("maps: json error"); return false } }) else { break }
+        let nm = std.bytes.to_str(f.key_raw) ?? ""; let exp = f.value.as_str() catch { std.json.Bad { .. } => { bad_n += 1u64; err_ln("FAIL map $nm"); continue } }
+        let p = std.text.split(nm, "-"); if p.len() < 4u64 { bad_n += 1u64; err_ln("FAIL map key: $nm"); continue }
+        let .Some(kind) = tyrants.sim.MapId.from_str(p[0u64]) else { bad_n += 1u64; err_ln("FAIL map kind: $nm"); continue }
+        let (n, pl, sd) = ((std.num.parse_i64(p[1u64]) ?? 0i64).to_i32(), (std.num.parse_i64(p[2u64]) ?? 0i64).to_i32(), (std.num.parse_i64(p[3u64]) ?? 0i64).to_i32())
+        let land: Option<u8> = if p.len() >= 5u64 { .Some((std.num.parse_i64(p[4u64]) ?? 0i64).to_u8()) } else { .None }
+        let got = tyrants.sim.to_base36(tyrants.sim.hash_text(map_canonical_json(tyrants.sim.generate_map(kind, n, pl, sd, land))))
+        if got == exp { ok_n += 1u64 } else { bad_n += 1u64; err_ln("FAIL map $nm: got=$got expected=$exp") }
+    }
+    out_ln("maps: $ok_n/${ok_n + bad_n} passed ($bad_n failed) in ${now_ms() - t0}ms"); bad_n == 0u64 && ok_n > 0u64
+}
+
+priv fn cmd_verify_old_save(dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let t0 = now_ms(); let tp = join_path(dir, "old-save-trace.json")
+    let sv = match read_str("old-save", join_path(dir, "old-save.json")) { .Some(s) => s, .None => return false }
+    let tt = match read_str("old-save", tp) { .Some(s) => s, .None => return false }
+    let doc = match parse_doc("old-save", tp, tt) { .Some(d) => d, .None => return false }
+    let root = doc.root(); let exp: Vec<str> = []; let it = root.elems()
+    while it.next(root) is .Some(el) { if el.as_str() is .Some(s) { exp.push(s) } }
+    let w = match load_save("old-save", sv) { .Some(v) => v, .None => return false }
+    let got: Vec<str> = [tyrants.sim.hash_world(w)]
+    for i in 1i32..3001i32 { w.step(); w.ev = []; if i % 500i32 == 0i32 { got.push(tyrants.sim.hash_world(w)) } }
+    let ok = got.len() == exp.len()
+    for i in 0u64..exp.len() { if i >= got.len() || got[i] != exp[i] { ok = false; err_ln("FAIL old-save #$i: got=${if i < got.len() { got[i] } else { "<missing>" }} exp=${exp[i]}") } }
+    out_ln("old-save: ${if ok { "${exp.len()}/${exp.len()} hashes passed" } else { "FAILED" }} in ${now_ms() - t0}ms"); ok
+}
+
+priv fn cmd_verify_battles(dir: str, filter: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let t0 = now_ms(); let path = join_path(dir, "battles.json")
+    let raw = match read_str("battles", path) { .Some(s) => s, .None => return false }
+    let doc = match parse_doc("battles", path, raw) { .Some(d) => d, .None => return false }
+    let root = doc.root(); let it = root.elems(); let ok_n = 0u64; let bad_n = 0u64; let ticks_sum = 0i64
+    while it.next(root) is .Some(rec) {
+        let nm = match rec.get("name") { .Some(n) => n.as_str() ?? "", .None => "" }
+        if filter.len() > 0u64 && !nm.contains(filter) { continue }
+        let ticks = match rec.get("ticks") { .Some(n) => n.as_i64() ?? 0i64, .None => 0i64 }; ticks_sum += ticks
+        let exp: Vec<str> = []; if rec.get("trace") is .Some(tr) { let tit = tr.elems(); while tit.next(tr) is .Some(tn) { if tn.as_str() is .Some(s) { exp.push(s) } } }
+        let bt0 = now_ms(); let got = tyrants.sim.replay_recording_json(rec.encode()); let bdt = now_ms() - bt0
+        let diff: Option<str> = if got.len() != exp.len() { .Some("len got=${got.len()} exp=${exp.len()}") }
+            else { for i in 0u64..exp.len() { if got[i] != exp[i] { break .Some("entry $i got=${got[i]} exp=${exp[i]}") } } else { .None } }
+        match diff { .None => { ok_n += 1u64; out_ln("PASS $nm ($ticks ticks, ${bdt}ms)") }, .Some(msg) => { bad_n += 1u64; err_ln("FAIL $nm ($ticks ticks, ${bdt}ms): $msg") } }
+    }
+    out_ln("battles: $ok_n/${ok_n + bad_n} passed ($bad_n failed), $ticks_sum ticks in ${now_ms() - t0}ms"); bad_n == 0u64 && ok_n > 0u64
+}
+
+priv fn cmd_save_roundtrip(in_p: str, out_p: str, ticks: i32) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = match read_str("save-roundtrip", in_p) { .Some(s) => s, .None => return false }
+    let w = match load_save("save-roundtrip", raw) { .Some(v) => v, .None => return false }
+    for _i in 0i32..ticks { w.step(); w.ev = [] }
+    std.sys.write_text(out_p, tyrants.sim.save_world_json(w)) catch { e => { err_ln("save-roundtrip: write $out_p: $e"); return false } }
+    out_ln("hash=${tyrants.sim.hash_world(w)} sum=${tyrants.sim.checksum(w)}"); true
+}
+
+priv fn cmd_copy_roundtrip(in_p: str, out_p: str, ticks: i32) -> bool needs { std.sys.Fs, std.sys.Stdio } {
+    let raw = match read_str("copy-roundtrip", in_p) { .Some(s) => s, .None => return false }
+    let doc = match parse_doc("copy-roundtrip", in_p, raw) { .Some(d) => d, .None => return false }
+    let .Some(cn) = doc.root().get("cfg") else { err_ln("copy-roundtrip: missing 'cfg'"); return false }
+    let cfg = tyrants.sim.parse_battle_config_node(cn) catch { e => { err_ln("copy-roundtrip: cfg: ${e.msg}"); return false } }
+    let w1 = match load_save("copy-roundtrip", raw) { .Some(v) => v, .None => return false }
+    for _i in 0i32..ticks { w1.step(); w1.ev = [] }
+    let cj = tyrants.sim.copy_world_json(w1)
+    std.sys.write_text(out_p, cj) catch { e => { err_ln("copy-roundtrip: write $out_p: $e"); return false } }
+    let w2 = tyrants.sim.World.new(cfg)
+    if !tyrants.sim.read_copy(cj, w2) || !tyrants.sim.paste_world_json(mut w2, cj) { err_ln("copy-roundtrip: rejected copy"); return false }
+    for _j in 0i32..100i32 { w1.step(); w1.ev = []; w2.step(); w2.ev = [] }
+    let (h1, s1) = (tyrants.sim.hash_world(w1), tyrants.sim.checksum(w1)); let (h2, s2) = (tyrants.sim.hash_world(w2), tyrants.sim.checksum(w2))
+    if h1 != h2 || s1 != s2 { err_ln("FAIL copy-roundtrip: w1=$h1($s1) w2=$h2($s2)"); return false }
+    out_ln("hash=$h1 sum=$s1"); true
+}
+
+// ---------------------------------------------------------------------------
+// Live WebSocket interop (`net-smoke` and `net-host`)
+// ---------------------------------------------------------------------------
+
+priv struct LiveClient { m: tyrants.net.Match, w: Option<tyrants.sim.World>, link: tyrants.net.WsSocketLink, faults: Vec<str> }
+
+priv fn live_connect(url: str, hello: tyrants.net.Arrival, who: tyrants.net.Who, opts: Option<tyrants.net.RoomOptions>, q: i64) -> Option<LiveClient> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio } {
+    let link = tyrants.net.WsSocketLink.connect(url, hello, 8000u64) catch { e => { err_ln("ws connect failed: $e"); return .None } }
+    .Some(LiveClient { m: tyrants.net.Match.new(who, opts, q, .None, tyrants.net.WS_PIECE), w: .None, link: link, faults: [] })
+}
+priv fn live_pump(mut c: LiveClient, now: f64, poll_ms: u64 = 12u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    std.sys.Clock.sleep(std.time.millis(poll_ms.to_i64())) // the client never waits for a message, so nor does this
+    let wo = std.mem.replace(mut c.w, .None); tyrants.net.pump_ws_link(mut c.m, mut wo, mut c.link, now, 0, 25.0); c.w = move wo
+    let evs = c.m.drain_events()
+    for i in 0u64..evs.len() {
+        match evs[i] {
+            .BeginBattle { cfg, copy_json, .. } => { let b = tyrants.net.world_from_begin_event(cfg, copy_json); if b is .None { c.faults.push("begin None") }; c.w = move b }
+            .Fault { msg, .. } => c.faults.push(msg.clone()), _ => {}
+        }
+    }
+}
+priv fn live_close(move c: LiveClient) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { tyrants.net.close_ws_link(move c.link, 2000u64) }
+priv fn live_stats(c: LiveClient) -> (i32, u32, str) { match c.w { .Some(w) => (w.tick, tyrants.sim.checksum(w), tyrants.sim.hash_world(w)), .None => (-1i32, 0u32, "") } }
+priv fn live_orders(mut c: LiveClient, pid: i32, full: bool) {
+    if c.w is .Some(w) {
+        for bi in 0u64..w.blds.len() {
+            if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc {
+                let tc = w.blds[bi].id; tyrants.net.give_order(mut c.m, "train", "[[$tc],\"villager\",1]")
+                if full {
+                    tyrants.net.give_order(mut c.m, "research", "[$tc,\"loom\"]")
+                    for ui in 0u64..w.units.len() {
+                        if !w.units[ui].dead && w.units[ui].owner == pid && w.units[ui].type_id == .Villager {
+                            let mx: str = ""; tyrants.sim.push_js_f64(mut mx, w.blds[bi].x + 4.0); let mz: str = ""; tyrants.sim.push_js_f64(mut mz, w.blds[bi].z + 3.0)
+                            tyrants.net.give_order(mut c.m, "move", "[[${w.units[ui].id}],$mx,$mz,\"move\",\"line\",false]"); break
+                        }
+                    }
+                }
+                break
+            }
+        }
+    }
+}
+priv fn live_open_host(url: str, key: str, t0: u64) -> Option<LiveClient> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio } {
+    let who = tyrants.net.Who { name: "BloodHost", key: key.clone(), faction: .Iron, team: 1i64, ready: true, watches: false }
+    let opts = tyrants.net.RoomOptions { map: .Plains, size: .Small, seed: 77i64, start: .High, speed: 3.0 }
+    let host = match live_connect(url, .Open, who, .Some(opts), 1000i64) { .Some(h) => h, .None => return .None }
+    let i = 0i32; while i < 400i32 && (host.link.id is .None || host.link.code.len() == 0u64) { live_pump(mut host, now_sec(t0), 25u64); i += 1i32 }
+    if host.link.code.len() == 0u64 { err_ln("host never got room code"); live_close(move host); return .None }
+    host.link.report(.Some(tyrants.net.Ad { host: "BloodHost", map: "plains", n: 1i32, now: .Open, run: false }), 2000u64) catch { e => err_ln("host ad: $e") }; .Some(move host)
+}
+priv fn live_pump2(mut a: LiveClient, mut b: LiveClient, t0: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { let t = now_sec(t0); live_pump(mut a, t); live_pump(mut b, t) }
+priv fn live_pump3(mut a: LiveClient, mut b: LiveClient, mut c: LiveClient, t0: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } { let t = now_sec(t0); live_pump(mut a, t, 10u64); live_pump(mut b, t, 10u64); live_pump(mut c, t, 10u64) }
+priv fn cmd_net_smoke(url: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio } {
+    let t0 = std.sys.Clock.now(); let host = match live_open_host(url, "blood-smoke-host-key-1", t0) { .Some(v) => v, .None => return false }
+    let code = host.link.code.clone(); std.sys.Clock.sleep(std.time.millis(100i64)); live_pump(mut host, now_sec(t0), 20u64)
+    if !(match tyrants.net.find_rooms(url, 5000u64) { .Some(rs) => for i in 0u64..rs.len() { if rs[i].code == code { break true } } else { false }, .None => false }) { err_ln("net-smoke: find_rooms missed $code"); live_close(move host); return false }
+    let guest = match live_connect(url, .Join { code: code.clone(), back: false, watch: false, was: .None, pass: .None }, tyrants.net.Who { name: "BloodGuest", key: "blood-smoke-guest-key-2", faction: .Emerald, team: 2i64, ready: true, watches: false }, .None, 2000i64) { .Some(g) => g, .None => { live_close(move host); return false } }
+    for _i in 0i32..300i32 { live_pump2(mut host, mut guest, t0); if host.m.lob is .Some(l) && l.seats.len() == 2u64 && host.m.why() is .None { break } }
+    if host.m.why() is .Some(why) { err_ln("net-smoke: not ready: $why"); live_close(move guest); live_close(move host); return false }
+    tyrants.net.start_battle(mut host.m); let sw = 0i32; while sw < 300i32 && (host.w is .None || guest.w is .None) { live_pump2(mut host, mut guest, t0); sw += 1i32 }
+    if host.w is .None || guest.w is .None { err_ln("net-smoke: worlds failed"); live_close(move guest); live_close(move host); return false }
+    live_orders(mut host, 1i32, true); live_orders(mut guest, 2i32, true)
+    let pw = 0i32; while pw < 600i32 && (host.m.pos < 18i64 || now_sec(t0) < 5.5) { live_pump2(mut host, mut guest, t0); pw += 1i32 }
+    let watcher = match live_connect(url, .Join { code: code.clone(), back: false, watch: true, was: .None, pass: .None }, tyrants.net.Who { name: "BloodWatch", key: "blood-smoke-watch-key-3", faction: .Ivory, team: 0i64, ready: false, watches: true }, .None, 3000i64) { .Some(w) => w, .None => { live_close(move guest); live_close(move host); return false } }
+    let ww = 0i32; while ww < 600i32 && watcher.w is .None { live_pump3(mut host, mut guest, mut watcher, t0); ww += 1i32 }
+    if watcher.w is .None { err_ln("net-smoke: watcher never got copy"); live_close(move watcher); live_close(move guest); live_close(move host); return false }
+    let target = host.m.pos + 12i64; let mi = 0i32; while mi < 400i32 && host.m.pos < target { live_pump3(mut host, mut guest, mut watcher, t0); mi += 1i32 }
+    tyrants.net.give_order(mut host.m, "pause", "[]")
+    for _s in 0i32..300i32 {
+        live_pump3(mut host, mut guest, mut watcher, t0); let hp = host.m.pos
+        if host.m.paused is .Some(_) && guest.m.paused is .Some(_) && watcher.m.paused is .Some(_) && guest.m.pos == hp && watcher.m.pos == hp && host.m.left == 0i64 && guest.m.left == 0i64 && watcher.m.left == 0i64 { break }
+    }
+    let (ht, hs, hh) = live_stats(host); let (gt, gs, gh) = live_stats(guest); let (wt, ws, wh) = live_stats(watcher); let faults = host.faults.len() + guest.faults.len() + watcher.faults.len()
+    live_close(move watcher); live_close(move guest); live_close(move host)
+    let ok = ht > 0i32 && gt == ht && wt == ht && gs == hs && ws == hs && gh == hh && wh == hh && faults == 0u64
+    if ok { out_ln("PASS net-smoke: room=$code tick=$ht sum=$hs hash=$hh (host=guest=watcher)") } else { err_ln("FAIL net-smoke: host=($ht,$hs,$hh) guest=($gt,$gs,$gh) watch=($wt,$ws,$wh) faults=$faults") }; ok
+}
+priv fn cmd_net_host(url: str, target_turns: i64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio } {
+    let t0 = std.sys.Clock.now(); let host = match live_open_host(url, "blood-live-host-key-1", t0) { .Some(v) => v, .None => return false }
+    out_ln("ROOM ${host.link.code}"); let jt0 = now_sec(t0); let seated = false
+    while now_sec(t0) - jt0 < 60.0 { live_pump(mut host, now_sec(t0), 15u64); if host.m.lob is .Some(l) && l.seats.len() == 2u64 && host.m.why() is .None { seated = true; break } }
+    if !seated { err_ln("net-host: timed out waiting for guest"); live_close(move host); return false }
+    tyrants.net.start_battle(mut host.m); let ot0 = now_sec(t0); while now_sec(t0) - ot0 < 15.0 && host.w is .None { live_pump(mut host, now_sec(t0)) }
+    if host.w is .None { err_ln("net-host: battle never opened"); live_close(move host); return false }
+    live_orders(mut host, 1i32, false); let pt0 = now_sec(t0); while now_sec(t0) - pt0 < 60.0 && host.m.pos < target_turns { live_pump(mut host, now_sec(t0)) }
+    if host.m.pos < target_turns { err_ln("net-host: timed out at pos=${host.m.pos}"); live_close(move host); return false }
+    tyrants.net.give_order(mut host.m, "pause", "[]"); let st0 = now_sec(t0)
+    while now_sec(t0) - st0 < 15.0 { live_pump(mut host, now_sec(t0), 10u64); if host.m.paused is .Some(_) && host.m.left == 0i64 { break } }
+    let (ht, hs, hh) = live_stats(host); let ok = ht > 0i32 && host.m.paused is .Some(_) && host.m.left == 0i64 && host.faults.len() == 0u64
+    live_close(move host); if ok { out_ln("RESULT tick=$ht sum=$hs hash=$hh") } else { err_ln("FAIL net-host: tick=$ht sum=$hs hash=$hh") }; ok
+}
+
+priv fn usage() needs { std.sys.Stdio } { err_ln("usage: tyrants-cli <verify-tables|verify-maps|verify-old-save|verify-battles|verify-all|save-roundtrip|copy-roundtrip|net-smoke|net-host> [args]") }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args(); if args.len() < 1u64 { usage(); return 2u8 }
+        let cmd = args[0u64]; let dir = if args.len() >= 2u64 { args[1u64] } else { "packages/sim/test/fixtures" }
+        let ok: bool = match cmd {
+            "verify-tables" => cmd_verify_tables(dir), "verify-maps" => cmd_verify_maps(dir), "verify-old-save" => cmd_verify_old_save(dir)
+            "verify-battles" => cmd_verify_battles(dir, if args.len() >= 3u64 { args[2u64] } else { "" })
+            "verify-all" => cmd_verify_tables(dir) && cmd_verify_maps(dir) && cmd_verify_old_save(dir) && cmd_verify_battles(dir, "")
+            "save-roundtrip" => if args.len() < 3u64 { usage(); return 2u8 } else { cmd_save_roundtrip(args[1u64], args[2u64], if args.len() >= 4u64 { parse_u64_def(args[3u64], 0u64).to_i32() } else { 0i32 }) }
+            "copy-roundtrip" => if args.len() < 3u64 { usage(); return 2u8 } else { cmd_copy_roundtrip(args[1u64], args[2u64], if args.len() >= 4u64 { parse_u64_def(args[3u64], 0u64).to_i32() } else { 0i32 }) }
+            "net-smoke" => if args.len() < 2u64 { usage(); return 2u8 } else { provide { http.DnsLookup } { cmd_net_smoke(args[1u64]) } }
+            "net-host" => if args.len() < 2u64 { usage(); return 2u8 } else { provide { http.DnsLookup } { cmd_net_host(args[1u64], if args.len() >= 3u64 { parse_u64_def(args[2u64], 24u64).to_i64() } else { 24i64 }) } }
+            _ => { usage(); return 2u8 }
+        }
+        if ok { 0u8 } else { 1u8 }
+    }
+}

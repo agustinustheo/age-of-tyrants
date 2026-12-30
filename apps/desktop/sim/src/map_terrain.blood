@@ -1,0 +1,491 @@
+/// Starts, landmarks, ground terrain, hills, home ponds, and water stocking.
+/// Consolidates `packages/sim/src/map/{land,water}.ts`.
+namespace tyrants.sim
+
+priv const RIVER_FORDS: f64 = 27.0
+priv const CAUSEWAY_HALF: f64 = 3.4
+priv const POND_AWAY: f64 = 15.0
+priv const POND_DEEP: u64 = 32u64
+priv const POND_SHALLOWS: u64 = 30u64
+priv const HOME_SHOALS: u64 = 6u64
+priv const NEAR_BANK: f64 = 3.6
+priv const FAR_BANK: f64 = 1.6
+priv const SMALL_POND_MAX: u64 = 120u64
+priv const SHOAL_APART: f64 = 2.0
+priv const SHORE_PER_SHOAL: f64 = 10.0
+priv const OPEN_PER_SHOAL: f64 = 40.0
+priv const MIN_GROUND: i32 = 40
+
+@derive(Copy)
+priv struct PondEdge { x: i32, z: i32, y: f64 }
+priv struct WaterBody { shore: Vec<Spot>, open: Vec<Spot> }
+priv struct Grounds { piece: Vec<i32>, size: Vec<i32> }
+@derive(Copy)
+priv struct DockRect { x0: i32, z0: i32, x1: i32, z1: i32 }
+
+pub fn isles_joined(m: Draft) -> bool { m.wide && (m.kind is .Isles) && m.players > 3 }
+
+pub fn place_starts(mut m: Draft) {
+    let nf = m.n.to_f64(); let ring = nf * (if m.kind is .Isles { 0.335 } else { 0.345 })
+    for i in 0..m.players {
+        let a = m.spin + (i.to_f64() / m.players.to_f64()) * TAU
+        if m.kind is .River {
+            let side = if i % 2 != 0 { 1.0 } else { -1.0 }; let n = (m.players + 1) / 2
+            let off = if n > 1 { ((i / 2).to_f64() / (n - 1).to_f64() - 0.5) * 1.5 } else { (m.r.next() - 0.5) * 0.5 }
+            a = m.spin + (side * PI) / 2.0 + off
+        }
+        m.starts.push(Point { x: js_round(nf / 2.0 + cos(a) * ring).to_i32(), z: js_round(nf / 2.0 + sin(a) * ring).to_i32() })
+    }
+}
+
+priv fn on_causeway(m: Draft, x: f64, z: f64, half: f64) -> bool {
+    let len = m.starts.len()
+    for i in 0..len {
+        let a = m.starts[i]; let b = m.starts[(i + 1u64) % len]; let dx = (b.x - a.x).to_f64(); let dz = (b.z - a.z).to_f64()
+        let k = fmax(0.0, fmin(1.0, ((x - a.x.to_f64()) * dx + (z - a.z.to_f64()) * dz) / (dx * dx + dz * dz)))
+        if hypot(a.x.to_f64() + dx * k - x, a.z.to_f64() + dz * k - z) < half { return true }
+    }
+    false
+}
+
+pub fn keep_ways_free(mut m: Draft) {
+    if !isles_joined(m) { return }
+    for z in 0..m.n { for x in 0..m.n { if on_causeway(m, x.to_f64(), z.to_f64(), 1.5) { m.used[(z * m.n + x).to_u64()] = 1u8 } } }
+}
+
+priv fn home_island(m: Draft) -> f64 {
+    let nf = m.n.to_f64(); let r = nf * 0.185; let half = nf * 0.335 * sin(PI / m.players.to_f64())
+    if m.wide && m.players > 1 { fmin(fmin(r, half - 6.0), nf * 0.25 - 9.0) } else { r }
+}
+
+priv fn clear_of_water(m: Draft, x: f64, z: f64, d: f64) -> bool {
+    for i in 0..m.oases.len() { if hypot(m.oases[i].x - x, m.oases[i].z - z) <= d { return false } }
+    for i in 0..m.homes.len() { if hypot(m.homes[i].x - x, m.homes[i].z - z) <= d { return false } }
+    true
+}
+
+priv fn island_ring(mut m: Draft, count: i32, turn: f64, distances: [f64], r: f64) {
+    let nf = m.n.to_f64(); let c = nf / 2.0; let hi = home_island(m)
+    for i in 0..count {
+        let a = turn + (i.to_f64() / count.to_f64()) * TAU
+        for di in 0..distances.len() {
+            let x = c + cos(a) * nf * distances[di]; let z = c + sin(a) * nf * distances[di]
+            if fmin(fmin(x, z), fmin(nf - x, nf - z)) <= r + 3.0 || start_distance(m, x, z) <= hi + r + 8.0 { continue }
+            let ok = for ei in 0..m.extra.len() { if hypot(m.extra[ei].x - x, m.extra[ei].z - z) <= m.extra[ei].r + r + 6.0 { break false } } else { true }
+            if ok { m.extra.push(Disc { x, z, r }); break }
+        }
+    }
+}
+
+priv fn place_wide_landmarks(mut m: Draft) {
+    let nf = m.n.to_f64(); let c = nf / 2.0; let n = m.players
+    if m.kind is .Isles {
+        m.extra.push(Disc { x: c, z: c, r: nf * 0.085 }); let r = nf * 0.053; let d1: [f64; 3] = [0.37, 0.4, 0.43]; let d2: [f64; 1] = [0.57]
+        island_ring(mut m, n, m.spin + PI / n.to_f64(), d1[0..3], r)
+        island_ring(mut m, 4, PI / 4.0, d2[0..1], r); return
+    }
+    if m.kind is .Fjord { m.extra.push(Disc { x: c, z: c, r: nf * 0.052 }) }
+    if m.kind is .River { return }
+    let dunes = m.kind is .Dunes; if dunes { m.oases.push(Disc { x: c, z: c, r: 5.5 }) }
+    let rounds: i32 = if dunes && n < 4 { 2 } else { 1 }; let ring = nf * 0.345
+    for _i in 0i32..rounds {
+        let d = 24.0 + m.r.next() * fmax(4.0, ring * 0.9 - 24.0); let r = (if dunes { 3.0 } else { 2.6 }) + m.r.next() * 2.2
+        for p in 0..n {
+            let st = m.starts[p.to_u64()]
+            for k in 0..160 {
+                let a = m.r.next() * TAU; let e = fmax(22.0, d + (m.r.next() - 0.5) * (3.0 + k.to_f64() * 0.1))
+                let x = st.x.to_f64() + cos(a) * e; let z = st.z.to_f64() + sin(a) * e
+                if fmin(fmin(x, z), fmin(nf - x, nf - z)) > 8.0 && nearest_start(m, x, z).p == p && clear_of_water(m, x, z, 17.0) {
+                    m.oases.push(Disc { x, z, r }); break
+                }
+            }
+        }
+    }
+    if dunes {
+        for i in 0..n {
+            for _k in 0..400 {
+                let x = 9.0 + m.r.next() * (nf - 18.0); let z = 9.0 + m.r.next() * (nf - 18.0); let at = nearest_start(m, x, z)
+                if at.p == i && at.margin < 6.0 && at.d > 24.0 && clear_of_water(m, x, z, 18.0) { m.oases.push(Disc { x, z, r: 3.0 + m.r.next() * 2.4 }); break }
+            }
+        }
+    }
+}
+
+pub fn place_landmarks(mut m: Draft) {
+    if m.wide { place_wide_landmarks(mut m); return }
+    let nf = m.n.to_f64(); let c = nf / 2.0
+    if m.kind is .Isles {
+        m.extra.push(Disc { x: c, z: c, r: nf * 0.1 })
+        for i in 0..m.players {
+            let a = m.spin + ((i.to_f64() + 0.5) / m.players.to_f64()) * TAU
+            m.extra.push(Disc { x: c + cos(a) * nf * 0.36, z: c + sin(a) * nf * 0.36, r: nf * 0.06 })
+        }
+    }
+    if m.kind is .Dunes {
+        for _i in 0..(3 + m.players) {
+            for _k in 0..30 {
+                let x = nf * (0.12 + m.r.next() * 0.76); let z = nf * (0.12 + m.r.next() * 0.76)
+                if start_distance(m, x, z) > 17.0 && clear_of_water(m, x, z, 18.0) { m.oases.push(Disc { x, z, r: 3.0 + m.r.next() * 2.4 }); break }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn lay_ground(mut m: Draft) {
+    let n = m.n; let nf = n.to_f64(); let c = nf / 2.0; let home = home_island(m)
+    let spin_cos = cos(m.spin); let spin_sin = sin(m.spin); let seed_f = m.seed.to_f64(); let has_oases = m.oases.len() > 0u64
+    for z in 0..n {
+        let zf = z.to_f64(); let base = z * n
+        for x in 0..n {
+            let xf = x.to_f64(); let i = (base + x).to_u64(); let sd = start_distance(m, xf, zf); let w: f64 = 1.0
+            match m.kind {
+                .Isles => {
+                    let nv = m.f.eval(xf * 0.07, zf * 0.07, 3u64) - 0.5; let edge = imin(imin(x, z), imin(n - 1 - x, n - 1 - z)).to_f64()
+                    w = home - sd + nv * (if m.wide { 8.0 } else { 11.0 })
+                    for ei in 0..m.extra.len() { w = fmax(w, m.extra[ei].r - hypot(xf - m.extra[ei].x, zf - m.extra[ei].z) + nv * 8.0) }
+                    w = fmin(w, edge - 3.0 + nv * 4.0)
+                    if w < 0.0 && isles_joined(m) && on_causeway(m, xf, zf, CAUSEWAY_HALF) { m.ter[i] = TER_SHALLOW; continue }
+                }
+                .River => {
+                    let nv = m.f.eval(xf * 0.07, zf * 0.07, 3u64) - 0.5; let dx = xf - c; let dz = zf - c
+                    let along = dx * spin_cos + dz * spin_sin; let across = -dx * spin_sin + dz * spin_cos
+                    w = std.f64.abs(across - sin(along * 0.075 + seed_f) * 6.0) - 5.4 + nv * 3.0
+                    if w < 0.0 {
+                        let f = if m.wide { std.f64.abs(along - js_round(along / RIVER_FORDS) * RIVER_FORDS) } else { std.f64.abs(((along + nf) % 34.0) - 17.0) }
+                        if f < 3.4 { m.ter[i] = TER_SHALLOW; continue }
+                    }
+                }
+                .Fjord => {
+                    let nv = m.f.eval(xf * 0.07, zf * 0.07, 3u64) - 0.5; w = hypot(xf - c, zf - c) - nf * 0.185 + nv * 22.0
+                    for ei in 0..m.extra.len() { w = fmax(w, m.extra[ei].r - hypot(xf - m.extra[ei].x, zf - m.extra[ei].z) + nv * 4.0) }
+                    for oi in 0..m.oases.len() { w = fmin(w, hypot(xf - m.oases[oi].x, zf - m.oases[oi].z) - m.oases[oi].r + nv * 3.0) }
+                    if sd < 13.0 { w = fmax(w, 3.0) }
+                }
+                .Dunes => {
+                    w = 9.0
+                    if has_oases {
+                        let nv = m.f.eval(xf * 0.07, zf * 0.07, 3u64) - 0.5
+                        for oi in 0..m.oases.len() { w = fmin(w, hypot(xf - m.oases[oi].x, zf - m.oases[oi].z) - m.oases[oi].r + nv * 3.0) }
+                    }
+                }
+                .Plains => {
+                    w = 9.0
+                    if sd > 20.0 { w = (0.79 - m.f.eval(xf * 0.045 + 90.0, zf * 0.045 + 12.0, 2u64)) * 40.0 }
+                    if has_oases {
+                        let nv = m.f.eval(xf * 0.07, zf * 0.07, 3u64) - 0.5
+                        for oi in 0..m.oases.len() { w = fmin(w, hypot(xf - m.oases[oi].x, zf - m.oases[oi].z) - m.oases[oi].r + nv * 3.0) }
+                    }
+                }
+            }
+            m.ter[i] = if w < -1.2 { TER_WATER } else if w < 0.0 { TER_SHALLOW } else if w < 1.3 { TER_SAND }
+                else if m.g.eval(xf * 0.09, zf * 0.09, 3u64) > 0.62 { TER_DIRT } else { TER_GRASS }
+        }
+    }
+}
+
+@overflow(wrap)
+priv fn raise_hills_slice(m: Draft, rise: (i32, i32) -> f64, ter: [u8], wf: [u8], mut hgt: [f32]) {
+    let n = m.n; let v = n + 1; let wx: [i32; 8] = [1, -1, 0, 0, 1, -1, 1, -1]; let wz: [i32; 8] = [0, 0, 1, -1, 1, -1, -1, 1]
+    let hill_amp = if m.kind is .Dunes { 9.0 } else { 7.5 }
+    for z in 0..v {
+        let zf = z.to_f64(); let row = z * v; let inner_z = z >= 1 && z < n
+        for x in 0..v {
+            let s: f64 = 0.0; let k: i32 = 0; let land = true
+            if inner_z && x >= 1 && x < n {
+                let p0 = ((z - 1) * n + (x - 1)).to_u64(); let p1 = (z * n + (x - 1)).to_u64()
+                let t0 = ter[p0]; let t1 = ter[p0 + 1u64]; let t2 = ter[p1]; let t3 = ter[p1 + 1u64]
+                if t0 == TER_WATER { s -= 1.15 } else if t0 == TER_SHALLOW { s -= 0.3 }
+                if t1 == TER_WATER { s -= 1.15 } else if t1 == TER_SHALLOW { s -= 0.3 }
+                if t2 == TER_WATER { s -= 1.15 } else if t2 == TER_SHALLOW { s -= 0.3 }
+                if t3 == TER_WATER { s -= 1.15 } else if t3 == TER_SHALLOW { s -= 0.3 }
+                k = 4; land = !((t0 >= 2u8 && t0 <= 4u8) || (t1 >= 2u8 && t1 <= 4u8) || (t2 >= 2u8 && t2 <= 4u8) || (t3 >= 2u8 && t3 <= 4u8))
+            } else {
+                for jb in 0i32..2i32 {
+                    let b = z - 1 + jb
+                    if b >= 0 && b < n {
+                        let bn = b * n
+                        for ja in 0i32..2i32 {
+                            let a = x - 1 + ja
+                            if a >= 0 && a < n {
+                                let t = ter[(bn + a).to_u64()]
+                                if t == TER_WATER { s -= 1.15 } else if t == TER_SHALLOW { s -= 0.3 }
+                                k += 1; if t >= 2u8 && t <= 4u8 { land = false }
+                            }
+                        }
+                    }
+                }
+            }
+            let h = s / k.to_f64()
+            if land {
+                let xf = x.to_f64(); let flat = fmin(1.0, fmax(0.0, (start_distance(m, xf, zf) - 9.0) / 9.0))
+                if flat > 0.0 {
+                    let wd: i32 = 6
+                    if x >= 5 && x < n - 5 && z >= 5 && z < n - 5 {
+                        let base_c = z * n + x; let r: i32 = 1
+                        while r < 6 {
+                            let rn = r * n
+                            if (wf[(base_c + r).to_u64()] | wf[(base_c - r).to_u64()] | wf[(base_c + rn).to_u64()] | wf[(base_c - rn).to_u64()]
+                                | wf[(base_c + rn + r).to_u64()] | wf[(base_c - rn - r).to_u64()] | wf[(base_c - rn + r).to_u64()] | wf[(base_c + rn - r).to_u64()]) != 0u8
+                            { wd = r; break }
+                            r += 1
+                        }
+                    } else {
+                        let r: i32 = 1
+                        while r < 6 && wd == 6 {
+                            for wi in 0..8u64 {
+                                let a = x + wx[wi] * r; let b = z + wz[wi] * r
+                                if a >= 0 && b >= 0 && a < n && b < n && wf[(b * n + a).to_u64()] != 0u8 { wd = r; break }
+                            }
+                            r += 1
+                        }
+                    }
+                    if wd > 1 {
+                        let e = fmax(0.0, m.f.eval(xf * 0.055 + 40.0, zf * 0.055 + 7.0, 3u64) - 0.5) * hill_amp
+                        h += fmin(e + rise(x, z), 2.4) * flat * fmin(1.0, (wd - 1).to_f64() / 5.0)
+                    }
+                }
+            }
+            hgt[(row + x).to_u64()] = h.to_f32()
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn raise_hills(m: Draft, rise: (i32, i32) -> f64) -> Vec<f32> {
+    let n = m.n; let v = n + 1; let total = (n * n).to_u64(); let hgt = Vec.filled<f32>((v * v).to_u64(), 0.0f32)
+    let ter = m.ter.view_of(); let wet = Vec.filled<u8>(total, 0u8)
+    for i in 0..total { let t = ter[i]; if t == TER_WATER || t == TER_SHALLOW { wet[i] = 1u8 } }
+    raise_hills_slice(m, rise, ter, wet.view_of(), mut hgt)
+    hgt
+}
+
+// ---- Home ponds & shore fish (`water.ts`) ----
+
+pub fn place_home_ponds(mut m: Draft) {
+    if !(m.kind is .Plains | .Dunes) { return }
+    let neighbour = PI / 2.0 - PI / imax(2, m.players).to_f64(); let r1 = m.r.next()
+    let turn = (neighbour + 0.56 + r1 * 0.3) * (if m.r.next() < 0.5 { 1.0 } else { -1.0 })
+    let ct = cos(turn); let st = sin(turn); let c = m.n.to_f64() / 2.0
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]; let dx = c - s.x.to_f64(); let dz = c - s.z.to_f64(); let l0 = hypot(dx, dz)
+        let l = if l0 == 0.0 { 1.0 } else { l0 }; let a = dx / l; let b = dz / l
+        m.homes.push(Disc { x: s.x.to_f64() + (a * ct - b * st) * POND_AWAY, z: s.z.to_f64() + (a * st + b * ct) * POND_AWAY, r: 4.4 })
+    }
+}
+
+@overflow(wrap)
+priv fn shape_pond(mut m: Draft) -> Vec<Spot> {
+    let a = m.r.next() * TAU; let bend = (if m.r.next() < 0.5 { 1.0 } else { -1.0 }) * (0.5 + m.r.next() * 0.8)
+    let b0 = Disc { x: cos(a) * 0.0, z: sin(a) * 0.0, r: 1.7 }
+    let along1 = 2.1 + m.r.next(); let b1 = Disc { x: cos(a + bend * 0.5) * along1, z: sin(a + bend * 0.5) * along1, r: 0.9 + m.r.next() * 0.8 }
+    let along2 = -1.8 - m.r.next(); let b2 = Disc { x: cos(a - bend * 0.5) * along2, z: sin(a - bend * 0.5) * along2, r: 0.7 + m.r.next() * 0.7 }
+    let rough = m.r.next() * 900.0; let wet: Vec<Spot> = []; let side_dim: i32 = 129
+    let seen = Vec.filled<u8>((side_dim * side_dim).to_u64(), 0u8); seen[(64i32 * side_dim + 64i32).to_u64()] = 1u8
+    let edge: Vec<PondEdge> = [PondEdge { x: 0, z: 0, y: 0.0 }]
+    let dx_s: [i32; 4] = [1, -1, 0, 0]; let dz_s: [i32; 4] = [0, 0, 1, -1]; let target = POND_DEEP + POND_SHALLOWS
+    while wet.len() < target {
+        let low: u64 = 0u64; for i in 0..edge.len() { if edge[i].y < edge[low].y { low = i } }
+        let picked = edge.remove_copy(low) ?? PondEdge { x: 0, z: 0, y: 0.0 }
+        wet.push(Spot { x: picked.x, z: picked.z })
+        for si in 0..4u64 {
+            let nx = picked.x + dx_s[si]; let nz = picked.z + dz_s[si]; let su = ((nz + 64) * side_dim + (nx + 64)).to_u64()
+            if seen[su] == 0u8 {
+                seen[su] = 1u8; let nxf = nx.to_f64(); let nzf = nz.to_f64()
+                let y = fmin(fmin(hypot(nxf - b0.x, nzf - b0.z) - b0.r, hypot(nxf - b1.x, nzf - b1.z) - b1.r), hypot(nxf - b2.x, nzf - b2.z) - b2.r)
+                    + (m.f.eval(nxf * 0.27 + rough, nzf * 0.27 + 67.0, 2u64) - 0.5) * 3.4
+                edge.push(PondEdge { x: nx, z: nz, y })
+            }
+        }
+    }
+    wet
+}
+
+@overflow(wrap)
+priv fn dig_pond(mut m: Draft, h: Disc, home: Point) {
+    let n = m.n; let shape = shape_pond(mut m); let sx: f64 = 0.0; let sz: f64 = 0.0
+    for i in 0..POND_DEEP { sx += shape[i].x.to_f64(); sz += shape[i].z.to_f64() }
+    let x0 = js_round(h.x).to_i32(); let z0 = js_round(h.z).to_i32()
+    for z in (z0 - 11)..(z0 + 12) {
+        for x in (x0 - 11)..(x0 + 12) {
+            if inside(m, x, z) && hypot(x.to_f64() - h.x, z.to_f64() - h.z) < 11.0 {
+                let idx = (z * n + x).to_u64(); if m.ter[idx] >= TER_SAND { m.ter[idx] = TER_GRASS }
+            }
+        }
+    }
+    let dx = js_round(h.x - sx / POND_DEEP.to_f64()).to_i32(); let dz = js_round(h.z - sz / POND_DEEP.to_f64()).to_i32()
+    let wet_list: Vec<i32> = []; let wet_mask = Vec.filled<u8>((n * n).to_u64(), 0u8)
+    for k in 0..shape.len() {
+        let i = (dz + shape[k].z) * n + (dx + shape[k].x); let iu = i.to_u64()
+        if wet_mask[iu] == 0u8 { wet_mask[iu] = 1u8; wet_list.push(i) }
+        m.ter[iu] = if k < POND_DEEP { TER_WATER } else { TER_SHALLOW }
+    }
+    let h_home = hypot(h.x - home.x.to_f64(), h.z - home.z.to_f64()) + 1.0
+    for z in (z0 - 13)..(z0 + 14) {
+        for x in (x0 - 13)..(x0 + 14) {
+            if !inside(m, x, z) { continue }
+            let iu = (z * n + x).to_u64(); if wet_mask[iu] != 0u8 { continue }
+            let d: f64 = 1e9; let xf = x.to_f64(); let zf = z.to_f64()
+            for wi in 0..wet_list.len() { let w = wet_list[wi]; d = fmin(d, hypot((w % n).to_f64() - xf, (w / n).to_f64() - zf)) }
+            if d < 1.2 + m.f.eval(xf * 0.4, zf * 0.4, 1u64) * 0.9 { m.ter[iu] = TER_SAND }
+            if d < (if hypot(xf - home.x.to_f64(), zf - home.z.to_f64()) < h_home { NEAR_BANK } else { FAR_BANK }) { m.used[iu] = 1u8 }
+        }
+    }
+}
+
+pub fn dig_home_ponds(mut m: Draft) {
+    let count = m.homes.len()
+    for i in 0..count { dig_pond(mut m, m.homes[i], m.starts[i]) }
+    for i in 0..count { m.oases.push(m.homes[i]) }
+}
+
+@overflow(wrap)
+priv fn water_flood(m: Draft, s: i32, mut mark: Vec<i32>, id: i32, joins: u64 -> bool, each: (i32, i32) -> ()) -> i32 {
+    let n = m.n; let n1 = n - 1; let open: Vec<i32> = [s]; let count: i32 = 0; mark[s.to_u64()] = id
+    while open.len() > 0u64 {
+        let i = open[open.len() - 1u64]; open.truncate(open.len() - 1u64); let z = i / n; let x = i - z * n; count += 1; each(x, z)
+        if x < n1 { let ju = (i + 1).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i + 1) } }
+        if x > 0 { let ju = (i - 1).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i - 1) } }
+        if z < n1 { let ju = (i + n).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i + n) } }
+        if z > 0 { let ju = (i - n).to_u64(); if mark[ju] == 0 && joins(ju) { mark[ju] = id; open.push(i - n) } }
+    }
+    count
+}
+
+@overflow(wrap)
+priv fn water_grounds(m: Draft) -> Grounds {
+    let n = m.n; let total = (n * n).to_u64(); let shut = Vec.filled<u8>(total, 0u8)
+    for i in 0..m.things.len() { let t = m.things[i]; if t.t.is_solid() { shut[(t.z * n + t.x).to_u64()] = 1u8 } }
+    let piece = Vec.filled<i32>(total, 0); let size: Vec<i32> = [0]
+    for s in 0..(n * n) {
+        let su = s.to_u64()
+        if piece[su] == 0 && shut[su] == 0u8 && m.ter[su] != TER_WATER {
+            let id = size.len().to_i32()
+            size.push(water_flood(m, s, mut piece, id, { j => shut[j] == 0u8 && m.ter[j] != TER_WATER }, { _x, _z => () }))
+        }
+    }
+    Grounds { piece, size }
+}
+
+@overflow(wrap)
+priv fn water_can_fish(m: Draft, g: Grounds, x: i32, z: i32, least: i32) -> bool {
+    let n = m.n
+    for b in (-1i32)..2i32 {
+        let zb = z + b; if zb < 0 || zb >= n { continue }
+        for a in (-1i32)..2i32 {
+            let xa = x + a; if xa >= 0 && xa < n { let p = g.piece[(zb * n + xa).to_u64()]; if p != 0 && g.size[p.to_u64()] >= least { return true } }
+        }
+    }
+    false
+}
+
+priv fn find_waters(m: Draft) -> Vec<WaterBody> {
+    let n = m.n; let g = water_grounds(m); let seen = Vec.filled<i32>((n * n).to_u64(), 0); let out: Vec<WaterBody> = []
+    for s in 0..(n * n) {
+        let su = s.to_u64(); if seen[su] != 0 || m.ter[su] != TER_WATER { continue }
+        let tiles: Vec<Spot> = []
+        let _cnt = water_flood(m, s, mut seen, 1, { j => m.ter[j] == TER_WATER }, { x, z => if x > 1 && z > 1 && x < n - 2 && z < n - 2 { tiles.push(Spot { x, z }) } })
+        let has_big = for i in 0..tiles.len() { if water_can_fish(m, g, tiles[i].x, tiles[i].z, MIN_GROUND) { break true } } else { false }
+        let least = if has_big { MIN_GROUND } else { 1 }; let shore: Vec<Spot> = []; let open: Vec<Spot> = []
+        for i in 0..tiles.len() { if water_can_fish(m, g, tiles[i].x, tiles[i].z, least) { shore.push(tiles[i]) } else { open.push(tiles[i]) } }
+        if tiles.len() > 0u64 { out.push(WaterBody { shore, open }) }
+    }
+    out
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn far_from_all(at: Spot, list: [Spot], d2_i: i32) -> bool {
+    let ax = at.x; let az = at.z
+    for i in 0..list.len() { let a = list[i].x - ax; let b = list[i].z - az; if a * a + b * b < d2_i { return false } }
+    true
+}
+
+@overflow(wrap)
+priv fn spread_shoals(mut m: Draft, places: [Spot], n: u64, wide: f64, others: [Spot]) -> Vec<Spot> {
+    let apart2_i = std.f64.ceil(sq(SHOAL_APART)).to_i32(); let mixed: Vec<Spot> = []
+    for i in 0..places.len() { if far_from_all(places[i], others, apart2_i) { mixed.push(places[i]) } }
+    if mixed.len() > 1u64 {
+        let i = mixed.len() - 1u64
+        while i > 0u64 {
+            let k = std.f64.floor(m.r.next() * (i + 1u64).to_f64()).to_u64(); let tmp = mixed[i]; mixed[i] = mixed[k]; mixed[k] = tmp; i -= 1u64
+        }
+    }
+    let out: Vec<Spot> = []; let gap = wide
+    while gap >= SHOAL_APART {
+        let gap2_i = std.f64.ceil(sq(gap)).to_i32()
+        for i in 0..mixed.len() {
+            if out.len() >= n { return out }
+            if far_from_all(mixed[i], out.view_of(), gap2_i) { out.push(mixed[i]) }
+        }
+        gap -= 0.5
+    }
+    out
+}
+
+priv fn dock_places(m: Draft, h: Disc) -> Vec<DockRect> {
+    let out: Vec<DockRect> = []; let z = js_round(h.z).to_i32() - 9
+    while z.to_f64() <= h.z + 7.0 {
+        let x = js_round(h.x).to_i32() - 9
+        while x.to_f64() <= h.x + 7.0 {
+            if inside(m, x - 2, z - 2) && inside(m, x + 4, z + 4) {
+                let water: i32 = 0; let land: i32 = 0; let sea: i32 = 0
+                for b in (-1i32)..4i32 {
+                    for a in (-1i32)..4i32 {
+                        let i = ((z + b) * m.n + (x + a)).to_u64()
+                        if a >= 0 && b >= 0 && a < 3 && b < 3 { if !is_land(m, i) { water += 1 } }
+                        else if m.ter[i] == TER_WATER { sea += 1 } else { land += 1 }
+                    }
+                }
+                if water > 5 && land > 3 && sea > 3 { out.push(DockRect { x0: x, z0: z, x1: x + 2, z1: z + 2 }) }
+            }
+            x += 1
+        }
+        z += 1
+    }
+    out
+}
+
+priv fn stock_home(mut m: Draft, h: Disc, water: WaterBody, others: [Spot]) -> Vec<Spot> {
+    let docks = dock_places(m, h); let best: Vec<Spot> = []; let k: i32 = 0
+    while k < 12 && best.len() < HOME_SHOALS {
+        let r = m.r.next(); let places: Vec<Spot> = []
+        if docks.len() > 0u64 {
+            let dock = docks[std.f64.floor(r * docks.len().to_f64()).to_u64()]
+            for i in 0..water.shore.len() { let s = water.shore[i]; if !(s.x >= dock.x0 && s.x <= dock.x1 && s.z >= dock.z0 && s.z <= dock.z1) { places.push(s) } }
+        } else { for i in 0..water.shore.len() { places.push(water.shore[i]) } }
+        let shoals = spread_shoals(mut m, places.view_of(), HOME_SHOALS, 4.0, others)
+        if shoals.len() > best.len() { best = move shoals }
+        k += 1
+    }
+    best
+}
+
+priv fn water_matches_home(water: WaterBody, h: Disc) -> bool {
+    for i in 0..water.shore.len() { if hypot(water.shore[i].x.to_f64() - h.x, water.shore[i].z.to_f64() - h.z) < 3.0 { return true } }
+    for i in 0..water.open.len() { if hypot(water.open[i].x.to_f64() - h.x, water.open[i].z.to_f64() - h.z) < 3.0 { return true } }
+    false
+}
+
+pub fn stock_waters(mut m: Draft) {
+    let area = sq(m.n.to_f64() / 96.0); let shoals: Vec<Spot> = []
+    for i in 0..m.things.len() { if m.things[i].t is .Fish { shoals.push(Spot { x: m.things[i].x, z: m.things[i].z }) } }
+    let there = shoals.len(); let list = find_waters(m)
+    for wi in 0..list.len() {
+        let water = list[wi]; let n = water.shore.len() + water.open.len()
+        let home_opt: Option<Disc> = for hi in 0..m.homes.len() { if water_matches_home(water, m.homes[hi]) { break .Some(m.homes[hi]) } } else { .None }
+        if home_opt is .Some(home) {
+            let added = stock_home(mut m, home, water, shoals.view_of()); for i in 0..added.len() { shoals.push(added[i]) }
+        } else if n <= SMALL_POND_MAX {
+            let few = imax(3, imin(6, js_round(n.to_f64() / 7.0).to_i32())).to_u64(); let best: Vec<Spot> = []; let k: i32 = 0
+            while k < 6 && best.len() < few { let found = spread_shoals(mut m, water.shore.view_of(), few, 5.0, shoals.view_of()); if found.len() > best.len() { best = move found }; k += 1 }
+            for i in 0..best.len() { shoals.push(best[i]) }
+        } else {
+            let shore_n = js_round(water.shore.len().to_f64() / SHORE_PER_SHOAL).to_u64()
+            let near_added = spread_shoals(mut m, water.shore.view_of(), shore_n, 7.0, shoals.view_of()); for i in 0..near_added.len() { shoals.push(near_added[i]) }
+            let deep_n = js_round(fmin(water.open.len().to_f64() / OPEN_PER_SHOAL, 48.0 * area)).to_u64()
+            let open_added = spread_shoals(mut m, water.open.view_of(), deep_n, 5.0, shoals.view_of()); for i in 0..open_added.len() { shoals.push(open_added[i]) }
+        }
+    }
+    for i in there..shoals.len() { let s = shoals[i]; m.used[(s.z * m.n + s.x).to_u64()] = 1u8; m.things.push(Thing { t: .Fish, x: s.x, z: s.z, owner: .None }) }
+}

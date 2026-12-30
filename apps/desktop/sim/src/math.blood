@@ -1,0 +1,407 @@
+/// Deterministic math, PRNG, SIMD value noise, map limits, canonical JSON, and FNV-1a hashing.
+namespace tyrants.sim
+
+// ---- math ----
+
+pub const PI: f64 = 3.141592653589793
+pub const TAU: f64 = 6.283185307179586
+pub const HALF_PI: f64 = 1.5707963267948966
+pub const DT: f64 = 0.05
+priv const INV_2P32: f64 = 2.3283064365386963e-10
+
+pub fn version() -> str { "0.1.0" }
+
+@inline(always)
+@overflow(wrap)
+pub fn js_imul(a: i32, b: i32) -> i32 { a * b }
+
+@inline(always)
+@overflow(wrap)
+pub fn js_add32(a: i32, b: i32) -> i32 { a + b }
+
+@inline(always)
+@overflow(wrap)
+pub fn js_add_u32(a: u32, b: u32) -> u32 { a + b }
+
+@overflow(wrap)
+pub fn js_to_i32(x: f64) -> i32 {
+    if !std.f64.is_finite(x) || x == 0.0 { return 0i32 }
+    let t = std.f64.trunc(x)
+    if t >= -2147483648.0 && t <= 2147483647.0 { return t.to_i32() }
+    let rem = t % 4294967296.0; let pos = if rem < 0.0 { rem + 4294967296.0 } else { rem }
+    if pos >= 2147483648.0 { (pos - 4294967296.0).to_i32() } else { pos.to_i32() }
+}
+
+pub fn js_to_u32(x: f64) -> u32 { js_to_i32(x).to_u32() }
+
+@inline(always)
+pub fn js_round(x: f64) -> f64 {
+    if !std.f64.is_finite(x) || x == 0.0 { return x }
+    if x >= -0.5 && x < 0.0 { return -0.0 }
+    let f = std.f64.floor(x)
+    if x - f >= 0.5 { f + 1.0 } else { f }
+}
+
+pub fn round_fixed2(x: f64) -> f64 {
+    if !std.f64.is_finite(x) || x == 0.0 { return 0.0 }
+    let ax = std.f64.abs(x)
+    if std.f64.trunc(x) == x && ax < 1.0e15 { return x }
+    if ax < 1.0e12 {
+        let s100 = ax * 100.0; let fl = std.f64.floor(s100); let frac = s100 - fl
+        if std.f64.abs(frac - 0.5) > 1.0e-6 {
+            let cents = if frac >= 0.5 { fl + 1.0 } else { fl }
+            if cents == 0.0 { return 0.0 }
+            let v = cents / 100.0; return if x < 0.0 { -v } else { v }
+        }
+    }
+    let s: str = ""
+    std.text.push_f64(mut s, x, 2u8)
+    let v = std.num.parse_f64(s) ?? 0.0
+    if v == 0.0 { 0.0 } else { v }
+}
+
+@inline(always)
+pub fn sq(x: f64) -> f64 { x * x }
+
+@inline(always)
+pub fn hypot(a: f64, b: f64) -> f64 { std.f64.sqrt(a * a + b * b) }
+
+pub fn sin(x_in: f64) -> f64 {
+    let x = x_in - js_round(x_in / TAU) * TAU
+    if x > HALF_PI { x = PI - x } else if x < -HALF_PI { x = -PI - x }
+    let y = x * x
+    x * (1.0 - (y / 6.0) * (1.0 - (y / 20.0) * (1.0 - (y / 42.0) * (1.0 - (y / 72.0) * (1.0 - (y / 110.0) * (1.0 - (y / 156.0) * (1.0 - (y / 210.0) * (1.0 - (y / 272.0) * (1.0 - y / 342.0)))))))))
+}
+
+@inline(always)
+pub fn cos(x: f64) -> f64 { sin(x + HALF_PI) }
+
+@inline(always)
+priv fn atan_unit(x_in: f64) -> f64 {
+    let x: f64 = x_in; let k: f64 = 0.0
+    if x > 0.2679491924311227 { x = (x * 1.7320508075688772 - 1.0) / (1.7320508075688772 + x); k = 0.5235987755982989 }
+    let y = x * x; let s = 1.0 / 21.0
+    s = 1.0 / 19.0 - y * s; s = 1.0 / 17.0 - y * s; s = 1.0 / 15.0 - y * s; s = 1.0 / 13.0 - y * s; s = 1.0 / 11.0 - y * s
+    s = 1.0 / 9.0 - y * s; s = 1.0 / 7.0 - y * s; s = 1.0 / 5.0 - y * s; s = 1.0 / 3.0 - y * s; s = 1.0 - y * s
+    k + x * s
+}
+
+pub fn atan2(y: f64, x: f64) -> f64 {
+    let a = std.f64.abs(x); let b = std.f64.abs(y)
+    if a == 0.0 && b == 0.0 { return 0.0 }
+    let swapped = b > a; let t0 = atan_unit(if swapped { a / b } else { b / a }); let t = if swapped { HALF_PI - t0 } else { t0 }
+    if x < 0.0 { t = PI - t }
+    if y < 0.0 { -t } else { t }
+}
+
+// ---- PRNG & Value Noise ----
+
+@derive(Copy, Eq, Show)
+pub struct Random { pub state: i32 }
+
+@derive(Copy, Eq, Show)
+pub struct Rng { pub raw: i64 }
+
+pub fn Rng.new(seed: i32) -> Rng { let u = seed.to_u32(); Rng { raw: if u == 0u32 { 1i64 } else { u.to_i64() } } }
+pub fn Rng.from_f64(seed: f64) -> Rng { let u = js_to_u32(seed); Rng { raw: if u == 0u32 { 1i64 } else { u.to_i64() } } }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> f64 {
+    let s: i32 = r.raw.to_i32() + 0x6d2b79f5i32; r.raw = s.to_i64()
+    let su = s.to_u32(); let t: i32 = js_imul((su ^ (su >> 15u32)).to_i32(), 1i32 | s)
+    let tu = t.to_u32(); t = (t + js_imul((tu ^ (tu >> 7u32)).to_i32(), 61i32 | t)) ^ t
+    (t.to_u32() ^ (t.to_u32() >> 14u32)).to_f64() * INV_2P32
+}
+
+pub fn Rng.at(r: Rng) -> i64 { r.raw }
+pub fn Rng.set_at(mut r: Rng, v: i64) { r.raw = v }
+
+@derive(Copy, Eq, Show)
+pub struct Noise { pub seed: i32 }
+pub fn Noise.new(seed: i32) -> Noise { Noise { seed } }
+
+@overflow(wrap)
+pub fn Noise.eval(noise: Noise, x_in: f64, y_in: f64, octaves: u64 = 3u64) -> f64 {
+    let x = x_in; let y = y_in; let s = 0.0; let a = 0.5; let t = 0.0; let seed_term: i32 = noise.seed * 1274126177i32
+    let safe_i32 = x > -1.0e8 && x < 1.0e8 && y > -1.0e8 && y < 1.0e8; let s13 = std.simd.u32x4.splat(13u32)
+    let s16 = std.simd.u32x4.splat(16u32); let mul_k = std.simd.u32x4.splat(1274126177u32)
+    for _i in 0..octaves {
+        let xi_f = std.f64.floor(x); let yi_f = std.f64.floor(y); let xi: i32 = if safe_i32 { xi_f.to_i32() } else { js_to_i32(xi_f) }
+        let yi: i32 = if safe_i32 { yi_f.to_i32() } else { js_to_i32(yi_f) }
+        let fx = x - xi_f; let fy = y - yi_f; let u = fx * fx * (3.0 - 2.0 * fx); let v = fy * fy * (3.0 - 2.0 * fy)
+        let om_u = 1.0 - u; let om_v = 1.0 - v; let mx0: i32 = xi * 374761393i32 + seed_term; let mx1: i32 = mx0 + 374761393i32
+        let my0: i32 = yi * 668265263i32; let my1: i32 = my0 + 668265263i32
+        let nv = std.simd.u32x4.from_array([(mx0 + my0).to_u32(), (mx1 + my0).to_u32(), (mx0 + my1).to_u32(), (mx1 + my1).to_u32()])
+        let mv = (nv ^ (nv >> s13)) * mul_k; let hv = mv ^ (mv >> s16)
+        let h00 = std.simd.u32x4.lane(hv, 0u64).to_f64(); let h10 = std.simd.u32x4.lane(hv, 1u64).to_f64()
+        let h01 = std.simd.u32x4.lane(hv, 2u64).to_f64(); let h11 = std.simd.u32x4.lane(hv, 3u64).to_f64()
+        s = s + ((h00 * om_u + h10 * u) * om_v + (h01 * om_u + h11 * u) * v) * (a * INV_2P32)
+        t = t + a; a = a * 0.5; x = x * 2.03 + 17.0; y = y * 2.03 + 31.0
+    }
+    s / t
+}
+
+// ---- Land Rules & Limits ----
+
+@derive(Copy, Eq, Show)
+pub struct LandDef { pub wide: bool, pub fish: bool, pub vast: bool }
+pub const FIRST_LAND: LandDef = LandDef { wide: false, fish: false, vast: false }
+
+pub fn land_rules(land: Option<u8>) -> LandDef {
+    match land {
+        .Some(2u8) => LandDef { wide: true, fish: false, vast: false }
+        .Some(3u8) => LandDef { wide: false, fish: true, vast: false }
+        .Some(4u8) => LandDef { wide: true, fish: true, vast: false }
+        .Some(5u8) => LandDef { wide: true, fish: true, vast: true }
+        _ => FIRST_LAND
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Limits { pub way: i32, pub scouting: i32, pub fetch: i32, pub crossing: f64, pub vast: bool, pub wide: bool, pub fish: bool }
+
+pub fn limits_of(size: i32, land: Option<u8>) -> Limits {
+    let rules = land_rules(land); let crossing = if rules.vast { fmax(170.0, size.to_f64() * 1.3) } else { 170.0 }
+    if rules.wide { Limits { way: size * size, scouting: size * 13, fetch: size, crossing, vast: rules.vast, wide: true, fish: rules.fish } }
+    else { Limits { way: 9000, scouting: 900, fetch: 60, crossing, vast: rules.vast, wide: false, fish: rules.fish } }
+}
+
+test "sim boots" { assert version() == "0.1.0" }
+
+// ---- canonical ----
+
+/// Exact FNV-1a over UTF-16 code units matching `hashText(text, h)` in `trace.ts`.
+@overflow(wrap)
+pub fn hash_text(text: str, seed: u32 = 0x811c9dc5u32) -> u32 {
+    let h: i32 = seed.to_i32(); let bytes: [u8] = text; let len = bytes.len(); let i: u64 = 0u64
+    while i + 8u64 <= len {
+        let w = std.bytes.load_u64_le(bytes, i)
+        if (w & 0x8080808080808080u64) == 0u64 {
+            h = js_imul(h ^ (w & 0xFFu64).to_i32(), 0x01000193i32); h = js_imul(h ^ ((w >> 8u64) & 0xFFu64).to_i32(), 0x01000193i32)
+            h = js_imul(h ^ ((w >> 16u64) & 0xFFu64).to_i32(), 0x01000193i32); h = js_imul(h ^ ((w >> 24u64) & 0xFFu64).to_i32(), 0x01000193i32)
+            h = js_imul(h ^ ((w >> 32u64) & 0xFFu64).to_i32(), 0x01000193i32); h = js_imul(h ^ ((w >> 40u64) & 0xFFu64).to_i32(), 0x01000193i32)
+            h = js_imul(h ^ ((w >> 48u64) & 0xFFu64).to_i32(), 0x01000193i32); h = js_imul(h ^ ((w >> 56u64) & 0xFFu64).to_i32(), 0x01000193i32)
+            i += 8u64; continue
+        }
+        break
+    }
+    while i < len {
+        let b = bytes[i]
+        if b < 128u8 {
+            h = js_imul(h ^ b.to_i32(), 0x01000193i32); i += 1u64
+        } else {
+            let dec = std.text.decode_char(text, i); let ch = dec.c
+            if ch <= 0xFFFFu32 { h = js_imul(h ^ ch.to_i32(), 0x01000193i32) } else {
+                let v: u32 = ch - 0x10000u32; let hi: u32 = 0xD800u32 + (v >> 10u32)
+                let lo: u32 = 0xDC00u32 + (v & 0x3FFu32); h = js_imul(h ^ hi.to_i32(), 0x01000193i32)
+                h = js_imul(h ^ lo.to_i32(), 0x01000193i32)
+            }
+            i += dec.len
+        }
+    }
+    h.to_u32()
+}
+
+/// Encodes an unsigned 32-bit integer in lowercase base-36 matching `(n >>> 0).toString(36)`.
+pub fn to_base36(n_in: u32) -> str {
+    if n_in == 0u32 { return "0" }
+    let digits = "0123456789abcdefghijklmnopqrstuvwxyz"; let rev: [u8; 8] = [0u8; 8]; let len: u64 = 0u64; let n: u32 = n_in
+    while n > 0u32 {
+        rev[len] = digits.byte((n % 36u32).to_u64()); len += 1u64; n = n / 36u32
+    }
+    let out: str = ""
+    while len > 0u64 {
+        len -= 1u64; let b = rev[len]
+        if b < 128u8 { std.text.push_byte(mut out, b) }
+    }
+    out
+}
+
+/// Pushes a JSON-escaped string matching `JSON.stringify(s)` in JavaScript (zero-alloc fast path for clean ASCII).
+pub fn push_json_str(mut out: str, s: str) {
+    let clean = for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < 0x20u8 || b == 34u8 || b == 92u8 { break false }
+    } else { true }
+    if clean {
+        out.push("\""); out.push(s); out.push("\""); return
+    }
+    let b = std.bytes.Bytes.new()
+    std.json.push_str_with(mut b, s, std.json.PutStrOptions {})
+    out.push(b.to_str() ?? "\"\"")
+}
+
+/// Formats `+x.toFixed(2)` identically to `push_js_f64(out, round_fixed2(x))` with zero-alloc integer fast path.
+pub fn push_js_f64_r2(mut out: str, x: f64) {
+    if !std.f64.is_finite(x) || x == 0.0 { out.push("0"); return }
+    let ax = std.f64.abs(x)
+    if ax < 1_000_000_000_000.0 {
+        let s100 = ax * 100.0; let fl = std.f64.floor(s100); let frac = s100 - fl
+        if std.f64.abs(frac - 0.5) > 1.0e-6 {
+            let cents = (if frac >= 0.5 { fl + 1.0 } else { fl }).to_i64()
+            if cents == 0i64 { out.push("0"); return }
+            if x < 0.0 { out.push("-") }
+            let whole = cents / 100i64; let rem = cents - whole * 100i64
+            std.text.push_i64(mut out, whole)
+            if rem != 0i64 {
+                out.push("."); let d1 = (rem / 10i64).to_u8() + 48u8; let d2 = (rem % 10i64).to_u8() + 48u8
+                if d1 < 128u8 { std.text.push_byte(mut out, d1) }
+                if d2 > 48u8 && d2 < 128u8 { std.text.push_byte(mut out, d2) }
+            }
+            return
+        }
+    }
+    push_js_f64(mut out, round_fixed2(x))
+}
+
+/// Formats an `f64` identically to JavaScript's `JSON.stringify(n)` (ECMAScript Number::toString).
+pub fn push_js_f64(mut out: str, x: f64) {
+    if !std.f64.is_finite(x) { out.push("null"); return }
+    if x == 0.0 { out.push("0"); return }
+    let ax = std.f64.abs(x)
+    if std.f64.trunc(x) == x && ax < 1_000_000_000_000_000_000.0 {
+        std.text.push_i64(mut out, x.to_i64())
+        return
+    }
+    // Exact 1-to-2 decimal fast path (covers DT=0.05 steps, coordinates +0.5, cd, r, etc. with zero Ryu allocs).
+    if ax >= 0.01 && ax < 1.0e10 {
+        let s100 = std.f64.floor(ax * 100.0 + 0.5)
+        if s100 / 100.0 == ax {
+            let cents = s100.to_i64()
+            if x < 0.0 { out.push("-") }
+            let whole = cents / 100i64; let rem = cents - whole * 100i64
+            std.text.push_i64(mut out, whole)
+            if rem != 0i64 {
+                out.push("."); let d1 = (rem / 10i64).to_u8() + 48u8; let d2 = (rem % 10i64).to_u8() + 48u8
+                if d1 < 128u8 { std.text.push_byte(mut out, d1) }
+                if d2 > 48u8 && d2 < 128u8 { std.text.push_byte(mut out, d2) }
+            }
+            return
+        }
+    }
+    // Fast path: non-integer floats in [0.001, 1e12) never use scientific notation or trailing `.0`.
+    if ax >= 0.001 && ax < 1.0e12 {
+        std.text.push_f64_shortest_compact(mut out, x)
+        return
+    }
+    let raw: str = ""
+    std.text.push_f64_shortest_compact(mut raw, x)
+    let rlen = raw.len(); let e_idx: u64 = rlen; let ri: u64 = 0u64
+    while ri < rlen {
+        let b = raw.byte(ri)
+        if b == 101u8 || b == 69u8 { e_idx = ri; break }
+        ri += 1u64
+    }
+    if e_idx == rlen {
+        if rlen >= 2u64 && raw.byte(rlen - 2u64) == 46u8 && raw.byte(rlen - 1u64) == 48u8 {
+            let trimmed: view str = raw[0..rlen - 2u64]; out.push(trimmed)
+        } else { out.push(raw) }
+        return
+    }
+    let neg = rlen > 0u64 && raw.byte(0u64) == 45u8; let start: u64 = if neg { 1u64 } else { 0u64 }
+    let mant: view str = raw[start..e_idx]; let exp = std.num.parse_i64(raw[e_idx + 1u64..rlen]) ?? 0i64
+    let digits: str = ""; let dot_pos: i64 = -1i64
+    for i in 0..mant.len() {
+        let ch = mant.byte(i)
+        if ch == 46u8 { dot_pos = i.to_i64() } else if ch < 128u8 { std.text.push_byte(mut digits, ch) }
+    }
+    let int_digits: i64 = if dot_pos < 0i64 { digits.len().to_i64() } else { dot_pos }
+    let n: i64 = exp + int_digits - 1i64; let dlen = digits.len()
+    while dlen > 1u64 && digits.byte(dlen - 1u64) == 48u8 { dlen -= 1u64 }
+    let dview: view str = digits[0..dlen]; let k: i64 = dlen.to_i64(); let p: i64 = n + 1i64
+    if neg { out.push("-") }
+    if p >= 1i64 && p <= 21i64 {
+        if k <= p {
+            out.push(dview)
+            for _z in 0..(p - k).to_u64() { out.push("0") }
+        } else {
+            let pu = p.to_u64(); out.push(dview[0..pu]); out.push("."); out.push(dview[pu..dlen])
+        }
+    } else if p <= 0i64 && p > -6i64 {
+        out.push("0.")
+        for _z in 0..(-p).to_u64() { out.push("0") }
+        out.push(dview)
+    } else {
+        out.push(dview[0..1u64])
+        if k > 1i64 {
+            out.push("."); out.push(dview[1u64..dlen])
+        }
+        out.push(if n >= 0i64 { "e+" } else { "e" })
+        std.text.push_i64(mut out, n)
+    }
+}
+
+/// Generic JSON DOM node for canonical serialization and sorting object keys in exact UTF-16 order.
+pub enum JsonVal {
+    Null
+    Bool(bool)
+    Int(i64)
+    Num(f64)
+    Str(str)
+    Arr(Vec<JsonVal>)
+    Obj(Vec<(str, JsonVal)>)
+}
+
+pub fn cmp_utf16_str(a: str, b: str) -> Ordering {
+    let ia: u64 = 0u64; let ib: u64 = 0u64; let la = a.len(); let lb = b.len()
+    while ia < la && ib < lb {
+        let ba = a.byte(ia); let bb = b.byte(ib)
+        if ba < 128u8 && bb < 128u8 {
+            if ba < bb { return Ordering.Less }
+            if ba > bb { return Ordering.Greater }
+            ia += 1u64; ib += 1u64
+        } else {
+            let da = std.text.decode_char(a, ia); let db = std.text.decode_char(b, ib); let ca: u32 = da.c; let cb: u32 = db.c
+            if ca != cb {
+                let ua = if ca <= 0xFFFFu32 { ca } else { 0xD800u32 + ((ca - 0x10000u32) >> 10u32) }
+                let ub = if cb <= 0xFFFFu32 { cb } else { 0xD800u32 + ((cb - 0x10000u32) >> 10u32) }
+                if ua < ub { return Ordering.Less }
+                if ua > ub { return Ordering.Greater }
+                let la2 = 0xDC00u32 + ((ca - 0x10000u32) & 0x3FFu32); let lb2 = 0xDC00u32 + ((cb - 0x10000u32) & 0x3FFu32)
+                return if la2 < lb2 { Ordering.Less } else { Ordering.Greater }
+            }
+            ia += da.len; ib += db.len
+        }
+    }
+    if ia < la { Ordering.Greater } else if ib < lb { Ordering.Less } else { Ordering.Equal }
+}
+
+pub fn push_canonical_json(mut out: str, v: JsonVal) {
+    match v {
+        .Null => out.push("null")
+        .Bool(b) => out.push(if b { "true" } else { "false" })
+        .Int(n) => std.text.push_i64(mut out, n)
+        .Num(x) => push_js_f64(mut out, x)
+        .Str(s) => push_json_str(mut out, s)
+        .Arr(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0u64 { out.push(",") }
+                push_canonical_json(mut out, items[i])
+            }
+            out.push("]")
+        }
+        .Obj(entries) => {
+            let order: Vec<u64> = []
+            for i in 0..entries.len() { order.push(i) }
+            order.sort_by { a, b => cmp_utf16_str(entries[a].0, entries[b].0) }
+            out.push("{")
+            for i in 0..order.len() {
+                if i > 0u64 { out.push(",") }
+                let idx = order[i]
+                push_json_str(mut out, entries[idx].0)
+                out.push(":")
+                push_canonical_json(mut out, entries[idx].1)
+            }
+            out.push("}")
+        }
+    }
+}
+
+pub fn canonical_json(v: JsonVal) -> str {
+    let out: str = ""
+    push_canonical_json(mut out, v)
+    out
+}
+
+pub fn canonical_hash_b36(v: JsonVal) -> str { to_base36(hash_text(canonical_json(v))) }

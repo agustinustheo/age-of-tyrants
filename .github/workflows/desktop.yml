@@ -1,0 +1,88 @@
+name: Desktop
+
+# Builds the desktop app on every kind of computer and plays the battles of the browser with it. On a Mac it makes the finished
+# app. Elsewhere the game has no window yet, so there it is about its rules and online play.
+# In the public repository this is free and always runs. In the private one it costs minutes, so somebody has to ask for it:
+# with the label on a pull request, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}-${{ github.event.label.name }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    if: >-
+      github.event_name == 'workflow_dispatch' || github.event.label.name == 'test desktop' ||
+      (github.repository == 'agustinustheo/age-of-tyrants' && github.event.action != 'labeled')
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Mac, on: macos-15 }
+          - { name: Linux, on: ubuntu-24.04 }
+          - { name: Windows, on: windows-2025 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # the scripts and recordings have to arrive as they are
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Clang
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo 'C:\Program Files\LLVM\bin' >>"$GITHUB_PATH"
+          elif [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update -q && sudo apt-get install -qy clang lld
+          fi
+      - run: ./apps/desktop/scripts/setup.sh
+      - name: Build
+        run: |
+          ./apps/desktop/scripts/blood.sh build tyrants.cli.main --release -o target/tyrants-cli
+          ./apps/desktop/scripts/blood.sh build tyrants.client.main --release -o target/tyrants-client
+      - name: The finished app draws a picture
+        if: runner.os == 'macOS'
+        run: |
+          ./apps/desktop/scripts/app.sh
+          cd "$RUNNER_TEMP"
+          "$GITHUB_WORKSPACE/apps/desktop/target/Age of Tyrants.app/Contents/MacOS/Age of Tyrants" --picture setup.png --screen setup
+          sips -g pixelWidth setup.png | grep pixelWidth
+      - name: The game starts, and says that it has no window here
+        if: runner.os != 'macOS'
+        working-directory: apps/desktop
+        run: |
+          said="$(./target/tyrants-client 2>&1 || true)"
+          echo "$said"
+          grep -q Metal <<<"$said"
+      - name: The same battles as in the browser
+        run: ./apps/desktop/target/tyrants-cli verify-all packages/sim/test/fixtures
+      - name: A match over a server
+        run: |
+          # it listens one port higher
+          PORT=5198 node apps/server/src/main.ts --relay-only &
+          trap 'kill $!' EXIT
+          for _ in {1..30}; do curl -fs http://127.0.0.1:5199/healthz && break; sleep 1; done
+          ./apps/desktop/target/tyrants-cli net-smoke ws://127.0.0.1:5199 360
+      - name: Tests
+        if: ${{ !cancelled() }}
+        run: ./apps/desktop/scripts/blood.sh test --release

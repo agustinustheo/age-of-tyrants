@@ -1,0 +1,185 @@
+/// Server room admission, rate limits, origin/IP checks, and settings (`packages/rooms/src/`).
+namespace tyrants.net
+
+pub const PLACES: u64 = 12u64; pub const WATCHERS: u64 = 6u64; pub const EMPTY_MS: i64 = 90_000i64; pub const LONGEST: u64 = 64u64 * 1024u64
+pub fn too_long(text: str) -> bool { text.len() > LONGEST }
+
+priv fn parse_http_origin(text: str) -> Option<(str, str)> {
+    let lower = std.text.ascii_lower_str(text); let is_https = lower.starts_with("https://")
+    if !is_https && !lower.starts_with("http://") { return .None }
+    let start: u64 = if is_https { 8u64 } else { 7u64 }; let end = start
+    while end < text.len() { let b = text.byte(end); if b == 47u8 || b == 63u8 || b == 35u8 { break }; if b <= 32u8 || b == 127u8 || b == 92u8 { return .None }; end += 1u64 }
+    if end == start { return .None }
+    let auth = lower[start..end].clone(); if auth.contains("@") { return .None }
+    let (host, port): (str, str) = if auth.starts_with("[") {
+        let close = match try auth.find("]") { .Ok(p) => p, .Err(_) => return .None }
+        if close + 1u64 < auth.len() { if auth.byte(close + 1u64) != 58u8 { return .None }; (auth[0u64..close + 1u64].clone(), auth[close + 2u64..auth.len()].clone()) }
+        else { (auth[0u64..close + 1u64].clone(), "") }
+    } else if (try auth.find(":")) is .Ok(c) { (auth[0u64..c].clone(), auth[c + 1u64..auth.len()].clone()) } else { (auth.clone(), "") }
+    if host.len() == 0u64 { return .None }
+    if port.len() > 0u64 {
+        for i in 0u64..port.len() { if !std.text.is_ascii_digit(port.byte(i)) { return .None } }
+        let p_opt: Option<u64> = try std.num.parse_u64(port); let p = p_opt?; if p > 65535u64 { return .None }
+        if !((!is_https && p == 80u64) || (is_https && p == 443u64)) { host.push(":$port") }
+    }
+    .Some(("${if is_https { "https" } else { "http" }}://$host", host))
+}
+
+pub fn same_site(origin: Option<str>, hosts: [str], allowed: [str]) -> bool {
+    let orig = match origin { .Some(o) => if o.len() == 0u64 { return true } else { o }, .None => return true }
+    str_slice_contains(allowed, "*") || str_slice_contains(allowed, orig) || match parse_http_origin(orig) { .Some(pair) => str_slice_contains(hosts, pair.1), .None => false }
+}
+
+pub fn home(address: str) -> str {
+    let a = if address.len() >= 9u64 && std.text.ascii_lower_str(address[0u64..7u64].clone()) == "::ffff:" {
+        let i = 7u64; while i < address.len() && std.text.is_ascii_digit(address.byte(i)) { i += 1u64 }
+        if i > 7u64 && i < address.len() && address.byte(i) == 46u8 { address[7u64..address.len()].clone() } else { address.clone() }
+    } else { address.clone() }
+    if !a.contains(":") { return a }
+    let parts: Vec<str> = if (try a.find("::")) is .Ok(pos) {
+        let l: Vec<str> = if pos > 0u64 { std.text.split(a[0u64..pos].clone(), ":") } else { [] }
+        let r: Vec<str> = if pos + 2u64 < a.len() { std.text.split(a[pos + 2u64..a.len()].clone(), ":") } else { [] }
+        let ps: Vec<str> = []; for i in 0u64..l.len() { ps.push(l[i].clone()) }
+        if l.len() + r.len() < 8u64 { for _g in 0u64..(8u64 - l.len() - r.len()) { ps.push("0") } }
+        for i in 0u64..r.len() { ps.push(r[i].clone()) }; ps
+    } else { std.text.split(a, ":") }
+    let out: str = ""; for i in 0u64..(if parts.len() < 4u64 { parts.len() } else { 4u64 }) { if i > 0u64 { out.push(":") }; out.push(parts[i]) }; out
+}
+
+@derive(Copy, Show)
+pub struct Bucket { priv left: f64, priv at_ms: i64, priv most: f64, priv rate: f64 }
+pub fn Bucket.new_at(most: f64, rate: f64, now_ms: i64) -> Bucket { Bucket { left: most, at_ms: now_ms, most: most, rate: rate } }
+priv fn bucket_fill(mut b: Bucket, now_ms: i64) -> f64 { b.left = std.f64.min(b.most, b.left + ((now_ms - b.at_ms).to_f64() / 1000.0) * b.rate); b.at_ms = now_ms; b.left }
+pub fn Bucket.take_at(mut b: Bucket, n: f64, now_ms: i64) -> bool { if bucket_fill(mut b, now_ms) < n { return false }; b.left -= n; true }
+pub fn Bucket.is_full_at(mut b: Bucket, now_ms: i64) -> bool { bucket_fill(mut b, now_ms) >= b.most }
+
+pub struct Buckets { priv all: Map<str, Bucket>, priv most: f64, priv rate: f64 }
+pub fn Buckets.new(most: f64, rate: f64) -> Buckets { Buckets { all: Map.new(), most: most, rate: rate } }
+pub fn Buckets.ensure_at(mut bs: Buckets, addr: str, now_ms: i64) { let _ = bs.all.ensure(addr.clone(), Bucket.new_at(bs.most, bs.rate, now_ms)) }
+pub fn Buckets.take_at(mut bs: Buckets, addr: str, n: f64, now_ms: i64) -> bool {
+    let idx = bs.all.ensure(addr.clone(), Bucket.new_at(bs.most, bs.rate, now_ms)); let ok = false
+    bs.all.with_value_mut(idx, { mut b => ok = b.take_at(n, now_ms) }); ok
+}
+pub fn Buckets.sweep_at(mut bs: Buckets, now_ms: i64) {
+    let keys = bs.all.keys(); let drop_keys: Vec<str> = []
+    for i in 0u64..keys.len() {
+        let k = keys[i].clone()
+        if bs.all.index_of_str_opt(k) is .Some(idx) { let full = false; bs.all.with_value_mut(idx, { mut b => full = b.is_full_at(now_ms) }); if full { drop_keys.push(k) } }
+    }
+    for i in 0u64..drop_keys.len() { let _ = bs.all.remove(drop_keys[i]) }
+}
+
+@derive(Copy, Eq, Show)
+pub enum TakeResult { Fine, Drop, Flood }
+@derive(Show)
+pub struct Allowance { priv messages: Bucket, priv bytes: Bucket, priv flood: u64, priv dropped: u64 }
+pub fn Allowance.new_at(watches: bool, now_ms: i64) -> Allowance {
+    if watches { Allowance { messages: Bucket.new_at(30.0, 1.0, now_ms), bytes: Bucket.new_at(16.0 * 1024.0, 1024.0, now_ms), flood: 100u64, dropped: 0u64 } }
+    else { Allowance { messages: Bucket.new_at(400.0, 90.0, now_ms), bytes: Bucket.new_at(4.0 * 1024.0 * 1024.0, 256.0 * 1024.0, now_ms), flood: 2000u64, dropped: 0u64 } }
+}
+pub fn Allowance.take_at(mut a: Allowance, length: u64, now_ms: i64) -> TakeResult {
+    if a.messages.take_at(1.0, now_ms) && a.bytes.take_at(length.to_f64(), now_ms) { return .Fine }
+    a.dropped += 1u64; if a.dropped > a.flood { .Flood } else { .Drop }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Opening { pub rooms: u64, pub most: u64, pub again: bool }
+pub fn may_open(o: Opening) -> Option<Refusal> { if o.rooms < o.most { .None } else { .Some(.Busy) } }
+
+@derive(Eq, Show)
+pub struct Guest { pub id: str, pub secret: str, pub watches: bool }
+@derive(Copy, Eq, Show)
+pub struct Coming { pub back: bool, pub watch: bool }
+pub fn Coming.fresh() -> Coming { Coming { back: false, watch: false } }
+
+pub struct RoomState { pub code: str, pub guests: Vec<Guest>, pub ad: Option<Ad>, pub keeper_id: Option<str>, pub empty_ms: i64 }
+pub fn RoomState.new(code: str, empty_ms: i64) -> RoomState { RoomState { code: code.clone(), guests: [], ad: .None, keeper_id: .None, empty_ms: empty_ms } }
+priv fn room_find_guest(r: RoomState, id: str) -> Option<u64> { for i in 0u64..r.guests.len() { if r.guests[i].id == id { return .Some(i) } }; .None }
+pub fn RoomState.add_guest(mut r: RoomState, g: Guest) { if room_find_guest(r, g.id) is .None { r.guests.push(g.clone()) } }
+pub fn RoomState.player_count(r: RoomState) -> u64 { let n = 0u64; for i in 0u64..r.guests.len() { if !r.guests[i].watches { n += 1u64 } }; n }
+pub fn RoomState.how(r: RoomState, c: Coming) -> RoomStatus {
+    let n = r.player_count()
+    if c.watch { return if n == 0u64 { .Refused(.Away) } else if r.guests.len() - n >= WATCHERS { .Refused(.Crowded) } else { .Open } }
+    if n >= PLACES { return .Refused(.Full) }; if c.back { return .Open }; if n == 0u64 { return .Refused(.Away) }
+    match r.ad { .Some(a) => match a.now { .Open => .Open, .Full => .Refused(.Full), .Begun => .Refused(.Begun) }, .None => .Open }
+}
+pub fn RoomState.hearers(r: RoomState, sender_id: str, to: Option<[str]>) -> Vec<str> {
+    let out: Vec<str> = []; let idx = match room_find_guest(r, sender_id) { .Some(i) => i, .None => return out }
+    if r.guests[idx].watches { if r.keeper_id is .Some(k) { out.push(k.clone()) }; return out }
+    for i in 0u64..r.guests.len() {
+        let gid = r.guests[i].id.clone()
+        if gid != sender_id && match to { .Some(list) => str_slice_contains(list, gid), .None => true } { out.push(gid) }
+    }
+    out
+}
+pub fn RoomState.before(r: RoomState, secret: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if secret is .Some(sec) && sec.len() > 0u64 { for i in 0u64..r.guests.len() { if r.guests[i].secret == sec { out.push(r.guests[i].id.clone()) } } }
+    out
+}
+pub fn RoomState.leave_at(mut r: RoomState, id: str, now_ms: i64) {
+    let idx = match room_find_guest(r, id) { .Some(i) => i, .None => return }
+    let was_w = r.guests[idx].watches; let _ = r.guests.remove(idx) catch { std.NotFound { .. } => return }
+    if r.keeper_id == .Some(id.clone()) { r.keeper_id = .None }; if !was_w && r.player_count() == 0u64 { r.empty_ms = now_ms }
+}
+pub fn RoomState.tell(mut r: RoomState, guest_id: str, ad: Option<Ad>) -> bool {
+    let idx = match room_find_guest(r, guest_id) { .Some(i) => i, .None => return false }
+    if r.guests[idx].watches || (r.keeper_id is .Some(k) && k != guest_id) { return false }
+    r.keeper_id = .Some(guest_id.clone()); r.ad = ad.clone(); true
+}
+pub fn RoomState.deserted(r: RoomState, now_ms: i64) -> bool { r.player_count() == 0u64 && (now_ms - r.empty_ms) > EMPTY_MS }
+pub fn RoomState.listed(r: RoomState) -> Option<OpenRoom> {
+    if r.keeper_id is .None { return .None }
+    match r.ad { .Some(a) => if a.now == .Open { .Some(OpenRoom { code: r.code.clone(), host: a.host.clone(), map: a.map.clone(), n: a.n, now: a.now, run: a.run }) } else { .None }, .None => .None }
+}
+pub fn RoomState.present(r: RoomState) -> FromRelay {
+    let o = FromRelay.empty(); let all: Vec<str> = []; let ws: Vec<str> = []
+    for i in 0u64..r.guests.len() { all.push(r.guests[i].id.clone()); if r.guests[i].watches { ws.push(r.guests[i].id.clone()) } }
+    o.p = .Some(all); if ws.len() > 0u64 { o.w = .Some(ws) }; o
+}
+
+@derive(Copy, Eq, Show)
+pub enum EntryOutcome { Open, Again, Refused(Refusal) }
+@derive(Copy, Eq, Show)
+pub struct RoomRecord { pub over: bool, pub pass: bool }
+pub fn entry(room: Option<view RoomState>, rec: RoomRecord, c: Coming) -> EntryOutcome {
+    match room {
+        .Some(r) => match r.how(c) { .Open => .Open, .Refused(refusal) => .Refused(refusal) }
+        .None => if rec.pass { if c.watch { .Refused(.Away) } else { .Again } } else if rec.over { .Refused(.Over) } else { .Refused(.Missing) }
+    }
+}
+pub fn same_pass(a: str, b: str) -> bool {
+    let d = a.len() ^ b.len(); for i in 0u64..a.len() { d = d | (a.byte(i) ^ (if i < b.len() { b.byte(i) } else { 0u8 })).to_u64() }; d == 0u64
+}
+
+@derive(Eq, Show)
+pub struct SettingError { pub message: str }
+priv fn env_trimmed(env: Map<str, str>, name: str) -> Option<str> { let t = std.text.trim_view(env.get_view_str(name)?); if t.len() == 0u64 { .None } else { .Some(t.to_owned()) } }
+pub fn setting_whole(env: Map<str, str>, name: str, fallback: i64, least: i64, most: i64) -> i64 fails { SettingError } {
+    let s = match env_trimmed(env, name) { .Some(v) => v, .None => return fallback }
+    let st: u64 = if s.byte(0u64) == 45u8 || s.byte(0u64) == 43u8 { 1u64 } else { 0u64 }
+    if st < s.len() && (for i in st..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { break false } } else { true }) {
+        let p: Option<i64> = try std.num.parse_i64(s); if p is .Some(n) && n >= least && n <= most { return n }
+    }
+    fail SettingError { message: "$name must be a whole number from $least to $most" }
+}
+pub fn setting_yes(env: Map<str, str>, name: str, fallback: bool) -> bool fails { SettingError } {
+    let s = match env_trimmed(env, name) { .Some(v) => std.text.ascii_lower_str(v), .None => return fallback }
+    if s == "1" || s == "yes" || s == "true" { true } else if s == "0" || s == "no" || s == "false" { false } else { fail SettingError { message: "$name must be yes or no" } }
+}
+priv fn origin_of(name: str, text: str) -> str fails { SettingError } {
+    match parse_http_origin(text) { .Some(p) => p.0, .None => fail SettingError { message: "$name must hold addresses like https://example.com" } }
+}
+pub fn read_public_url(env: Map<str, str>) -> Option<str> fails { SettingError } {
+    let a = match env_trimmed(env, "PUBLIC_URL") { .Some(v) => v, .None => return .None }
+    .Some(origin_of("PUBLIC_URL", if a.contains("://") { a } else { "https://$a" })?)
+}
+pub fn read_origins(env: Map<str, str>) -> Vec<str> fails { SettingError } {
+    let raw = match env.get_view_str("ALLOWED_ORIGINS") { .Some(v) => v.to_owned(), .None => return [] }; let out: Vec<str> = []; let i = 0u64
+    while i < raw.len() {
+        while i < raw.len() { let b = raw.byte(i); if b != 44u8 && b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 { break }; i += 1u64 }
+        let s = i; while i < raw.len() { let b = raw.byte(i); if b == 44u8 || b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 { break }; i += 1u64 }
+        if i > s { let t = raw[s..i].clone(); out.push(if t == "*" { "*" } else { origin_of("ALLOWED_ORIGINS", t)? }) }
+    }
+    out
+}

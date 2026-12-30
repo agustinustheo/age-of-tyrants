@@ -1,0 +1,7 @@
+/// Pure deterministic simulation of Age of Tyrants (`packages/sim` parity).
+/// Zero ambient capabilities: deterministic across platforms to the last bit.
+Package {
+    name: "tyrants.sim"
+    caps: []
+    test_caps: [.Fs, .Env]
+}

@@ -1,0 +1,646 @@
+/// Untrusted command execution and event JSON serialization matching `packages/sim/src/commands.ts`.
+namespace tyrants.sim
+
+priv fn opt_str_to_answer(r: Option<str>) -> Answer { match r { .Some(s) => .Msg(s.clone()), .None => .Ok } }
+
+priv fn dedup_i32_limit(xs: [i32], limit: u64 = 400u64) -> Vec<i32> {
+    let out: Vec<i32> = []; let seen: Map<i32, bool> = Map.new()
+    for i in 0..xs.len() {
+        let v = xs[i]
+        if seen.lookup(v) is .None {
+            seen.insert(v, true)
+            out.push(v)
+            if out.len() >= limit { break }
+        }
+    }
+    out
+}
+
+priv fn clamp_coord(w: World, v: f64) -> f64 {
+    let nf = w.n.to_f64()
+    fmax(0.0, fmin(nf, if std.f64.is_finite(v) { v } else { nf / 2.0 }))
+}
+
+priv fn own_bld(w: World, pid: i32, bid: i32) -> bool { match w.bld_idx(bid) { .Some(bi) => w.blds[bi].owner == pid, .None => false } }
+
+priv fn job_matches(j: Job, unit: Option<UnitId>, tech: Option<TechId>) -> bool {
+    match (j, unit, tech) { (.Unit { id, .. }, .Some(u), _) => id == u, (.Tech { id, .. }, _, .Some(t)) => id == t, _ => false }
+}
+
+pub fn exec_command(mut w: World, pid: i32, cmd: Command, dry: bool = false) -> Answer {
+    if pid == 0i32 { return .Ok }
+    if pid < 0i32 || pid.to_u64() >= w.players.len() || w.players[pid.to_u64()].dead { return .Msg("Unavailable") }
+    let p_u = pid.to_u64()
+    match cmd {
+        .Smart { units, x, z, target, form, queue, into } => {
+            let ids = dedup_i32_limit(units.view_of())
+            if !dry { unpen(mut w, pid, ids.view_of()) }
+            let sf: u8 = (if queue { 1u8 } else { 0u8 }) | (if dry { 2u8 } else { 0u8 }) | (if into { 4u8 } else { 0u8 })
+            let done = smart(mut w, pid, ids.view_of(), clamp_coord(w, x), clamp_coord(w, z), target, form ?? .Line, sf)
+            if !dry { ordered(mut w, pid, ids.view_of()) }
+            opt_str_to_answer(done)
+        }
+        .Move { units, x, z, kind, form, queue } => {
+            if !dry {
+                let ids = dedup_i32_limit(units.view_of())
+                unpen(mut w, pid, ids.view_of())
+                let us = own_units(w, pid, ids.view_of())
+                move_group(mut w, us.view_of(), clamp_coord(w, x), clamp_coord(w, z), kind, form ?? .Line, queue)
+                ordered(mut w, pid, ids.view_of())
+            }
+            .Ok
+        }
+        .Rally { buildings, x, z, target } => {
+            if !dry {
+                let ids = dedup_i32_limit(buildings.view_of()); let cx = clamp_coord(w, x); let cz = clamp_coord(w, z)
+                for i in 0..ids.len() { if own_bld(w, pid, ids[i]) { set_rally(mut w, pid, ids[i], cx, cz, target) } }
+            }
+            .Ok
+        }
+        .Stop { units } => {
+            if !dry {
+                let ids = dedup_i32_limit(units.view_of())
+                stop_units(mut w, pid, ids.view_of())
+                ordered(mut w, pid, ids.view_of())
+            }
+            .Ok
+        }
+        .Stance { units, stance } => {
+            if !dry {
+                let us = own_units(w, pid, dedup_i32_limit(units.view_of()).view_of())
+                for i in 0..us.len() { w.units[us[i]].stance = stance }
+            }
+            .Ok
+        }
+        .Train { buildings, unit, count } => {
+            let ids = dedup_i32_limit(buildings.view_of())
+            opt_str_to_answer(train_some(mut w, pid, ids.view_of(), unit, if dry { 1i32 } else { imax(1i32, imin(5i32, count)) }, dry))
+        }
+        .Research { building, tech } => {
+            let why = research(mut w, pid, building, tech, dry)
+            if why is .None && !dry && (tech == .Age1 || tech == .Age2 || tech == .Age3) {
+                if match w.players[p_u].plan { .Some(pl) => pl.save, .None => false } { let _ = set_saving(mut w, pid, false, false) }
+            }
+            opt_str_to_answer(why)
+        }
+        .Cancel { building, place, unit, tech } => {
+            if dry || !own_bld(w, pid, building) { return .Ok }
+            let .Some(bi) = w.bld_idx(building) else { return .Ok }
+            let idx: i32 = -1i32
+            if place >= 0i32 && place.to_u64() < w.blds[bi].q.len() && job_matches(w.blds[bi].q[place.to_u64()], unit, tech) { idx = place }
+            else { for qi in 0..w.blds[bi].q.len() { if job_matches(w.blds[bi].q[qi], unit, tech) { idx = qi.to_i32(); break } } }
+            if idx >= 0i32 { cancel(mut w, pid, building, idx) }
+            .Ok
+        }
+        .Trade { what, buy } => opt_str_to_answer(trade(mut w, pid, what, buy, if dry { 1u8 } else { 0u8 }))
+        .Destroy { ids } => { if !dry { destroy(mut w, pid, dedup_i32_limit(ids.view_of()).view_of()) }; .Ok }
+        .Steady { focus } => { if !dry { set_focus(mut w, pid, focus) }; .Ok }
+        .Repeat { buildings, unit, on } => opt_str_to_answer(set_repeat(mut w, pid, dedup_i32_limit(buildings.view_of()).view_of(), unit, on, dry))
+        .Save { on } => opt_str_to_answer(set_saving(mut w, pid, on, dry))
+        .Bell => {
+            if dry {
+                let has_in = for ui in 0..w.units.len() {
+                    if !w.units[ui].dead && w.units[ui].owner == pid && w.units[ui].type_id == .Villager && w.units[ui].inside != 0i32 { break true }
+                } else { false }
+                .Flag(!has_in)
+            } else { .Flag(ring_bell(mut w, pid)) }
+        }
+        .Call => opt_str_to_answer(call_allies(mut w, pid, dry))
+        .Eject { from } => {
+            let .Some(er) = w.get_ref(from) else { return .Ok }
+            match er {
+                .Resource(_) => .Ok
+                .Building(bi) => { if w.blds[bi].owner == pid && !w.blds[bi].dead && !dry { let _ = eject_bld(mut w, bi) }; .Ok }
+                .Unit(ui) => {
+                    if w.units[ui].owner != pid || w.units[ui].dead { return .Ok }
+                    if unit_cap_base(w.units[ui].type_id) == 0.0 || w.nav.nearest(w.units[ui].x, w.units[ui].z, DOM_LAND, 0i32, -1i32, 3i32) is .None {
+                        return .Msg("Sail closer to the shore first.")
+                    }
+                    if !dry { let _ = eject_unit(mut w, ui) }
+                    .Ok
+                }
+            }
+        }
+        .Place { building, turned, tiles, builders, queue } => {
+            let b_ids = dedup_i32_limit(builders.view_of())
+            opt_str_to_answer(place_all(mut w, pid, building, if turned != 0u8 { 1u8 } else { 0u8 }, tiles.view_of(), b_ids.view_of(), queue, dry))
+        }
+        .Resign => { if !dry { defeat(mut w, pid) }; .Ok }
+    }
+}
+
+priv fn train_some(mut w: World, pid: i32, ids: [i32], u_type: UnitId, n: i32, dry: bool) -> Option<str> {
+    let fac = w.players[pid.to_u64()].faction
+    for i in 0..n {
+        let best_id: Option<i32> = .None; let best_q: u64 = 1000000u64
+        for j in 0..ids.len() {
+            if w.bld_idx(ids[j]) is .Some(bi) {
+                if w.blds[bi].owner == pid && w.blds[bi].done && unlocked_units(fac, w.blds[bi].type_id).contains(u_type) && w.blds[bi].q.len() < best_q {
+                    best_q = w.blds[bi].q.len(); best_id = .Some(ids[j])
+                }
+            }
+        }
+        let why: Option<str> = match best_id { .Some(bid) => train(mut w, pid, bid, u_type, dry), .None => .Some("Unavailable") }
+        if why is .Some(msg) { return if i != 0i32 { .None } else { .Some(move msg) } }
+    }
+    .None
+}
+
+priv fn place_all(mut w: World, pid: i32, btype: BuildingId, rot: u8, tiles: [i32], builders: [i32], queue: bool, dry: bool) -> Option<str> {
+    let p_u = pid.to_u64(); let n: i32 = 0i32; let why: Option<str> = .None; let i: u64 = 0u64
+    while i + 1u64 < tiles.len() && i < 400u64 {
+        let x = tiles[i]; let z = tiles[i + 1u64]
+        if !can_pay(w.players[p_u], b_cost(w.players[p_u], btype)) { why = .Some("Not enough resources."); break }
+        if dry {
+            why = bld_ok(w, pid, btype)
+            if can_place(w, btype, x, z, rot, pid) { n += 1i32 }
+        } else if place(mut w, pid, btype, x, z, rot) is .Some(bi) {
+            send_builders(mut w, pid, builders, w.blds[bi].id, n > 0i32 || queue)
+            n += 1i32
+        }
+        i += 2u64
+    }
+    if n > 0i32 {
+        if !dry { ordered(mut w, pid, builders) }
+        return .None
+    }
+    match why {
+        .Some(msg) => .Some(move msg)
+        .None => .Some(if bld_water(btype) { "Docks go on a shoreline, mostly over water." } else { "There is no room there." })
+    }
+}
+
+priv fn node_js_int(n: std.json.DocNode) -> Option<i32> {
+    if !n.is_number() { return .None }
+    if n.as_i64() is .Some(iv) { return if iv >= -2147483648i64 && iv <= 2147483647i64 { .Some(iv.to_i32()) } else { .None } }
+    let .Some(fv) = n.as_f64() else { return .None }
+    if std.f64.is_finite(fv) && std.f64.trunc(fv) == fv && fv >= -2147483648.0 && fv <= 2147483647.0 { .Some(fv.to_i32()) } else { .None }
+}
+
+priv fn node_id_list(n_opt: Option<std.json.DocNode>) -> Vec<i32> {
+    let .Some(n) = n_opt else { return [] }
+    if !n.is_array() { return [] }
+    let out: Vec<i32> = []; let seen: Map<i32, bool> = Map.new(); let it = n.elems()
+    while it.next(n) is .Some(el) {
+        if node_js_int(el) is .Some(iv) && seen.lookup(iv) is .None {
+            seen.insert(iv, true); out.push(iv)
+            if out.len() >= 400u64 { break }
+        }
+    }
+    out
+}
+
+priv fn node_id_of(n_opt: Option<std.json.DocNode>) -> i32 { match n_opt { .Some(n) => node_js_int(n) ?? 0i32, .None => 0i32 } }
+
+priv fn node_coord(w: World, n_opt: Option<std.json.DocNode>) -> f64 {
+    let nf = w.n.to_f64()
+    let v = match n_opt {
+        .Some(n) => if n.is_number() { match n.as_f64() { .Some(fv) => if std.f64.is_finite(fv) { fv } else { nf / 2.0 }, .None => nf / 2.0 } } else { nf / 2.0 }
+        .None => nf / 2.0
+    }
+    fmax(0.0, fmin(nf, v))
+}
+
+priv fn node_truthy(n_opt: Option<std.json.DocNode>) -> bool {
+    let .Some(n) = n_opt else { return false }
+    if n.is_null() { false }
+    else if n.as_bool() is .Some(b) { b }
+    else if n.is_number() { match n.as_f64() { .Some(fv) => fv != 0.0 && !std.f64.is_nan(fv), .None => false } }
+    else if n.as_str() is .Some(s) { s.len() > 0u64 }
+    else { true }
+}
+
+priv fn node_str_opt(n_opt: Option<std.json.DocNode>) -> Option<str> { match n_opt { .Some(n) => n.as_str(), .None => .None } }
+priv fn node_formation(n_opt: Option<std.json.DocNode>) -> FormationId { match node_str_opt(n_opt) { .Some(s) => FormationId.from_str(s) ?? .Line, .None => .Line } }
+
+priv fn node_number_i32_cast(n_opt: Option<std.json.DocNode>) -> i32 {
+    let .Some(n) = n_opt else { return 0i32 }
+    if n.as_bool() is .Some(b) { return if b { 1i32 } else { 0i32 } }
+    if n.is_number() { match n.as_f64() { .Some(fv) => js_to_i32(fv), .None => 0i32 } } else { 0i32 }
+}
+
+pub fn exec_untrusted_json(mut w: World, pid: i32, json_arr: str, dry: bool = false) -> Answer {
+    let doc = std.json.Doc.parse(json_arr) catch { std.json.Bad { .. } => return if pid == 0i32 { .Ok } else { .Msg("Unavailable") } }
+    let root = doc.root()
+    if !root.is_array() { return if pid == 0i32 { .Ok } else { .Msg("Unavailable") } }
+    let op_s = node_str_opt(root.at(0u64)) ?? ""; let a = root.at(1u64); let b = root.at(2u64); let d = root.at(3u64)
+    let e = root.at(4u64); let f = root.at(5u64); let g = root.at(6u64); let h = root.at(7u64)
+    if pid == 0i32 {
+        if dry || op_s != "ai" { return .Ok }
+        let target_pid = node_id_of(a)
+        if target_pid <= 0i32 || target_pid.to_u64() >= w.players.len() { return .Ok }
+        let tp_u = target_pid.to_u64()
+        if w.players[tp_u].dead || w.cfg.players[tp_u - 1u64].ai is .Some(_) { return .Ok }
+        if !node_truthy(b) { w.players[tp_u].ai = .None; w.players[tp_u].ai_level = .None; return .Ok }
+        let home_opt: Option<PointF> = .None
+        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == target_pid && w.blds[bi].type_id == .Tc { home_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break } }
+        if home_opt is .None { for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == target_pid { home_opt = .Some(PointF { x: w.blds[bi].x, z: w.blds[bi].z }); break } } }
+        if home_opt is .None { for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == target_pid { home_opt = .Some(PointF { x: w.units[ui].x, z: w.units[ui].z }); break } } }
+        if home_opt is .Some(hp) && w.players[tp_u].ai is .None { w.players[tp_u].ai_level = .Some(.Normal); ai_init_at(mut w, target_pid, hp) }
+        return .Ok
+    }
+    if pid < 0i32 || pid.to_u64() >= w.players.len() || w.players[pid.to_u64()].dead { return .Msg("Unavailable") }
+    if op_s == "smart" {
+        let tv = node_id_of(e)
+        return exec_command(mut w, pid, .Smart { units: node_id_list(a), x: node_coord(w, b), z: node_coord(w, d), target: if tv != 0i32 { .Some(tv) } else { .None }, form: .Some(node_formation(f)), queue: node_truthy(g), into: node_truthy(h) }, dry)
+    }
+    if op_s == "move" {
+        if !dry { if node_str_opt(e) is .Some(ks) { if MoveKind.from_str(ks) is .Some(kind) { return exec_command(mut w, pid, .Move { units: node_id_list(a), x: node_coord(w, b), z: node_coord(w, d), kind, form: .Some(node_formation(f)), queue: node_truthy(g) }, false) } } }
+        return .Ok
+    }
+    if op_s == "rally" {
+        let tv = node_id_of(e)
+        return exec_command(mut w, pid, .Rally { buildings: node_id_list(a), x: node_coord(w, b), z: node_coord(w, d), target: if tv != 0i32 { .Some(tv) } else { .None } }, dry)
+    }
+    if op_s == "stop" { return exec_command(mut w, pid, .Stop { units: node_id_list(a) }, dry) }
+    if op_s == "stance" {
+        if !dry { if node_str_opt(b) is .Some(ss) { if StanceId.from_str(ss) is .Some(stance) { return exec_command(mut w, pid, .Stance { units: node_id_list(a), stance }, false) } } }
+        return .Ok
+    }
+    if op_s == "train" {
+        let .Some(us) = node_str_opt(b) else { return .Msg("Unavailable") }
+        let .Some(unit) = UnitId.from_str(us) else { return .Msg("Unavailable") }
+        return exec_command(mut w, pid, .Train { buildings: node_id_list(a), unit, count: node_number_i32_cast(d) }, dry)
+    }
+    if op_s == "research" {
+        let .Some(ts) = node_str_opt(b) else { return .Msg("Unavailable") }
+        let .Some(tech) = TechId.from_str(ts) else { return .Msg("Unavailable") }
+        return exec_command(mut w, pid, .Research { building: node_id_of(a), tech }, dry)
+    }
+    if op_s == "cancel" {
+        let place = match b { .Some(bn) => node_js_int(bn) ?? -1i32, .None => -1i32 }
+        let ds = node_str_opt(d) ?? ""
+        return exec_command(mut w, pid, .Cancel { building: node_id_of(a), place, unit: UnitId.from_str(ds), tech: TechId.from_str(ds) }, dry)
+    }
+    if op_s == "trade" {
+        let .Some(ks) = node_str_opt(a) else { return .Msg("Unavailable") }
+        let .Some(what) = TradeKey.from_str(ks) else { return .Msg("Unavailable") }
+        return exec_command(mut w, pid, .Trade { what, buy: node_truthy(b) }, dry)
+    }
+    if op_s == "destroy" { return exec_command(mut w, pid, .Destroy { ids: node_id_list(a) }, dry) }
+    if op_s == "steady" {
+        let focus_opt: Option<Focus> = match a {
+            .None => return .Msg("Unavailable")
+            .Some(an) => if an.is_null() { .None } else {
+                let .Some(fs) = an.as_str() else { return .Msg("Unavailable") }
+                let .Some(fv) = Focus.from_str(fs) else { return .Msg("Unavailable") }
+                .Some(fv)
+            }
+        }
+        return exec_command(mut w, pid, .Steady { focus: focus_opt }, dry)
+    }
+    if op_s == "repeat" {
+        let .Some(us) = node_str_opt(b) else { return .Msg("Unavailable") }
+        let .Some(unit) = UnitId.from_str(us) else { return .Msg("Unavailable") }
+        return exec_command(mut w, pid, .Repeat { buildings: node_id_list(a), unit, on: node_truthy(d) }, dry)
+    }
+    if op_s == "save" { return exec_command(mut w, pid, .Save { on: node_truthy(a) }, dry) }
+    if op_s == "bell" { return exec_command(mut w, pid, .Bell, dry) }
+    if op_s == "call" { return exec_command(mut w, pid, .Call, dry) }
+    if op_s == "eject" { return exec_command(mut w, pid, .Eject { from: node_id_of(a) }, dry) }
+    if op_s == "place" {
+        let .Some(bs) = node_str_opt(a) else { return .Msg("Unavailable") }
+        let .Some(bt) = BuildingId.from_str(bs) else { return .Msg("Unavailable") }
+        let .Some(dn) = d else { return .Msg("Unavailable") }
+        if !dn.is_array() { return .Msg("Unavailable") }
+        let tiles: Vec<i32> = []; let len = dn.len(); let i: u64 = 0u64
+        while i + 1u64 < len && i < 400u64 {
+            let xo: Option<i32> = match dn.at(i) { .Some(v) => node_js_int(v), .None => .None }
+            let zo: Option<i32> = match dn.at(i + 1u64) { .Some(v) => node_js_int(v), .None => .None }
+            if xo is .Some(x) && zo is .Some(z) { tiles.push(x); tiles.push(z) }
+            i += 2u64
+        }
+        return exec_command(mut w, pid, .Place { building: bt, turned: if node_truthy(b) { 1u8 } else { 0u8 }, tiles, builders: node_id_list(e), queue: node_truthy(f) }, dry)
+    }
+    if op_s == "resign" { return exec_command(mut w, pid, .Resign, dry) }
+    .Msg("Unavailable")
+}
+
+/// Streams canonical JSON for a `GameEvent` directly into `out` (zero JsonVal allocations, keys pre-sorted).
+pub fn push_game_event_json(mut out: str, ev: GameEvent) {
+    match ev {
+        .Hint { p, what, k } => {
+            out.push("{")
+            if k is .Some(rk) { out.push("\"k\":\""); out.push(rk.as_str()); out.push("\",") }
+            out.push("\"p\":"); std.text.push_i64(mut out, p.to_i64())
+            out.push(",\"t\":\"hint\",\"what\":\""); out.push(what.as_str()); out.push("\"}")
+        }
+        .Gone { id, .. } => { out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"t\":\"gone\"}") }
+        .Age { p, id } => { out.push("{\"id\":\""); out.push(id.as_str()); out.push("\",\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"age\"}") }
+        .Tech { p, id } => { out.push("{\"id\":\""); out.push(id.as_str()); out.push("\",\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"tech\"}") }
+        .Defeat { p, town } => {
+            out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"defeat\"")
+            if town { out.push(",\"why\":\"town\"") }
+            out.push("}")
+        }
+        .Herd { x, z, p } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"herd\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Hold { p, why } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"hold\",\"why\":\""); out.push(why.as_str()); out.push("\"}") }
+        .Over { team, why } => { out.push("{\"t\":\"over\",\"team\":"); std.text.push_i64(mut out, team.to_i64()); out.push(",\"why\":\""); out.push(why.as_str()); out.push("\"}") }
+        .Relic { p, x, z } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"relic\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Heal { x, z, id } => { out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"t\":\"heal\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Chant { x, z, id, from } => {
+            out.push("{\"from\":"); std.text.push_i64(mut out, from.to_i64()); out.push(",\"id\":"); std.text.push_i64(mut out, id.to_i64())
+            out.push(",\"t\":\"chant\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Converted { x, z, p, old, id } => {
+            out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"old\":"); std.text.push_i64(mut out, old.to_i64())
+            out.push(",\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"converted\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Clash { x, z, big, b } => {
+            out.push("{\"b\":"); out.push(if b { "true" } else { "false" }); out.push(",\"big\":"); out.push(if big { "true" } else { "false" })
+            out.push(",\"t\":\"clash\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Shot { kind, x, z, d } => { out.push("{\"d\":"); push_js_f64(mut out, d); out.push(",\"kind\":\""); out.push(kind.as_str()); out.push("\",\"t\":\"shot\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Boom { kind, x, z, r } => { out.push("{\"kind\":\""); out.push(kind.as_str()); out.push("\",\"r\":"); push_js_f64(mut out, r); out.push(",\"t\":\"boom\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Alarm { p, x, z, b } => { out.push("{\"b\":"); out.push(if b { "true" } else { "false" }); out.push(",\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"alarm\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Call { p, x, z, answers } => {
+            out.push("{\"answers\":[")
+            for i in 0..answers.len() {
+                if i > 0u64 { out.push(",") }
+                let ans = answers[i]
+                out.push("{")
+                if ans.had is .Some(h) { out.push("\"had\":"); std.text.push_i64(mut out, h.to_i64()); out.push(",") }
+                out.push("\"n\":"); std.text.push_i64(mut out, ans.n.to_i64()); out.push(",\"p\":"); std.text.push_i64(mut out, ans.p.to_i64())
+                if ans.why is .Some(wh) { out.push(",\"why\":\""); out.push(wh.as_str()); out.push("\"") }
+                out.push("}")
+            }
+            out.push("],\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"call\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Die { type_id, x, z, dir, owner, id } => {
+            out.push("{\"dir\":"); push_js_f64(mut out, dir); out.push(",\"id\":"); std.text.push_i64(mut out, id.to_i64())
+            out.push(",\"owner\":"); std.text.push_i64(mut out, owner.to_i64()); out.push(",\"t\":\"die\",\"type\":\""); out.push(type_id.as_str())
+            out.push("\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Raise { x, z } => { out.push("{\"t\":\"raise\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Ruin { type_id, x, z, w, d, owner, done } => {
+            out.push("{\"d\":"); std.text.push_i64(mut out, d.to_i64()); out.push(",\"done\":"); out.push(if done { "true" } else { "false" })
+            out.push(",\"owner\":"); std.text.push_i64(mut out, owner.to_i64()); out.push(",\"t\":\"ruin\",\"type\":\""); out.push(type_id.as_str())
+            out.push("\",\"w\":"); std.text.push_i64(mut out, w.to_i64()); out.push(",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Work { k, x, z } => { out.push("{\"k\":\""); out.push(k.as_str()); out.push("\",\"t\":\"work\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Fallow { p, x, z } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"fallow\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
+        .Built { p, type_id, x, z, id } => {
+            out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"p\":"); std.text.push_i64(mut out, p.to_i64())
+            out.push(",\"t\":\"built\",\"type\":\""); out.push(type_id.as_str()); out.push("\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Housed { p } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"housed\"}") }
+        .Trained { p, type_id, x, z, id } => {
+            out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"p\":"); std.text.push_i64(mut out, p.to_i64())
+            out.push(",\"t\":\"trained\",\"type\":\""); out.push(type_id.as_str()); out.push("\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}")
+        }
+        .Refused { p, why } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"refused\",\"why\":"); push_json_str(mut out, why); out.push("}") }
+    }
+}
+
+// ---- Context command resolution (`smart.ts`) ----
+
+priv const REFUSED: str = "refused"
+pub const TOO_DEEP: str = "Villagers cannot reach that shoal from land. It needs a fishing boat."
+
+priv fn order_kind_name(o: Order) -> str {
+    match o {
+        .Move(m) => m.kind.as_str(), .Attack(_) => "attack", .Gather(_) => "gather",
+        .Convert(_) => "convert", .Unload(_) => "unload", .Target(t) => t.kind.as_str(),
+    }
+}
+
+pub fn smart(
+    mut w: World, pid: i32, ids: [i32], x_in: f64, z_in: f64, tid: Option<i32>,
+    form: FormationId = .Line, flags: u8 = 0u8,
+) -> Option<str> {
+    let queue = (flags & 1u8) != 0u8; let dry = (flags & 2u8) != 0u8; let into = (flags & 4u8) != 0u8; let us = own_units(w, pid, ids)
+    if us.len() == 0u64 { return .None }
+    let t_opt: Option<EntityRef> = match tid { .Some(id) => if id != 0i32 { w.get_ref(id) } else { .None }, .None => .None }
+    let x = x_in; let z = z_in; let movers: Vec<u64> = []; let kind: str = "move"; let ashore: i32 = 0i32; let sent: i32 = 0i32
+    for idx in 0..us.len() {
+        let ui = us[idx]; let u_type = w.units[ui].type_id
+        let u_cat = unit_cat(u_type); let u_dom = unit_domain(u_type); let is_v = u_cat == .Villager; let o: Option<Order> = .None
+        if t_opt is .Some(er) && !ref_dead(w, er) {
+            match er {
+                .Resource(ri) => {
+                    let rtype = w.ress[ri].type_id; let rid = w.ress[ri].id
+                    if rtype == .Relic { if u_cat == .Monk && (w.units[ui].relic ?? 0u8) == 0u8 { o = .Some(.Target(TargetOrder { kind: .Relic, id: rid })) } }
+                    else if rtype == .Fish && is_v && !reachable(w, ui, er) { ashore += 1i32; continue }
+                    else if is_v || (rtype == .Fish && u_type == .FishingShip) { if GatherType.from_resource(rtype) is .Some(gt) { o = .Some(.Gather(GatherOrder { id: rid, res: gt })) } }
+                }
+                .Unit(ti) => {
+                    let t_id = w.units[ti].id; let t_type = w.units[ti].type_id; let t_owner = w.units[ti].owner; let t_cat = unit_cat(t_type)
+                    if t_owner == 0i32 || t_cat == .Animal {
+                        if is_v && unit_food_base(t_type) != 0.0 { o = .Some(.Gather(GatherOrder { id: t_id, res: .Carcass })) }
+                        else if can_hit_unit(w, ui, ti) && t_owner != pid { o = .Some(.Attack(AttackOrder { id: t_id })) }
+                    } else if w.foe(pid, t_owner) {
+                        if u_cat == .Monk { o = .Some(.Convert(ConvertOrder { id: t_id, p: 0.0 })) }
+                        else if can_hit_unit(w, ui, ti) { o = .Some(.Attack(AttackOrder { id: t_id })) }
+                    } else {
+                        if unit_cap_base(t_type) != 0.0 && ti != ui && u_dom != .Water && u_dom != .Air { o = .Some(.Target(TargetOrder { kind: .Garrison, id: t_id })) }
+                        else if u_cat == .Monk && w.units[ti].hp < w.units[ti].max { o = .Some(.Target(TargetOrder { kind: .Heal, id: t_id })) }
+                        else if is_v && (t_cat == .Ship || t_cat == .Siege) && w.units[ti].hp < w.units[ti].max { o = .Some(.Target(TargetOrder { kind: .Repair, id: t_id })) }
+                    }
+                }
+                .Building(bi) => {
+                    let b_id = w.blds[bi].id; let b_type = w.blds[bi].type_id; let b_owner = w.blds[bi].owner
+                    if w.foe(pid, b_owner) { if can_hit_bld(w, ui, bi) { o = .Some(.Attack(AttackOrder { id: b_id })) } }
+                    else {
+                        let has_carry = match w.units[ui].carry { .Value(ld) => ld.n != 0.0, _ => false }
+                        let carry_hit = match w.units[ui].carry { .Value(ld) => ld.n != 0.0 && bld_accepts_drop(b_type, ld.k), _ => false }
+                        if is_v && !w.blds[bi].done { o = .Some(.Target(TargetOrder { kind: .Build, id: b_id })) }
+                        else if is_v && b_type == .Farm && b_owner == pid { o = .Some(.Gather(GatherOrder { id: b_id, res: .Farm })) }
+                        else if is_v && carry_hit { o = .Some(.Target(TargetOrder { kind: .Deposit, id: b_id })) }
+                        else if u_type == .FishingShip && b_type == .Dock && has_carry { o = .Some(.Target(TargetOrder { kind: .Deposit, id: b_id })) }
+                        else if (w.units[ui].relic ?? 0u8) != 0u8 && b_type == .Shrine { o = .Some(.Target(TargetOrder { kind: .Garrison, id: b_id })) }
+                        else if is_v && w.blds[bi].hp < w.blds[bi].max { o = .Some(.Target(TargetOrder { kind: .Repair, id: b_id })) }
+                        else if into && bld_garrison(b_type) != 0i32 && u_cat != .Siege && u_dom != .Air && u_dom != .Water { o = .Some(.Target(TargetOrder { kind: .Garrison, id: b_id })) }
+                    }
+                }
+            }
+        }
+        if o is .Some(ord) { sent += 1i32; kind = order_kind_name(ord); if !dry { give(mut w, ui, .Some(move ord), queue) } }
+        else { movers.push(ui) }
+    }
+    if dry { return .Some(if ashore != 0i32 && sent == 0i32 && movers.len() == 0u64 { REFUSED } else { kind }) }
+    if ashore != 0i32 && sent == 0i32 { w.ev.push(.Refused { p: pid, why: TOO_DEEP }); if movers.len() == 0u64 { return .Some(REFUSED) } }
+    if movers.len() > 0u64 {
+        if t_opt is .Some(.Building(bi)) && !w.blds[bi].dead && !bld_walk(w.blds[bi].type_id) {
+            let cx: f64 = 0.0; let cz: f64 = 0.0; let mf = movers.len().to_f64()
+            for mi in 0..movers.len() { cx = cx + w.units[movers[mi]].x / mf; cz = cz + w.units[movers[mi]].z / mf }
+            let tx_f = w.blds[bi].tx.to_f64(); let tz_f = w.blds[bi].tz.to_f64(); let tw_f = w.blds[bi].w.to_f64(); let td_f = w.blds[bi].d.to_f64()
+            let cross = false; let i: i32 = 0i32
+            while i <= 32i32 && !cross {
+                let f = i.to_f64() / 32.0; let px = cx + (x - cx) * f; let pz = cz + (z - cz) * f
+                cross = px > tx_f - 0.3 && px < tx_f + tw_f + 0.3 && pz > tz_f - 0.3 && pz < tz_f + td_f + 0.3; i += 1i32
+            }
+            if cross { x = fmax(tx_f - 0.7, fmin(tx_f + tw_f + 0.7, cx)); z = fmax(tz_f - 0.7, fmin(tz_f + td_f + 0.7, cz)) }
+        }
+        move_group(mut w, movers.view_of(), x, z, .Move, form, queue)
+    }
+    for mi in 0..movers.len() {
+        let ui = movers[mi]
+        if unit_cap_base(w.units[ui].type_id) != 0.0 && cargo_unit(w, ui).len() > 0u64
+            && w.nav.pass(x, z, DOM_LAND, -1i32) && !w.nav.pass(x, z, DOM_WATER, -1i32)
+        { give(mut w, ui, .Some(.Unload(UnloadOrder { x, z })), queue) }
+    }
+    .Some(kind)
+}
+
+// ---- Raids & calling allies (`raid.ts`, `call.ts`) ----
+
+pub const CALL_WAIT: f64 = 40.0
+priv const FRESH: f64 = 10.0
+priv const STRIKE: f64 = 14.0
+priv const YARD: f64 = 12.0
+
+pub struct Raid { pub x: f64, pub z: f64, pub foes: Vec<EntityRef> }
+
+pub fn remember_blow(mut w: World, pid: i32, at: PointF) {
+    let team = w.players[pid.to_u64()].team
+    for qi in 0..w.players.len() {
+        if w.players[qi].id != 0i32 && w.players[qi].id != pid && w.players[qi].team == team {
+            w.players[pid.to_u64()].struck = .Some(Blow { x: at.x, z: at.z, t: w.tick }); return
+        }
+    }
+}
+
+priv fn dangerous(w: World, er: EntityRef) -> bool {
+    match er {
+        .Building(bi) => w.blds[bi].done && bld_has_arrows(w.blds[bi].type_id)
+        .Unit(ui) => { let ut = w.units[ui].type_id; let c = unit_cat(ut); !w.units[ui].dead && w.units[ui].inside == 0i32 && unit_has_atk(ut) && c != .Villager && c != .Animal }
+        .Resource(_) => false
+    }
+}
+
+priv fn at_home(w: World, pid: i32, at: PointF) -> bool {
+    let own: f64 = 1.0e9; let theirs: f64 = 1.0e9
+    for bi in 0..w.blds.len() {
+        let d = hypot(w.blds[bi].x - at.x, w.blds[bi].z - at.z)
+        if !w.foe(w.blds[bi].owner, pid) { own = fmin(own, d) } else if !bld_wall(w.blds[bi].type_id) { theirs = fmin(theirs, d) }
+    }
+    own < YARD || own <= theirs
+}
+
+pub fn raid_on(w: World, pid: i32) -> Option<Raid> {
+    let fresh_ticks = FRESH / DT; let tick_f = w.tick.to_f64(); let struck: Vec<PointF> = []
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].owner == pid && !w.blds[bi].dead && w.blds[bi].last_hit is .Some(lh) && tick_f - lh < fresh_ticks { struck.push(PointF { x: w.blds[bi].x, z: w.blds[bi].z }) }
+    }
+    for ui in 0..w.units.len() {
+        if w.units[ui].owner == pid && !w.units[ui].dead && w.units[ui].inside == 0i32 && w.units[ui].last_hit is .Some(lh) && tick_f - lh < fresh_ticks {
+            struck.push(PointF { x: w.units[ui].x, z: w.units[ui].z })
+        }
+    }
+    let p_u = pid.to_u64()
+    if w.players[p_u].ai is .Some(mind) {
+        if mind.threat is .Some(th) && tick_f - th.t < fresh_ticks { struck.push(PointF { x: th.x, z: th.z }) }
+    } else if w.players[p_u].struck is .Some(bl) && (w.tick - bl.t).to_f64() < fresh_ticks { struck.push(PointF { x: bl.x, z: bl.z }) }
+    if struck.len() == 0u64 { return .None }
+    let foes: Vec<(EntityRef, f64, f64)> = []
+    for ui in 0..w.units.len() {
+        let er = EntityRef.Unit(ui)
+        if w.units[ui].owner != 0i32 && w.foe(w.units[ui].owner, pid) && dangerous(w, er) { foes.push((er, w.units[ui].x, w.units[ui].z)) }
+    }
+    for bi in 0..w.blds.len() {
+        let er = EntityRef.Building(bi)
+        if w.blds[bi].owner != 0i32 && w.foe(w.blds[bi].owner, pid) && dangerous(w, er) { foes.push((er, w.blds[bi].x, w.blds[bi].z)) }
+    }
+    let raid: Option<Raid> = .None; let most: u64 = 0u64
+    for si in 0..struck.len() {
+        let e = struck[si]; let near: Vec<EntityRef> = []
+        for fi in 0..foes.len() { if hypot(foes[fi].1 - e.x, foes[fi].2 - e.z) < STRIKE { near.push(foes[fi].0) } }
+        if near.len() > most && at_home(w, pid, e) { most = near.len(); raid = .Some(Raid { x: e.x, z: e.z, foes: move near }) }
+    }
+    raid
+}
+
+pub fn allies_of(w: World, pid: i32) -> Vec<i32> {
+    let team = w.players[pid.to_u64()].team; let out: Vec<i32> = []
+    for i in 1..w.players.len() { let q = w.players[i]; if q.id != 0i32 && q.id != pid && !q.dead && q.team == team { out.push(q.id) } }
+    out
+}
+
+pub fn call_wait(w: World, pid: i32) -> f64 {
+    let .Some(called) = w.players[pid.to_u64()].called else { return 0.0 }
+    fmax(0.0, fmin(CALL_WAIT, CALL_WAIT - (w.tick - called).to_f64() * DT))
+}
+
+pub fn call_allies(mut w: World, pid: i32, dry: bool) -> Option<str> {
+    let allies = allies_of(w, pid); if allies.len() == 0u64 { return .Some("Unavailable") }
+    let wait = js_to_i32(std.f64.ceil(call_wait(w, pid)))
+    if wait != 0i32 { let suffix = if wait == 1i32 { "" } else { "s" }; return .Some("You can call again in ${wait} second${suffix}.") }
+    let .Some(raid) = raid_on(w, pid) else { return .Some("Nobody is attacking your land.") }
+    if !dry {
+        w.players[pid.to_u64()].called = .Some(w.tick); let answers: Vec<CallAnswer> = []
+        for i in 0..allies.len() { let aid = allies[i]; if w.players[aid.to_u64()].ai is .Some(_) { answers.push(ai_answer_call(mut w, aid, pid, raid)) } }
+        w.ev.push(.Call { p: pid, x: raid.x, z: raid.z, answers })
+    }
+    .None
+}
+
+// ---- Repeat training & saving for age (`repeat.ts`) ----
+
+priv const REPEAT_LOOK: i32 = 10i32
+
+priv fn set_repeat(mut w: World, pid: i32, ids: [i32], u_type: UnitId, on: bool, dry: bool) -> Option<str> {
+    let p_u = pid.to_u64(); let fac = w.players[p_u].faction; let at: Vec<u64> = []
+    for i in 0..ids.len() {
+        if w.bld_idx(ids[i]) is .Some(bi) && w.blds[bi].owner == pid && w.blds[bi].done && unlocked_units(fac, w.blds[bi].type_id).contains(u_type) { at.push(bi) }
+    }
+    if at.len() == 0u64 { return .Some("Unavailable") }
+    let why: Option<str> = if on { unit_ok(w.players[p_u], u_type) } else { .None }
+    if why is .None && !dry {
+        for i in 0..at.len() {
+            let bi = at[i]
+            if on { w.blds[bi].rep = .Some(u_type) } else if w.blds[bi].rep == .Some(u_type) { w.blds[bi].rep = .None }
+            w.blds[bi].due = .None
+        }
+    }
+    why
+}
+
+priv fn set_saving(mut w: World, pid: i32, on: bool, dry: bool) -> Option<str> {
+    let p_u = pid.to_u64(); let id_opt = next_age(w.players[p_u].age)
+    if on { let .Some(id) = id_opt else { return .Some("Unavailable") }; if researching(w, pid, id) { return .Some("Unavailable") } }
+    let why: Option<str> = if on { match id_opt { .Some(id) => tech_ok(w, pid, id), .None => .None } } else { .None }
+    if why is .None && !dry {
+        let pl = std.mem.replace(mut w.players[p_u].plan, .None) ?? Plan {}
+        pl.save = on; plan_told_delete(mut pl, "ready"); w.players[p_u].plan = .Some(move pl)
+    }
+    why
+}
+
+pub fn train_again(mut w: World, pid: i32) {
+    let p_u = pid.to_u64()
+    if w.players[p_u].ai is .Some(_) || (w.tick + pid) % REPEAT_LOOK != 0i32 { return }
+    let left = w.players[p_u].res
+    let saving = match w.players[p_u].plan { .Some(pl) => pl.save, .None => false }
+    if saving && next_age(w.players[p_u].age) is .Some(nid) {
+        let price = t_cost(w.players[p_u], nid)
+        let ready_told = match w.players[p_u].plan { .Some(pl) => (plan_told_get(pl, "ready") ?? 0i32) != 0i32, .None => false }
+        if can_pay(w.players[p_u], price) && !ready_told {
+            if std.mem.replace(mut w.players[p_u].plan, .None) is .Some(pl) { plan_told_set(mut pl, "ready", 1i32); w.players[p_u].plan = .Some(move pl) }
+            w.ev.push(.Hint { p: pid, what: .Ready, k: .None })
+        }
+        if price.has_f { left.f -= price.f }; if price.has_w { left.w -= price.w }; if price.has_g { left.g -= price.g }; if price.has_s { left.s -= price.s }
+    }
+    let waiting: Vec<(i32, i32)> = []; let coming: i32 = 0i32
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead || w.blds[bi].owner != pid { continue }
+        for qi in 0..w.blds[bi].q.len() { if w.blds[bi].q[qi] is .Unit { id, .. } { coming += unit_pop(id).to_i32() } }
+        if w.blds[bi].rep is .Some(_) && w.blds[bi].done && w.blds[bi].q.len() == 0u64 {
+            let due_v = w.blds[bi].due ?? w.tick; w.blds[bi].due = .Some(due_v); waiting.push((due_v, w.blds[bi].id))
+        }
+    }
+    for i in 1..waiting.len() {
+        let key = waiting[i]; let j = i
+        while j > 0u64 && (key.0 < waiting[j - 1u64].0 || (key.0 == waiting[j - 1u64].0 && key.1 < waiting[j - 1u64].1)) { waiting[j] = waiting[j - 1u64]; j -= 1u64 }
+        waiting[j] = key
+    }
+    let pop_cap = w.cfg.pop_cap ?? 200i32
+    for wi in 0..waiting.len() {
+        let bid = waiting[wi].1; let .Some(bi) = w.bld_idx(bid) else { continue }
+        let .Some(u_type) = w.blds[bi].rep else { continue }; let u_pop = unit_pop(u_type).to_i32()
+        if w.players[p_u].pop + coming + u_pop > w.players[p_u].cap { if w.players[p_u].cap < pop_cap { hint(mut w, pid, .Houses) }; continue }
+        let cost = w.players[p_u].us[u_type.index()].cost
+        let pays = (!cost.has_f || left.f >= cost.f) && (!cost.has_w || left.w >= cost.w) && (!cost.has_g || left.g >= cost.g) && (!cost.has_s || left.s >= cost.s)
+        if cost.has_f { left.f -= cost.f }; if cost.has_w { left.w -= cost.w }; if cost.has_g { left.g -= cost.g }; if cost.has_s { left.s -= cost.s }
+        if pays && train(mut w, pid, bid, u_type) is .None { coming += u_pop; if w.bld_idx(bid) is .Some(bi2) { w.blds[bi2].due = .None } }
+    }
+}

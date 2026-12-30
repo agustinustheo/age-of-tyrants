@@ -1,0 +1,491 @@
+/// The program: its window, the loop that plays and draws, and everything the game asks this computer for.
+namespace tyrants.client
+
+const USAGE: str = """
+Age of Tyrants
+
+  --load FILE         open a saved battle
+  --server ADDRESS    the server for playing with friends
+  --host              open a room there, --join CODE goes into one, and --watch-room CODE only watches
+  --home FOLDER       where saved battles and settings are kept
+  --mute              no sound
+  --size W,H          the size of the window
+
+  --picture FILE.png  draw one picture and stop. These say of what:
+    --screen NAME     title, setup, watch-setup, saves, friends, menu, help, tree, save, unsaved, lost, end for one that is left running, or field for the bare battlefield
+    --ticks N         play so many ticks first
+    --look X,Z,ZOOM   where the camera is, --me N whose battle it is, --select 1,2,3 who is selected, --reveal lifts the fog
+    --do 'STEP; STEP' what the player does before that: move X,Y, down X,Y, up X,Y, click X,Y, right X,Y, press NAME of a button, key KeyQ, text WORDS or wait SECONDS
+    --scale K         pixels for each point
+"""
+/// What the command line says.
+pub struct Asked {
+    pub load: str = "", pub server: str = "", pub host: bool = false, pub join: str = "", pub watch: str = "", pub home: str = "", pub mute: bool = false, pub size: Vec<f64> = [
+        1280.0, 800.0
+    ], pub help: bool = false, pub wrong: str = ""
+    pub picture: str = "", pub screen: str = "", pub ticks: u64 = 0, pub look: Vec<f64> = [], pub me: i32 = 1, pub select: Vec<f64> = [],
+    pub reveal: bool = false, pub steps: str = "", pub scale: f64 = 1.0
+}
+priv fn numbers_of(s: str) -> Vec<f64> { let o: Vec<f64> = []; for q in s.split(",") { o.push(std.num.parse_f64(q) ?? 0.0) }; o }
+pub fn read_args(args: [str]) -> Asked {
+    let o = Asked {}; let i: u64 = 0
+    while i < args.len() {
+        let k = args[i]; i += 1
+        match k {
+            "--host" => { o.host = true; continue }
+            "--mute" => { o.mute = true; continue }
+            "--reveal" => { o.reveal = true; continue }
+            "--help" | "-h" => { o.help = true; continue }
+            _ => {}
+        }
+        if i >= args.len() { o.wrong = k.clone(); return o }; let v = args[i].clone(); i += 1; let n = std.num.parse_f64(v) ?? 0.0
+        match k {
+            "--load" => o.load = v
+            "--server" => o.server = v
+            "--join" => o.join = v
+            "--watch-room" => o.watch = v
+            "--home" => o.home = v
+            "--size" => o.size = numbers_of(v)
+            "--picture" => o.picture = v
+            "--screen" => o.screen = v
+            "--ticks" => o.ticks = n.to_u64()
+            "--look" => o.look = numbers_of(v)
+            "--me" => o.me = n.to_i32()
+            "--select" => o.select = numbers_of(v)
+            "--do" => o.steps = v
+            "--scale" => o.scale = std.f64.clamp(n, 1.0, 3.0)
+            _ => { o.wrong = k.clone(); return o }
+        }
+    }
+    if o.size.len() != 2 || o.size[0] < 640.0 || o.size[1] < 420.0 { o.size = [1280.0, 800.0] }; o
+}
+
+/// What is drawn: pieces, and the steps in which they go on the screen.
+priv struct Drawing { bits: Vec<f32> = [], steps: Vec<i32> = [] }
+priv fn Drawing.take(mut l: Drawing, t: Paint) { l.bits.clear(); l.bits.append_copy(t.bits); l.steps.clear(); l.steps.append_copy(t.steps) }
+pub struct App {
+    pub g: Game, pub p: Page, pub t: Paint, pub s: Sound, pub h: Hands = Hands {}, root: str, home: str, grain: i32, html: str = "", page: Drawing = Drawing {},
+    map: Drawing = Drawing {}, whole: Drawing = Drawing {}
+    /// The page may say something else now, it has to be painted again, and the picture on the screen is not the last one.
+    pub stale: bool = true, pub old: bool = true, pub fresh: bool = false, due: f64 = 0.0, was: Place = .Room, box: Dialog = .None, land: str = "",
+    cursor: str = "", ready: Option<(str, Opened)> = .None, pub quits: bool = false
+}
+/// Opens everything but the window. It says why when that does not work.
+pub fn App.open(o: Asked) -> std.Result<App, str> needs { std.sys.Env, std.sys.Fs, std.sys.Clock, TyrantsGfx, TyrantsText, TyrantsWindow } {
+    let .Some(root) = find_assets_dir() else { return .Err("The pictures and sounds are missing. Set TYRANTS_ASSETS to the folder packages/assets.") }
+    let s = match move Studio.open() { .Ok(s) => s, .Err(why) => return .Err(why) }
+    let v = match move View.new(move s, o.size[0], o.size[1]) { .Ok(v) => v, .Err(why) => return .Err(why) }
+    let home = if o.home.len() > 0 { o.home.clone() } else { home_dir() }
+    let ms = std.sys.Clock.wall().ns.to_f64() / 1e6
+    let set = read_settings(read_file(std.path.join(home, "settings.json")) ?? "", ms)
+    let seed = (ms % 2147483000.0).to_i32()
+    let g = Game.new(move v, move set, seed)
+    g.epoch = ms
+    g.saves.open(home)
+    if o.server.len() > 0 { g.net.server = o.server.clone() }
+    let sound = Sound { root: root.clone(), fx: g.set.fx, music: g.set.music, r: tyrants.sim.Rng.new(seed) }
+    let p = Page { w: o.size[0], h: o.size[1], scale: o.scale }
+    p.sheets.add(text_file(0))
+    let t = Paint { scale: o.scale }
+    t.with_logo(text_file(1))
+    let stone = paint_grain()
+    let grain = TyrantsGfx.texture(stone.view_of(), 192, 192, 1)
+    .Ok(App { g: move g, p: move p, t: move t, s: move sound, root, home, grain })
+}
+/// The window has this size now, in points, and so many pixels for each of them.
+pub fn App.fit(mut a: App, w: f64, h: f64, scale: f64) needs { TyrantsText } {
+    if a.p.w == w && a.p.h == h && a.t.scale == scale { return }
+    a.t.rescale(scale); a.p.resize(w, h, scale); a.g.v.cam.w = w; a.g.v.cam.h = h; aim_camera(mut a.g.v.cam); a.stale = true; a.old = true
+}
+
+// ---- one picture
+
+/// Plays on by dt seconds: friends, the battle, sound, and what the game asks for.
+pub fn App.tick(mut a: App, dt: f64) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, TyrantsWindow, TyrantsSound,
+    TyrantsGfx, TyrantsText, TyrantsSheet
+} {
+    if a.g.net.m.is_some() { a.g.beat() } else if a.g.place == .Friends { a.g.seek() }
+    if a.g.place != a.was { a.was = a.g.place; a.stale = true; a.h.at = ""; if a.was == .Title { a.g.check_seat() } }
+    a.g.frame(dt)
+    let more: u64 = 0
+    while a.g.wishes.len() > 0 && more < 9 { for w in move std.mem.take(mut a.g.wishes) { a.grant(move w); a.stale = true }; more += 1 }
+    for n in move std.mem.take(mut a.g.noises) { a.s.play(n.name, n.pan, n.after, a.g.now) }
+    let on: f64 = if a.s.silent { 0.0 } else { 1.0 }
+    a.s.fx = a.g.set.fx * on
+    if a.s.music != a.g.set.music * on { a.s.set_music(a.g.set.music * on) }
+    a.s.scene(a.g.scene)
+    a.s.heat += a.g.heat
+    a.g.heat = 0.0
+    a.s.conduct(a.g.now)
+    if a.stale || a.h.moved || a.g.now >= a.due { a.refresh() } else if a.old || a.t.moving { a.paint_page() }
+}
+/// Writes the page anew, and paints it when it says something else.
+pub fn App.refresh(mut a: App) needs { std.sys.Fs, TyrantsWindow, TyrantsGfx, TyrantsText, TyrantsSheet } {
+    let live = a.g.battle(); a.stale = false; a.h.moved = false; a.due = a.g.now + 0.12; if live { a.g.tidy(); if !a.g.is_show { a.g.count_workers() } }
+    let c = a.g.theme(); if a.p.cloth != c.0 || a.p.stone != c.1 { a.p.cloth = c.0; a.p.stone = c.1; a.p.forget(); a.html = "" }
+    for _k in 0..3u64 { // what is under the pointer may change what the page says
+        let html = a.g.body()
+        if html != a.html { a.p.show(html); a.html = html; a.old = true; a.begin_dialog() }
+        if a.old { a.paint_page() }
+        if !a.point() { break }
+    }
+    if a.old { a.paint_page() }; if live { a.paint_map() }
+}
+/// The button that Enter presses in a dialog that has just opened.
+priv fn App.begin_dialog(mut a: App) {
+    if a.box == a.g.dialog { return }
+    a.box = a.g.dialog
+    a.h.at = ""
+    let all = a.p.buttons()
+    for n in all { if a.p.within(n, "[data-end]") && a.p.nodes[n].has_class("go") { a.h.at = a.p.sign(n); return } }
+    if a.box != .None && all.len() > 0 { a.h.at = a.p.sign(all[0]) }
+}
+/// Looks at what is under the pointer. True when the page has to say something else because of it.
+priv fn App.point(mut a: App) -> bool needs { TyrantsText } {
+    let at = a.p.hit(a.g.p.x, a.g.p.y) ?? 0; if !a.g.p.edge { at = 0 }; let over: Vec<u64> = []; let i = at; while i != 0 { over.push(i); i = a.p.nodes[i].up }
+    if over != a.p.hover { a.p.hover = over; a.p.arrange(); a.old = true }
+    a.g.p.inside = a.g.battle() && a.g.dialog == .None && a.p.within(at, "#gl"); let was = a.g.chart_at.w; a.g.chart_at.w = 0.0
+    for n in 0..a.p.nodes.len() { if a.p.nodes[n].has_class("chart") { let q = a.p.nodes[n]; a.g.chart_at = Area { x: q.x, y: q.y, w: q.w, h: q.h } } }
+    let more = was <= 0.0 && a.g.chart_at.w > 0.0
+    if a.p.within(at, ".tt") && a.p.said(at, "data-tip") is .Some(k) {
+        let d = a.p.said(at, "data-d") ?? ""; if a.g.about.0 != k { more = true; a.g.about = (k, d) }
+    }
+    let tip = if a.h.quiet || at == 0 { "" } else { a.g.tip_for(a.p, at) }; if tip != a.g.tip { a.g.tip = tip; more = true }; more
+}
+priv fn App.paint_page(mut a: App) needs { std.sys.Fs, TyrantsGfx, TyrantsText, TyrantsSheet } {
+    a.p.now = a.g.now; a.p.paint(mut a.t); if a.t.wanted.len() > 0 { let all = a.t.wanted.clone(); for k in all { a.fetch(k) }; a.p.paint(mut a.t) }
+    for n in 0..a.p.nodes.len() {
+        if a.p.nodes[n].attr("data-focus").is_some() || (a.h.keys && a.h.at.len() > 0 && a.g.field == .None && a.p.nodes[n].shown && a.p.sign(n) == a.h.at) {
+            let q = a.p.nodes[n]
+            let e = 4.0 * a.t.scale
+            let o = 2.0 * a.t.scale
+            let r = a.t.whole(q.x, q.y, q.w, q.h)
+            a.t.frame(Area { x: r.x - e, y: r.y - e, w: r.w + 2.0 * e, h: r.h + 2.0 * e }, [o, o, o, o], CHALK)
+        }
+    }
+    a.page.take(a.t); a.old = false; a.fresh = true
+}
+priv fn App.paint_map(mut a: App) needs { TyrantsGfx } {
+    for n in 0..a.p.nodes.len() {
+        if a.p.nodes[n].id == "mini" && a.p.nodes[n].shown {
+            let q = a.p.nodes[n]
+            let at = a.t.whole(q.x, q.y, q.w, q.h)
+            let wide = q.w
+            a.t.begin(a.p.w, a.p.h)
+            a.g.draw_map(mut a.t, at, wide, if a.p.styles[q.style].drop is .Some(d) { d.blur * a.t.scale } else { 0.0 })
+            a.map.take(a.t)
+            a.fresh = true
+            return
+        }
+    }
+    a.map.steps.clear()
+}
+/// Puts what lies over the battlefield, the page and the small map together, and shows them.
+pub fn App.draw(mut a: App) needs { std.sys.Fs, TyrantsGfx, TyrantsText, TyrantsSheet } {
+    let live = a.g.battle()
+    a.t.begin(a.p.w, a.p.h)
+    if live { a.g.draw_over(mut a.t); if a.t.anew { a.paint_page(); a.t.begin(a.p.w, a.p.h); a.g.draw_over(mut a.t) } }
+    a.whole.take(a.t)
+    let one = (a.whole.bits.len() / 24).to_i32()
+    a.whole.bits.append_copy(a.page.bits)
+    let two = (a.whole.bits.len() / 24).to_i32()
+    a.whole.bits.append_copy(a.map.bits)
+    let i: u64 = 0
+    while i < a.page.steps.len() {
+        if a.page.steps[i] == 3 {
+            if live { a.lay(a.map.steps.clone(), two) }
+        } else {
+            a.lay([a.page.steps[i], a.page.steps[i + 1], a.page.steps[i + 2], a.page.steps[i + 3]], one)
+        }
+        i += 4
+    }
+    TyrantsGfx.show(
+        std.f64.round(a.p.w * a.t.scale).to_i32(), std.f64.round(a.p.h * a.t.scale).to_i32(), if live { 1 } else { 0 }, a.whole.bits.view_of(),
+        a.whole.steps.view_of(), a.grain
+    )
+    a.fresh = false
+}
+priv fn App.lay(mut a: App, steps: Vec<i32>, from: i32) { for i in 0..steps.len() { a.whole.steps.push(if i % 4 == 1 { steps[i] + from } else { steps[i] }) } }
+/// The pointer over what it is on.
+priv fn App.show_cursor(mut a: App) needs { TyrantsWindow } {
+    let at = a.p.hit(a.g.p.x, a.g.p.y) ?? 0; let name = "default"
+    if a.p.within(at, "#gl") || a.g.p.drag.is_some() {
+        if a.g.battle() && a.g.dialog == .None { name = a.g.cursor.clone() }
+    } else if a.p.within(at, "#mini") {
+        name = "crosshair"
+    } else if a.p.button_at(at) is .Some(b) {
+        let q = a.p.nodes[b]
+        name = if q.attr("data-field").is_some() {
+            "text"
+        } else if q.attr("disabled").is_some() || q.tag != "button" && q.tag != "a" { "default" } else {
+            "pointer"
+        }
+    }
+    if name != a.cursor { TyrantsWindow.cursor(std.bytes.of_str(name).view_of(), std.bytes.of_str(cursor_lines(name)).view_of()); a.cursor = name }
+}
+
+// ---- pictures on the page
+
+/// Gets a picture the page asks for: a model, a painting, a saved battle or a map. One that is not there stays empty.
+priv fn App.fetch(mut a: App, src: str) needs { std.sys.Fs, TyrantsGfx, TyrantsSheet } {
+    let q = src.split(":"); let k = if q.len() > 1 { q[1].clone() } else { "" }; let pic: Option<Pic> = .None
+    match q[0] {
+        "model" => {
+            let m = k.split("|")
+            if a.g.v.s.take(m[0], m[1]) is .Some(px) { pic = .Some(Pic { id: TyrantsGfx.texture(px.view_of(), 128, 128, 3), w: 128.0, h: 128.0 }) }
+        }
+        "art" => pic = load_pic((std.sys.Fs.read(art_path(a.root, k)) ?? []).view_of())
+        "save" => pic = load_pic((std.sys.Fs.read(a.g.saves.path(k.split("|")[0], "png")) ?? []).view_of())
+        "land" => {
+            if a.t.pics.remove(a.land) is .Some(old) { TyrantsGfx.drop_texture(old.id) }
+            a.land = src.clone()
+            let m = k.split(",")
+            let n = (std.num.parse_i64(m[2]) ?? 2).to_i32()
+            let seed = (std.num.parse_i64(m[3]) ?? 1).to_i32()
+            let px = preview(tyrants.sim.MapId.from_str(m[0]) ?? .Plains, tyrants.sim.MapSizeId.from_str(m[1]) ?? .Standard, n, seed, m[4..])
+            pic = .Some(Pic { id: TyrantsGfx.texture(px.view_of(), 600, 300, 3), w: 600.0, h: 300.0 })
+        }
+        _ => {}
+    }
+    a.t.pics.insert(src.clone(), pic ?? Pic { id: TyrantsGfx.texture([0u8, 0u8, 0u8, 0u8], 1, 1, 1), w: 1.0, h: 1.0 })
+}
+
+// ---- what the game asks for
+
+priv fn App.grant(mut a: App, move w: Wish) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, TyrantsWindow, TyrantsGfx, TyrantsSheet
+} {
+    let ms = a.g.ms()
+    match move w {
+        .Quit => a.quits = true
+        .Full => TyrantsWindow.full()
+        .Link(s) => TyrantsWindow.link(std.bytes.of_str(s).view_of())
+        .Copy(s) => TyrantsWindow.copy(std.bytes.of_str(s).view_of())
+        .Keep => {
+            let _ = try {
+                std.sys.Fs.make_dir_all(a.home)?
+                std.sys.Fs.write_atomic(std.path.join(a.home, "settings.json"), std.bytes.of_str(a.g.set.save()).view_of())?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+            }
+        }
+        .Auto { apart } => {
+            let ok = a.save_by_itself(apart); if a.g.leaving.is_some() { if ok || !a.g.running() { a.g.go_on() } else { a.g.shut(); a.g.swap(.Unsaved) } }
+        }
+        .Hand(name) => if a.g.running() {
+            let now = a.snapshot()
+            let id = a.g.new_id()
+            if a.g.saves.by_hand(now, name, id, ms) is .Some(n) { a.g.shut(); a.g.tell("Saved as “${n}”.") } else { a.g.note = trouble("blocked") }
+        }
+        .File { id, name } => {
+            let text: Option<str> = if id.len() > 0 { a.g.saves.read(id) } else if a.g.running() { .Some(a.snapshot().text) } else { .None }
+            let when = if a.g.saves.find(id) is .Some(i) { i.when } else { ms }
+            let title = if name.len() > 0 { name.clone() } else { place_name(describe(a.g.w, a.g.me)) }
+            if text is .Some(t) {
+                let to = pick_file(file_name(title))
+                if to.len() > 0 && !(try { std.sys.Fs.write(to, std.bytes.of_str(file_text(title, when, t)))?; true } catch { std.sys.IoError { .. } => false }) {
+                    a.g.saves.says(trouble("blocked"), true); a.g.note = trouble("blocked")
+                }
+            } else {
+                a.g.saves.says(trouble("gone"), true)
+            }
+        }
+        .Load(id) => a.load(id), .Rename { id, name } => a.g.saves.rename(id, name), .Delete(id) => a.g.saves.remove(id), .Finish(id) => a.g.saves.finish(id)
+        .Bring => {
+            let from = pick_file("")
+            if from.len() > 0 {
+                let text = std.sys.Fs.read_text(from) ?? ""; let id = a.g.new_id(); let battle = a.g.new_id(); a.g.saves.bring(text, id, battle, ms)
+            }
+        }
+        .Seek => a.g.seek(), .Enter(v) => a.g.enter(move v), .Leave => a.g.leave_friends(), .Again => a.g.again()
+    }
+}
+/// Asks where a file is, or with a name where it should go. "" when the player thinks better of it.
+priv fn pick_file(name: str) -> str needs { TyrantsWindow } {
+    let o: Vec<u8> = Vec.filled(4096, 0u8)
+    let n = TyrantsWindow.file(std.bytes.of_str(name).view_of(), mut o)
+    if n > 4096 { return "" }
+    o.truncate(n)
+    std.text.from_utf8(o) ?? ""
+}
+/// The running battle at this moment, as `World.save_json` writes it, with where the camera is and what a watched one keeps of its show.
+priv fn App.snapshot(mut a: App) -> Snapshot needs { TyrantsGfx } {
+    let g = a.g
+    let text = g.w.save_json()
+    text = text[0..text.len() - 1].clone()
+    text.push(",\"when\":${std.f64.round(g.ms())},\"cam\":[${g.v.cam.tx},${g.v.cam.tz}]${if g.is_show { ",\"show\":${g.show.save()}" } else { "" }}}")
+    let w = g.v.cam.w.to_u64()
+    let h = g.v.cam.h.to_u64()
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    let _ = TyrantsGfx.read(-1, 0, 0, w.to_i32(), h.to_i32(), mut px)
+    Snapshot { battle: g.id.clone(), text, about: describe(g.w, g.me), picture: screen_picture(px.view_of(), w, h) }
+}
+/// The save the game makes every now and then. The player hears once a battle that it does not work.
+priv fn App.save_by_itself(mut a: App, apart: bool) -> bool needs { std.sys.Fs, TyrantsWindow, TyrantsGfx, TyrantsSheet } {
+    if !a.g.running() { return false }
+    let now = a.snapshot()
+    let id = a.g.new_id()
+    let ms = a.g.ms()
+    if a.g.saves.by_itself(now, apart, id, ms) { return true }
+    if a.g.warned != a.g.id { a.g.warned = a.g.id.clone(); a.g.tell("This battle is not being saved. ${trouble("blocked")}", true) }; false
+}
+/// Opens a saved battle. It is read before the running one is saved, which may replace it.
+priv fn App.load(mut a: App, id: str) needs { std.sys.Fs, TyrantsWindow, TyrantsGfx, TyrantsSheet } {
+    let was = move std.mem.replace(mut a.ready, .None)
+    let o: std.Result<Opened, str> = match move was { .Some(q) => if q.0 == id { .Ok(q.1) } else { a.g.saves.load(id) }, .None => a.g.saves.load(id) }
+    a.g.busy = ""
+    match move o {
+        .Err(why) => { a.g.note = trouble(why); a.g.saves.says(trouble(why), true) }
+        .Ok(q) => if a.g.running() { a.ready = .Some((id.clone(), move q)); a.g.leave(.Load(id.clone())) } else { a.start_saved(move q) }
+    }
+}
+priv fn App.start_saved(mut a: App, move o: Opened) needs { TyrantsGfx } {
+    let cam = o.cam; let film = o.show.clone(); a.g.me = 1; a.g.begin(move o.w, true, o.battle, 0.0, film)
+    if !a.g.is_show && cam is .Some(c) && c.0 >= 0.0 && c.1 >= 0.0 && c.0 < a.g.w.n.to_f64() && c.1 < a.g.w.n.to_f64() && a.g.w.players[a.g.me.to_u64()].exp[c.1.to_u64() * a.g.w.n.to_u64() + c.0.to_u64()] != 0 {
+        a.g.look_at(c.0, c.1)
+    }
+}
+
+// ---- the window, or one picture
+
+priv fn App.run(mut a: App) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, TyrantsWindow, TyrantsSound,
+    TyrantsGfx, TyrantsText, TyrantsSheet
+} {
+    let t0 = std.sys.Clock.now(); let last = t0; let hidden = false
+    while !a.quits {
+        let s: [f64; 4] = [0.0; 4]
+        TyrantsWindow.size(mut s)
+        a.fit(std.f64.floor(s[0]), std.f64.floor(s[1]), s[2])
+        while next_input() is .Some(i) { a.hear(i) }
+        let t = std.sys.Clock.now(); let dt = std.f64.min(0.1, (t - last).to_f64() / 1e9); last = t; a.g.now = (t - t0).to_f64() / 1e9
+        if s[3] == 0.0 {
+            if !hidden { hidden = true; let _ = a.save_by_itself(false) }
+            if a.g.net.m.is_some() { a.g.beat() }
+            std.sys.Clock.sleep(std.time.millis(30))
+            continue
+        }
+        hidden = false; a.tick(dt); a.show_cursor(); if a.g.battle() || a.fresh { a.draw() } else { std.sys.Clock.sleep(std.time.millis(8)) }
+    }
+    let _ = a.save_by_itself(false); a.g.leave_friends()
+}
+pub fn close_app(move a: App) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move a.g.net.link is .Some(l) { tyrants.net.close_ws_link(move l, 500) }
+}
+/// Brings the game to the screen that the options name.
+pub fn App.arrange(mut a: App, o: Asked) -> str needs { std.sys.Fs, TyrantsGfx } {
+    let still = o.picture.len() > 0; if still { a.g.v.dice = 0; a.g.set.play.seed = 7 } // the same picture every time
+    if o.load.len() > 0 {
+        let .Some(text) = read_file(o.load) else { return "Cannot read ${o.load}." }
+        let id = a.g.new_id()
+        let f = match read_battle_file(text) { .Ok(f) => f.0.clone(), .Err(why) => return trouble(why) }
+        match move open_battle(f, id) { .Err(why) => return trouble(why), .Ok(q) => a.start_saved(move q) }
+        let bare = o.screen == "field"
+        a.g.v.reveal = o.reveal || (a.g.is_show && !bare)
+        if o.me > 0 && (bare || !a.g.is_show) { a.g.me = o.me; a.g.v.start(a.g.w, o.me) }
+        for _i in 0..o.ticks { a.g.w.step() }
+        if a.g.is_show && o.ticks > 0 { a.g.fresh_show() }
+        for q in o.select { if q > 0.0 { a.g.sel.push(q.to_i32()) } }
+        if o.look.len() == 3 { a.g.v.cam.tx = o.look[0]; a.g.v.cam.tz = o.look[1]; a.g.v.cam.zoom = o.look[2]; aim_camera(mut a.g.v.cam) }
+        if still { a.g.no_advice = false }
+    }
+    match o.screen {
+        "setup" | "watch-setup" => { a.g.go(.Setup); a.g.to_watch = o.screen == "watch-setup" }
+        "saves" => if a.g.battle() { a.g.swap(.Saves) } else { a.g.go(.Saves) }
+        "friends" => a.g.find()
+        "menu" => a.g.swap(.Menu)
+        "help" => a.g.swap(.Help)
+        "tree" => a.g.swap(.Tree)
+        "save" => a.g.swap(.Save)
+        "unsaved" => a.g.swap(.Unsaved)
+        "lost" => a.g.finish(Ending { won: false, why: .Some(.Town) })
+        _ => {}
+    }
+    if o.host {
+        a.g.wishes.push(.Enter(Visit { code: "" }))
+    } else if o.join.len() > 0 {
+        a.g.join(o.join)
+    } else if o.watch.len() > 0 {
+        if tyrants.net.read_code(o.watch) is .Some(code) { a.g.wishes.push(.Enter(Visit { code, watch: true })) }
+    }
+    ""
+}
+/// Draws one picture into a file: the whole window, or with "field" only the battlefield, with dice that always show the middle.
+priv fn App.picture(mut a: App, o: Asked) -> str needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, TyrantsWindow, TyrantsSound,
+    TyrantsGfx, TyrantsText, TyrantsSheet
+} {
+    let w = o.size[0]; let h = o.size[1]
+    if o.screen == "field" {
+        // the sharper pictures come one a frame
+        let e = Extras { sel: a.g.sel.clone() }
+        a.g.v.frame(a.g.w, 1.0, 0.0, 0.0, e)
+        let i: f64 = 1.0
+        while a.g.v.cam.zoom > 1.3 && i < 60.0 { a.g.v.frame(a.g.w, 1.0, 0.0, i / 60.0, e); i += 1.0 }
+        return save_picture(o.picture, -1, w, h)
+    }
+    if a.g.place == .Playing && o.screen != "end" { a.g.place = .Paused }; for i in 0..12u64 { a.g.now = i.to_f64() * 0.02; a.stale = true; a.tick(0.0) }
+    for s in o.steps.split(";") { a.act(s) }; a.draw(); let bad = save_picture(o.picture, -2, w * o.scale, h * o.scale); a.g.leave_friends(); bad
+}
+/// One step of what a player does, as `--do` says it.
+pub fn App.act(mut a: App, step: str) needs {
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Stdio, http.HostLookup, TyrantsWindow, TyrantsSound,
+    TyrantsGfx, TyrantsText, TyrantsSheet
+} {
+    let q = split_spaces(step)
+    if q.len() < 2 { return }
+    let at = numbers_of(q[1])
+    let i = Input {
+        act: .Move, x: at[0], y: if at.len() > 1 { at[1] } else { 0.0 }, button: if q[0] == "right" { 2 } else { 0 },
+        mods: Mods { shift: false, ctrl: false, alt: false, meta: false }, dx: 0.0, dy: 0.0, n: 1, fine: false, text: q[1].clone()
+    }
+    let acts: Vec<Act> = match q[0] {
+        "down" => [.Move, .Down]
+        "up" => [.Move, .Up]
+        "click" | "right" => [.Move, .Down, .Up]
+        "key" => [.Key, .KeyUp]
+        "text" => [.Text]
+        "wait" | "press" => []
+        _ => [.Move]
+    }
+    if q[0] == "press" {
+        a.stale = true; a.tick(0.0)
+        for n in 0..a.p.nodes.len() {
+            let b = a.p.nodes[n]; let name = b.attr("data-n") ?? b.attr("data-a") ?? b.attr("data-save") ?? ""
+            if b.shown && b.attr("disabled").is_none() && name == q[1] { i.x = b.x + b.w / 2.0; i.y = b.y + b.h / 2.0; acts = [.Move, .Down, .Up]; break }
+        }
+    }
+    for k in acts { let one = i.clone(); one.act = k; if k is .Key | .KeyUp { one.n = 0 }; a.hear(one); a.tick(0.0) }
+    if q[0] == "wait" { for _k in 0..(at[0] * 30.0).to_u64() { a.g.now += 1.0 / 30.0; a.tick(1.0 / 30.0); if a.g.net.m.is_some() { std.sys.Clock.sleep(std.time.millis(33)) } } }
+}
+priv fn save_picture(to: str, from: i32, w: f64, h: f64) -> str needs { std.sys.Fs, TyrantsGfx, TyrantsSheet } {
+    let px: Vec<u8> = Vec.filled((w * h * 4.0).to_u64(), 0u8)
+    if TyrantsGfx.read(from, 0, 0, w.to_i32(), h.to_i32(), mut px) == 0 { return "Nothing was drawn." }
+    for i in 0..px.len() / 4 { px[i * 4 + 3] = 255 }
+    if write_png(to, px.view_of(), w.to_u32(), h.to_u32()) { "" } else { "Cannot write ${to}." }
+}
+/// Writes a picture of `w` by `h` pixels.
+pub fn write_png(path: str, px: [u8], w: u32, h: u32) -> bool needs { std.sys.Fs, TyrantsSheet } {
+    let png: Vec<u8> = Vec.filled(px.len() + 4096, 0u8)
+    png.truncate(TyrantsSheet.png(px, w.to_i32(), h.to_i32(), mut png))
+    try { std.sys.Fs.write(path, png)?; true } catch { std.sys.IoError { .. } => false }
+}
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Stdio } {
+    provide { http.DnsLookup, TyrantsWindow, TyrantsSound, TyrantsGfx, TyrantsText, TyrantsSheet } {
+        let o = read_args(std.os.args().view_of())
+        if o.help { std.sys.Stdio.eprintln(USAGE); return 0 }
+        if o.wrong.len() > 0 { std.sys.Stdio.eprintln("What is ${o.wrong}?\n${USAGE}"); return 2 }
+        let a = match move App.open(o) { .Ok(a) => a, .Err(why) => { std.sys.Stdio.eprintln(why); return 1 } }; a.s.silent = o.mute || o.picture.len() > 0
+        let bad = if o.picture.len() == 0 && TyrantsWindow.open(o.size[0].to_i32(), o.size[1].to_i32()) == 0 {
+            "The window did not open."
+        } else {
+            a.arrange(o)
+        }
+        if bad.len() == 0 { if o.picture.len() > 0 { bad = a.picture(o) } else { a.run() } }
+        close_app(move a)
+        if bad.len() > 0 { std.sys.Stdio.eprintln(bad); return 1 }
+        0
+    }
+}

@@ -1,0 +1,549 @@
+/// Playing with friends: the way to the server, the room this player is in, and the match while it runs.
+/// The screens and their words are those of `apps/web/src/online`.
+namespace tyrants.client
+
+/// A room to go to: `code` is "" for a new one. `back` is when this player already has the seat there.
+pub struct Visit { pub code: str, pub watch: bool = false, pub back: bool = false }
+/// `look` is None while nobody has answered yet. Everything a panel or an order asks for is copied out of the match after each beat.
+pub struct Net {
+    pub on: bool = false, pub watches: bool = false, pub host: bool = false, pub paused: str = "", pub halt: bool = false, pub alpha: f64 = 1.0,
+    pub called: f64 = -99.0, pub behind: f64 = 0.0, pub wants_start: bool = false
+    pub server: str = "https://ageoftyrants.mitrateklabs.com", pub m: Option<tyrants.net.Match> = .None, link: Option<tyrants.net.WsSocketLink> = .None,
+    spare: Option<tyrants.sim.World> = .None, rooms: Option<Vec<tyrants.net.OpenRoom>> = .None
+    found: bool = false, failed: bool = false, full: bool = false, look_at: f64 = 0.0, asked: Option<Visit> = .None, code: str = "", note: str = "", note_t: f64 = -1.0, since: f64 = 0.0, key: str = "", ended: str = "", copied: bool = false, kept: str = "", kept_t: f64 = 0.0, ad: str = "", got: f64 = -1.0, was_up: bool = true, wait: str = ""
+}
+/// Milliseconds the server may take to answer, seconds after which a host who says nothing is not going to, and seconds between two notes
+/// of where this player is.
+const ANSWER: u64 = 4000
+const PATIENCE: f64 = 7.0
+const REMIND: f64 = 30.0
+const CUT_OFF: str = "Connection lost. Trying to reach the server again…"
+const NO_ANSWER: str = "The host does not answer. Wait a little, or leave and ask your friend to open a new battle."
+const ENDED: str = "Everyone has left that battle, so it is over."
+
+// ---- orders
+
+priv fn ids(v: Vec<i32>) -> str { let o = "["; for i in 0..v.len() { if i > 0 { o.push(",") }; o.push("${v[i]}") }; o.push("]"); o }
+priv fn word(v: Option<str>) -> str { if v is .Some(s) { "\"${s}\"" } else { "null" } }
+priv fn some_id(v: Option<i32>) -> str { if v is .Some(i) { "${i}" } else { "null" } }
+/// Sends an order by its name, with what belongs to it as a JSON list.
+pub fn Net.order(mut n: Net, op: str, args: str) {
+    if move std.mem.replace(mut n.m, .None) is .Some(m) { tyrants.net.give_order(mut m, op, args); n.m = .Some(move m) }
+}
+pub fn Net.send(mut n: Net, c: tyrants.sim.Command) {
+    let (op, args): (str, str) = match c {
+        .Smart { units, x, z, target, form, queue, into } => (
+            "smart", "[${ids(units)},${x},${z},${some_id(target)},${word(if form is .Some(f) { .Some(f.as_str()) } else { .None })},${queue},${into}]"
+        )
+        .Move { units, x, z, kind, form, queue } => (
+            "move", "[${ids(units)},${x},${z},\"${kind.as_str()}\",${word(if form is .Some(f) { .Some(f.as_str()) } else { .None })},${queue}]"
+        )
+        .Rally { buildings, x, z, target } => ("rally", "[${ids(buildings)},${x},${z},${some_id(target)}]")
+        .Stop { units } => ("stop", "[${ids(units)}]")
+        .Stance { units, stance } => ("stance", "[${ids(units)},\"${stance.as_str()}\"]")
+        .Train { buildings, unit, count } => ("train", "[${ids(buildings)},\"${unit.as_str()}\",${count}]")
+        .Research { building, tech } => ("research", "[${building},\"${tech.as_str()}\"]")
+        .Cancel { building, place, unit, tech } => (
+            "cancel",
+            "[${building},${place},${word(if unit is .Some(u) { .Some(u.as_str()) } else { .None })},${word(if tech is .Some(t) { .Some(t.as_str()) } else { .None })}]"
+        )
+        .Trade { what, buy } => ("trade", "[\"${what.as_str()}\",${buy}]")
+        .Destroy { ids: v } => ("destroy", "[${ids(v)}]")
+        .Steady { focus } => ("steady", "[${word(if focus is .Some(f) { .Some(f.as_str()) } else { .None })}]")
+        .Repeat { buildings, unit, on } => ("repeat", "[${ids(buildings)},\"${unit.as_str()}\",${on}]")
+        .Save { on } => ("save", "[${on}]")
+        .Bell => ("bell", "[]")
+        .Call => ("call", "[]")
+        .Eject { from } => ("eject", "[${from}]")
+        .Place { building, turned, tiles, builders, queue } => ("place", "[\"${building.as_str()}\",${turned},${ids(tiles)},${ids(builders)},${queue}]")
+        .Resign => ("resign", "[]")
+    }
+    n.order(op, args)
+}
+
+// ---- what the player reads
+
+/// Why someone did not get into a room.
+priv fn why_not(no: tyrants.net.Failure, code: str) -> str {
+    let room = if code.len() > 0 { "room ${tyrants.net.show_code(code)}" } else { "a room" }
+    match no {
+        .Lost => "The server does not answer. Check your internet connection, then try again."
+        .Refused(r) => match r {
+            .Missing => "There is no ${room} here. Check the code with your friend. A code only works at the address where the battle was opened, so it is easiest to ask for the link."
+            .Over => "Everyone has left ${room}, so it is closed. Ask your friend to open a new battle."
+            .Away => "Nobody is in ${room} at the moment. Ask your friend to go back to it, then try again."
+            .Full => "All six seats in ${room} are taken. If one belongs to a computer, the host can remove it to make space for you."
+            .Begun => "The battle in ${room} has already begun. You can join when your friends are back in the room after it, or ask them to open a new one."
+            .Crowded => "Six people are already watching ${room}. Try again when one of them has gone."
+            .Busy => "The server has no space for another battle right now. Try again in a few minutes."
+            .Many => "Too many tries in a short time. Wait a minute, then try again."
+            .Site => "This game may not use the game server."
+            .Stopping => "The server is starting again. Try again in a few seconds."
+            .Today => "Online play is full for today. It opens again tomorrow. Battles against the computer still work."
+            .Idle => "Nothing happened in ${room} for hours, so it was closed. You can open a new battle."
+        }
+    }
+}
+/// Who watches, for the players. Empty when nobody does.
+priv fn watching(who: Vec<tyrants.net.Viewer>) -> str {
+    let names: Vec<str> = []; for v in who { if v.n.len() > 0 { names.push(v.n.clone()) } }; if who.len() == 0 { return "" }
+    if names.len() < who.len() || who.len() > 2 { return if who.len() > 1 { "${who.len()} people are watching" } else { "Someone is watching" } }
+    "${std.text.join(names, " and ")} ${if who.len() > 1 { "are" } else { "is" }} watching"
+}
+pub fn Net.watchers(n: Net) -> str { if n.on && n.m is .Some(m) && m.lob is .Some(l) { watching(l.w) } else { "" } }
+/// Why nothing moves, or nothing.
+pub fn Net.waiting(n: Net, _now: f64) -> str {
+    if !n.on {
+        ""
+    } else if n.wait.len() > 0 {
+        esc(n.wait)
+    } else if n.paused.len() > 0 {
+        "${if n.paused == "You" { "You have" } else { "${esc(n.paused)} has" }} paused the battle"
+    } else {
+        ""
+    }
+}
+/// The server has closed the room.
+pub fn Net.gone(n: Net) -> bool { n.link is .Some(l) && l.gone.is_some() }
+/// The faction this player has chosen in the room.
+pub fn Net.faction(n: Net) -> Option<tyrants.sim.FactionId> { if n.m is .Some(m) && !m.watches { .Some(m.who.faction) } else { .None } }
+priv fn Net.others(n: Net) -> bool { let .Some(l) = n.link else { return false }; alone(l) == false }
+/// Nobody else is in the room.
+priv fn alone(l: tyrants.net.WsSocketLink) -> bool { let n: u64 = 0; for p in l.peers() { if l.id != .Some(p.clone()) { n += 1 } }; n == 0 }
+
+// ---- finding each other
+
+/// Opens the list of battles.
+pub fn Game.find(mut g: Game, note: str = "") {
+    g.net.note = note.clone(); g.net.note_t = -1.0; g.net.failed = false; g.net.full = false; g.net.found = false; g.net.asked = .None; g.net.look_at = g.now + 0.04; g.go(.Friends)
+}
+priv fn Game.put_your_name(g: Game, mut o: str) {
+    let on = g.field == .Name
+    o.push("<label>Your name <input data-n=\"name\" data-field=\"name\"${g.focused(.Name)} maxlength=\"20\" value=\"${esc(if on { g.typed.clone() } else { g.set.name.clone() })}\" placeholder=\"Player\"></label>")
+}
+pub fn Game.put_finder(g: Game, mut o: str) {
+    let n = g.net
+    o.push("<div class=\"friends\"><h2>Play with friends ${friend_btn("title", "Back")}</h2>${if n.note.len() > 0 { "<p class=\"flag\">${esc(n.note)}</p>" } else { "" }}")
+    if n.asked.is_some() {
+        o.push("<p>You still have a town in another battle with friends. If you go on, you give it up and a computer keeps it.</p><div class=\"row\">${friend_btn("back", "Return to that battle", "go")}${friend_btn("anyway", "Give it up and go on")}</div></div>")
+        return
+    }
+    g.put_your_name(mut o)
+    if n.failed {
+        let why = if n.full { why_not(.Refused(.Today), "") } else { "The game cannot reach the server at ${esc(n.server)}. Check your internet connection, or start the game with <code>--server</code> and the address of another one." }
+        o.push("<p>${why}</p><div class=\"row\">${friend_btn("retry", "Try again")}</div></div>")
+        return
+    }
+    if !n.found { o.push("<p>Looking for the server…</p></div>"); return }
+    let on = g.field == .Code
+    o.push("<div class=\"row\">${friend_btn("host", "Open a new battle", "go")}</div><form class=\"row\" data-n=\"codeform\"><label>Or join with a code <input data-n=\"code\" data-field=\"code\"${g.focused(.Code)} maxlength=\"300\" value=\"${esc(if on { g.typed.clone() } else { g.code.clone() })}\" placeholder=\"F7K3M\"></label><button class=\"btn\" data-submit=\"code\">Join</button></form>")
+    let .Some(all) = n.rooms else { o.push("<p class=\"hint\">When you open a battle you get a link to send to your friends. Only people with the link or the code can join.</p></div>"); return }
+    o.push("<section><h3>Open battles</h3>"); if all.len() == 0 { o.push("<p>Nobody has opened a battle yet.</p>") }
+    for r in all {
+        o.push("<div class=\"game\"><span><b>${esc(if r.host.len() > 0 { r.host.clone() } else { "Someone" })}</b> on ${if tyrants.sim.MapId.from_str(r.map) is .Some(m) { tyrants.sim.map_def(m).name } else { "an unknown map" }}, ${r.n} of 6 seats taken</span>${friend_btn("join", "Join", "", false, "data-code=\"${esc(r.code)}\"")}</div>")
+    }
+    o.push("</section></div>")
+}
+
+// ---- the room
+
+pub fn Game.put_room(g: Game, mut o: str) {
+    let n = g.net; let up = n.link is .Some(l) && l.is_up()
+    let title = "<div class=\"friends\"><h2>${if n.code.len() > 0 { "Room ${tyrants.net.show_code(n.code)}" } else { "New battle" }} ${friend_btn("out", "Leave")}</h2>"
+    let .Some(m) = n.m else { o.push("${title}<p>Going in…</p></div>"); return }
+    let .Some(l) = m.lob else { o.push("${title}<p>${if g.now - n.since > PATIENCE { NO_ANSWER } else { "Going in…" }}</p></div>"); return }
+    if m.watches {
+        let text = if !up {
+            CUT_OFF
+        } else if l.cfg_json is .None {
+            "You are watching. The battle shows here as soon as it begins."
+        } else if m.stale == .Some(l.seed) {
+            "This battle is over. The next one shows here as soon as it begins."
+        } else {
+            "Bringing you to the battle…"
+        }
+        o.push("<div class=\"friends waiting\"><h2>Room ${tyrants.net.show_code(n.code)} ${friend_btn("out", "Leave")}</h2><p>${text}</p><ul>")
+        for s in l.seats {
+            let f = tyrants.sim.faction_def(s.f)
+            o.push("<li><i style=\"background:${f.color}\"></i><b>${if s.k == .Cpu { "Computer" } else { esc(s.n ?? "") }}</b> <span>${f.name}</span></li>")
+        }
+        o.push("</ul>${if l.cfg_json is .None && l.seats.len() < 6 { "<div class=\"row\">${friend_btn("sit", "Take a seat")}</div>" } else { "" }}</div>")
+        return
+    }
+    let me: Option<u64> = .None; for i in 0..l.seats.len() { if l.seats[i].g == .Some(m.tag.clone()) { me = .Some(i) } }
+    let .Some(k) = me else { o.push("${title}<p>Going in…</p></div>"); return }
+    if l.cfg_json.is_some() {
+        o.push("${title}<p>${if l.seats[k].p == m.link_id { "Waiting for the host to open the room again…" } else { "Going in…" }}</p></div>"); return
+    }
+    let note = if up { n.note.clone() } else { CUT_OFF }
+    o.push("<div class=\"setup room\"><h2>Battle room <span>${if m.host { "" } else { friend_btn("look", "Only watch") }}${friend_btn("out", "Leave")}</span></h2><div class=\"seats\"><div id=\"r-note\">${if note.len() > 0 { "<p class=\"flag\">${esc(note)}</p>" } else { "" }}</div>")
+    for i in 0..6u64 { o.push("<div id=\"r-${i}\">"); if i < l.seats.len() { put_seat(mut o, m, l, i) }; o.push("</div>") }
+    let w = watching(l.w)
+    let colors: Vec<str> = []
+    for s in l.seats { colors.push(tyrants.sim.faction_def(s.f).color.clone()) }
+    o.push("<div id=\"r-add\">${if m.host && l.seats.len() < 6 { friend_btn("computer", "Add a computer player", "small") } else { "" }}</div><div id=\"r-watch\">${if w.len() > 0 { "<small>${esc(w)}</small>" } else { "" }}</div></div><div id=\"r-lore\">${lore(l.seats[k].f)}</div>")
+    o.push("<div class=\"opts\">${preview_of(l.map.as_str(), l.size.as_str(), std.num.max(2, l.seats.len().to_i32()), l.seed.to_i32(), colors)}<div class=\"code\"><span>Room code</span><b>${tyrants.net.show_code(n.code)}</b></div><div id=\"r-link\">${if n.invitation() is .Some(url) { "<small>Send friends this link. It brings them straight into this room, or lets them watch when no seat is free.</small><u>${esc(url)}</u><div class=\"row\">${friend_btn("copy", if n.copied { "Copied" } else { "Copy the link" }, "small")}</div>" } else { "<small>Only this computer can reach this server. Start it with <u>pnpm host</u> to let friends in.</small>" }}</div><div id=\"r-name\">")
+    g.put_your_name(mut o)
+    o.push("</div><div id=\"r-set\">${line("Map", "map", l.map.as_str(), map_choices(), m.host)}${line("Map size", "size", l.size.as_str(), size_choices(), m.host)}${line("Start", "start", l.start.as_str(), start_choices(), m.host)}${line("Speed", "speed", "${num(l.speed)}", speed_choices(), m.host)}")
+    if !m.host && tyrants.net.behind_seat(l.size, l.seats) is .Some(q) && q.p == .Some(l.h.clone()) {
+        o.push("<small>The host has an older version of the game, where this map is smaller.</small>")
+    }
+    o.push("</div><div id=\"r-go\">")
+    if m.host {
+        let why = m.why()
+        o.push("${friend_btn("march", if g.busy == "march" { "Drawing the armies…" } else { "March" }, "go", why.is_some())}${if why is .Some(t) { "<small>${esc(t)}</small>" } else { "" }}")
+    }
+    else {
+        let yes = l.seats[k].r
+        o.push("${friend_btn("ready", if yes { "Not ready after all" } else { "I am ready" }, if yes { "" } else { "go" })}<small>${if yes { "The battle starts when the host is ready too." } else { "" }}</small>")
+    }
+    o.push("</div></div></div>")
+}
+/// The host chooses. The others see it.
+priv fn line(name: str, id: str, now: str, all: Vec<(str, str)>, host: bool) -> str {
+    "<label>${name}${if host { dropdown("n", id, now, all) } else { "<span>${name_of(all, now)}</span>" }}</label>"
+}
+/// One player. Everyone may change their own seat, and the host those of the computers.
+priv fn put_seat(mut o: str, m: tyrants.net.Match, l: tyrants.net.Lobby, i: u64) {
+    let s = l.seats[i]
+    let own = s.g == .Some(m.tag.clone())
+    let cpu = s.k == .Cpu
+    let edit = own || (m.host && cpu)
+    let at = "data-i=\"${i}\""
+    let f = tyrants.sim.faction_def(s.f)
+    let level = s.d ?? .Easy
+    let state = if !cpu {
+        "<span class=\"${if s.r { "yes" } else { "" }}\">${if s.r { "Ready" } else { "Choosing" }}</span>"
+    } else if edit {
+        dropdown("n", "level", level.as_str(), level_choices(), at)
+    } else {
+        "<span>${tyrants.sim.difficulty_def(level).name}</span>"
+    }
+    let who = if cpu { "Computer" } else { esc(s.n ?? "") }
+    let choices = if edit {
+        "${dropdown("n", "faction", s.f.as_str(), faction_choices(), at)}${dropdown("n", "team", "${s.m}", side_choices(), at)}"
+    } else {
+        "<span>${f.name}</span><span>Side ${s.m}</span>"
+    }
+    o.push("<div class=\"seat\" style=\"--c:${f.color}\"><img alt=\"\" src=\"${painting(s.f.as_str())}\"><div><b>${who}${if own { " <small>you</small>" } else { "" }}${if s.p == .Some(l.h.clone()) { " <small>host</small>" } else { "" }}</b>${state}</div>${choices}${if m.host && !own { friend_btn("kick", "Remove", "small", false, at) } else { "<i></i>" }}</div>")
+}
+/// The link that brings friends into this room.
+/// The link that brings friends here, unless nobody else can open it.
+priv fn Net.invitation(n: Net) -> Option<str> {
+    let at = n.server.clone()
+    if n.link is .Some(l) && l.urls.len() > 0 {
+        at = l.urls[0].clone()
+    } else if at.contains("://localhost") || at.contains("://127.") || at.contains("://[::1") {
+        return .None
+    }
+    .Some("${if at.ends_with("/") { at[0..at.len() - 1].clone() } else { at }}/?join=${tyrants.net.show_code(n.code)}")
+}
+
+// ---- what the buttons and choices do
+
+/// The buttons for playing with friends: their name is in data-n. `i` is the seat they are in, `code` the room.
+pub fn Game.act_with_friends(mut g: Game, name: str, i: u64, code: str) {
+    g.play("click"); if g.busy.len() > 0 { return }
+    match name {
+        "friends" => g.find()
+        "retry" => { let t = g.net.note.clone(); g.find(t) }
+        "title" => g.go(.Title)
+        "host" => { g.set.play.seed = g.new_seed(); g.wishes.push(.Enter(Visit { code: "" })) }
+        "join" => g.join(code)
+        "out" => { g.wishes.push(.Leave); g.find() }
+        "look" | "sit" => if g.net.m is .Some(m) && !m.host && !m.playing {
+            let to = g.net.code.clone(); g.set.seat = .None; g.wishes.push(.Enter(Visit { code: to, watch: name == "look" }))
+        }
+        "back" => if g.set.seat is .Some(s) { let to = s.code.clone(); g.wishes.push(.Enter(Visit { code: to, back: true })) }
+        "anyway" => { g.set.seat = .None; if move std.mem.replace(mut g.net.asked, .None) is .Some(v) { g.wishes.push(.Enter(move v)) } }
+        "march" => g.wait_for("march", .Online), "copy" => if g.net.invitation() is .Some(url) { g.net.copied = true; g.wishes.push(.Copy(url)) }
+        _ => if move std.mem.replace(mut g.net.m, .None) is .Some(m) {
+            match name {
+                "computer" => tyrants.net.add_computer(mut m)
+                "kick" => tyrants.net.remove_seat(mut m, i)
+                "ready" => { let r = !m.who.ready; tyrants.net.update_me(mut m, .None, .None, .None, .Some(r)) }
+                _ => {}
+            }
+            g.net.m = .Some(move m)
+        }
+    }
+}
+/// Goes into the room with that code or link.
+pub fn Game.join(mut g: Game, typed: str) {
+    let .Some(code) = tyrants.net.read_code(typed) else { g.find("A code is five letters and numbers, like F7K3M. You can also paste the link."); return }
+    let back = g.set.seat is .Some(s) && s.code == code; g.wishes.push(.Enter(Visit { code, back }))
+}
+/// A choice in the room. The match checks all of them, and says no to what a guest may not change.
+pub fn Game.choose_in_room(mut g: Game, id: str, v: str, seat: Option<str>) {
+    let .Some(m) = move std.mem.replace(mut g.net.m, .None) else { return }; let team: Option<i64> = try std.num.parse_i64(v)
+    if seat is .Some(s) {
+        let i = std.num.parse_u64(s) ?? 9
+        let own = m.lob is .Some(l) && i < l.seats.len() && l.seats[i].g == .Some(m.tag.clone())
+        let f = tyrants.sim.FactionId.from_str(v)
+        if !own {
+            tyrants.net.edit_seat(
+                mut m, i, if id == "faction" { f } else { .None }, if id == "team" { team } else { .None },
+                if id == "level" { tyrants.sim.DifficultyId.from_str(v) } else { .None }
+            )
+        }
+        else if id == "team" { tyrants.net.update_me(mut m, .None, .None, team) } else if f is .Some(q) {
+            g.set.play.faction = q; tyrants.net.update_me(mut m, .None, .Some(q))
+        }
+    } else {
+        tyrants.net.change_settings(
+            mut m, if id == "map" { tyrants.sim.MapId.from_str(v) } else { .None }, if id == "size" { tyrants.sim.MapSizeId.from_str(v) } else { .None }, .None,
+            if id == "start" { tyrants.sim.StartId.from_str(v) } else { .None }, if id == "speed" { try std.num.parse_f64(v) } else { .None }
+        )
+    }
+    g.net.m = .Some(move m)
+}
+/// The player has another name.
+pub fn Game.rename_me(mut g: Game, name: str) {
+    g.set.name = clean_name(name, LONGEST)
+    g.wishes.push(.Keep)
+    if move std.mem.replace(mut g.net.m, .None) is .Some(m) { tyrants.net.update_me(mut m, .Some(g.set.name.clone())); g.net.m = .Some(move m) }
+}
+
+// ---- going in and out
+
+/// The battle of the seat this player still has goes on, as far as anyone can tell.
+priv fn Net.goes_on(n: Net, s: HeldSeat) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    match tyrants.net.ask_room(n.server, s.code, ANSWER) {
+        .Some(.Refused(r)) => !(r is .Missing | .Over || (r == .Away && !s.waiting))
+        .Some(.Open) => true
+        .None => true
+    }
+}
+/// On the title screen: takes away the button to a battle that is over.
+pub fn Game.check_seat(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if g.set.seat is .Some(s) && !g.net.goes_on(s) { g.set.seat = .None; g.wishes.push(.Keep) }
+}
+/// Looks for the open battles again, every few seconds.
+pub fn Game.seek(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if g.place != .Friends || g.now < g.net.look_at || g.net.failed || g.net.asked.is_some() { return }
+    match tyrants.net.look_around(g.net.server, ANSWER) {
+        .Some(r) => if r.no == .Some(.Today) { g.net.failed = true; g.net.full = true } else {
+            g.net.rooms = match r.rooms { .List(all) => .Some(all.clone()), _ => .None }; g.net.found = true
+        }
+        .None => g.net.failed = true
+    }
+    g.net.look_at = g.now + 5.0
+}
+pub fn Game.enter(mut g: Game, move to: Visit) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    g.drop_link()
+    let held = g.set.seat.clone()
+    let code = to.code.clone()
+    let watch = to.watch
+    g.go(.Room)
+    g.net.code = code.clone()
+    g.net.note = ""
+    g.net.since = g.now
+    g.net.copied = false
+    if !to.back && !watch && held is .Some(s) && !s.waiting && g.net.goes_on(s) {
+        // whoever can only watch there gives up nothing
+        if code.len() > 0 && tyrants.net.ask_room(g.net.server, code, ANSWER) is .Some(.Refused(r)) && r is .Full | .Begun {
+            watch = true
+        } else {
+            g.find(); g.net.found = true; g.net.asked = .Some(move to); return
+        }
+    }
+    for _k in 0..2u64 {
+        let how: tyrants.net.Arrival = if code.len() == 0 { .Open } else { .Join { code: code.clone(), back: to.back, watch, was: .None, pass: .None } }
+        let l = match try tyrants.net.WsSocketLink.connect(g.net.server, how, ANSWER) { .Ok(l) => l, .Err(e) => { g.find(); g.net.failed = true; g.net.full = tyrants.net.full_today(e); return } }
+        let t0 = std.sys.Clock.now(); while l.id is .None && l.gone is .None && std.sys.Clock.now() - t0 < ANSWER * 1000000 { let _ = l.poll_step(50) }
+        if l.id.is_some() { g.sit(move l, to.back, watch); return }
+        let no: tyrants.net.Failure = l.gone ?? .Lost; tyrants.net.close_ws_link(move l, 500)
+        if !watch && !to.back && no is .Refused(r) && r is .Full | .Begun { watch = true; continue } // no seat is left, but there is something to see
+        if to.back && no is .Refused(r) && r is .Missing | .Over { g.set.seat = .None; g.wishes.push(.Keep) }; g.find(why_not(no, code)); return
+    }
+}
+priv fn Game.sit(mut g: Game, move l: tyrants.net.WsSocketLink, back: bool, watch: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let fresh = g.net.code.len() == 0
+    let waiting = false
+    g.net.key = g.new_key()
+    if back && g.set.seat is .Some(s) { g.net.key = s.key.clone(); waiting = s.waiting }
+    // alone in a room that is not new: its host has come back
+    if back && waiting {
+        let t0 = std.sys.Clock.now(); while std.sys.Clock.now() - t0 < 1500000000 { let _ = l.poll_step(50); if !alone(l) { break } }; fresh = alone(l)
+    }
+    let q = g.set.play
+    let who = tyrants.net.Who { name: g.set.name.clone(), key: g.net.key.clone(), faction: q.faction, team: if fresh { 1 } else { 0 }, ready: fresh, watches: watch }
+    let o: Option<tyrants.net.RoomOptions> = if fresh {
+        .Some(tyrants.net.RoomOptions { map: q.map, size: q.size, seed: q.seed.to_i64(), start: q.start, speed: q.speed })
+    } else {
+        .None
+    }
+    let m = tyrants.net.Match.new(who, o, 0, l.id, tyrants.net.WS_PIECE)
+    if !fresh { tyrants.net.hail(mut m) }
+    if l.code.len() > 0 { g.net.code = l.code.clone() }
+    g.net.hold(move l)
+    g.net.m = .Some(move m)
+    g.net.ended = if watch || (back && !waiting) { ENDED } else { "" }
+    g.net.since = g.now
+    g.net.kept = ""
+    g.net.ad = ""
+    g.net.got = -1.0
+    g.net.was_up = true
+    g.net.wait = ""
+    if g.net.spare is .None {
+        g.net.spare = .Some(tyrants.sim.World.new(tyrants.sim.BattleConfig {
+            map: .Plains, size: 48, seed: 1,
+            players: [tyrants.sim.SeatConfig { name: "", faction: .Iron, color: "#c62f1f", ai: .Some(.Easy) }, tyrants.sim.SeatConfig { name: "", faction: .Frost, color: "#2c5fd0", ai: .Some(.Easy) }]
+        }))
+    }
+}
+/// A secret nobody can guess. It shows whose seat it is.
+priv fn Game.new_key(g: Game) -> str needs { std.sys.Random } {
+    let _ = g
+    let o = ""
+    let raw = std.sys.Random.bytes(12) ?? []
+    for b in raw { for h in [(b >> 4).to_u64(), (b & 15).to_u64()] { o.push("0123456789abcdef"[h..h + 1]) } }
+    o
+}
+/// Leaves the room or the battle. The place in a battle that goes on is kept for a while.
+pub fn Game.leave_friends(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if g.net.m is .Some(m) && !m.watches && !m.playing { g.set.seat = .None; g.wishes.push(.Keep) }; g.drop_link()
+}
+priv fn Game.drop_link(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move std.mem.replace(mut g.net.link, .None) is .Some(l) {
+        if move std.mem.replace(mut g.net.m, .None) is .Some(m) {
+            m.leave(); let none: Option<tyrants.sim.World> = .None; tyrants.net.pump_ws_link<tyrants.sim.World>(mut m, mut none, mut l, g.now, 0, 1.0)
+        }
+        l.report(.None, 500) ?? ()
+        tyrants.net.close_ws_link(move l, 500)
+    }
+    g.net.m = .None; g.net.on = false; g.net.watches = false; g.net.paused = ""; g.net.wait = ""
+}
+/// Back to the room after a battle, with the same players.
+pub fn Game.again(mut g: Game) {
+    let .Some(m) = move std.mem.replace(mut g.net.m, .None) else { return }
+    tyrants.net.back_to_room(mut m)
+    g.net.m = .Some(move m)
+    g.net.on = false
+    g.go(.Room)
+}
+
+// ---- the beat
+
+/// Hears what has come, plays the turns of the match, and tells the others what this player does.
+pub fn Game.beat(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.sys.Stdio, TyrantsGfx } {
+    let .Some(m) = move std.mem.replace(mut g.net.m, .None) else { return }; let .Some(l) = move std.mem.replace(mut g.net.link, .None) else { return }
+    if g.net.wants_start { g.net.wants_start = false; tyrants.net.start_battle(mut m) }
+    let w: Option<tyrants.sim.World> = .None
+    if g.net.on && move std.mem.replace(mut g.net.spare, .None) is .Some(q) { w = .Some(move std.mem.replace(mut g.w, move q)) }
+    tyrants.net.pump_ws_link<tyrants.sim.World>(mut m, mut w, mut l, g.now, 0, 10.0)
+    if move w is .Some(q) { g.net.spare = .Some(move std.mem.replace(mut g.w, move q)) }
+    if !l.is_up() && l.gone is .None { let _ = l.reconnect(g.net.server, 1500) }
+    let news = m.drain_events()
+    let gone = l.gone
+    let up = l.is_up()
+    g.net.host = m.host
+    g.net.watches = m.watches
+    g.net.paused = (m.paused ?? "").clone()
+    g.net.halt = m.halt
+    g.net.alpha = if m.paused.is_some() || m.halt { 1.0 } else { std.f64.min(1.0, m.acc / tyrants.sim.DT) }
+    g.net.behind = m.behind
+    if g.net.on { g.net.wait = (m.waits ?? "").clone(); g.speed = m.speed; g.show_pause(m.paused.is_some()) }
+    if g.net.code.len() == 0 { g.net.code = l.code.clone() }
+    g.net.m = .Some(move m); g.net.hold(move l); let changed = false
+    for e in news {
+        match e {
+            .RoomChanged => changed = true
+            .Note { text, warn } => if g.battle() { g.tell(text, warn) } else { g.net.note = text.clone(); g.net.note_t = g.now }
+            .Fault { where_at, msg } => std.sys.Stdio.eprintln("${where_at}: ${msg}")
+            .Say { player, text } => if g.battle() && player > 0 && player.to_u64() < g.w.players.len() {
+                let p = g.w.players[player.to_u64()]; let who = (p.name.clone(), p.color.clone()); g.tell(text, false, .Some(who)); g.play("click")
+            }
+            .BeginBattle { cfg, slot, copy_json, .. } => match move tyrants.net.world_from_begin_event(cfg, copy_json) {
+                .Some(w) => {
+                    g.net.on = true
+                    g.net.wait = ""
+                    g.net.note = ""
+                    g.net.called = -99.0
+                    g.me = slot
+                    let id = g.new_id()
+                    g.begin(move w, copy_json.is_some(), id)
+                }
+                .None => {
+                    if move std.mem.replace(mut g.net.m, .None) is .Some(m) { tyrants.net.match_begin_failed(mut m, "no world"); g.net.m = .Some(move m) }
+                    g.net.on = false
+                    g.net.note = "The battle could not be opened."
+                    g.go(.Room)
+                }
+            }
+            _ => {}
+        }
+    }
+    if g.net.note_t >= 0.0 && g.now - g.net.note_t > 5.0 { g.net.note = ""; g.net.note_t = -1.0 }
+    if gone is .Some(why) { g.lose(why); return }; if changed && g.refused() { return }
+    // it was away for a while
+    if g.net.on && g.net.watches && g.net.m is .Some(m) && m.lookout.got != g.net.got {
+        let first = g.net.got < 0.0; g.net.got = m.lookout.got; if !first { g.fresh_show() }
+    }
+    if g.net.m is .Some(m) && m.lob is .None && g.now - g.net.since > PATIENCE + 0.1 && up && !g.net.others() {
+        let text = if g.net.ended.len() > 0 { g.net.ended.clone() } else { why_not(.Refused(.Away), g.net.code) }; g.leave_friends(); g.find(text); return
+    }
+    g.note_seat(); g.advertise()
+}
+/// Gives up the place in the battle. Whoever watches has none, but maybe one in another battle.
+priv fn Game.forget(mut g: Game) { if !g.net.watches { g.set.seat = .None; g.wishes.push(.Keep) } }
+/// The room cannot be reached again.
+priv fn Game.lose(mut g: Game, why: tyrants.net.Failure) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if g.place == .Room { let text = why_not(why, g.net.code); g.forget(); g.drop_link(); g.find(text); return }
+    g.net.wait = match why {
+        .Refused(r) => if r is .Today | .Idle {
+            why_not(why, g.net.code)
+        } else if r == .Over {
+            "Everyone has left this battle, so it is over."
+        } else {
+            "The server no longer has this battle. You can leave from the game menu."
+        }
+        .Lost => "The server no longer has this battle. You can leave from the game menu."
+    }
+}
+/// The host said no. When only the last seat went, or the battle began, while this player was on their way, they watch.
+priv fn Game.refused(mut g: Game) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, TyrantsGfx } {
+    let .Some(m) = g.net.m else { return false }
+    let .Some(text) = m.refused else { return false }
+    if m.playing { return false }
+    let said = text.clone()
+    let keeps = m.twin > 0.0 || (m.outdated && !m.watches)
+    if !m.watches && !keeps && m.lob is .Some(l) && !l.out.contains(m.tag) && (l.cfg_json.is_some() || l.seats.len() >= 6) {
+        let code = g.net.code.clone(); if g.set.seat is .Some(s) && s.code == code { g.forget() }; g.enter(Visit { code, watch: true }); return true
+    }
+    if !keeps { g.forget() }; g.drop_link(); g.find(said); true
+}
+/// Writes down where this player sits, to come back to.
+priv fn Game.note_seat(mut g: Game) {
+    let .Some(m) = g.net.m else { return }
+    let .Some(l) = m.lob else { return }
+    if m.watches || (g.ended() && m.playing) { return }
+    let mine = false
+    for s in l.seats { if s.g == .Some(m.tag.clone()) { mine = true } }
+    if !mine { return }
+    let waiting = l.cfg_json is .None; let now = "${g.net.code}|${waiting}"; if now == g.net.kept && g.now - g.net.kept_t < REMIND { return }
+    g.net.kept = now
+    g.net.kept_t = g.now
+    g.set.seat = .Some(HeldSeat { code: g.net.code.clone(), key: g.net.key.clone(), t: g.ms(), waiting })
+    g.wishes.push(.Keep)
+}
+priv fn Net.report(mut n: Net, ad: Option<tyrants.net.Ad>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move std.mem.replace(mut n.link, .None) is .Some(q) { q.report(ad, 1000) ?? (); n.hold(move q) }
+}
+priv fn Net.hold(mut n: Net, move l: tyrants.net.WsSocketLink) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    if move std.mem.replace(mut n.link, .Some(move l)) is .Some(old) { tyrants.net.close_ws_link(move old, 500) }
+}
+/// The host tells the server how the room is, when that has changed.
+priv fn Game.advertise(mut g: Game) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    let ad: Option<tyrants.net.Ad> = .None; let .Some(m) = g.net.m else { return }; let .Some(l) = m.lob else { return }
+    if m.host {
+        ad = .Some(tyrants.net.Ad {
+            host: if l.seats.len() > 0 && l.seats[0].n is .Some(s) { s.clone() } else { "" }, map: l.map.as_str(), n: l.seats.len().to_i32(),
+            now: if l.cfg_json.is_some() { .Begun } else if l.seats.len() >= 6 { .Full } else { .Open }, run: g.net.on && g.w.over is .None && m.paused is .None
+        })
+    }
+    let now = if ad is .Some(a) { "${a.host}|${a.map}|${a.n}|${a.now.as_str()}|${a.run}" } else { "-" }
+    if now == g.net.ad { return }
+    g.net.ad = now
+    g.net.report(ad)
+}

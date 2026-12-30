@@ -1,0 +1,16 @@
+/// Age of Tyrants in Blood: deterministic simulation, multiplayer protocol,
+/// native GPU client, and cross-engine verification CLI.
+Workspace {
+    toolchain: "0.0.23"
+    members: [
+        "sim",
+        "net",
+        "client",
+        "cli",
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

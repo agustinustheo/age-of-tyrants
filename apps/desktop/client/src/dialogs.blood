@@ -1,0 +1,333 @@
+/// The boxes that open on top of everything else, as `apps/web/src/dialogs` writes them.
+namespace tyrants.client
+
+pub fn Game.put_dialog(g: Game, mut o: str) {
+    match g.dialog {
+        .Menu => g.put_menu(mut o)
+        .Help => g.put_help(mut o)
+        .Tree => g.put_tree(mut o)
+        .Over => if g.is_show { g.put_watch_end(mut o) } else { g.put_end(mut o) }
+        .None => {}
+        .Saves => {
+            o.push("<h2>Saved battles</h2><div class=\"saves\">")
+            g.put_saves(mut o)
+            o.push("</div><div class=\"row foot\">${btn("shut", if g.ended() { "Back" } else { "Back to battle" })}</div>")
+        }
+        .Save => o.push("<h2>Save game</h2><form id=\"saveas\" class=\"col\"><label class=\"name\">Name <input name=\"name\" data-field=\"save\"${g.focused(.Save)} maxlength=\"40\" value=\"${esc(g.typed)}\"></label>${if g.note.len() > 0 { "<p class=\"bad\">${esc(g.note)}</p>" } else { "" }}<button class=\"btn go\" data-submit=\"save\">Save</button>${btn("tofile", "Save to a file")}${btn("shut", "Cancel")}</form>")
+        .Unsaved => o.push("<h2>Not saved</h2><p class=\"wide\">Your battle could not be saved. ${trouble("blocked")}</p><p class=\"wide\">If you leave now, it is lost.</p><div class=\"row foot\">${btn("shut", "Back to battle", "go")}${btn("tofile", "Save to a file")}${btn("leave", "Leave without saving")}</div>")
+    }
+}
+priv fn slider(k: str, name: str, v: f64) -> str {
+    "<label>${name}<input type=\"range\" min=\"0\" max=\"1\" step=\".05\" value=\"${num(v)}\" data-v=\"${k}\"></label>"
+}
+priv fn Game.put_menu(g: Game, mut o: str) {
+    let guest = g.net.on && !g.net.host; o.push("<h2>Game menu</h2><div class=\"col\">${btn("shut", "Back to battle", "go")}")
+    if g.net.watches { o.push(btn("quit", "Stop watching")) }
+    else if g.net.on {
+        if g.ended() {
+            o.push(btn("quit", "Leave the battle"))
+        } else {
+            o.push("${btn("resign", "Resign")}${btn("quit", "Leave the battle")}<p class=\"hint\">If you leave, a computer minds your town until you return. The battle goes on while this menu is open.</p>")
+        }
+    }
+    else if g.ended() {
+        o.push(btn("quit", "Main menu"))
+    } else {
+        o.push("${btn("save", "Save game")}${btn("saves", "Saved battles")}${btn("quit", "Save and leave")}")
+    }
+    if !guest && !g.is_show {
+        let all: Vec<(str, str)> = []
+        for s in SPEEDS { all.push((num(s), "${num(s)}×")) }
+        o.push("<label>Speed ${dropdown("s", "1", "${num(g.speed)}", all)}</label>")
+    }
+    o.push("${slider("fx", "Effects", g.set.fx)}${slider("music", "Music", g.set.music)}<label>Scrolling up ${dropdown("w", "1", if g.set.reversed { "1" } else { "" }, [("", "Zooms in"), ("1", "Zooms out")])}</label>${btn("report", "Report a bug")}</div>")
+}
+
+// ---- how to play
+
+/// What a player can do, and how.
+const CONTROLS: [(str, str); 30] = [
+    ("Select", "Click or drag a box"), ("Select all of one kind on screen", "Double-click"), ("Select what stands behind it", "Click the same spot again"),
+    ("Add to or take from the selection", "Shift or Ctrl + click or box"), ("Box soldiers only", "Alt + drag")
+    ("Move, attack, gather, build", "Right-click"), ("Queue orders", "Shift + right-click"), ("Enter a building", "Alt + right-click"),
+    ("Command buttons", "Q Y E R T / J K L F G / Z X C V B"), ("Scroll the map", "W A S D, arrows, screen edge, middle-drag")
+    ("Zoom in / out", "Scroll up / down, or pinch"), ("Set a group", "Ctrl + 0–9"), ("Call a group, go to it, add it", "0–9, twice, Shift + 0–9"),
+    ("What villagers without orders do", "I, or the button on the map"), ("What they gather first", "Click the food, wood, gold or stone you have")
+    ("Keep training a unit, or stop", "Right-click its button, or Alt + its key"), ("Next idle villager / soldier", ". and ,"),
+    ("All idle villagers / soldiers", "Shift + . and ,"), ("Whole army", "M"), ("Call your allies when you are attacked", "N")
+    ("Town center", "H"), ("Go to barracks, range, pens, aerie, siege, castle", "Ctrl + B A L J K V"),
+    ("Go to dock, smith, market, shrine, scriptorium", "Ctrl + D S M Y U"), ("Go to mill, mining, lumber camp", "Ctrl + I G Z"),
+    ("Select all of that building", "Ctrl + Shift + its key")
+    ("All military buildings", "Ctrl + Shift + Space"), ("Go to the selection / last alarm", "Space / Home"), ("Remove one / all selected", "Del / Shift + Del"),
+    ("Turn a gate", "R while placing"), ("Pause / speed", "P or F3, + −")
+]
+const WATCHING: [(str, str); 10] = [
+    ("Follow one player", "1–6, or click the name"), ("See only what that player sees", "V"), ("Move the camera yourself", "Drag, W A S D or arrows"),
+    ("Zoom in / out", "Scroll up / down, or pinch"), ("Back to the director", "Space")
+    ("Show only the battle", "H"), ("Show everything again", "H, Esc, or a click"), ("Look at a unit or building", "Click"), ("Slower / faster", "− / +"),
+    ("Pause", "P or F3")
+]
+priv fn put_keys(mut o: str, all: [(str, str)]) {
+    o.push("<div class=\"keys\">")
+    for i in 0..all.len() { o.push("<p><span>${all[i].0}</span><kbd>${all[i].1}</kbd></p>") }
+    o.push("</div><div class=\"row\" style=\"margin-top:16px\">${btn("shut", "Got it", "go")}</div>")
+}
+/// During a battle that is watched it says how to watch.
+priv fn Game.put_help(g: Game, mut o: str) {
+    if g.is_show {
+        o.push("<h2>How to watch</h2><p style=\"max-width:70ch;margin-bottom:10px\">${if g.net.on { "Your friends fight, and the director moves the camera to what matters. You see the whole map, so do not tell anyone what the others are up to." } else { "Computer players fight, and the director moves the camera to what matters. At the speed Auto quiet times pass quickly and fights run slower." }}</p>")
+        let all = if g.net.on { WATCHING[0..8] } else { WATCHING[0..10] }; put_keys(mut o, all); return // friends set the pace themselves
+    }
+    o.push("<h2>How to play</h2><p style=\"max-width:70ch\">Villagers gather food, wood, gold and stone and raise buildings. They fish from the shore where they can reach a shoal, and fishing boats work further out. Buildings train troops and research upgrades. Villagers without an order find work by themselves, and an order from you always goes first.</p>")
+    o.push("<p style=\"max-width:70ch\">Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long. A side whose last Town Center falls before the Fang Age cannot build another and loses at once.</p>")
+    o.push("<p style=\"max-width:70ch\">To see computer players fight each other, open New battle and choose Watch. There is more about all of this in the <a data-a=\"docs\" href=\"#\">docs</a>.</p><h3>Counters</h3><p style=\"max-width:70ch\">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>")
+    let all: Vec<(str, str)> = []
+    for k in CONTROLS { all.push(k.clone()) }
+    all.push(("Report a bug", "F8"))
+    all.push(("Talk, when playing with friends", "Enter"))
+    all.push(("Touch", "Tap to order, drag to scroll, hold to box, pinch to zoom"))
+    all.push(("Touch: keep training a unit, or stop", "Hold its button"))
+    put_keys(mut o, all)
+}
+
+// ---- the tech tree of the player's faction
+
+const TREE: [tyrants.sim.BuildingId; 18] = [
+    .Tc, .Barracks, .Range, .Stable, .Aerie, .Siege, .Dock, .Castle, .Shrine, .Blacksmith, .University, .Lumber, .Mill, .Mining, .Market, .Tower, .Wall, .Wonder
+]
+priv fn cell(name: str, desc: str, done: bool, late: bool, picture: str) -> str {
+    "<span class=\"c ${if done { "done" } else if late { "lock" } else { "" }}\" data-tip=\"${name}\" data-d=\"${esc(desc)}\">${picture}</span>"
+}
+priv fn Game.put_tree(g: Game, mut o: str) {
+    let p = g.w.players[if g.me > 0 { g.me.to_u64() } else { 1 }]
+    let f = tyrants.sim.faction_def(p.faction)
+    let techs: Vec<tyrants.sim.TechDef> = []
+    for t in tyrants.sim.all_tech_ids() { techs.push(tyrants.sim.tech_def(t)) }
+    o.push("<h2>${f.name}</h2><p style=\"margin-bottom:10px\">${std.text.join(f.perks, ". ")}.</p><div class=\"tt\"><div></div>")
+    for a in 0..4u64 { o.push("<div><h4>${tyrants.sim.AGES[a]}</h4></div>") }
+    for b in TREE {
+        let d = tyrants.sim.building_def(b)
+        let built = false
+        for i in 0..g.w.blds.len() { let e = g.w.blds[i]; if e.owner == p.id && e.type_id == b && e.done && !e.dead { built = true } }
+        o.push("<div><h4>${d.name}</h4></div>")
+        for a in 0..4u8 {
+            let late = a > p.age; o.push("<div class=\"cell\">")
+            if d.age == a || (b == .Tc && a == 0) { o.push(cell(d.name, d.desc, built, late, image(building_pic(b, p.faction, p.color)))) }
+            for u in tyrants.sim.unlocked_units(p.faction, b) {
+                let q = tyrants.sim.unit_def(u); if q.age == a { o.push(cell(q.name, q.desc, false, late, image(unit_pic(u, p.color)))) }
+            }
+            for t in techs {
+                if t.at == b && t.age == a && (t.faction is .None || t.faction == .Some(p.faction)) {
+                    o.push(cell(t.name, t.desc, p.techs.contains(t.id), late, if t.line is .Some(l) { image(unit_pic(l.0, p.color)) } else { svg(t.icon ?? "star") }))
+                }
+            }
+            o.push("</div>")
+        }
+    }
+    o.push("</div><p id=\"tt\" style=\"min-height:2.700em;margin-top:8px\">${if g.about.0.len() > 0 { "<b>${esc(g.about.0)}.</b> ${esc(g.about.1)}" } else { "Point at a picture to read about it." }}</p><div class=\"row\">${btn("shut", "Close", "go")}</div>")
+}
+
+// ---- the end of a battle
+
+priv fn Game.put_table(g: Game, mut o: str) {
+    o.push("<table><tr><th>Player</th><th>Trained</th><th>Kills</th><th>Lost</th><th>Razed</th><th>Gathered</th><th>Score</th></tr>")
+    for i in by_score(g.w) {
+        let p = g.w.players[i]
+        let s = p.stat
+        o.push("<tr>${if g.is_show { "<td>${dot(p.color)}${esc(p.name)}</td>" } else { "<td style=\"color:${readable(p.color)}\">${esc(p.name)}</td>" }}<td>${s.trained}</td><td>${s.kills}</td><td>${s.lost}</td><td>${s.razed}</td><td>${num(std.f64.round(s.gathered))}</td><td>${score(p)}</td></tr>")
+    }
+    o.push("</table>")
+}
+priv fn Game.put_end(g: Game, mut o: str) {
+    let r = g.result
+    let why = if r.won {
+        match r.why {
+            .Some(.Wonder) => "Your Wonder still stands."
+            .Some(.Relics) => "The relics are yours."
+            .Some(.Town) => "The enemy's last Town Center fell before the Fang Age, so they could not rebuild."
+            _ => "No enemy banner is left on the field."
+        }
+    }
+        else {
+            match r.why {
+                .Some(.Wonder) => "An enemy Wonder outlasted you."
+                .Some(.Relics) => "The enemy kept every relic."
+                .Some(.Town) => "Your last Town Center fell before the Fang Age, so you could not rebuild."
+                _ => "Your town has fallen."
+            }
+        }
+    o.push("<div data-end=\"1\"><h2>${if r.won { "Victory" } else { "Defeat" }}</h2><p style=\"margin-bottom:10px\">${why} ${clock(g.w.time)} played.</p>")
+    g.put_table(mut o)
+    o.push("<div class=\"row\" style=\"margin-top:18px\">")
+    let over = g.w.over.is_some(); let watch = if over { "" } else { btn("watch", "Watch the rest", if g.net.on { "go" } else { "" }) }
+    if g.net.on {
+        o.push("${if over { btn("room", "Back to the room", "go") } else { "" }}${watch}")
+    } else {
+        o.push("${btn("again", "New battle", "go")}${if g.saves.list.len() > 0 { btn("saves", "Saved battles") } else { "" }}${watch}")
+    }
+    o.push("${btn("quit", "Main menu")}</div></div>")
+}
+
+// ---- the end of a battle that was watched, with a chart of how everyone did
+
+const CURVES: [(str, str, Line); 3] = [("score", "Score", .Score), ("army", "Army", .Army), ("workers", "Villagers", .Workers)]
+priv fn dot(c: str) -> str { "<i class=\"dot\" style=\"background:${c}\"></i>" }
+priv fn Game.put_watch_end(g: Game, mut o: str) {
+    let .Some(e) = g.show.outcome else { return }
+    let names: Vec<str> = []
+    let first = 0u64
+    for i in players_of(g.w, e.team) { if first == 0 { first = i.to_u64() }; names.push(g.w.players[i.to_u64()].name.clone()) }
+    if first == 0 { return }
+    let many = names.len() > 1
+    let why = match e.why {
+        .None => "The ${num(std.f64.round(g.show.limit / 60.0))} minutes were up, and ${if many { "their side" } else { "they" }} had the highest score."
+        .Some(.Wonder) => "Their Wonder stood for 200 seconds."
+        .Some(.Relics) => "They held every relic for 200 seconds."
+        .Some(.Town) => "The last enemy Town Center fell before the Fang Age and could not be rebuilt."
+        _ => "No enemy is left on the field."
+    }
+    o.push("<div class=\"watch-end\" data-end=\"1\"><h2>${esc(if many { "${list_of(names)} win" } else { does(g.w.players[first], "wins", "win") })}</h2><p>${why}${if e.why is .None { "" } else { " The battle took ${clock(g.w.time)}." }}</p><div class=\"lines\"><div class=\"paces\" role=\"group\">")
+    for l in CURVES { o.push("<button type=\"button\" data-line=\"${l.0}\" aria-pressed=\"${l.2 == g.line}\">${l.1}</button>") }
+    o.push("</div><small><span><svg viewBox=\"0 0 12 12\"><path d=\"M6 1.5a4.500 4.500 0 010 9 4.500 4.500 0 010-9z\" fill=\"currentColor\"/></svg>New age</span><span>${svg("attack")}Big battle</span><span>${svg("close")}Defeated</span></small></div><div id=\"chart\">")
+    g.put_chart(mut o)
+    o.push("</div>")
+    g.put_table(mut o)
+    let next = if !g.net.on {
+        "${btn("watchAgain", if g.busy == "watchAgain" { "Drawing the armies…" } else { "Watch again" }, "go")}${btn("watchSetup", "Change the setup")}${if g.saves.list.len() > 0 { btn("saves", "Saved battles") } else { "" }}"
+    } else if g.net.gone() {
+        ""
+    } else {
+        btn("room", "Watch the next one", "go")
+    }
+    o.push("<div class=\"row\">${next}${btn("quit", "Main menu")}</div></div>")
+}
+/// How the chart lies in its box, in points: `l`, `r`, `t` and `b` stay free around it.
+priv struct Chart { w: f64, h: f64, l: f64 = 46.0, r: f64, t: f64 = 26.0, b: f64 = 24.0, from: f64, to: f64, most: f64, step: f64, of: u64 }
+priv fn Chart.x(s: Chart, t: f64) -> f64 { s.l + (t - s.from) / (s.to - s.from) * (s.w - s.l - s.r) }
+priv fn Chart.y(s: Chart, v: f64) -> f64 { s.h - s.b - v / s.most * (s.h - s.t - s.b) }
+/// Round steps for an axis, at most n of them.
+priv fn step_for(range: f64, n: f64, steps: [f64]) -> f64 { for i in 0..steps.len() { if range / steps[i] <= n { return steps[i] } }; steps[steps.len() - 1] }
+const HUNDREDS: [f64; 15] = [1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0, 50000.0]
+const MINUTES: [f64; 8] = [60.0, 120.0, 300.0, 600.0, 1200.0, 1800.0, 3600.0, 7200.0]
+priv fn Game.chart(g: Game) -> Chart {
+    let h = g.show.history
+    let w = std.f64.round(std.f64.clamp(g.v.cam.w - 86.0, 280.0, 860.0))
+    let of = match g.line { .Score => 0u64, .Army => 1, .Workers => 2 }
+    let peak: f64 = 4.0
+    for r in h.rows { for i in 0..r.len() { if i % 3 == of { peak = std.f64.max(peak, r[i]) } } }
+    let step = step_for(peak, 4.0, HUNDREDS[0..])
+    Chart {
+        w, h: std.f64.round(std.f64.clamp(g.v.cam.h * 0.33, 150.0, 250.0)), r: if w > 560.0 { 158.0 } else { 10.0 }, from: h.from,
+        to: std.f64.max(h.from + h.step, g.w.time), most: std.f64.ceil(peak / step) * step, step, of
+    }
+}
+/// When a player was defeated, or the end.
+priv fn Game.last_of(g: Game, p: i32, to: f64) -> f64 { for m in g.show.history.marks { if m is .Defeat { t, p: q } && q == p { return t } }; to }
+/// What a player had at that time.
+priv fn Game.had(g: Game, p: u64, of: u64, t: f64) -> f64 {
+    let h = g.show.history
+    let v = h.rows[0][(p - 1) * 3 + of]
+    for i in 0..h.rows.len() { if h.from + i.to_f64() * h.step <= t + 1e-6 { v = h.rows[i][(p - 1) * 3 + of] } }
+    v
+}
+/// The names at the ends of the lines, moved apart where they would touch.
+priv fn put_names(mut o: str, s: Chart, mut ends: Vec<(str, str, f64)>) {
+    let gap: f64 = 16.0
+    ends.sort_by_key { e => e.2 }
+    let n = ends.len()
+    for i in 0..n { let y = std.f64.max(ends[i].2, if i > 0 { ends[i - 1].2 + gap } else { s.t }); ends[i].2 = y }
+    let low = s.h - s.b; let i = n; while i > 0 { i -= 1; ends[i].2 = std.f64.min(ends[i].2, low); low -= gap }
+    for e in ends {
+        let x = s.w - s.r + 9.0
+        o.push("<rect x=\"${x}\" y=\"${e.2 - 5.0}\" width=\"9\" height=\"9\" fill=\"${e.1}\"/><text x=\"${x + 15.0}\" y=\"${e.2 + 4.0}\" fill=\"#efeae0\">${esc(e.0)}</text>")
+    }
+}
+/// The chart is a drawing of polylines, dots, squares, symbols and words: see Page.draw_chart.
+priv fn Game.put_chart(g: Game, mut o: str) {
+    let s = g.chart(); let h = g.show.history; o.push("<svg class=\"chart\" viewBox=\"0 0 ${s.w} ${s.h}\" style=\"height:${s.h}px\">")
+    let v: f64 = 0.0
+    while v <= s.most {
+        let y = std.f64.round(s.y(v)) + 0.5
+        o.push("<path stroke=\"#ffffff22\" stroke-width=\"1\" d=\"${s.l} ${y} ${s.w - s.r} ${y}\"/><text x=\"${s.l - 7.0}\" y=\"${y + 4.0}\" text-anchor=\"end\">${num(v)}</text>")
+        v += s.step
+    }
+    let every = step_for(s.to - s.from, if s.w > 560.0 { 9.0 } else { 5.0 }, MINUTES[0..])
+    let t = std.f64.ceil(s.from / every) * every
+    while t <= s.to {
+        o.push("<text x=\"${s.x(t)}\" y=\"${s.h - 6.0}\" text-anchor=\"middle\">${num(t / 60.0)}${if t == 0.0 { " min" } else { "" }}</text>"); t += every
+    }
+    let ends: Vec<(str, str, f64)> = []; let dots = ""
+    for i in 1..g.w.players.len() {
+        let p = g.w.players[i]
+        let c = readable(p.color)
+        let stop = g.last_of(p.id, s.to)
+        let d = ""
+        for k in 0..h.rows.len() { let t = h.from + k.to_f64() * h.step; if t <= stop { d.push("${s.x(t)} ${s.y(h.rows[k][(i - 1) * 3 + s.of])} ") } }
+        o.push("<path stroke=\"${c}\" stroke-width=\"2\" d=\"${d}\"/>")
+        for m in h.marks {
+            if m is .Age { t, p: q, .. } && q == p.id {
+                dots.push("<circle cx=\"${s.x(t)}\" cy=\"${s.y(g.had(i, s.of, std.f64.min(t, stop)))}\" r=\"4.5\" fill=\"${c}\"/>")
+            }
+            if m is .Defeat { t, p: q } && q == p.id {
+                let a = s.x(t)
+                let b = s.y(g.had(i, s.of, t))
+                dots.push("<path stroke=\"${c}\" stroke-width=\"2.5\" d=\"${a - 5.0} ${b - 5.0} ${a + 5.0} ${b + 5.0}\"/><path stroke=\"${c}\" stroke-width=\"2.5\" d=\"${a + 5.0} ${b - 5.0} ${a - 5.0} ${b + 5.0}\"/>")
+            }
+        }
+        ends.push((p.name.clone(), p.color.clone(), s.y(g.had(i, s.of, stop))))
+    }
+    o.push(dots)
+    let fights: Vec<(f64, i32)> = []
+    for m in h.marks { if m is .Fight { t, lost, .. } { fights.push((s.x(t), lost)) } }
+    fights.sort_by_key { f => -f.1 }
+    let taken: Vec<f64> = []
+    // the biggest battles come first, and none covers another
+    for f in fights {
+        let free = true
+        for q in taken { if std.f64.abs(q - f.0) < 19.0 { free = false } }
+        if free { taken.push(f.0); o.push("<g x=\"${f.0 - 7.0}\" y=\"5\" width=\"14.4\">${svg("attack")}</g>") }
+    }
+    if s.r > 100.0 { put_names(mut o, s, mut ends) }
+    let at = g.over_chart(s)
+    if at is .Some(x) { o.push("<path stroke=\"#ffffff99\" stroke-width=\"1\" d=\"${x} ${s.t - 4.0} ${x} ${s.h - s.b}\"/>") }
+    o.push("</svg>")
+    if at is .Some(x) { g.put_numbers(mut o, s, x) }
+}
+/// Where the pointer is on the chart. The place of the box is what the page said last.
+priv fn Game.over_chart(g: Game, s: Chart) -> Option<f64> {
+    let q = g.chart_at
+    if q.w <= 0.0 { return .None }
+    let x = (g.p.x - q.x) / q.w * s.w
+    if g.p.y >= q.y && g.p.y <= q.y + q.h && x >= s.l && x <= s.w - s.r { .Some(x) } else { .None }
+}
+/// The numbers at the time under the pointer, and what happened then.
+priv fn Game.put_numbers(g: Game, mut o: str, s: Chart, x: f64) {
+    let wide = s.w - s.l - s.r
+    let t = s.from + (x - s.l) / wide * (s.to - s.from)
+    let near = (s.to - s.from) / wide * 8.0
+    let left = x > s.w / 2.0
+    let at = x / s.w * 100.0
+    let side = if s.w < 560.0 {
+        if left { "left:${s.l + 4.0}px;right:auto" } else { "left:auto;right:4px" }
+    } else if left {
+        "left:auto;right:${100.0 - at + 1.5}%"
+    } else {
+        "left:${at + 1.5}%;right:auto"
+    }
+    o.push("<div style=\"${side}\"><b>${clock(t)}</b>")
+    let all: Vec<(u64, f64)> = []
+    for i in 1..g.w.players.len() { if g.last_of(i.to_i32(), s.to) >= t { all.push((i, g.had(i, s.of, t))) } }
+    all.sort_by_key { q => -q.1 }
+    for q in all { let p = g.w.players[q.0]; o.push("<p>${dot(p.color)}${esc(p.name)}<b>${num(q.1)}</b></p>") }
+    let said: Vec<str> = []; for m in g.show.history.marks {
+        let (when, text): (f64, str) = match m {
+            .Fight { t, who, lost } => {
+                let n: Vec<str> = []; for p in who { n.push(g.w.players[p.to_u64()].name.clone()) }; (t, "<p>${esc(list_of(n))} fight. ${lost} lost.</p>")
+            }
+            .Age { t, p, age } => (t, "<p>${esc(does(g.w.players[p.to_u64()], "reaches", "reach"))} age ${ROMAN[age.to_u64()]}.</p>")
+            .Defeat { t, p } => (t, "<p>${esc(does(g.w.players[p.to_u64()], "is", "are"))} defeated.</p>")
+        }
+        if std.f64.abs(when - t) < near && !said.contains(text) { o.push(text); said.push(text) }
+    }
+    o.push("</div>")
+}

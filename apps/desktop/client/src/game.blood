@@ -1,0 +1,446 @@
+/// The game as this window plays it: where the player is, the battle that runs, and what they have selected.
+/// It holds the state and goes from place to place. What needs the computer itself (files, sound, the net) it only asks for: see `Wish`.
+namespace tyrants.client
+
+@derive(Copy, Eq)
+pub enum Place { Title, Setup, Saves, Friends, Room, Playing, Paused, Over, Watching }
+pub fn Place.in_battle(p: Place) -> bool { p is .Playing | .Paused | .Over | .Watching }
+/// The box on top of everything else.
+@derive(Copy, Eq)
+pub enum Dialog { None, Menu, Help, Tree, Over, Save, Saves, Unsaved }
+/// Without a reason the player's town fell and the battle goes on, or the time was up in one that is watched.
+@derive(Copy)
+pub struct Ending { pub won: bool, pub why: Option<tyrants.sim.WinReason> = .None }
+/// What a click on the ground does next. `from` is the first tile of a wall.
+@derive(Copy, Eq)
+pub enum Mode { None, Build { what: tyrants.sim.BuildingId, rot: u8, from: Option<(i32, i32)> }, Amove, Patrol, Garrison }
+/// A page of buildings in the command grid.
+@derive(Copy, Eq)
+pub enum Menu { None, Eco, Mil }
+/// What the pointer drags: a box, the map, or the map of someone who only watches.
+@derive(Copy, Eq)
+pub enum Pull { Box, Map, Look }
+@derive(Copy)
+pub struct Drag { pub what: Pull, pub x0: f64, pub y0: f64, pub x1: f64, pub y1: f64, pub moved: bool = false }
+/// `inside` is over the battlefield and not over a panel, `edge` in the window at all. `at` is when it last moved.
+pub struct Pointer {
+    pub x: f64 = 0.0, pub y: f64 = 0.0, pub inside: bool = false, pub edge: bool = false, pub at: f64 = 0.0, pub drag: Option<Drag> = .None,
+    pub last: Option<Click> = .None
+}
+@derive(Copy)
+pub struct Click { pub id: i32, pub t: f64, pub x: f64, pub y: f64 }
+/// A message at the side. `who` is the name and colour of the player who says it.
+pub struct Message { pub text: str, pub warn: bool, pub who: Option<(str, str)>, pub born: f64 }
+@derive(Copy)
+pub struct Ping { pub x: f64, pub z: f64, pub t: f64 }
+@derive(Copy)
+pub struct Alarm { pub x: f64, pub z: f64, pub seen: Option<i32> = .None }
+pub struct Noise { pub name: str, pub pan: f64, pub after: f64 }
+/// What the game cannot do by itself.
+pub enum Wish {
+    Quit, Full, Link(str), Copy(str), Keep
+    /// Saves the running battle: by itself, `apart` from older ones, or under a name; or it writes one to a file.
+    Auto { apart: bool }, Hand(str), File { id: str, name: str }
+    Load(str), Rename { id: str, name: str }, Delete(str), Bring, Finish(str)
+    /// Playing with friends: the way to the server, a room by its code or a new one, and away again.
+    Seek, Enter(Visit), Leave, Again
+}
+/// What happens a moment later, so that the page can say first what goes on.
+@derive(Copy, Eq)
+pub enum Later { March, Watch, WatchAgain, Card, Online }
+/// What the player types into: the name, a room's code, a line to the others, the name of a new save, or a new name for an old one.
+@derive(Copy, Eq)
+pub enum Field { None, Name, Code, Chat, Save, Rename }
+
+const NO_CALL: (i32, f64) = (-1, 0.0)
+const NOT_SURE: (i32, f64) = (0, 0.0)
+const UNSAID: (str, f64) = ("", -9.0)
+const NOTHING: (str, str) = ("", "")
+pub struct Game {
+    pub place: Place = .Title, pub result: Ending = Ending { won: false }, pub dialog: Dialog = .None, pub set: Settings, pub to_watch: bool = false
+    /// The battle. Outside of one the world is an empty one.
+    pub w: tyrants.sim.World, pub v: View, pub me: i32 = 1, pub speed: f64 = 1.5, pub acc: f64 = 0.0, pub since_save: f64 = 0.0, pub id: str = "", pub warned: str = ""
+    /// The director and all that goes with it, for a battle of computer players or of friends that is only watched.
+    pub show: Watch, pub is_show: bool = false
+    pub net: Net = Net {}, pub alarm: Option<Alarm> = .None, pub alarm_t: f64 = -99.0, pub no_advice: bool = false, pub asked_work: bool = false
+    /// What the player is doing. `sure` is the building that waits for a second press before it is demolished, and when.
+    pub sel: Vec<i32> = [], pub mode: Mode = .None, pub form: tyrants.sim.FormationId = .Line,
+    pub groups: [Vec<i32>; 10] = [[], [], [], [], [], [], [], [], [], []], pub called: (i32, f64) = NO_CALL
+    pub marks: Vec<OrderMark> = [], pub hover: i32 = 0, pub sure: (i32, f64) = NOT_SURE, pub p: Pointer = Pointer {}, pub keys: Vec<str> = [], pub cursor: str = "default"
+    pub wheel: Wheel = Wheel {}
+    /// The panels: the page of the grid, whether the choice of work is open, the messages, and the numbers of workers.
+    pub menu: Menu = .None, pub work_open: bool = false, pub log: Vec<Message> = [], pub pings: Vec<Ping> = [], pub said: (str, f64) = UNSAID,
+    pub workers: [i32; 4] = [0, 0, 0, 0], pub idle: i32 = 0
+    /// What is typed, and where, and whether all of it is selected; the button that says what it is doing; and which line the chart shows.
+    pub field: Field = .None, pub typed: str = "", pub picked: bool = false, pub code: str = "", pub busy: str = "", pub line: Line = .Score, pub note: str = "",
+    pub tip: str = "", pub about: (str, str) = NOTHING, pub chart_at: Area = Area { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub saves: Shelf = Shelf {}
+    pub land: Land = Land {}, pub noises: Vec<Noise> = [], pub scene: str = "title", pub heat: f64 = 0.0, pub wishes: Vec<Wish> = [], pub later: Vec<(Later, f64)> = []
+    /// Seconds on the clock of this computer, milliseconds since 1970 when that clock stood at 0, and dice that decide nothing in a battle.
+    pub now: f64 = 0.0, pub epoch: f64 = 0.0, pub dice: tyrants.sim.Rng, aim_t: f64 = 0.0, pub leaving: Option<Leave> = .None
+}
+/// Where to go once the running battle is saved, or let go.
+pub enum Leave { Title, Load(str) }
+
+pub fn Game.new(move v: View, move set: Settings, seed: i32) -> Game {
+    let w = tyrants.sim.World.new(tyrants.sim.BattleConfig {
+        map: .Plains, size: 48, seed: 1,
+        players: [tyrants.sim.SeatConfig { name: "", faction: .Iron, color: "#c62f1f", ai: .Some(.Easy) }, tyrants.sim.SeatConfig { name: "", faction: .Frost, color: "#2c5fd0", ai: .Some(.Easy) }]
+    })
+    let show = Watch.new(w, 0.0)
+    let g = Game { set: move set, w: move w, v: move v, show: move show, dice: tyrants.sim.Rng.new(seed) }
+    g.set.play.seed = g.new_seed()
+    g
+}
+pub fn Game.new_seed(mut g: Game) -> i32 { std.f64.floor(1.0 + g.dice.next() * 99999.0).to_i32() }
+/// A text nobody else has by accident.
+pub fn Game.new_id(mut g: Game) -> str {
+    let o = ""; for _i in 0..18u64 { let k = std.f64.floor(g.dice.next() * 36.0).to_u64(); o.push("0123456789abcdefghijklmnopqrstuvwxyz"[k..k + 1]) }; o
+}
+pub fn Game.battle(g: Game) -> bool { g.place.in_battle() }
+/// The battle is decided for this player.
+pub fn Game.ended(g: Game) -> bool { g.place is .Over | .Watching }
+/// Time stands still in a battle against computers: it is paused, or a dialog is open.
+pub fn Game.held(g: Game) -> bool { g.place == .Paused || g.dialog != .None }
+pub fn Game.ms(g: Game) -> f64 { g.epoch + g.now * 1000.0 }
+
+// ---- going from place to place
+
+/// Every change of place goes through here or through show_pause, finish and stay below.
+pub fn Game.go(mut g: Game, to: Place) {
+    if g.battle() && !to.in_battle() { g.close_battle() }
+    g.place = to
+    g.field = .None
+    g.busy = ""
+    if to is .Title | .Saves { g.note = "" }
+    if to == .Title { g.scene = "title" }
+    if to == .Saves { g.saves.start() }
+}
+/// `id` is the one that all saves of this battle carry. A battle without a person is watched: `limit` is its time in seconds, and `film`
+/// what a save has kept of the show.
+pub fn Game.begin(mut g: Game, move w: tyrants.sim.World, saved: bool, id: str, limit: f64 = 0.0, film: Option<str> = .None) needs { TyrantsGfx } {
+    g.go(.Playing); g.dialog = .None; g.w = move w; g.id = id.clone(); g.is_show = if g.net.on { g.net.watches } else { all_computers(g.w.cfg) }
+    if g.is_show { g.show = Watch.new(g.w, limit, film); g.me = 0 } else if g.me == 0 { g.me = 1 }
+    g.sel = []
+    for i in 0..10u64 { g.groups[i] = [] }
+    g.mode = .None
+    g.marks = []
+    g.hover = 0
+    g.alarm = .None
+    g.alarm_t = -99.0
+    g.no_advice = saved
+    g.speed = g.w.cfg.speed ?? 1.5
+    g.w.ev = []
+    g.v.reveal = g.is_show; g.v.everywhere = g.is_show; g.v.start(g.w, g.me)
+    let home: Option<(f64, f64)> = .None
+    for i in 0..g.w.blds.len() { let b = g.w.blds[i]; if b.owner == g.me && b.type_id == .Tc && home is .None { home = .Some((b.x, b.z)) } }
+    if home is .None { for i in 0..g.w.units.len() { let u = g.w.units[i]; if u.owner == g.me && home is .None { home = .Some((u.x, u.z)) } } }
+    if home is .None { for i in 0..g.w.blds.len() { let b = g.w.blds[i]; if b.owner == g.me && home is .None { home = .Some((b.x, b.z)) } } }
+    if home is .Some(h) { g.look_at(h.0, h.1 + 0.5) }
+    g.menu = .None
+    g.work_open = false
+    g.asked_work = false
+    g.log = []
+    g.pings = []
+    g.land.start(g.w.map, mut g.dice)
+    g.acc = 0.0
+    g.since_save = 0.0
+    g.scene = "game"
+    if !saved && !g.is_show {
+        let p = g.w.players[g.me.to_u64()].faction; g.tell("${tyrants.sim.faction_def(p).name} marches on ${tyrants.sim.map_def(g.w.cfg.map).name}.")
+    }
+    g.tidy()
+}
+/// The battle that is watched has moved on by a leap: what the director knew is out of date.
+pub fn Game.fresh_show(mut g: Game) {
+    if !g.is_show { return }; let clean = g.show.clean; let by = g.show.watching; g.show = Watch.new(g.w, 0.0); g.show.clean = clean
+    match by { .Player { p, eyes } => g.show.follow(g.w, p, eyes), .Hand => g.show.take_over(), .Director => {} }
+}
+priv fn Game.close_battle(mut g: Game) {
+    g.is_show = false; g.dialog = .None; g.sel = []; g.hover = 0; g.p.drag = .None; g.keys = []; g.log = []; g.scene = "title"; g.v.cam.shake = 0.0
+}
+/// Leaves the battle for the title screen. It does not save: see `leave`.
+pub fn Game.quit(mut g: Game) { if g.net.on { g.wishes.push(.Leave) }; g.go(.Title) }
+pub fn Game.look_at(mut g: Game, x: f64, z: f64) { center_camera(mut g.v.cam, g.w.n, x, z) }
+pub fn Game.pause(mut g: Game, on: bool) {
+    if g.ended() || (g.net.on && g.net.watches) { return }
+    if g.net.on { g.net.order(if g.net.paused.len() > 0 { "resume" } else { "pause" }, "[]"); return }
+    g.show_pause(on); if on { g.tell(if g.is_show { "Paused." } else { "Paused. You can still give orders." }) }
+}
+pub fn Game.show_pause(mut g: Game, on: bool) { if g.place is .Playing | .Paused { g.place = if on { .Paused } else { .Playing } } }
+/// The battle is decided for this player, or, when they only watch, for everyone.
+pub fn Game.finish(mut g: Game, r: Ending) {
+    let was = g.place; g.place = .Over; g.result = r
+    if was is .Over | .Watching { if was == .Watching || g.dialog == .Over { g.dialog = .Over }; return }
+    if !g.net.on { g.wishes.push(.Finish(g.id.clone())) }; g.scene = if r.won { "win" } else { "lose" }; g.later.push((.Card, g.now + 1.6))
+}
+/// Stays to see the rest of a battle that is over for this player.
+pub fn Game.stay(mut g: Game) { if g.ended() { g.scene = "game"; g.place = .Watching; g.v.reveal = true; g.shut() } }
+
+// ---- dialogs
+
+/// Opens a dialog, or closes the one that is open.
+pub fn Game.open(mut g: Game, d: Dialog) { if g.dialog != .None { g.shut(); return }; g.swap(d) }
+/// Opens a dialog in place of the one that is open.
+pub fn Game.swap(mut g: Game, d: Dialog) {
+    g.dialog = d; g.field = .None; g.about = ("", ""); g.note = ""; if d == .Saves { g.saves.start() }
+    if d == .Save { g.typed = fresh_name(place_name(describe(g.w, g.me)), g.saves.list.view_of()) }
+}
+/// The mark of the field that is typed in.
+pub fn Game.focused(g: Game, f: Field) -> str { if g.field != f { "" } else if g.picked { " data-focus=\"all\"" } else { " data-focus=\"1\"" } }
+/// Closes the dialog. The one at the end of a battle stays until the player chooses.
+pub fn Game.shut(mut g: Game) {
+    if g.dialog == .Over && g.place == .Over { return }
+    let back = g.dialog == .Saves && g.place == .Over
+    g.dialog = .None
+    g.field = .None
+    if back { g.swap(.Over) }
+}
+
+// ---- talking to the player
+
+pub fn Game.tell(mut g: Game, text: str, warn: bool = false, who: Option<(str, str)> = .None) {
+    g.log.push(Message { text: text.clone(), warn, who: who.clone(), born: g.now }); if g.log.len() > 6 { let _ = g.log.try_remove(0) }
+}
+/// A warning. The same one is not repeated at once.
+pub fn Game.say(mut g: Game, text: str, sound: str = "") {
+    if text != g.said.0 || g.now - g.said.1 > 1.5 { g.tell(text, true) }; g.said = (text.clone(), g.now); if sound.len() > 0 { g.play(sound) }
+}
+pub fn Game.play(mut g: Game, name: str, pan: f64 = 0.0, after: f64 = 0.0) { g.noises.push(Noise { name: name.clone(), pan, after }) }
+/// Opens the line to talk to the other players.
+pub fn Game.talk(mut g: Game) { if g.net.on && !g.is_show { g.field = .Chat; g.typed = ""; g.keys = [] } }
+
+// ---- giving orders
+
+/// Every order goes out as plain data: straight into the simulation when playing alone, by way of the other players in a match. The answer
+/// is a reason when it cannot be done.
+pub fn Game.cmd(mut g: Game, c: tyrants.sim.Command) -> tyrants.sim.Answer {
+    if !g.battle() || g.is_show { return .Ok }; if !g.net.on { return g.w.exec(g.me, c) }
+    let r = g.w.exec(g.me, c, true); if !(r is .Msg(_)) || c is .Smart { .. } { g.net.send(c) }; r
+}
+/// Gives an order that may be refused, with a sound for when it is not.
+pub fn Game.attempt(mut g: Game, c: tyrants.sim.Command, sound: str) -> bool {
+    if g.cmd(c) is .Msg(why) { g.say(why, "no"); return false }; g.play(sound); true
+}
+pub fn Game.mark(mut g: Game, x: f64, z: f64, c: str) { g.marks.push(OrderMark { x, z, color: parse_hex_rgba(c), age: 0.0 }) }
+/// Who owns what has this id, or -1.
+pub fn Game.owner(g: Game, id: i32) -> i32 {
+    match g.w.get_ref(id) { .Some(.Unit(i)) => g.w.units[i].owner, .Some(.Building(i)) => g.w.blds[i].owner, _ => -1 }
+}
+/// The units and the buildings that are selected and belong to this player.
+pub fn Game.my_units(g: Game) -> Vec<i32> {
+    let o: Vec<i32> = []; if !g.is_show { for i in g.sel { if g.w.unit_idx(i) is .Some(k) && g.w.units[k].owner == g.me { o.push(i) } } }; o
+}
+pub fn Game.my_buildings(g: Game) -> Vec<i32> {
+    let o: Vec<i32> = []; if !g.is_show { for i in g.sel { if g.w.bld_idx(i) is .Some(k) && g.w.blds[k].owner == g.me { o.push(i) } } }; o
+}
+/// What is gone leaves the selection.
+pub fn Game.tidy(mut g: Game) {
+    let o: Vec<i32> = []
+    for i in g.sel {
+        match g.w.get_ref(i) {
+            .Some(.Unit(k)) => if !g.w.units[k].dead && g.w.units[k].inside == 0 { o.push(i) }
+            .Some(.Building(k)) => if !g.w.blds[k].dead { o.push(i) }
+            .Some(.Resource(k)) => if !g.w.ress[k].dead { o.push(i) }
+            .None => {}
+        }
+    }
+    g.sel = o
+}
+
+// ---- the clock
+
+/// Milliseconds the simulation may take of one picture, and of one in a battle that is watched.
+const BUDGET: f64 = 0.028
+const BUDGET_SHOW: f64 = 0.018
+/// Goes on by dt seconds: moves the camera, plays the simulation in fixed steps, and draws the battlefield.
+pub fn Game.frame(mut g: Game, dt: f64) needs { std.sys.Clock, TyrantsGfx } {
+    let due: Vec<Later> = []
+    let rest: Vec<(Later, f64)> = []
+    for q in g.later { if q.1 <= g.now { due.push(q.0) } else { rest.push(q) } }
+    g.later = rest
+    for q in due { g.do_later(q) }
+    let log: Vec<Message> = []
+    for m in move std.mem.take(mut g.log) { if g.now - m.born < (if m.who.is_some() { 16.0 } else { 7.0 }) { log.push(m) } }
+    g.log = log
+    if !g.battle() { return }
+    g.scroll(dt)
+    let still = if g.net.on { g.net.halt || g.net.paused.len() > 0 } else { g.held() }
+    if g.is_show { g.run_show(dt, still) } else if g.net.on { g.drain() } else if !g.held() && !(g.ended() && g.w.over.is_some()) { g.advance(dt); g.drain() }
+    let marks: Vec<OrderMark> = []
+    for m in g.marks { if m.age + dt < MARK_TIME { marks.push(OrderMark { x: m.x, z: m.z, color: m.color, age: m.age + dt }) } }
+    g.marks = marks
+    let o = Extras {
+        sel: if g.is_show && g.show.clean { [] } else { g.sel.clone() }, hover: g.hover, marks: g.marks.clone(), clean: g.is_show && g.show.clean,
+        speed: g.speed, ghosts: g.ghosts(), reach: g.range_of()
+    }
+    for id in g.my_buildings() { if g.w.bld_idx(id) is .Some(i) && g.w.blds[i].rally is .Some(r) { o.rally.push((r.x, r.z)) } }
+    g.v.frame(g.w, if g.net.on { g.net.alpha } else if g.held() { 1.0 } else { std.f64.min(1.0, g.acc / tyrants.sim.DT) }, if still { 0.0 } else { dt }, g.now, o)
+    g.aim_t += dt; if g.aim_t > 0.05 { g.aim_t = 0.0; g.update_cursor() }
+    if !g.net.on && !g.held() && !g.ended() {
+        g.since_save += dt
+        if (if g.is_show { g.show.outcome is .None && (g.since_save > 120.0 || (g.since_save > 60.0 && g.show.crane.veil > 0.9)) } else { g.since_save > 45.0 }) {
+            g.wishes.push(.Auto { apart: false }); g.since_save = 0.0
+        }
+    }
+}
+/// As many ticks as fit in dt at this speed. A slow computer plays slower instead of falling behind.
+priv fn Game.advance(mut g: Game, dt: f64) needs { std.sys.Clock } {
+    g.acc += dt * g.speed; let t0 = std.sys.Clock.now(); let n = 0u64
+    while g.acc >= tyrants.sim.DT && n < 8 {
+        g.w.step(); g.acc -= tyrants.sim.DT; n += 1; if (std.sys.Clock.now() - t0).to_f64() / 1e9 > BUDGET { g.acc = std.f64.min(g.acc, tyrants.sim.DT); break }
+    }
+    if g.acc > tyrants.sim.DT * 4.0 { g.acc = 0.0 }
+}
+/// The same for a battle that is watched.
+priv fn Game.run_show(mut g: Game, dt: f64, still: bool) needs { std.sys.Clock } {
+    if g.net.on { g.show.history.tick(g.w); g.drain() } else if !still {
+        if !(g.show.outcome is .Some(o) && o.why is .None) { // the battle ends on that tick
+            g.acc += dt * g.speed; let t0 = std.sys.Clock.now(); let played: f64 = 0.0
+            while g.acc >= tyrants.sim.DT && !g.show.time_up(g.w) {
+                g.w.step()
+                g.acc -= tyrants.sim.DT
+                played += tyrants.sim.DT
+                if g.show.outcome is .None { g.show.history.tick(g.w) }
+                if (std.sys.Clock.now() - t0).to_f64() / 1e9 > BUDGET_SHOW { break }
+            }
+            g.show.measure(played, dt); g.acc = std.f64.min(g.acc, tyrants.sim.DT) // what did not fit is dropped, or it would never catch up
+        }
+        g.drain(); if g.show.check_time(g.w) { g.play("age") }
+    }
+    g.show.frame(g.w, mut g.v.cam, if still { 0.0 } else { dt })
+    let eyes = if g.show.watching is .Player { p, eyes: true } { p } else { 0 }
+    g.v.reveal = eyes == 0
+    g.v.me = eyes
+    if !g.net.on { g.speed = g.show.pacer.now }
+    // a clean picture stays clean: the card waits until the viewer comes back
+    if g.show.outcome is .Some(o) && g.show.over > LAST - 1.6 && !g.show.clean && !g.ended() { g.finish(Ending { won: true, why: o.why }) }
+}
+priv fn Game.do_later(mut g: Game, what: Later) needs { TyrantsGfx } {
+    g.busy = ""
+    match what {
+        .March => g.start_new(), .Watch => g.start_watching(), .Online => g.net.wants_start = true
+        // the choices may be of another one
+        .WatchAgain => {
+            g.set.play.seed = g.new_seed()
+            if g.show.resumed {
+                let c = g.w.cfg.clone(); c.seed = g.set.play.seed; let l = g.show.limit; let id = g.new_id(); g.begin(tyrants.sim.World.new(c), false, id, l)
+            } else {
+                g.start_watching()
+            }
+        }
+        .Card => if g.battle() && g.ended() { g.swap(.Over) }
+    }
+}
+/// The circle around a building or siege weapon that shoots far.
+priv fn Game.range_of(g: Game) -> Option<Reach> {
+    if g.sel.len() != 1 || g.is_show || g.owner(g.sel[0]) != g.me { return .None }
+    match g.w.get_ref(g.sel[0]) {
+        .Some(.Unit(i)) => {
+            let u = g.w.units[i]
+            let r = g.w.players[g.me.to_u64()].us[u.type_id.index()].range
+            if r <= 2.0 || tyrants.sim.unit_cat(u.type_id) != .Siege { return .None }
+            .Some(Reach { x: u.x, y: std.f64.max(tyrants.sim.WATER_Y, g.w.height(u.x, u.z)), z: u.z, r })
+        }
+        .Some(.Building(i)) => {
+            let b = g.w.blds[i]
+            let r = g.w.players[g.me.to_u64()].bs[b.type_id.index()].range ?? 0.0
+            if r <= 2.0 { return .None }
+            .Some(Reach { x: b.x, y: std.f64.max(tyrants.sim.WATER_Y, g.w.height(b.x, b.z)), z: b.z, r: r + b.w.to_f64() / 2.0 })
+        }
+        _ => .None
+    }
+}
+
+// ---- a new battle
+
+/// The factions of the computer players. The seed decides, so the setup screen can already say who comes.
+priv fn others_in(o: Options) -> Vec<tyrants.sim.FactionId> {
+    let r = tyrants.sim.Rng.new(o.seed)
+    let free: Vec<tyrants.sim.FactionId> = []
+    for i in 0..tyrants.sim.FACTION_COUNT { if tyrants.sim.FactionId.from_index(i) is .Some(f) && f != o.faction { free.push(f) } }
+    let out: Vec<tyrants.sim.FactionId> = []
+    for _i in 0..o.foes { let k = std.f64.floor(r.next() * free.len().to_f64()).to_u64(); out.push(free[k]); let _ = free.try_remove(k) }
+    out
+}
+/// How many computer players fight beside the player. When the sides cannot be even, the player's has one more.
+priv fn allies_in(o: Options) -> i32 { if o.even && o.foes > 1 { (o.foes + 2) / 2 - 1 } else { 0 } }
+/// Who fights whom, in words.
+pub fn sides_of(o: Options) -> str {
+    let mine: Vec<str> = ["You"]
+    let foes: Vec<str> = []
+    let k = 0i32
+    for f in others_in(o) { if k < allies_in(o) { mine.push(tyrants.sim.leader_name(f)) } else { foes.push(tyrants.sim.leader_name(f)) }; k += 1 }
+    "${list_of(mine)} against ${list_of(foes)}."
+}
+priv fn Game.start_new(mut g: Game) needs { TyrantsGfx } {
+    let o = g.set.play
+    let foes = others_in(o)
+    let all: Vec<tyrants.sim.FactionId> = [o.faction]
+    for f in foes { all.push(f) }
+    let colors = tyrants.sim.battle_colors_all(all)
+    let allies = allies_in(o)
+    let land = tyrants.sim.land_for(o.size, o.foes)
+    let c = tyrants.sim.BattleConfig {
+        map: o.map, size: land.0, land: .Some(land.1), seed: o.seed,
+        players: [tyrants.sim.SeatConfig { name: "You", faction: o.faction, color: colors[0].clone(), team: .Some(1) }], start: .Some(o.start),
+        speed: .Some(o.speed), pop_cap: .Some(150)
+    }
+    for i in 0..foes.len() {
+        let k = i.to_i32()
+        c.players.push(tyrants.sim.SeatConfig {
+            name: tyrants.sim.leader_name(foes[i]), faction: foes[i], color: colors[i + 1].clone(),
+            team: .Some(if k < allies { 1 } else if allies > 0 { 2 } else { k + 2 }), ai: .Some(o.diff)
+        })
+    }
+    g.wishes.push(.Keep); g.me = 1; let id = g.new_id(); g.begin(tyrants.sim.World.new(c), false, id)
+}
+/// A battle of computer players only.
+priv fn Game.start_watching(mut g: Game) needs { TyrantsGfx } {
+    g.wishes.push(.Keep)
+    let c = g.battle_to_watch()
+    let l = g.set.watch.limit.to_f64() * 60.0
+    let id = g.new_id()
+    g.begin(tyrants.sim.World.new(c), false, id, l)
+}
+priv fn Game.battle_to_watch(mut g: Game) -> tyrants.sim.BattleConfig {
+    let n = g.set.watch.players.to_u64(); let free: Vec<tyrants.sim.FactionId> = []
+    for i in 0..tyrants.sim.FACTION_COUNT {
+        if tyrants.sim.FactionId.from_index(i) is .Some(f) {
+            let taken = false; for k in 0..n { if g.set.watch.seats[k].faction == .Some(f) { taken = true } }; if !taken { free.push(f) }
+        }
+    }
+    let who: Vec<tyrants.sim.FactionId> = []
+    for k in 0..n {
+        if g.set.watch.seats[k].faction is .Some(f) {
+            who.push(f)
+        } else if free.len() == 0 {
+            who.push(.Iron)
+        } else {
+            let i = std.f64.floor(g.dice.next() * free.len().to_f64()).to_u64(); who.push(free[i]); let _ = free.try_remove(i)
+        }
+    }
+    let o = g.set.watch
+    let names = seat_names(who.view_of())
+    let colors = tyrants.sim.battle_colors_all(who)
+    let land = tyrants.sim.land_for(o.size, o.players - 1)
+    let c = tyrants.sim.BattleConfig { map: o.map, size: land.0, land: .Some(land.1), seed: g.set.play.seed, players: [], start: .Some(o.start), pop_cap: .Some(150) }
+    for k in 0..n {
+        c.players.push(tyrants.sim.SeatConfig { name: names[k].clone(), faction: who[k], color: colors[k].clone(), team: .Some(o.seats[k].side), ai: .Some(o.seats[k].level) })
+    }
+    c
+}
+/// There is someone to fight.
+pub fn has_foes(o: WatchOptions) -> bool { for i in 1..o.players.to_u64() { if o.seats[i].side != o.seats[0].side { return true } }; false }
+/// Takes a player out of the way: opens the running battle's successor, or the title, once it is saved.
+pub fn Game.leave(mut g: Game, move to: Leave) { g.leaving = .Some(move to); if g.running() { g.wishes.push(.Auto { apart: false }) } else { g.go_on() } }
+/// The battle that can be saved now. Those between friends are not: a computer minds the town, and the seat is kept.
+pub fn Game.running(g: Game) -> bool { g.battle() && !g.net.on && !g.ended() && !(g.is_show && g.show.outcome.is_some()) }
+/// Goes where the player wanted to go.
+pub fn Game.go_on(mut g: Game) {
+    match move std.mem.replace(mut g.leaving, .None) {
+        .Some(.Title) => { g.dialog = .None; g.quit() }
+        .Some(.Load(id)) => g.wishes.push(.Load(id))
+        .None => {}
+    }
+}

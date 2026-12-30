@@ -1,0 +1,528 @@
+/// The graphics card: models out of `target/models.bin`, sprite sheets baked from them, and the list of draws of a frame.
+/// Ported from `packages/models` and `apps/web/src/view/sprites`; `mac/gfx.m` and `mac/gfx.metal` carry it out.
+namespace tyrants.client
+
+pub extern service TyrantsGfx {
+    fn open() -> i32 = "tyrants_gfx_open"
+    fn texture(px: [u8], w: i32, h: i32, kind: i32) -> i32 = "tyrants_gfx_texture"
+    fn repaint(id: i32, px: [u8]) = "tyrants_gfx_repaint"
+    fn drop_texture(id: i32) = "tyrants_gfx_drop_texture"
+    fn mesh(data: [u8], corners: i32, index: i32, skin: i32, look: [f32]) -> i32 = "tyrants_gfx_mesh"
+    fn remesh(id: i32, data: [u8], corners: i32, index: i32) = "tyrants_gfx_remesh"
+    fn bake(meshes: [i32], rows: [i32], poses: [f32], light: [f32], table: [f32], w: i32, h: i32, leaf: f32, scale: f32, shadow: i32) -> i32 = "tyrants_gfx_bake"
+    fn drop_sheet(id: i32) = "tyrants_gfx_drop_sheet"
+    fn frame(w: i32, h: i32, scene: [f32], data: [f32], draws: [i32], fog: i32, height: i32) = "tyrants_gfx_frame"
+    fn show(w: i32, h: i32, field: i32, bits: [f32], steps: [i32], grain: i32) = "tyrants_gfx_show"
+    fn read(from: i32, x: i32, y: i32, w: i32, h: i32, mut out: [u8]) -> i32 = "tyrants_gfx_read"
+    fn icon(mesh: i32, pose: [f32], light: [f32], size: i32, mut out: [u8]) -> i32 = "tyrants_gfx_icon"
+}
+
+// ---- colours
+
+@derive(Copy, Eq, Show)
+pub struct Rgb { pub r: f64, pub g: f64, pub b: f64 }
+pub const WHITE: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 }
+/// A #rrggbb colour as the screen shows it.
+pub fn rgb_of(hex: str) -> Rgb { parse_hex_rgba(hex).rgb01() }
+pub fn Rgba.rgb01(c: Rgba) -> Rgb { Rgb { r: c.r.to_f64() / 255.0, g: c.g.to_f64() / 255.0, b: c.b.to_f64() / 255.0 } }
+priv fn unlit(v: f64) -> f64 { if v < 0.04045 { v * 0.0773993808 } else { std.f64.pow(v * 0.9478672986 + 0.0521327014, 2.4) } }
+/// The same colour as light.
+pub fn Rgb.light(c: Rgb) -> Rgb { Rgb { r: unlit(c.r), g: unlit(c.g), b: unlit(c.b) } }
+pub fn light_of(hex: str) -> Rgb { rgb_of(hex).light() }
+pub fn Rgb.mix(a: Rgb, b: Rgb, t: f64) -> Rgb { Rgb { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t } }
+
+// ---- cameras and lights, column by column as the shaders take them
+
+/// How far a shadow moves over the ground for each unit of height.
+pub const SHX: f64 = SQRT1_2 * 0.55 - 0.26
+pub const SHZ: f64 = -SQRT1_2 * 0.55 - 0.26
+/// Where the sun stands.
+pub fn sun() -> (f64, f64, f64) { let n = std.f64.sqrt(SHX * SHX + 1.0 + SHZ * SHZ); (-SHX / n, 1.0 / n, -SHZ / n) }
+
+pub fn put(mut out: Vec<f32>, v: [f64]) { for i in 0..v.len() { out.push(v[i].to_f32()) } }
+priv fn put_rgb(mut out: Vec<f32>, c: Rgb, k: f64) { put(mut out, [c.r * k, c.g * k, c.b * k, 0.0]) }
+priv fn put_ortho(mut out: Vec<f32>, l: f64, r: f64, b: f64, t: f64, near: f64, far: f64) {
+    put(
+        mut out,
+        [2.0 / (r - l), 0.0, 0.0, 0.0, 0.0, 2.0 / (t - b), 0.0, 0.0, 0.0, 0.0, -2.0 / (far - near), 0.0, -(r + l) / (r - l), -(t + b) / (t - b), -(far + near) / (far - near), 1.0]
+    )
+}
+/// The game's own way of looking, moved to `a` and `b` on the camera's plane and `d` back.
+priv fn put_view(mut out: Vec<f32>, a: f64, b: f64, d: f64) {
+    put(mut out, [RIGHT_X, UP_X, -FWD_X, 0.0, 0.0, UP_Y, -FWD_Y, 0.0, RIGHT_Z, UP_Z, -FWD_Z, 0.0, -a, -b, -d, 1.0])
+}
+/// Projection and view for the picture of the battlefield.
+pub fn put_camera(mut out: Vec<f32>, c: Camera) {
+    let z = PPU * c.zoom
+    put_ortho(mut out, -c.w / 2.0 / z, c.w / 2.0 / z, -c.h / 2.0 / z, c.h / 2.0 / z, 1.0, 700.0)
+    put_view(mut out, c.ca, c.cb, 300.0)
+}
+/// The studio where sprites are photographed: `w` by `h` tiles, with a sun and a sky.
+priv fn studio(w: f64, h: f64) -> Vec<f32> {
+    let o: Vec<f32> = []; let s = sun()
+    put_ortho(mut o, 0.0, w, 0.0, h, 1.0, 400.0); put_view(mut o, 0.0, 0.0, 200.0)
+    put(mut o, [RIGHT_X * s.0 + RIGHT_Z * s.2, UP_X * s.0 + UP_Y * s.1 + UP_Z * s.2, -(FWD_X * s.0 + FWD_Y * s.1 + FWD_Z * s.2), 0.0])
+    put_rgb(mut o, light_of("#fff0d4"), 3.5); put(mut o, [0.0, UP_Y, -FWD_Y, 0.0])
+    put_rgb(mut o, light_of("#c9dcf2"), 1.75); put_rgb(mut o, light_of("#7c6844"), 1.75); put(mut o, [0.0, 0.0, 0.0, 0.0])
+    o
+}
+/// The desk where buttons get their pictures: a camera that sees far things smaller.
+priv fn desk(cx: f64, cy: f64, rad: f64, above: f64) -> Vec<f32> {
+    let o: Vec<f32> = []; let f = 1.0 / std.f64.tan(12.0 * std.f64.PI / 180.0); let d = rad * f
+    put(mut o, [f, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, -60.1 / 59.9, -1.0, 0.0, 0.0, -12.0 / 59.9, 0.0])
+    let ey = cy + d * above; let ez = d; let by = ey - cy; let bz = ez - cx * 0.5; let n = std.f64.sqrt(by * by + bz * bz); by /= n; bz /= n // the way back
+    let uy = bz; let uz = -by // right is x: it looks straight ahead, and down
+    put(mut o, [1.0, 0.0, 0.0, 0.0, 0.0, uy, by, 0.0, 0.0, uz, bz, 0.0, -cx, -(uy * ey + uz * ez), -(by * ey + bz * ez), 1.0])
+    let sn = std.f64.sqrt(2.5 * 2.5 + 4.0 * 4.0 + 3.5 * 3.5)
+    put(mut o, [2.5 / sn, (uy * 4.0 + uz * 3.5) / sn, (by * 4.0 + bz * 3.5) / sn, 0.0])
+    put_rgb(mut o, light_of("#ffeccc"), 3.4)
+    put(mut o, [0.0, uy, by, 0.0])
+    put_rgb(mut o, light_of("#c4dcf2"), 1.7); put_rgb(mut o, light_of("#7a6440"), 1.7); put(mut o, [1.0, 0.0, 0.0, 0.0])
+    o
+}
+
+// ---- models and their pictures
+
+/// One picture of a model.
+@derive(Show)
+pub struct Frame {
+    pub yaw: f64 = 0.0, pub roll: f64 = 0.0, pub pitch: f64 = 0.0
+    /// Height above the ground, place in the walk or wing beat, how much it moves, how far into a swing it is, and the tools in hand.
+    pub y: f64 = 0.0, pub phase: f64 = 0.0, pub mv: f64 = 0.0, pub atk: f64 = 0.0, pub vr: f64 = 0.0
+    /// Seconds, for what turns or waves.
+    pub time: f64 = 0.0
+    /// Only the part below this height, for a building under construction.
+    pub clip: f64 = 1000.0
+    /// Shows an earlier frame again.
+    pub same: Option<u64> = .None
+    /// Draws the second model too, this large and this much flatter.
+    pub extra: Option<(f64, f64)> = .None
+}
+@derive(Copy, Show)
+pub struct Bake {
+    /// Room around the picture, in tiles.
+    pub margin: f64 = 0.08, pub shadow: bool = true
+    /// Its wings move, so every frame has its own outline.
+    pub flap: bool = false
+    /// Its variants are poses, so every frame only has the room of its own.
+    pub poses: bool = false
+    /// It reaches below the ground.
+    pub deep: bool = false
+    pub leaf: bool = false
+    /// Pixels for each pixel of a sheet at its normal size.
+    pub scale: f64 = 1.0
+}
+@derive(Copy, Show)
+priv struct Painted { w: i32 = 0, h: i32 = 0, at: u64 = 0, len: u64 = 0 }
+@derive(Show)
+pub struct Model { corners: u64, index: u64, at: u64, len: u64, pub lo: [f64; 3], pub hi: [f64; 3], skin: Painted, look: [f32; 12], mesh: i32 = -1 }
+/// Width, height and anchor of a frame, in pixels.
+@derive(Copy, Show)
+priv struct Box { w: i64, h: i64, ax: i64, ay: i64 }
+
+/// How the pictures of a sheet lie on the screen.
+@derive(Copy, Show)
+pub struct Layer {
+    /// Its place in the drawing order, times ten.
+    pub at: u32
+    /// Also draws a silhouette where scenery hides it.
+    pub unit: bool = false
+    /// Lies on the ground.
+    pub flat: bool = false
+    pub shadow: bool = true
+}
+/// What one sheet shows in this frame, eleven numbers each: place and depth bias, frame, alpha, flash and slope, and the player's colour.
+pub struct Sheet {
+    id: i32, key: u64, pub tab: Vec<f32>, pub n: u64, scale: f64, bytes: u64, layer: Layer
+    /// A sharper one for a camera that comes close, and when it was last drawn.
+    near: bool, used: f64
+    pub all: Vec<f32> = [], pub seen: Vec<f32> = [], pub plan: Vec<f32> = [], pub rim: Vec<f32> = []
+    /// Outlines of the frames someone has pointed at, one byte for each pixel.
+    solid: Map<u64, Vec<u8>>
+}
+@inline(always)
+pub fn add_sprite(mut to: Vec<f32>, x: f64, y: f64, z: f64, frame: u64, c: Rgb, bias: f64 = 0.0, alpha: f64 = 1.0, flash: f64 = 0.0, slope: f64 = 0.0) {
+    put(mut to, [x, y, z, bias, frame.to_f64(), alpha, flash, slope, c.r, c.g, c.b])
+}
+
+/// Every model of the game, and every sheet baked so far. A model is unpacked when it is first drawn.
+pub struct Studio {
+    file: Vec<u8>, base: u64, names: Map<str, u64>, all: Vec<Model>
+    pub sheets: Vec<Sheet> = [], keys: Map<u64, u64>, bytes: u64 = 0, near_bytes: u64 = 0
+    /// May a sharper sheet be baked in this frame, are they wanted, and what time is it?
+    may: bool = false, wanted: bool = false, now: f64 = 0.0
+}
+
+priv fn ints(n: std.json.DocNode, k: str) -> i64 { if n.get(k) is .Some(v) { v.as_i64() ?? 0 } else { 0 } }
+priv fn nums(n: std.json.DocNode, k: str) -> Vec<f64> {
+    let o: Vec<f64> = []; let .Some(a) = n.get(k) else { return o }
+    for i in 0..a.len() { if a.at(i) is .Some(v) { o.push(v.as_f64() ?? 0.0) } }; o
+}
+priv fn painted(n: std.json.DocNode) -> Painted {
+    let at = nums(n, "at")
+    if at.len() < 2 { return Painted {} }
+    Painted { w: ints(n, "w").to_i32(), h: ints(n, "h").to_i32(), at: at[0].to_u64(), len: at[1].to_u64() }
+}
+
+pub const MODELS_HELP: str = "Run apps/desktop/scripts/models.sh once in a checkout with pnpm: it makes apps/desktop/target/models.bin."
+/// The file next to the program or in the app, or in the checkout.
+priv fn models_path() -> Option<str> needs { std.sys.Fs, std.sys.Env, TyrantsText } {
+    let set = std.sys.Env.var("TYRANTS_MODELS") ?? ""
+    let all: [str; 3] = [move set, std.path.join(text_file(2), "models.bin"), "target/models.bin"]
+    for i in 0..3u64 { if all[i].len() > 0 && (std.sys.Fs.exists(all[i]) ?? false) { return .Some(all[i].clone()) } }
+    .None
+}
+/// Opens the graphics card and the file of models, or says why not.
+pub fn Studio.open() -> Result<Studio, str> needs { std.sys.Fs, std.sys.Env, TyrantsGfx, TyrantsText } {
+    if TyrantsGfx.open() == 0 { return .Err("This computer has no graphics card with Metal.") }
+    let .Some(path) = models_path() else { return .Err("The 3D models are missing. ${MODELS_HELP}") }
+    let bad = "${path} cannot be read. ${MODELS_HELP}"
+    let file = try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return .Err(bad) }
+    if file.len() < 8 { return .Err(bad) }
+    let head = std.bytes.load_u32_le(file.view_of(), 0).to_u64(); let base = 4 + head
+    if base > file.len() { return .Err(bad) }
+    let doc = try { std.json.Doc.parse_bytes(file[4..base])? } catch { std.json.Bad { .. } => return .Err(bad) }
+    let s = Studio { file: file.clone(), base, names: Map.new(), all: [], keys: Map.new() }
+    let root = doc.root()
+    let livery = s.unpack(if root.get("livery") is .Some(n) { painted(n) } else { Painted {} })
+    let shine = s.unpack(if root.get("shine") is .Some(n) { painted(n) } else { Painted {} })
+    let _ = TyrantsGfx.texture(livery.view_of(), 960, 800, 0); let _ = TyrantsGfx.texture(shine.view_of(), 16, 16, 2)
+    let .Some(models) = root.get("models") else { return .Err(bad) }
+    let it = models.fields()
+    while it.next(models) is .Some(f) {
+        let m = f.value; let at = nums(m, "at"); let b = nums(m, "box"); if at.len() < 2 || b.len() < 6 { return .Err(bad) }
+        let look: [f32; 12] = [0.0f32; 12]; let skin = Painted {}
+        if m.get("skin") is .Some(k) {
+            skin = painted(k); let o = nums(k, "o"); let sc = nums(k, "s"); let r = nums(k, "r")
+            for i in 0..4u64 {
+                if i < o.len() { look[i] = o[i].to_f32() }; if i < sc.len() { look[4 + i] = sc[i].to_f32() }; if i < r.len() { look[8 + i] = r[i].to_f32() }
+            }
+        }
+        s.names.insert(f.key_str(), s.all.len())
+        s.all.push(Model {
+            corners: ints(m, "corners").to_u64(), index: ints(m, "index").to_u64(), at: at[0].to_u64(), len: at[1].to_u64(), lo: [b[0], b[1], b[2]],
+            hi: [b[3], b[4], b[5]], skin, look
+        })
+    }
+    .Ok(s)
+}
+priv fn Studio.piece(s: Studio, at: u64, len: u64) -> Vec<u8> {
+    let from = s.base + at; if from + len > s.file.len() { return [] }
+    std.compress.gzip.decompress(s.file[from..from + len], 512 * 1024 * 1024) ?? []
+}
+priv fn Studio.unpack(s: Studio, p: Painted) -> Vec<u8> { if p.len == 0 { [] } else { s.piece(p.at, p.len) } }
+/// The number of a model. Its name begins with u, n or b, for units, nature and buildings.
+pub fn Studio.find(s: Studio, name: str) -> Option<u64> { s.names.lookup(name.clone()) }
+pub fn Studio.model(s: Studio, i: u64) -> Model { s.all[i] }
+
+priv fn f32_at(b: [u8], i: u64) -> f64 { std.f32.from_bits(std.bytes.load_u32_le(b, i * 4)).to_f64() }
+
+/// Sends the numbers of a model to the graphics card the first time.
+priv fn Studio.mesh(mut s: Studio, i: u64, data: [u8]) -> i32 needs { TyrantsGfx } {
+    let m = s.all[i]; if m.mesh >= 0 { return m.mesh }
+    let skin: i32 = -1
+    if m.skin.w > 0 { let px = s.unpack(m.skin); skin = TyrantsGfx.texture(px.view_of(), m.skin.w, m.skin.h, 0) }
+    s.all[i].mesh = TyrantsGfx.mesh(data, m.corners.to_i32(), m.index.to_i32(), skin, m.look[0..])
+    s.all[i].mesh
+}
+
+const WING_L: f64 = 14.0
+const WING_R: f64 = 15.0
+const TIP_L: f64 = 16.0
+const TIP_R: f64 = 17.0
+/// The places of the corners, with the wings turned as the shader turns them at this point of the beat.
+priv fn places(m: Model, data: [u8], flap: bool, ph: f64) -> Vec<f64> {
+    let q: Vec<f64> = Vec.with_capacity(m.corners * 3)
+    for i in 0..m.corners * 3 { q.push(f32_at(data, i)) }
+    if !flap { return q }
+    let up = std.f64.sin(ph) * 0.5 + 0.12; let tip = std.f64.sin(ph - 1.0) * 0.55
+    for i in 0..m.corners {
+        for j in 0..2u64 {
+            let a = m.corners * (9 + 4 * j) + i * 4; let kind = std.f64.round(f32_at(data, a + 3)); let w = f32_at(data, m.corners * 17 + i * 4 + j)
+            let t = if kind == WING_L { up } else if kind == WING_R { -up } else if kind == TIP_L { tip } else if kind == TIP_R { -tip } else { 0.0 }
+            if t == 0.0 || w == 0.0 { continue }
+            let c = std.f64.cos(t * w)
+            let n = std.f64.sin(t * w)
+            let px = f32_at(data, a)
+            let py = f32_at(data, a + 1)
+            let x = q[i * 3] - px
+            let y = q[i * 3 + 1] - py
+            q[i * 3] = (px + x * c - y * n).to_f32().to_f64(); q[i * 3 + 1] = (py + x * n + y * c).to_f32().to_f64()
+        }
+    }
+    q
+}
+
+/// How much room a frame needs.
+priv fn hull(m: [Model], data: [Vec<u8>], still: [Vec<f64>], f: Frame, o: Bake) -> Box {
+    let ppu = PPU * o.scale; let pad = 2 + std.f64.ceil(o.margin * ppu).to_i64()
+    let x0 = 1e9; let x1 = -1e9; let y0 = 1e9; let y1 = -1e9
+    let cy = std.f64.cos(f.yaw); let q = std.f64.sin(f.yaw); let cr = std.f64.cos(f.roll); let sr = std.f64.sin(f.roll)
+    for g in 0..m.len() {
+        if g > 0 && f.extra is .None { continue }
+        let big: (f64, f64) = (1.0, 1.0); if g > 0 { if f.extra is .Some(e) { big = e } }
+        let turned: Vec<f64> = if o.flap { places(m[g], data[g].view_of(), true, f.phase) } else { [] }
+        let p = if o.flap { turned.view_of() } else { still[g].view_of() }
+        let i = 0u64; let end = p.len()
+        if o.poses { // a pose is exact: count every corner of it. They lie together
+            let v = m[g].corners * 21; let d = data[g].view_of()
+            while i < end && f32_at(d, v + i / 3 * 2) != f.vr { i += 3 }
+            end = i; while end < p.len() && f32_at(d, v + end / 3 * 2) == f.vr { end += 3 }
+        }
+        let step: u64 = if o.poses { 3 } else { 9 }
+        while i < end {
+            let a = p[i] * big.0; let b = p[i + 1] * big.0 * big.1; let z = p[i + 2] * big.0; i += step
+            let u = a * cr - b * sr; let y = a * sr + b * cr + f.y; let wx = u * cy + z * q; let wz = -u * q + z * cy
+            if y < -0.9 && !o.deep && !o.flap { continue }
+            let r = RIGHT_X * wx + RIGHT_Z * wz; let v = UP_X * wx + UP_Y * y + UP_Z * wz
+            x0 = std.f64.min(x0, r); x1 = std.f64.max(x1, r); y0 = std.f64.min(y0, v); y1 = std.f64.max(y1, v)
+            if o.shadow && y > 0.0 {
+                let sx = wx + SHX * y; let sz = wz + SHZ * y; let r2 = RIGHT_X * sx + RIGHT_Z * sz; let v2 = UP_X * sx + UP_Z * sz
+                x0 = std.f64.min(x0, r2); x1 = std.f64.max(x1, r2); y0 = std.f64.min(y0, v2); y1 = std.f64.max(y1, v2)
+            }
+        }
+    }
+    Box {
+        w: std.f64.ceil((x1 - x0) * ppu).to_i64() + pad * 2, h: std.f64.ceil((y1 - y0) * ppu).to_i64() + pad * 2,
+        ax: tyrants.sim.js_round(-x0 * ppu).to_i64() + pad, ay: tyrants.sim.js_round(-y0 * ppu).to_i64() + pad
+    }
+}
+priv fn same_hull(a: Frame, b: Frame, o: Bake) -> bool {
+    a.yaw == b.yaw && a.roll == b.roll && a.y == b.y && a.extra.is_some() == b.extra.is_some() && (!o.flap || a.phase == b.phase) && (!o.poses || a.vr == b.vr)
+}
+
+/// One model in the studio: how it stands, what it does, and the colour and light on it.
+priv fn put_pose(mut out: Vec<f32>, x: f64, y: f64, z: f64, f: Frame, s: f64, sy: f64, team: Rgb) {
+    let c = std.f64.cos(f.yaw)
+    let q = std.f64.sin(f.yaw)
+    let cr = std.f64.cos(f.roll)
+    let sr = std.f64.sin(f.roll)
+    let cp = std.f64.cos(f.pitch)
+    let sp = std.f64.sin(f.pitch)
+    put(mut out, [(c * cr + q * sp * sr) * s, cp * sr * s, (-q * cr + c * sp * sr) * s, 0.0,
+        (-c * sr + q * sp * cr) * s * sy, cp * cr * s * sy, (q * sr + c * sp * cr) * s * sy, 0.0, q * cp * s, -sp * s, c * cp * s, 0.0, x, y, z, 1.0,
+        f.phase, f.mv, f.atk, f.vr, team.r, team.g, team.b, f.clip, f.time, 0.0, 0.0, 0.0])
+}
+
+/// Photographs a model from every side it needs and puts the pictures on one sheet, tallest first.
+priv fn Studio.bake(mut s: Studio, models: [u64], frames: [Frame], o: Bake) -> (i32, Vec<f32>, u64) needs { TyrantsGfx } {
+    let data: Vec<Vec<u8>> = []; let still: Vec<Vec<f64>> = []; let known: Vec<Model> = []; let meshes: Vec<i32> = []
+    for i in 0..models.len() {
+        let m = s.all[models[i]]; let d = s.piece(m.at, m.len); if d.len() < m.corners * 100 { return (-1, [], 0) }
+        meshes.push(s.mesh(models[i], d.view_of())); still.push(if o.flap { [] } else { places(m, d.view_of(), false, 0.0) }); data.push(move d); known.push(m)
+    }
+    let n = frames.len(); let box: Vec<Box> = []
+    for i in 0..n {
+        let j = 0u64; while j < i && !same_hull(frames[i], frames[j], o) { j += 1 }
+        box.push(if j < i { box[j] } else { hull(known.view_of(), data.view_of(), still.view_of(), frames[i], o) })
+    }
+    let order: Vec<u64> = []; let area = 0.0; let lim: i64 = 256
+    for i in 0..n { if box[i].w > lim { lim = box[i].w }; if frames[i].same is .None { order.push(i); area += (box[i].w * box[i].h).to_f64() } }
+    order.sort_by_key { i => -box[i].h * 4096 + i.to_i64() }
+    let side = std.f64.ceil(std.f64.sqrt(area) * 1.15).to_i64(); if side > lim { lim = side }; if lim > 4096 { lim = 4096 }
+    let rows: Vec<i32> = []
+    let at: Vec<(i64, i64)> = Vec.filled(n, (0i64, 0i64))
+    let first: Vec<u64> = []
+    let w: i64 = 0
+    let h: i64 = 0
+    let x: i64 = 0
+    let y: i64 = 0
+    for k in 0..order.len() {
+        let b = box[order[k]]
+        if k == 0 || x + b.w > lim { x = 0; y = h; h += b.h; first.push(k); put_ints(mut rows, [y.to_i32(), b.h.to_i32(), 0, 0, 0, 0]) }
+        at[order[k]] = (x, y); x += b.w; if x > w { w = x }
+    }
+    first.push(order.len())
+    let ppu = PPU * o.scale; let poses: Vec<f32> = []; let count: i32 = 0
+    for g in 0..models.len() {
+        for r in 0..first.len() - 1 {
+            rows[r * 6 + 2 + g * 2] = count
+            for k in first[r]..first[r + 1] {
+                let i = order[k]; let f = frames[i]; if g > 0 && f.extra is .None { continue }
+                let px = (at[i].0 + box[i].ax).to_f64() / ppu
+                let py = box[i].ay.to_f64() / ppu
+                let big: (f64, f64) = (1.0, 1.0)
+                if g > 0 { if f.extra is .Some(e) { big = e } }
+                if g > 0 { f.clip = 1000.0 }
+                put_pose(mut poses, RIGHT_X * px + UP_X * py, UP_Y * py + f.y, RIGHT_Z * px + UP_Z * py, f, big.0, big.1, WHITE); count += 1
+            }
+            rows[r * 6 + 3 + g * 2] = count - rows[r * 6 + 2 + g * 2]
+        }
+    }
+    let tab: Vec<f32> = Vec.with_capacity(n * 8)
+    for i in 0..n { let k = frames[i].same ?? i; put(mut tab, [at[k].0.to_f64(), at[k].1.to_f64(), box[k].w.to_f64(), box[k].h.to_f64()]) }
+    for i in 0..n { let k = frames[i].same ?? i; put(mut tab, [box[k].ax.to_f64(), box[k].ay.to_f64(), 0.0, 0.0]) }
+    let light = studio(w.to_f64() / ppu, rows[1].to_f64() / ppu)
+    let id = TyrantsGfx.bake(
+        meshes.view_of(), rows.view_of(), poses.view_of(), light.view_of(), tab.view_of(), w.to_i32(), h.to_i32(),
+        if o.leaf { o.scale.to_f32() } else { 0.0f32 }, o.scale.to_f32(), if o.shadow { 1 } else { 0 }
+    )
+    (id, tab, (w * h * 4).to_u64())
+}
+priv fn put_ints(mut out: Vec<i32>, v: [i32]) { for i in 0..v.len() { out.push(v[i]) } }
+
+/// How a model stands for the picture on a button, and how the camera frames it: the middle, half the height, and how high the camera is against its distance.
+@derive(Copy, Show)
+pub struct Portrait {
+    pub yaw: f64 = 0.7, pub phase: f64 = 0.9, pub mv: f64 = 0.0, pub vr: f64 = 0.0, pub cx: f64 = 0.0, pub cy: f64, pub rad: f64, pub above: f64
+}
+/// The picture on a button of a unit, a building or something that grows, by the name of its model, 128 pixels wide.
+pub fn Studio.take(mut s: Studio, name: str, color: str) -> Option<Vec<u8>> needs { TyrantsGfx } {
+    let i = s.find(name)?; let lo = s.all[i].lo; let hi = s.all[i].hi; let low = std.f64.max(-0.2, lo[1]); let tall = hi[1] - low; let mid = (hi[1] + low) / 2.0
+    let p = match name[0..1] {
+        "u" => {
+            let fly = false
+            let swim = false
+            if tyrants.sim.UnitId.from_str(name[1..name.len()].clone().replace("Woman", "")) is .Some(u) {
+                let d = tyrants.sim.unit_def(u).domain; fly = d == .Air; swim = d == .Water
+            }
+            let long = !fly && !swim && hi[2] - lo[2] > 1.4
+            let q = Portrait {
+                yaw: 0.75, phase: if fly { 1.2 } else { 0.9 }, mv: 0.55, vr: if name.starts_with("uvillager") { 3.0 } else { 0.0 }, cy: mid, rad: 0.0,
+                above: if fly { 0.5 } else { 0.2 }
+            }
+            if long {
+                q.cx = 0.18 * hi[2]; q.cy = hi[1] * 0.6; q.rad = std.f64.max(0.7, hi[1] * 0.62)
+            } else {
+                q.cx = if fly { (hi[2] + lo[2]) * 0.34 } else { 0.0 }; q.rad = std.f64.max(tall * 0.56, (hi[2] - lo[2]) * 0.45)
+            }
+            q
+        }
+        "b" => Portrait { cy: mid, rad: std.f64.max(tall * 0.62, (hi[0] - lo[0]) * 0.66), above: 0.55 }
+        _ => Portrait { cy: mid, rad: std.f64.max(tall * 0.56, (hi[2] - lo[2]) * 0.4), above: 0.2 }
+    }
+    .Some(s.portrait(i, p, color, 128))
+}
+/// The picture of a model, `size` pixels wide, as red, green, blue and alpha, the first three no more than the last.
+priv fn Studio.portrait(mut s: Studio, model: u64, p: Portrait, color: str, size: u64) -> Vec<u8> needs { TyrantsGfx } {
+    let m = s.all[model]; let mesh = m.mesh
+    if mesh < 0 { let d = s.piece(m.at, m.len); mesh = s.mesh(model, d.view_of()) }
+    let pose: Vec<f32> = []; put_pose(mut pose, 0.0, 0.0, 0.0, Frame { yaw: p.yaw, phase: p.phase, mv: p.mv, vr: p.vr, time: 1.5 }, 1.0, 1.0, light_of(color))
+    let light = desk(p.cx, p.cy, p.rad, p.above); let out: Vec<u8> = Vec.filled(size * size * 4, 0u8)
+    let _ = TyrantsGfx.icon(mesh, pose.view_of(), light.view_of(), size.to_i32(), mut out); out
+}
+
+// ---- sheets by what they show
+
+/// How much sharper the sheets of a close camera are, the zoom from which they are used, the bytes they may take, and the seconds an unused one is kept.
+const SHARPER: f64 = 2.0
+const CLOSE: f64 = 1.3
+const ROOM: u64 = 160000000
+const KEEP: f64 = 30.0
+/// Once the usual sheets take more than this many bytes they are thrown away between battles.
+const ENOUGH: u64 = 250000000
+const NEAR_KEY: u64 = 1 << 40
+
+/// Call this at the start of a frame.
+pub fn Studio.begin(mut s: Studio, zoom: f64, now: f64) needs { TyrantsGfx } {
+    s.now = now; s.wanted = zoom > CLOSE; s.may = s.wanted
+    let i = 0u64
+    while i < s.sheets.len() {
+        if s.sheets[i].near && now - s.sheets[i].used > KEEP { s.drop(i); continue }
+        s.sheets[i].all.clear(); s.sheets[i].seen.clear(); s.sheets[i].plan.clear(); s.sheets[i].rim.clear(); i += 1
+    }
+}
+priv fn Studio.drop(mut s: Studio, i: u64) needs { TyrantsGfx } {
+    TyrantsGfx.drop_sheet(s.sheets[i].id); let _ = s.keys.shift_remove(s.sheets[i].key)
+    if s.sheets[i].near { s.near_bytes -= s.sheets[i].bytes } else { s.bytes -= s.sheets[i].bytes }
+    let _ = s.sheets.remove(i) ?? return
+    for k in i..s.sheets.len() { s.keys.insert(s.sheets[k].key, k) }
+}
+/// Between two battles: lets go of the sharp sheets, and of all of them when they are too many.
+pub fn Studio.trim(mut s: Studio) needs { TyrantsGfx } {
+    let all = s.bytes > ENOUGH; let i = 0u64
+    while i < s.sheets.len() { if all || s.sheets[i].near { s.drop(i) } else { i += 1 } }
+}
+/// Lets go of what was not drawn lately until the rest fits.
+priv fn Studio.make_room(mut s: Studio) -> bool needs { TyrantsGfx } {
+    while s.near_bytes > ROOM {
+        let old: Option<u64> = .None
+        for i in 0..s.sheets.len() { if s.sheets[i].near && (if old is .Some(k) { s.sheets[i].used < s.sheets[k].used } else { true }) { old = .Some(i) } }
+        let .Some(k) = old else { return true }
+        if s.now - s.sheets[k].used < 0.5 { return false } // all of them are on the screen
+        s.drop(k)
+    }
+    true
+}
+/// The sheet with these pictures, baked when it is first asked for: up close a sharper one, once it is ready. `make` says what
+/// is on it at a scale; its key is that of the usual sheet and the direction, for a unit that has one sheet for each up close.
+pub fn Studio.sheet(
+    mut s: Studio, key: u64, dir: Option<u64>, close: bool, layer: Layer, models: [u64], make: |Option<u64>| -> (Vec<Frame>, Bake)
+) -> u64 needs { TyrantsGfx } {
+    if close && s.wanted {
+        let k = key | NEAR_KEY | ((dir ?? 0) << 44)
+        if s.keys.lookup(k) is .Some(i) { s.sheets[i].used = s.now; return i }
+        if s.may && s.make_room() {
+            s.may = false; let all = make(dir); all.1.scale = SHARPER; return s.add_sheet(k, true, layer, models, all.0.view_of(), all.1)
+        }
+    }
+    if s.keys.lookup(key) is .Some(i) { return i }
+    let all = make(.None); s.add_sheet(key, false, layer, models, all.0.view_of(), all.1)
+}
+priv fn Studio.add_sheet(mut s: Studio, key: u64, near: bool, layer: Layer, models: [u64], frames: [Frame], o: Bake) -> u64 needs { TyrantsGfx } {
+    let b = s.bake(models, frames, o); if near { s.near_bytes += b.2 } else { s.bytes += b.2 }
+    let i = s.sheets.len(); s.keys.insert(key, i)
+    s.sheets.push(Sheet { id: b.0, key, tab: b.1, n: frames.len(), scale: o.scale, bytes: b.2, layer, near, used: s.now, solid: Map.new() }); i
+}
+pub fn Studio.is_near(s: Studio, i: u64) -> bool { s.sheets[i].near }
+
+/// Is this pixel of a frame solid? The first question about a frame copies its outline from the sheet.
+pub fn Studio.solid_at(mut s: Studio, i: u64, f: u64, u: i64, t: i64) -> bool needs { TyrantsGfx } {
+    let tab = s.sheets[i].tab.view_of(); let w = tab[f * 4 + 2].to_i64(); let h = tab[f * 4 + 3].to_i64()
+    if u < 0 || t < 0 || u >= w || t >= h { return false }
+    if !s.sheets[i].solid.contains(f) {
+        let px: Vec<u8> = Vec.filled((w * h * 4).to_u64(), 0u8)
+        let _ = TyrantsGfx.read(s.sheets[i].id, tab[f * 4].to_i32(), tab[f * 4 + 1].to_i32(), w.to_i32(), h.to_i32(), mut px)
+        let m: Vec<u8> = []; for k in 0..(w * h).to_u64() { m.push(if px[k * 4 + 3] >= 115 { 1u8 } else { 0u8 }) }
+        s.sheets[i].solid.insert(f, move m)
+    }
+    if s.sheets[i].solid.get_view(f) is .Some(m) { m[(t * w + u).to_u64()] == 1 } else { false }
+}
+
+// ---- the list of draws of a frame
+
+/// The ways to draw, as `mac/gfx.m` numbers them.
+@derive(Copy)
+pub enum Way { Ground, Water, Shadow, Body, Flat, Ghost, Seen, Plan, Rim, Dots, Lines, Marks }
+pub struct Draws { all: Vec<(u32, i32, i32, i32, i32)> = [], pub data: Vec<f32> = [] }
+/// `order` is its place in the drawing order times ten, and `each` how many numbers one of them has.
+pub fn Draws.add(mut d: Draws, order: u32, way: Way, id: i32, numbers: [f32], each: u64) {
+    let from = d.data.len(); for i in 0..numbers.len() { d.data.push(numbers[i]) }
+    if numbers.len() > 0 { d.all.push((order, way.index(), id, from.to_i32(), (numbers.len() / each).to_i32())) }
+}
+pub fn Way.index(w: Way) -> i32 {
+    match w {
+        .Ground => 0
+        .Water => 1
+        .Shadow => 2
+        .Body => 3
+        .Flat => 4
+        .Ghost => 5
+        .Seen => 6
+        .Plan => 7
+        .Rim => 8
+        .Dots => 9
+        .Lines => 10
+        .Marks => 11
+    }
+}
+/// Puts in what every sheet shows. `silhouettes`: whether units show through what hides them.
+pub fn Draws.add_sheets(mut d: Draws, s: Studio, silhouettes: bool) {
+    for i in 0..s.sheets.len() {
+        let q = s.sheets[i]; let l = q.layer
+        if q.id < 0 { continue }
+        if q.all.len() > 0 {
+            let from = d.data.len().to_i32(); let n = (q.all.len() / 11).to_i32(); for k in 0..q.all.len() { d.data.push(q.all[k]) }
+            if l.shadow { d.all.push((40, Way.Shadow.index(), q.id, from, n)) }
+            d.all.push((l.at, (if l.flat { Way.Flat } else { Way.Body }).index(), q.id, from, n))
+            if l.unit && silhouettes { d.all.push((60, Way.Ghost.index(), q.id, from, n)) }
+        }
+        if silhouettes { d.add(60, .Seen, q.id, q.seen.view_of(), 11) }
+        d.add(80, .Plan, q.id, q.plan.view_of(), 11); d.add(81, .Body, q.id, q.plan.view_of(), 11); d.add(95, .Rim, q.id, q.rim.view_of(), 11)
+    }
+}
+/// The draws in their order, as `mac/gfx.m` takes them.
+pub fn Draws.list(d: Draws) -> Vec<i32> {
+    let by: Vec<u64> = []; for i in 0..d.all.len() { by.push(d.all[i].0.to_u64() * 100000 + i) }; by.sort()
+    let o: Vec<i32> = []; for k in 0..by.len() { let a = d.all[by[k] % 100000]; put_ints(mut o, [a.1, a.2, a.3, a.4]) }; o
+}

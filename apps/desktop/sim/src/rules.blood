@@ -1,0 +1,272 @@
+/// Player stats computation, resource costs, tech prerequisites, and building placement
+/// matching `packages/sim/src/{stats,rules,placement}.ts`.
+namespace tyrants.sim
+
+// ---- Stats (`stats.ts`) ----
+
+pub fn plain_unit_stats(d: UnitDef) -> UnitStats { UnitStats.from_def(d) }
+pub fn plain_bld_stats(d: BuildingDef) -> BuildingStats { let s = BuildingStats.from_def(d); s.air = 2.0; s }
+pub fn plain_economy() -> Economy {
+    Economy { gw: 1.0, gg: 1.0, gs: 1.0, gfarm: 1.0, gfish: 1.0, ghunt: 1.0, gberry: 1.0, carry: 1.0, farm_food: 0.0, fee: 0.3, convert: 1.0, tech_cost: 1.0, bld_wood: 1.0, train_mil: 1.0, train_barracks: 1.0, train_stable: 1.0, train_aerie: 1.0, ballistics: 0.0, raise: 0.0 }
+}
+
+priv fn stat_changed(before: f64, op: EffectOp, by: f64) -> f64 { match op { .Mul => before * by, .Add => before + by } }
+
+priv fn change_economy(mut m: Economy, k: EconomyKey, op: EffectOp, by: f64) {
+    match k {
+        .Gw => m.gw = stat_changed(m.gw, op, by), .Gg => m.gg = stat_changed(m.gg, op, by), .Gs => m.gs = stat_changed(m.gs, op, by),
+        .Gfarm => m.gfarm = stat_changed(m.gfarm, op, by), .Gfish => m.gfish = stat_changed(m.gfish, op, by),
+        .Ghunt => m.ghunt = stat_changed(m.ghunt, op, by), .Gberry => m.gberry = stat_changed(m.gberry, op, by),
+        .Carry => m.carry = stat_changed(m.carry, op, by), .FarmFood => m.farm_food = stat_changed(m.farm_food, op, by),
+        .Fee => m.fee = stat_changed(m.fee, op, by), .Convert => m.convert = stat_changed(m.convert, op, by),
+        .TechCost => m.tech_cost = stat_changed(m.tech_cost, op, by), .BldWood => m.bld_wood = stat_changed(m.bld_wood, op, by),
+        .TrainMil => m.train_mil = stat_changed(m.train_mil, op, by), .TrainBarracks => m.train_barracks = stat_changed(m.train_barracks, op, by),
+        .TrainStable => m.train_stable = stat_changed(m.train_stable, op, by), .TrainAerie => m.train_aerie = stat_changed(m.train_aerie, op, by),
+        .Ballistics => m.ballistics = stat_changed(m.ballistics, op, by), .Raise => m.raise = stat_changed(m.raise, op, by),
+    }
+}
+
+priv fn scale_cost5(mut c: Cost, by: f64) {
+    if c.has_f { c.f = js_round((c.f * by) / 5.0) * 5.0 }
+    if c.has_w { c.w = js_round((c.w * by) / 5.0) * 5.0 }
+    if c.has_g { c.g = js_round((c.g * by) / 5.0) * 5.0 }
+    if c.has_s { c.s = js_round((c.s * by) / 5.0) * 5.0 }
+}
+
+priv fn change_unit_stat(mut u: UnitStats, stat: UnitStat, op: EffectOp, by: f64) {
+    match stat {
+        .Cost => scale_cost5(mut u.cost, by)
+        .Range1 => if u.range != 0.0 { u.range = u.range + by }
+        .Bonus(bk) => u.bonus.set(bk, stat_changed(u.bonus.get(bk), op, by))
+        .Hp => u.hp = stat_changed(u.hp, op, by), .Atk => u.atk = stat_changed(u.atk, op, by),
+        .Range => u.range = stat_changed(u.range, op, by), .Rate => u.rate = stat_changed(u.rate, op, by),
+        .Speed => u.speed = stat_changed(u.speed, op, by), .Los => u.los = stat_changed(u.los, op, by),
+        .MAr => u.m_ar = stat_changed(u.m_ar, op, by), .PAr => u.p_ar = stat_changed(u.p_ar, op, by),
+        .Splash => u.splash = .Some(stat_changed(u.splash ?? 0.0, op, by)),
+        .Volley => u.volley = .Some(stat_changed(u.volley ?? 0.0, op, by)),
+        .Regen => u.regen = .Some(stat_changed(u.regen ?? 0.0, op, by)),
+    }
+}
+
+priv fn change_bld_stat(mut b: BuildingStats, stat: BuildingStat, op: EffectOp, by: f64) {
+    match stat {
+        .Hp => b.hp = stat_changed(b.hp, op, by), .Atk => b.atk = .Some(stat_changed(b.atk ?? 0.0, op, by)),
+        .Range => b.range = .Some(stat_changed(b.range ?? 0.0, op, by)), .Los => b.los = stat_changed(b.los, op, by),
+        .MAr => b.m_ar = stat_changed(b.m_ar, op, by), .PAr => b.p_ar = stat_changed(b.p_ar, op, by), .Air => b.air = stat_changed(b.air, op, by),
+    }
+}
+
+priv fn apply_effects(mut p: Player, fx: [Effect], u_defs: [UnitDef], b_defs: [BuildingDef]) {
+    for fi in 0..fx.len() {
+        match fx[fi] {
+            .Player(k, op, by) => change_economy(mut p.m, k, op, by)
+            .Unit(sel, stat, op, by) => for i in 0..p.us.len() { if matches_unit(u_defs[i], sel) { change_unit_stat(mut p.us[i], stat, op, by) } }
+            .Building(sel, stat, op, by) => for i in 0..p.bs.len() { if matches_building(b_defs[i], sel) { change_bld_stat(mut p.bs[i], stat, op, by) } }
+        }
+    }
+}
+
+priv fn set_unit_line_name(mut names: Vec<(UnitId, str)>, id: UnitId, move name: str) {
+    for i in 0..names.len() { if names[i].0 == id { names[i] = (id, name); return } }
+    names.push((id, name))
+}
+
+pub fn compute_stats(mut w: World, pid: i32) {
+    let p_u = pid.to_u64(); let u_defs = all_unit_defs(); let b_defs = all_building_defs()
+    let us: Vec<UnitStats> = []; for i in 0..u_defs.len() { us.push(plain_unit_stats(u_defs[i])) }
+    let bs: Vec<BuildingStats> = []; for i in 0..b_defs.len() { bs.push(plain_bld_stats(b_defs[i])) }
+    w.players[p_u].m = plain_economy(); w.players[p_u].us = move us; w.players[p_u].bs = move bs; w.players[p_u].names = []
+    let fac_fx = faction_def(w.players[p_u].faction).fx
+    apply_effects(mut w.players[p_u], fac_fx.view_of(), u_defs.view_of(), b_defs.view_of())
+    for ti in 0..w.players[p_u].techs.len() {
+        let td = tech_def(w.players[p_u].techs[ti])
+        apply_effects(mut w.players[p_u], td.fx.view_of(), u_defs.view_of(), b_defs.view_of())
+        if td.line is .Some(ln) { set_unit_line_name(mut w.players[p_u].names, ln.0, ln.1.clone()) }
+    }
+    for ni in 0..w.players[p_u].names.len() {
+        let uid = w.players[p_u].names[ni].0; let uname = w.players[p_u].names[ni].1.clone(); w.players[p_u].us[uid.index()].name = move uname
+    }
+    for i in 0..w.players[p_u].us.len() {
+        w.players[p_u].us[i].hp = js_round(w.players[p_u].us[i].hp); w.players[p_u].us[i].atk = js_round(w.players[p_u].us[i].atk)
+    }
+    sync_player_stat_cache(mut w.players[p_u])
+    for ui in 0..w.units.len() {
+        if !w.units[ui].dead && w.units[ui].owner == pid {
+            let n_hp = w.players[p_u].u_hp[w.units[ui].type_id.index()]
+            if n_hp != w.units[ui].max { w.units[ui].hp = fmax(1.0, w.units[ui].hp + n_hp - w.units[ui].max); w.units[ui].max = n_hp }
+        }
+    }
+    for bi in 0..w.blds.len() {
+        if !w.blds[bi].dead && w.blds[bi].owner == pid {
+            let n_hp = w.players[p_u].bs[w.blds[bi].type_id.index()].hp
+            if n_hp != w.blds[bi].max {
+                if w.blds[bi].done { w.blds[bi].hp = fmax(1.0, w.blds[bi].hp + n_hp - w.blds[bi].max) }
+                w.blds[bi].max = n_hp
+            }
+        }
+    }
+}
+
+pub fn sync_player_stat_cache(mut p: Player) {
+    for i in 0..p.us.len() {
+        p.u_speed[i] = p.us[i].speed; p.u_los[i] = p.us[i].los; p.u_atk[i] = p.us[i].atk; p.u_range[i] = p.us[i].range
+        p.u_min_range[i] = p.us[i].min_range; p.u_rate[i] = p.us[i].rate; p.u_hp[i] = p.us[i].hp
+        p.u_regen[i] = p.us[i].regen ?? 0.0; p.u_m_ar[i] = p.us[i].m_ar; p.u_p_ar[i] = p.us[i].p_ar; p.u_time[i] = p.us[i].time ?? 0.0
+    }
+    for i in 0..p.bs.len() {
+        p.b_los[i] = p.bs[i].los; p.b_pop[i] = p.bs[i].pop ?? 0.0; p.b_time[i] = p.bs[i].time; p.b_m_ar[i] = p.bs[i].m_ar; p.b_p_ar[i] = p.bs[i].p_ar
+    }
+}
+
+// ---- Rules (`rules.ts`) ----
+
+@inline
+pub fn can_pay(p: Player, c: Cost) -> bool {
+    (!c.has_f || p.res.f >= c.f) && (!c.has_w || p.res.w >= c.w) && (!c.has_g || p.res.g >= c.g) && (!c.has_s || p.res.s >= c.s)
+}
+
+@inline
+pub fn pay(mut p: Player, c: Cost, s: f64 = 1.0) {
+    if c.has_f { p.res.f = p.res.f - c.f * s }
+    if c.has_w { p.res.w = p.res.w - c.w * s }
+    if c.has_g { p.res.g = p.res.g - c.g * s }
+    if c.has_s { p.res.s = p.res.s - c.s * s }
+}
+
+pub fn refund(mut p: Player, cost: Cost, s: f64 = 1.0) { pay(mut p, cost, -s) }
+
+pub fn b_cost(p: Player, btype: BuildingId) -> Cost {
+    let c = building_def(btype).cost
+    if c.has_w && c.w != 0.0 { c.w = js_round(c.w * p.m.bld_wood) }
+    c
+}
+
+pub fn t_cost(p: Player, id: TechId) -> Cost {
+    let td = tech_def(id); let c = td.cost
+    if td.age_up is .None { scale_cost5(mut c, p.m.tech_cost) }
+    c
+}
+
+priv fn needs_age(age: u8) -> str { "Needs the ${AGES[age.to_u64()]}" }
+
+pub fn has_building(w: World, pid: i32, btype: BuildingId) -> bool {
+    for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == pid && w.blds[i].type_id == btype && w.blds[i].done { return true } }
+    false
+}
+
+pub fn researching(w: World, pid: i32, id: TechId) -> bool {
+    for i in 0..w.blds.len() {
+        if w.blds[i].dead || w.blds[i].owner != pid { continue }
+        for qi in 0..w.blds[i].q.len() { if w.blds[i].q[qi] is .Tech { id: qid, .. } && qid == id { return true } }
+    }
+    false
+}
+
+pub fn bld_ok(w: World, pid: i32, btype: BuildingId) -> Option<str> {
+    let d = building_def(btype)
+    if d.age > w.players[pid.to_u64()].age { return .Some(needs_age(d.age)) }
+    if d.req is .Some(rq) && !has_building(w, pid, rq) { return .Some("Needs a ${building_def(rq).name}") }
+    .None
+}
+
+pub fn unit_ok(p: Player, utype: UnitId) -> Option<str> { let a = unit_age(utype); if a > p.age { .Some(needs_age(a)) } else { .None } }
+
+pub fn tech_ok(w: World, pid: i32, id: TechId) -> Option<str> {
+    let td = tech_def(id); let p_u = pid.to_u64()
+    if w.players[p_u].has_tech(id) { return .Some("Done") }
+    if td.faction is .Some(fac) && fac != w.players[p_u].faction { return .Some("Other faction") }
+    let age = w.players[p_u].age
+    if td.age > age { return .Some(needs_age(td.age)) }
+    if td.req is .Some(rq) && !w.players[p_u].has_tech(rq) { return .Some("Needs ${tech_def(rq).name}") }
+    if td.age_up is .Some(au) {
+        if au != age + 1u8 { return .Some("Done") }
+        let distinct: Vec<BuildingId> = []; let has_castle = false
+        for bi in 0..w.blds.len() {
+            if w.blds[bi].dead || w.blds[bi].owner != pid || !w.blds[bi].done { continue }
+            let bt = w.blds[bi].type_id
+            if bld_age(bt) == age && !bld_wall(bt) && bt != .House && bt != .Farm && bt != .Tc {
+                if !distinct.contains(bt) { distinct.push(bt) }
+                if bt == .Castle { has_castle = true }
+            }
+        }
+        if age == 0u8 && has_building(w, pid, .House) && !distinct.contains(.House) { distinct.push(.House) }
+        if distinct.len() < 2u64 && !(age == 2u8 && has_castle) { return .Some("Needs two buildings of the current age") }
+    }
+    .None
+}
+
+pub fn techs_at(p: Player, bld: BuildingId) -> Vec<TechDef> {
+    let ids = all_tech_ids(); let out: Vec<TechDef> = []
+    for i in 0..ids.len() {
+        let td = tech_def(ids[i]); let ok_fac = td.faction is .None || (td.faction is .Some(fac) && fac == p.faction)
+        let ok_req = td.req is .None || (td.req is .Some(rq) && p.has_tech(rq))
+        let ok_age = td.age_up is .None || (td.age_up is .Some(au) && au == p.age + 1u8)
+        if td.at == bld && !p.has_tech(td.id) && ok_fac && ok_req && ok_age { out.push(move td) }
+    }
+    out
+}
+
+pub fn apply_tech(mut w: World, pid: i32, id: TechId) {
+    let p_u = pid.to_u64(); w.players[p_u].add_tech(id); let td = tech_def(id)
+    if td.age_up is .Some(au) {
+        w.players[p_u].age = au
+        for bi in 0..w.blds.len() {
+            if !w.blds[bi].dead && w.blds[bi].owner == pid { w.blds[bi].max = w.players[p_u].bs[w.blds[bi].type_id.index()].hp }
+        }
+    }
+    compute_stats(mut w, pid)
+    w.ev.push(if td.age_up is .Some(_) { .Age { p: pid, id } } else { .Tech { p: pid, id } })
+}
+
+// ---- Placement (`placement.ts`) ----
+
+pub fn can_place(w: World, btype: BuildingId, tx: i32, tz: i32, rot: u8, pid: i32, seen: bool = true) -> bool {
+    let bw = if rot != 0u8 { bld_d(btype) } else { bld_w(btype) }
+    let bh = if rot != 0u8 { bld_w(btype) } else { bld_d(btype) }
+    let is_water = bld_water(btype); let is_gate = bld_gate(btype); let n = w.n; let p_u = pid.to_u64()
+    if tx < 1i32 || tz < 1i32 || tx + bw > n - 1i32 || tz + bh > n - 1i32 { return false }
+    let water: i32 = 0i32
+    for z in tz..(tz + bh) {
+        for x in tx..(tx + bw) {
+            let i = (z * n + x).to_u64()
+            if seen && w.players[p_u].exp[i] == 0u8 { return false }
+            if w.occ[i] != 0i32 {
+                let ok_wall = is_gate && match w.get_ref(w.occ[i]) {
+                    .Some(.Building(bi)) => w.blds[bi].owner == pid && (w.blds[bi].type_id == .Wall || w.blds[bi].type_id == .Palisade), _ => false
+                }
+                if !ok_wall { return false }
+            }
+            let t = w.map.ter[i]
+            if t == TER_WATER || t == TER_SHALLOW { water += 1i32; if !is_water { return false } }
+        }
+    }
+    if is_water {
+        if water.to_f64() < (bw * bh).to_f64() * 0.55 { return false }
+        let team = w.players[p_u].team; let land: i32 = 0i32; let sea: i32 = 0i32
+        for k in -1i32..(bw + 1i32) {
+            let rim_x: [i32; 4] = [tx + k, tx + k, tx - 1i32, tx + bw]; let rim_z: [i32; 4] = [tz - 1i32, tz + bh, tz + k, tz + k]
+            for ri in 0..4u64 {
+                let rx = rim_x[ri]; let rz = rim_z[ri]
+                if w.nav.pass_tile(rx, rz, DOM_LAND, team) { land += 1i32 }
+                if w.nav.pass_tile(rx, rz, DOM_WATER, team) && w.map.ter[(rz * n + rx).to_u64()] == TER_WATER { sea += 1i32 }
+            }
+        }
+        return land > 0i32 && sea > 1i32
+    }
+    true
+}
+
+pub fn place(mut w: World, pid: i32, btype: BuildingId, tx: i32, tz: i32, rot: u8 = 0u8) -> Option<u64> {
+    let p_u = pid.to_u64(); let c = b_cost(w.players[p_u], btype)
+    if bld_ok(w, pid, btype) is .Some(_) || !can_pay(w.players[p_u], c) || !can_place(w, btype, tx, tz, rot, pid) { return .None }
+    if bld_gate(btype) {
+        let gw = if rot != 0u8 { 1i32 } else { 3i32 }; let gh = if rot != 0u8 { 3i32 } else { 1i32 }
+        let remove_ids: Vec<i32> = []
+        for bi in 0..w.blds.len() {
+            if bld_wall(w.blds[bi].type_id) && w.blds[bi].owner == pid && w.blds[bi].tx >= tx && w.blds[bi].tx < tx + gw && w.blds[bi].tz >= tz && w.blds[bi].tz < tz + gh { remove_ids.push(w.blds[bi].id) }
+        }
+        for i in 0..remove_ids.len() { if w.bld_idx(remove_ids[i]) is .Some(bi) { remove_building(mut w, bi, true) } }
+    }
+    pay(mut w.players[p_u], c)
+    .Some(add_building(mut w, btype, pid, tx, tz, false, rot))
+}

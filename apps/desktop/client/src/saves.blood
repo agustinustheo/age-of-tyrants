@@ -1,0 +1,355 @@
+/// The saved battles of this computer: what is kept, what replaces what, and the words about them. It does what `apps/web/src/saves` does.
+/// Each battle is three files in one folder: `<id>.info` is what the lists show, `<id>.json` the battle, `<id>.png` its picture.
+namespace tyrants.client
+
+/// Autosaves kept of one battle, and the seconds of play from one of them to the next. In between, the newest is brought up to date.
+const AUTOSAVES: u64 = 3
+const APART: f64 = 180.0
+pub const LONGEST_NAME: u64 = 40
+/// A file that is larger is no battle.
+const LARGEST: u64 = 12000000
+const TITLE: str = "Age of Tyrants"
+/// Raise this when an older version of the game could not read a file, and keep the version in step with `package.json`.
+const FILE_FORMAT: i32 = 1
+pub const GAME_VERSION: str = "1.1.0"
+
+/// Who else is in a battle.
+pub struct Rival { pub name: str, pub faction: str, pub ally: bool }
+/// What the lists show about a battle without opening it. `faction` is the player's own, `time` the seconds played.
+pub struct About { pub map: str, pub faction: str, pub age: i32, pub time: f64, pub others: Vec<Rival> = [], pub level: str = "", pub watched: bool = false }
+/// All saves of one battle share `battle`. Those made by hand stay until the player deletes them. `since` is when an autosave was first
+/// made, in seconds played.
+pub struct SaveInfo {
+    pub id: str, pub battle: str, pub auto: bool, pub name: str = "", pub when: f64, pub since: f64 = 0.0, pub about: Option<About> = .None, pub fault: str = "",
+    pub day: str = ""
+}
+@derive(Copy, Eq)
+pub enum Ask { Rename, Delete }
+/// `asks` is the battle that is being renamed, or that waits for a second press to be deleted, and `note` says what has just happened.
+pub struct Shelf {
+    pub list: Vec<SaveInfo> = [], pub asks: Option<(str, Ask)> = .None, pub note: str = "", pub bad: bool = false, slot: Option<(str, str, f64)> = .None,
+    dir: str = ""
+}
+/// A running battle at one moment. The picture is 320 by 180 pixels.
+pub struct Snapshot { pub battle: str, pub text: str, pub about: About, pub picture: Vec<u8> }
+/// A battle that has been read and can go on, with where the camera was and what a watched one has kept of its show.
+pub struct Opened { pub battle: str, pub w: tyrants.sim.World, pub cam: Option<(f64, f64)>, pub show: Option<str> }
+
+// ---- words
+
+pub fn trouble(why: str) -> str {
+    match why {
+        "gone" => "That saved battle is no longer there."
+        "newer" => "That battle was made by a newer version of the game."
+        "damaged" => "That saved battle is damaged and cannot be opened."
+        "foreign" => "That file is not a saved battle."
+        "large" => "That file is too large to be a saved battle."
+        _ => "This computer did not let the game save. You can still save the battle to a file."
+    }
+}
+priv fn faction_name(f: str) -> str { if tyrants.sim.FactionId.from_str(f) is .Some(i) { tyrants.sim.faction_def(i).name } else { "Unknown" } }
+pub fn place_name(a: About) -> str {
+    "${if a.watched { "Watched battle" } else { faction_name(a.faction) }} on ${if tyrants.sim.MapId.from_str(a.map) is .Some(m) { tyrants.sim.map_def(m).name } else { "Unknown" }}"
+}
+pub fn age_name(a: About) -> str { if a.age >= 0 && a.age < 4 { tyrants.sim.AGES[a.age.to_u64()].clone() } else { "Unknown age" } }
+/// The name a save gets when the player does not think of one.
+pub fn fresh_name(name: str, taken: [SaveInfo]) -> str {
+    let n = 1i32
+    loop {
+        let t = if n > 1 { "${name} ${n}" } else { name.clone() }
+        let used = false
+        for i in 0..taken.len() { if taken[i].name == t { used = true } }
+        if !used { return t }
+        n += 1
+    }
+}
+priv fn some(n: u64, what: str) -> str { "${n} ${what}${if n == 1 { "" } else { "s" }}" }
+priv fn play_time(t: f64) -> str {
+    let m = std.f64.floor(t / 60.0).to_u64()
+    if m < 1 {
+        "less than a minute"
+    } else if m < 60 {
+        some(m, "minute")
+    } else if m % 60 == 0 {
+        some(m / 60, "hour")
+    } else {
+        "${some(m / 60, "hour")} ${some(m % 60, "minute")}"
+    }
+}
+/// "With the Jade Dynasty against the Iron Dominion and the Pale Covenant"
+priv fn sides(a: About) -> str {
+    if a.watched { let all: Vec<str> = [faction_name(a.faction)]; for o in a.others { all.push(faction_name(o.faction)) }; return "The ${list_of(all)}" }
+    let friends: Vec<str> = []
+    let foes: Vec<str> = []
+    for o in a.others { let n = "the ${faction_name(o.faction)}"; if o.ally { friends.push(move n) } else { foes.push(move n) } }
+    if friends.len() == 0 {
+        if foes.len() == 0 { "" } else { "Against ${list_of(foes)}" }
+    } else if foes.len() == 0 {
+        "With ${list_of(friends)}"
+    } else {
+        "With ${list_of(friends)} against ${list_of(foes)}"
+    }
+}
+pub fn SaveInfo.title(s: SaveInfo) -> str { if s.auto { "Autosave" } else { s.name.clone() } }
+pub fn describe(w: tyrants.sim.World, me: i32) -> About {
+    let watched = all_computers(w.cfg)
+    let i = if watched || me < 1 { 1u64 } else { me.to_u64() }
+    let p = w.players[i]
+    let a = About { map: w.cfg.map.as_str(), faction: p.faction.as_str(), age: p.age.to_i32(), time: w.time, watched }
+    for k in 1..w.players.len() {
+        let q = w.players[k]
+        if watched && q.age.to_i32() > a.age { a.age = q.age.to_i32() }
+        if k == i { continue }
+        a.others.push(Rival { name: q.name.clone(), faction: q.faction.as_str(), ally: !w.foe(p.id, q.id) })
+        if a.level == "" && q.ai_level is .Some(l) { a.level = l.as_str() }
+    }
+    a
+}
+
+// ---- the files
+
+priv fn SaveInfo.text(s: SaveInfo) -> str {
+    let o = "{\"id\":${quoted(s.id)},\"battle\":${quoted(s.battle)},\"kind\":\"${if s.auto { "auto" } else { "hand" }}\",\"name\":${quoted(s.name)},\"when\":${s.when},\"since\":${s.since},\"version\":${quoted(GAME_VERSION)},\"format\":${tyrants.sim.SAVE_FORMAT}"
+    if s.fault.len() > 0 { o.push(",\"fault\":${quoted(s.fault)}") }
+    if s.about is .Some(a) {
+        let all: Vec<str> = []; for q in a.others { all.push("{\"name\":${quoted(q.name)},\"faction\":${quoted(q.faction)},\"ally\":${q.ally}}") }
+        o.push(",\"about\":{\"map\":${quoted(a.map)},\"faction\":${quoted(a.faction)},\"age\":${a.age},\"time\":${a.time},\"level\":${quoted(a.level)},\"watched\":${a.watched},\"others\":[${std.text.join(all, ",")}]}")
+    }
+    o.push("}"); o
+}
+priv fn yes(v: std.json.DocNode, k: str) -> bool { v.get(k) is .Some(q) && (q.as_bool() ?? false) }
+priv fn read_info(text: str) -> Option<SaveInfo> {
+    let d = read_json(text)?
+    let r = d.root()
+    let s = SaveInfo {
+        id: text_of(r, "id"), battle: text_of(r, "battle"), auto: text_of(r, "kind") == "auto", name: text_of(r, "name"), when: num_of(r, "when", 0.0),
+        since: num_of(r, "since", 0.0), fault: text_of(r, "fault")
+    }
+    if s.id.len() == 0 { return .None }
+    if r.get("about") is .Some(a) && a.get("map").is_some() {
+        let q = About {
+            map: text_of(a, "map"), faction: text_of(a, "faction"), age: num_of(a, "age", 0.0).to_i32(), time: num_of(a, "time", 0.0),
+            level: text_of(a, "level"), watched: yes(a, "watched")
+        }
+        if a.get("others") is .Some(all) {
+            let i: u64 = 0
+            while all.at(i) is .Some(o) { q.others.push(Rival { name: text_of(o, "name"), faction: text_of(o, "faction"), ally: yes(o, "ally") }); i += 1 }
+        }
+        s.about = .Some(q)
+    }
+    .Some(s)
+}
+/// The folder of everything this game keeps on this computer, or `TYRANTS_HOME`.
+pub fn home_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("TYRANTS_HOME") is .Some(d) && d.len() > 0 { return d }
+    std.path.join(std.sys.Env.var("HOME") ?? ".", "Library/Application Support/Age of Tyrants")
+}
+/// Finds the saves.
+pub fn Shelf.open(mut s: Shelf, home: str) needs { std.sys.Fs, TyrantsWindow } { s.dir = std.path.join(home, "saves"); s.refill() }
+pub fn Shelf.path(s: Shelf, id: str, what: str) -> str { std.path.join(s.dir, "${id}.${what}") }
+/// What is in a file, unless it cannot be read.
+pub fn read_file(path: str) -> Option<str> needs { std.sys.Fs } { .Some(std.sys.Fs.read_text(path) ?? return .None) }
+priv fn Shelf.refill(mut s: Shelf) needs { std.sys.Fs, TyrantsWindow } {
+    s.list = []; let all = std.sys.Fs.list(s.dir) ?? return
+    for e in all {
+        if e.name.ends_with(".info") && read_info(read_file(std.path.join(s.dir, e.name)) ?? "") is .Some(i) {
+            let q = i.clone(); q.day = day_and_time(q.when); s.list.push(q)
+        }
+    }
+    s.list.sort_by_key { i => -i.when }
+}
+/// "today at 14:32", with the clock as this computer shows it.
+priv fn day_and_time(when: f64) -> str needs { TyrantsWindow } {
+    let o: Vec<u8> = Vec.filled(80, 0u8); o.truncate(TyrantsWindow.day(when, mut o)); std.text.from_utf8(o) ?? ""
+}
+priv fn Shelf.keep(mut s: Shelf, i: SaveInfo, text: Option<str>, picture: [u8]) -> bool needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let ok = try { // the list only knows a battle once all of it is there
+        std.sys.Fs.make_dir_all(s.dir)?; if text is .Some(t) { std.sys.Fs.write_atomic(s.path(i.id, "json"), std.bytes.of_str(t).view_of())? }
+        if picture.len() == 230400 { let _ = write_png(s.path(i.id, "png"), picture, 320, 180) }
+        std.sys.Fs.write_atomic(s.path(i.id, "info"), std.bytes.of_str(i.text()).view_of())?
+        true
+    } catch { std.sys.IoError { .. } => false }; if ok { s.refill() }; ok
+}
+priv fn Shelf.drop(s: Shelf, id: str) needs { std.sys.Fs } {
+    let all: [str; 3] = ["info", "json", "png"]; for k in all { std.sys.Fs.remove(s.path(id, k)) ?? () }
+}
+pub fn Shelf.find(s: Shelf, id: str) -> Option<SaveInfo> { for i in s.list { if i.id == id { return .Some(i.clone()) } }; .None }
+/// The battle to carry on with: the newest that opens.
+pub fn Shelf.latest(s: Shelf) -> Option<SaveInfo> { for i in s.list { if i.about.is_some() && i.fault == "" { return .Some(i.clone()) } }; .None }
+
+// ---- what the game and the player do with them
+
+/// Begins with a list that asks and says nothing.
+pub fn Shelf.start(mut s: Shelf) { s.asks = .None; s.note = "" }
+pub fn Shelf.ask(mut s: Shelf, move what: Option<(str, Ask)>) { s.asks = what; s.note = "" }
+pub fn Shelf.says(mut s: Shelf, text: str, bad: bool = false) { s.asks = .None; s.note = text.clone(); s.bad = bad }
+/// Saves under a name, and says which one it got.
+pub fn Shelf.by_hand(mut s: Shelf, now: Snapshot, name: str, id: str, ms: f64) -> Option<str> needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let n = clean_name(name, LONGEST_NAME)
+    let i = SaveInfo {
+        id: id.clone(), battle: now.battle.clone(), auto: false, name: if n.len() > 0 { n } else { fresh_name(place_name(now.about), s.list) }, when: ms,
+        since: now.about.time, about: .Some(now.about.clone())
+    }
+    if s.keep(i, .Some(now.text.clone()), now.picture.view_of()) { .Some(i.name.clone()) } else { .None }
+}
+/// Saves without being asked. Each battle has a few of these, and only they replace each other. `apart` always begins another one.
+pub fn Shelf.by_itself(mut s: Shelf, now: Snapshot, apart: bool, id: str, ms: f64) -> bool needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let i = SaveInfo { id: id.clone(), battle: now.battle.clone(), auto: true, when: ms, since: now.about.time, about: .Some(now.about.clone()) }
+    let mine: Vec<SaveInfo> = []
+    for q in s.list { if q.auto && q.battle == now.battle { mine.push(q.clone()) } }
+    let last: Option<(str, f64)> = if s.slot is .Some(q) && q.0 == now.battle {
+        .Some((q.1.clone(), q.2))
+    } else if mine.len() > 0 {
+        .Some((mine[0].id.clone(), mine[0].since))
+    } else {
+        .None
+    }
+    if last is .Some(q) && !apart && now.about.time - q.1 < APART {
+        let t: f64 = 0.0; for k in mine { if k.id == q.0 && k.about is .Some(a) { t = a.time } }; if t <= now.about.time { i.id = q.0.clone(); i.since = q.1 }
+    }
+    s.slot = .Some((now.battle.clone(), i.id.clone(), i.since))
+    let n: u64 = 0
+    for q in mine { if q.id != i.id { n += 1; if n >= AUTOSAVES { s.drop(q.id) } } }
+    s.keep(i, .Some(now.text.clone()), now.picture.view_of())
+}
+/// The battle is over: its autosaves go. What the player saved stays.
+pub fn Shelf.finish(mut s: Shelf, battle: str) needs { std.sys.Fs, TyrantsWindow } {
+    s.slot = .None; for q in s.list { if q.auto && q.battle == battle { s.drop(q.id) } }; s.refill()
+}
+priv fn Shelf.free(mut s: Shelf, id: str) { if s.slot is .Some(q) && q.1 == id { s.slot = .None } }
+/// An autosave with a name is one the player wants to keep.
+pub fn Shelf.rename(mut s: Shelf, id: str, name: str) needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let n = clean_name(name, LONGEST_NAME); s.ask(.None); if n.len() == 0 { return }; s.free(id)
+    if s.find(id) is .Some(q) {
+        let i = q.clone(); i.auto = false; i.name = n; if !s.keep(i, .None, []) { s.says(trouble("blocked"), true) }
+    } else {
+        s.says(trouble("gone"), true)
+    }
+}
+pub fn Shelf.remove(mut s: Shelf, id: str) needs { std.sys.Fs, TyrantsWindow } { s.free(id); s.drop(id); s.refill(); s.says("Deleted.") }
+/// Reads one and makes sure that it opens, or says why it does not.
+pub fn Shelf.load(mut s: Shelf, id: str) -> std.Result<Opened, str> needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let .Some(i) = s.find(id) else { return .Err("gone") }; let .Some(text) = s.read(id) else { s.drop(id); s.refill(); return .Err("gone") }
+    let r = open_battle(text, i.battle)
+    let fault = if r is .Err(why) { why.clone() } else { "" }
+    if fault != i.fault { let q = i.clone(); q.fault = fault; let _ = s.keep(q, .None, []) }
+    r
+}
+/// Checks a battle and sets it up.
+pub fn open_battle(text: str, battle: str) -> std.Result<Opened, str> {
+    if tyrants.sim.read_save(text) is .Fault(f) { return .Err(if f == .Newer { "newer" } else { "damaged" }) }
+    let w = try { tyrants.sim.World.from_save_json(text)? } catch { _ => return .Err("damaged") }
+    let cam: Option<(f64, f64)> = .None; let show: Option<str> = .None
+    if read_json(text) is .Some(d) {
+        let r = d.root()
+        if r.get("cam") is .Some(c) && c.at(0) is .Some(x) && c.at(1) is .Some(z) && x.as_f64() is .Some(a) && z.as_f64() is .Some(b) { cam = .Some((a, b)) }
+        if r.get("show").is_some() { show = part_of(text, "show") }
+    }
+    .Ok(Opened { battle: battle.clone(), w, cam, show })
+}
+/// The text of one field of a JSON object.
+priv fn part_of(text: str, k: str) -> Option<str> {
+    try {
+        let b = std.bytes.of_str(text)
+        let c = std.json.Cursor.new(b.view_of())
+        if c.opt_field(k)? is .Some(q) {
+            let r = q.raw()?; let v: Vec<u8> = Vec.with_capacity(r.len()); for i in 0..r.len() { v.push(r[i]) }; .Some(std.text.from_utf8(v)?)
+        } else {
+            .None
+        }
+    } catch {
+        std.json.Bad { .. } => .None, std.Malformed { .. } => .None
+    }
+}
+/// The name of the file for a battle. Letters with marks lose them.
+pub fn file_name(name: str) -> str {
+    let o = ""
+    let gap = false
+    let s = std.text.ascii_lower_str(name)
+    for i in 0..s.len() {
+        let l = s.byte(i)
+        if (l >= 97 && l <= 122) || (l >= 48 && l <= 57) { if gap && o.len() > 0 { o.push("-") }; gap = false; o.push(s[i..i + 1]) } else { gap = true }
+    }
+    "age-of-tyrants-${if o.len() > 0 { o } else { "battle" }}.json"
+}
+pub fn file_text(name: str, when: f64, text: str) -> str {
+    "{\"game\":\"${TITLE}\",\"file\":${FILE_FORMAT},\"name\":${quoted(name)},\"when\":${when},\"version\":\"${GAME_VERSION}\",\"battle\":${text}}"
+}
+pub fn Shelf.read(s: Shelf, id: str) -> Option<str> needs { std.sys.Fs } { read_file(s.path(id, "json")) }
+/// The battle in a file, still unchecked, with the name and date it had.
+pub fn read_battle_file(text: str) -> std.Result<(str, str, f64), str> {
+    if text.len() > LARGEST { return .Err("large") }
+    let .Some(d) = read_json(text) else { return .Err("foreign") }
+    let r = d.root()
+    if !r.is_object() { return .Err("foreign") }
+    // the battle alone, as older versions of the game kept it
+    if text_of(r, "game") != TITLE {
+        return if r.get("cfg").is_some() && r.get("units").is_some() { .Ok((text.clone(), "", num_of(r, "when", 0.0))) } else { .Err("foreign") }
+    }
+    if num_of(r, "file", 0.0) > FILE_FORMAT.to_f64() { return .Err("newer") }; .Ok((part_of(text, "battle") ?? "", text_of(r, "name"), num_of(r, "when", 0.0)))
+}
+/// Puts in a battle that came from a file. Its name and date are only believed when they make sense.
+pub fn Shelf.bring(mut s: Shelf, content: str, id: str, battle: str, ms: f64) needs { std.sys.Fs, TyrantsWindow, TyrantsSheet } {
+    let f = match read_battle_file(content) { .Ok(f) => f.clone(), .Err(why) => { s.says(trouble(why), true); return } }
+    match move open_battle(f.0, battle) {
+        .Err(why) => s.says(trouble(why), true)
+        .Ok(q) => {
+            let a = describe(q.w, 1)
+            let n = clean_name(f.1, LONGEST_NAME)
+            let used = false
+            for i in s.list { if i.name == n { used = true } }
+            let name = if n.len() > 0 && !used { n } else { fresh_name(place_name(a), s.list) }
+            let picture = map_picture(q.w, 1)
+            let i = SaveInfo {
+                id: id.clone(), battle: battle.clone(), auto: false, name: name.clone(), when: if f.2 > 0.0 && f.2 < ms { f.2 } else { ms }, since: a.time,
+                about: .Some(a)
+            }
+            if s.keep(i, .Some(f.0.clone()), picture.view_of()) { s.says("Added “${name}”.") } else { s.says(trouble("blocked"), true) }
+        }
+    }
+}
+
+// ---- the list, as `apps/web/src/screens/saves.ts` writes it
+
+priv fn act(what: str, id: str, text: str, go: bool = false) -> str {
+    "<button type=\"button\" class=\"btn small ${if go { "go" } else { "" }}\" data-save=\"${what}\" data-id=\"${esc(id)}\">${text}</button>"
+}
+pub fn Game.put_saves(g: Game, mut o: str) {
+    let s = g.saves; if s.note.len() > 0 { o.push("<p class=\"${if s.bad { "flag" } else { "said" }}\">${esc(s.note)}</p>") }
+    if s.list.len() == 0 {
+        o.push("<p>No saved battles yet. During a battle, open the game menu and choose “Save game”.</p>")
+    } else {
+        o.push("<ul>"); for i in s.list { g.put_row(mut o, i) }; o.push("</ul>")
+    }
+    o.push("<div class=\"row\">${act("bring", "", "Open a battle from a file")}</div>")
+}
+priv fn Game.put_row(g: Game, mut o: str, s: SaveInfo) {
+    let asks: Option<Ask> = .None
+    if g.saves.asks is .Some(q) && q.0 == s.id { asks = .Some(q.1) }
+    let title = s.title()
+    o.push("<li data-row=\"${esc(s.id)}\"><img alt=\"\" src=\"save:${esc(s.id)}|${s.when}\"><div class=\"what\">")
+    if asks == .Some(.Rename) {
+        o.push("<form data-id=\"${esc(s.id)}\"><input name=\"name\" data-field=\"rename\"${g.focused(.Rename)} maxlength=\"${LONGEST_NAME}\" value=\"${esc(g.typed)}\" placeholder=\"Name\"><button class=\"btn small go\" data-save=\"name\" data-id=\"${esc(s.id)}\">Save name</button>${act("cancel", s.id, "Cancel")}</form>")
+        if s.auto { o.push("<small>With a name, this battle is kept until you delete it.</small>") }
+    } else { o.push("<b>${esc(title)}</b>") }
+    if s.about is .Some(a) {
+        let at = place_name(a)
+        o.push("<p>${esc(if title.starts_with(at) { age_name(a) } else { "${at}, ${age_name(a)}" })}</p><small>${esc(sides(a))}</small><small>Played ${play_time(a.time)}, saved ${esc(s.day)}</small>")
+    } else {
+        o.push("<small>Found ${esc(s.day)}</small>")
+    }
+    if s.fault == "damaged" { o.push("<p class=\"bad\">Damaged. It cannot be opened.</p>") }
+    else if s.fault == "newer" { o.push("<p class=\"bad\">Made by a newer version of the game.</p>") }
+    o.push("</div>"); if asks != .Some(.Rename) {
+        o.push("<div class=\"does\">")
+        if asks == .Some(.Delete) { o.push("<span>Delete this battle for good?</span>${act("sure", s.id, "Delete", true)}${act("cancel", s.id, "Keep it")}") }
+        else {
+            if s.fault != "damaged" { o.push(act("load", s.id, if g.busy == "load:${s.id}" { "Loading…" } else { "Load" }, true)) }
+            o.push(act("rename", s.id, if s.auto { "Keep" } else { "Rename" }))
+            o.push(act("file", s.id, "Save to a file"))
+            o.push(act("delete", s.id, "Delete"))
+        }
+        o.push("</div>")
+    }
+    o.push("</li>")
+}

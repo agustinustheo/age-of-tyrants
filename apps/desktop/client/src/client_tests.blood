@@ -1,0 +1,66 @@
+/// The page, what is kept, and the whole game played by hand: pressed, typed and looked at without a window.
+namespace tyrants.client
+
+const BATTLE: str = "../../packages/sim/test/fixtures/old-save.json"
+
+priv fn node_of(p: Page, what: str) -> Node { for i in 0..p.nodes.len() { if p.closest(i, what) == .Some(i) { return p.nodes[i].clone() } }; assert false; p.nodes[0].clone() }
+/// Everything the page says, a piece on each line.
+priv fn words_of(p: Page) -> str { let o = ""; for n in p.nodes { if n.text.len() > 0 { o.push(n.text); o.push("\n") } }; o }
+/// A number that was written the way a program sees it, like 12.0, or a hole in a text that nothing filled.
+priv fn is_raw(s: str) -> bool {
+    if s.contains("$$") || s.contains("NaN") || s.contains("Option") { return true }
+    for i in 0..s.len() {
+        let c = s.byte(i); let ends = i + 3 >= s.len() || !(s.byte(i + 3) >= 48 && s.byte(i + 3) <= 57)
+        if c >= 48 && c <= 57 && s[i + 1..s.len()].starts_with(".0") && ends { return true }
+    }
+    false
+}
+
+test "a page takes its sizes and colours from the style sheet" {
+    provide { TyrantsText } {
+        let p = Page { w: 400.0, h: 300.0 }
+        p.sheets.add(".row{display:flex;gap:10px} .row>b{flex:1;height:20px} #x{color:#f00;width:50%} p:last-child{color:rgba(0, 0, 255, 0.5)} @media(max-width:300px){#x{width:10px}}")
+        p.show("<div id=\"x\"><div class=\"row\"><b class=\"one\"></b><b class=\"two\"></b></div></div><p>First</p><p class=\"end\">Last &amp; least</p>")
+        let x = node_of(p, "#x"); let two = node_of(p, ".two"); let end = node_of(p, ".end")
+        assert x.w == 200.0 && two.w == 95.0 && two.x == x.x + 105.0 && two.h == 20.0
+        assert p.styles[x.style].color == Rgba.rgb(255, 0, 0) && p.styles[end.style].color.b == 255 && p.styles[end.style].color.a == 128
+        assert words_of(p).contains("Last & least") && end.y > node_of(p, "p").y
+        p.resize(300.0, 300.0, 2.0); p.arrange(); assert node_of(p, "#x").w == 10.0
+    }
+}
+
+test "settings, names and files come back as they were" {
+    let s = read_settings("", 0.0); s.play.map = .River; s.play.speed = 2.0; s.name = "Zoë"; s.music = 0.2; s.work = .None; s.seat = .Some(HeldSeat { code: "f7k3m", key: "k", t: 5.0, waiting: true })
+    let q = read_settings(s.save(), 10.0)
+    assert q.save() == s.save() && q.play.map == .River && q.name == "Zoë" && q.work is .None && q.seat is .Some(h) && h.waiting
+    assert read_settings("{\"opt\":{\"speed\":99,\"foes\":-4,\"map\":\"moon\"},\"vol\":{\"fx\":7}}", 0.0).save() == read_settings("", 0.0).save()
+    assert clean_name("  a\nb  ", 20) == "ab" && clean_name("🦖🦖🦖", 2) == "🦖🦖" && num(12.0) == "12" && num(1.5) == "1.5"
+    assert file_name("The Long River!") == "age-of-tyrants-the-long-river.json" && file_name("…") == "age-of-tyrants-battle.json"
+    assert read_battle_file(file_text("Old \"one\"", 7.0, "{\"v\":1}")) == .Ok(("{\"v\":1}", "Old \"one\"", 7.0)) && read_battle_file("[]") is .Err(_)
+}
+
+test "the camera finds the spot that is drawn at a pixel" {
+    for zoom in [0.35f64, 1.0, 2.5] {
+        let c = Camera.new(40.0, 30.0, zoom, 1280.0, 800.0)
+        for at in [(40.0f64, 30.0f64), (44.5, 27.0), (31.0, 38.0)] { let s = screen_at(c, at.0, 0.0, at.1); let b = flat(c, s.0, s.1, 0.0); assert std.f64.abs(b.0 - at.0) < 1e-6 && std.f64.abs(b.1 - at.1) < 1e-6 }
+    }
+}
+
+test "every screen opens, and a battle is played, saved and loaded by hand" {
+    provide { std.sys.Host, http.DnsLookup, TyrantsWindow, TyrantsSound, TyrantsGfx, TyrantsText, TyrantsSheet } {
+        let a = match move App.open(Asked { home: "target/test-home" }) { .Ok(a) => a, .Err(why) => { std.sys.Stdio.eprintln("Not tested: ${why}"); return } }; a.s.silent = true
+        for i in a.g.saves.list.clone() { a.g.saves.remove(i.id) } // of a test that stopped halfway
+        for name in ["title", "setup", "watch-setup", "saves", "menu", "help", "tree", "save", "unsaved", "lost"] {
+            let screen = name.clone(); let load = if name is "title" | "setup" | "watch-setup" | "saves" { "" } else { BATTLE }; assert a.arrange(Asked { load, screen, picture: "x" }) == ""
+            for _i in 0..3u64 { a.act("wait 0.1") }; let said = words_of(a.p); if said.len() < 40 || is_raw(said) { std.sys.Stdio.eprintln("${name}: ${said}"); assert false }; a.g.go(.Title)
+        }
+        a.act("press setup"); assert a.g.place == .Setup; a.act("press go"); a.act("wait 0.5"); assert a.g.place == .Playing && a.g.w.tick > 0 // a new battle
+        a.act("key KeyH"); assert a.g.sel.len() == 1 && words_of(a.p).contains("Town Center"); let before = a.g.w.players[1].res.get(.F)
+        a.act("key KeyQ"); a.act("wait 0.2"); assert a.g.w.players[1].res.get(.F) < before // it trains a villager
+        a.act("key Escape"); a.act("key Escape"); a.act("wait 0.1"); let tick = a.g.w.tick; assert a.g.dialog == .Menu; a.act("wait 0.5"); assert a.g.w.tick == tick // the menu stops the time
+        a.act("press save"); a.act("press save"); for i in 0..a.p.nodes.len() { let n = a.p.nodes[i]; if n.attr("data-field") == .Some("save") { a.act("click ${n.x + 5.0},${n.y + 5.0}"); break } }
+        a.g.picked = true; a.act("text Siege"); a.act("key Enter"); a.act("wait 0.1"); assert a.g.saves.list.len() == 1 && a.g.saves.list[0].name == "Siege"
+        a.g.go(.Title); a.g.go(.Saves); a.act("wait 0.1"); assert words_of(a.p).contains("Siege"); a.act("press load"); a.act("wait 0.1"); assert a.g.battle() && a.g.w.tick >= tick
+        a.g.go(.Saves); a.act("wait 0.1"); a.act("press delete"); a.act("press sure"); a.act("wait 0.1"); assert words_of(a.p).contains("No saved battles yet"); close_app(move a)
+    }
+}

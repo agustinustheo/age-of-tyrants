@@ -1,0 +1,365 @@
+/// Core simulation state types matching `packages/sim/src/types.ts` and `ways.ts`/`path.ts`/`finds.ts`.
+namespace tyrants.sim
+
+@derive(Copy)
+pub enum Nullable<T> { Absent, Null, Value(T) }
+pub fn Nullable.is_value<T>(n: Nullable<T>) -> bool { n is .Value(_) }
+pub fn Nullable.is_absent<T>(n: Nullable<T>) -> bool { n is .Absent }
+pub fn Nullable.is_null<T>(n: Nullable<T>) -> bool { n is .Null }
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x0: f64, pub z0: f64, pub x1: f64, pub z1: f64 }
+@derive(Copy, Eq, Show)
+pub struct TimedPoint { pub x: f64, pub z: f64, pub t: f64 }
+
+pub struct SeatConfig { pub name: str, pub faction: FactionId, pub color: str, pub team: Option<i32> = .None, pub ai: Option<DifficultyId> = .None }
+pub struct BattleConfig {
+    pub map: MapId, pub size: i32, pub land: Option<u8> = .None, pub seed: i32,
+    pub players: Vec<SeatConfig>, pub start: Option<StartId> = .None, pub pop_cap: Option<i32> = .None, pub speed: Option<f64> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub enum GatherPhase { Drop, Zero }
+@derive(Copy, Eq, Show)
+pub enum TargetOrderKind { Deposit, Build, Repair, Garrison, Heal, Relic }
+pub fn TargetOrderKind.as_str(k: TargetOrderKind) -> str {
+    match k { .Deposit => "deposit", .Build => "build", .Repair => "repair", .Garrison => "garrison", .Heal => "heal", .Relic => "relic" }
+}
+pub fn TargetOrderKind.from_str(s: str) -> Option<TargetOrderKind> {
+    if s == "deposit" { .Some(.Deposit) } else if s == "build" { .Some(.Build) } else if s == "repair" { .Some(.Repair) }
+    else if s == "garrison" { .Some(.Garrison) } else if s == "heal" { .Some(.Heal) } else if s == "relic" { .Some(.Relic) } else { .None }
+}
+
+pub struct MoveOrder {
+    pub kind: MoveKind, pub x: f64, pub z: f64, pub dir: Option<f64> = .None,
+    pub ax: Option<f64> = .None, pub az: Option<f64> = .None, pub v: Option<f64> = .None, pub v0: Option<f64> = .None,
+    pub wait: Option<i32> = .None, pub go: Option<i32> = .None, pub way: Option<Vec<PointF>> = .None,
+}
+@derive(Copy, Eq, Show)
+pub struct AttackOrder { pub id: i32, pub force: Option<bool> = .None, pub auto: Option<bool> = .None }
+@derive(Copy, Eq, Show)
+pub struct GatherOrder {
+    pub id: i32, pub res: GatherType, pub ph: u8 = 0u8, pub site: i32 = -2147483648i32,
+    pub fl: i32 = -2147483648i32,
+    pub lx: f64 = std.f64.NAN, pub lz: f64 = std.f64.NAN,
+    pub fx: f64 = std.f64.NAN, pub fz: f64 = std.f64.NAN,
+}
+@derive(Copy, Eq, Show)
+pub struct ConvertOrder { pub id: i32, pub p: f64 }
+@derive(Copy, Eq, Show)
+pub struct UnloadOrder { pub x: f64, pub z: f64 }
+@derive(Copy, Eq, Show)
+pub struct TargetOrder { pub kind: TargetOrderKind, pub id: i32 }
+
+pub enum Order { Move(MoveOrder), Attack(AttackOrder), Gather(GatherOrder), Convert(ConvertOrder), Unload(UnloadOrder), Target(TargetOrder) }
+
+@derive(Copy, Eq, Show)
+pub struct Load { pub k: ResourceKey, pub n: f64, pub r: Option<GatherType> = .None }
+@derive(Copy, Eq, Show)
+pub struct Stand { pub x: f64, pub z: f64, pub id: i32, pub far: bool = false, pub at: bool = false }
+
+pub struct Unit {
+    pub id: i32, pub type_id: UnitId, pub owner: i32,
+    pub x: f64, pub z: f64, pub px: f64, pub pz: f64, pub dir: f64, pub r: f64, pub hp: f64, pub max: f64,
+    pub ord: Option<Order> = .None, pub q: Vec<Order> = [],
+    pub cd: f64 = 0.0, pub sw: f64 = -1.0, pub stance: StanceId = .Aggressive,
+    pub path: Option<Vec<PointF>> = .None,
+    pub inside: i32 = 0, pub stuck: f64 = 0.0, pub sn: f64 = 0.0, pub born: i32 = 0,
+    pub life: Option<f64> = .None, pub busy: Option<bool> = .None, pub mv: Option<u8> = .None,
+    pub want: Option<f64> = .None, pub vcap: Option<f64> = .None, pub tgt: Option<i32> = .None,
+    pub spot: Nullable<Stand> = .Absent, pub still: Option<i32> = .None, pub skip: Option<i32> = .None,
+    pub carry: Nullable<Load> = .Absent, pub relic: Option<u8> = .None,
+    pub prev_tag: u8 = 0u8, pub prev_ord: Vec<Order> = [],
+    pub gar: Option<Vec<i32>> = .None, pub pass: Nullable<TimedPoint> = .Absent,
+    pub wander: Nullable<PointF> = .Absent, pub run: Nullable<TimedPoint> = .Absent,
+    pub foe: Option<i32> = .None, pub hid: Option<bool> = .None,
+    pub last_atk: Option<f64> = .None, pub last_hit: Option<f64> = .None,
+    pub home: Option<PointF> = .None, pub face: Option<f64> = .None, pub hit_done: Option<bool> = .None,
+    pub aim: Option<i32> = .None, pub gx: Option<f64> = .None, pub gz: Option<f64> = .None,
+    pub pi: Option<i32> = .None, pub part: Option<bool> = .None, pub rp: Option<i32> = .None,
+    pub auto: Option<i32> = .None, pub stay: Option<i32> = .None, pub dead: bool = false,
+}
+
+@derive(Copy)
+pub enum Job { Unit { id: UnitId, t: f64, c: Cost }, Tech { id: TechId, t: f64, c: Cost } }
+
+@derive(Copy, Eq, Show)
+pub struct Rally { pub x: f64, pub z: f64, pub id: i32, pub res: Option<GatherType> = .None, pub is_relic: bool = false }
+
+pub struct Building {
+    pub id: i32, pub type_id: BuildingId, pub owner: i32,
+    pub tx: i32, pub tz: i32, pub w: i32, pub d: i32, pub rot: u8 = 0u8,
+    pub x: f64, pub z: f64, pub r: f64, pub max: f64, pub hp: f64, pub done: bool, pub prog: f64,
+    pub q: Vec<Job> = [], pub rally: Option<Rally> = .None, pub gar: Vec<i32> = [],
+    pub cd: f64 = 0.0, pub food: f64 = 0.0, pub wk: i32 = 0, pub relics: i32 = 0, pub born: i32 = 0, pub fire: f64 = 0.0,
+    pub known: Option<i32> = .None, pub held: Option<u8> = .None,
+    pub nb: Option<i32> = .None, pub nb2: Option<i32> = .None, pub wt: Option<i32> = .None,
+    pub wk2: Option<i32> = .None, pub told: Option<u8> = .None,
+    pub rep: Option<UnitId> = .None, pub due: Option<i32> = .None, pub last_hit: Option<f64> = .None, pub dead: bool = false,
+}
+
+pub struct Resource {
+    pub id: i32, pub type_id: ResourceType, pub owner: i32 = 0,
+    pub x: f64, pub z: f64, pub amt: f64, pub max: f64, pub r: f64 = 0.4,
+    pub wk: i32 = 0, pub wk2: Option<i32> = .None, pub wt: Option<i32> = .None,
+    pub v: f64 = 0.0, pub a: Option<UnitId> = .None, pub dir: Option<f64> = .None, pub dead: bool = false,
+}
+
+@derive(Copy, Eq, Show)
+pub enum EntityRef { Unit(u64), Building(u64), Resource(u64) }
+
+pub struct Damage { pub atk: f64, pub bonus: Bonus, pub pierce: bool = false, pub siege: bool = false, pub owner: i32, pub by: i32, pub h: f64 }
+pub struct Projectile {
+    pub kind: Missile, pub sx: f64, pub sz: f64, pub x: f64, pub z: f64,
+    pub t: f64, pub total_t: f64, pub id: i32, pub dmg: Damage, pub splash: f64,
+    pub from: i32, pub fb: bool, pub air: bool, pub fa: bool, pub n: i32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Stats { pub kills: i32 = 0, pub lost: i32 = 0, pub razed: i32 = 0, pub gathered: f64 = 0.0, pub trained: i32 = 0, pub converted: i32 = 0 }
+
+@derive(Copy, Eq, Show)
+pub enum FerryStep { Call, Board, Sail }
+pub fn FerryStep.as_str(s: FerryStep) -> str { match s { .Call => "call", .Board => "board", .Sail => "sail" } }
+pub fn FerryStep.from_str(s: str) -> Option<FerryStep> { if s == "call" { .Some(.Call) } else if s == "board" { .Some(.Board) } else if s == "sail" { .Some(.Sail) } else { .None } }
+pub struct Ferry { pub ship: i32, pub crew: Vec<i32>, pub x: f64, pub z: f64, pub step: FerryStep, pub t: f64 }
+
+@derive(Copy, Eq, Show)
+pub enum AttackStep { Feint, Round }
+pub fn AttackStep.as_str(s: AttackStep) -> str { match s { .Feint => "feint", .Round => "round" } }
+pub fn AttackStep.from_str(s: str) -> Option<AttackStep> { if s == "feint" { .Some(.Feint) } else if s == "round" { .Some(.Round) } else { .None } }
+@derive(Eq, Show)
+pub struct AttackPlan { pub kind: AttackKind, pub size: f64, pub step: Option<AttackStep> = .None, pub x: Option<f64> = .None, pub z: Option<f64> = .None, pub until: Option<f64> = .None, pub ask: Option<u8> = .None, pub asked: Option<f64> = .None }
+
+@derive(Copy, Eq, Show)
+pub struct Pact { pub by: i32, pub since: i32, pub foe: i32, pub go: f64, pub strike: f64, pub x: Option<f64> = .None, pub z: Option<f64> = .None, pub there: bool = false }
+@derive(Copy, Eq, Show)
+pub struct Watch { pub to: i32, pub t: f64, pub last: f64, pub done: Option<f64> = .None }
+pub struct HandsState { pub left: f64, pub t: i32, pub next: Option<str> = .None }
+
+@derive(Copy, Eq, Show)
+pub enum AidStep { Go, Stay, Home }
+pub fn AidStep.as_str(s: AidStep) -> str { match s { .Go => "go", .Stay => "stay", .Home => "home" } }
+pub fn AidStep.from_str(s: str) -> Option<AidStep> { if s == "go" { .Some(.Go) } else if s == "stay" { .Some(.Stay) } else if s == "home" { .Some(.Home) } else { .None } }
+pub struct Aid { pub x: f64, pub z: f64, pub to: i32, pub ids: Vec<i32>, pub step: AidStep, pub seen: f64, pub until: f64 }
+
+@derive(Copy, Eq, Show)
+pub enum FleetStep { Rest, Guard, Escort, Hunt, Home }
+pub fn FleetStep.as_str(s: FleetStep) -> str { match s { .Rest => "rest", .Guard => "guard", .Escort => "escort", .Hunt => "hunt", .Home => "home" } }
+pub fn FleetStep.from_str(s: str) -> Option<FleetStep> {
+    if s == "rest" { .Some(.Rest) } else if s == "guard" { .Some(.Guard) } else if s == "escort" { .Some(.Escort) }
+    else if s == "hunt" { .Some(.Hunt) } else if s == "home" { .Some(.Home) } else { .None }
+}
+@derive(Copy, Eq, Show)
+pub struct FleetMend { pub id: i32, pub t: f64 }
+@derive(Copy, Eq, Show)
+pub struct FleetSeen { pub x: f64, pub z: f64, pub n: i32, pub t: f64 }
+pub struct Fleet { pub x: f64, pub z: f64, pub step: FleetStep, pub t: f64, pub scout: Option<i32> = .None, pub mend: Option<Vec<FleetMend>> = .None, pub seen: Option<FleetSeen> = .None, pub foes: Option<Vec<(UnitId, i32)>> = .None, pub met: Option<f64> = .None }
+
+@derive(Copy, Eq, Show)
+pub struct Threat { pub x: f64, pub z: f64, pub t: f64, pub id: i32, pub since: Option<i32> = .None, pub p: Option<i32> = .None }
+
+pub struct Mind {
+    pub home: PointF, pub wave: i32, pub target: f64, pub attack: u8,
+    pub threat: Option<Threat> = .None, pub scout_t: f64, pub n: i32, pub foe: i32, pub reach: bool,
+    pub cd: Vec<(str, f64)> = [], pub scout: Option<i32> = .None, pub start: Option<f64> = .None,
+    pub band: Option<Vec<i32>> = .None, pub rest: Option<f64> = .None,
+    pub ferries: Option<Vec<Ferry>> = .None, pub hands: Option<HandsState> = .None,
+    pub plan: Option<AttackPlan> = .None, pub last: Option<AttackKind> = .None,
+    pub raider: Option<i32> = .None, pub began: Option<f64> = .None,
+    pub aid: Option<Vec<Aid>> = .None, pub pact: Option<Pact> = .None,
+    pub joined: Option<f64> = .None, pub watch: Option<Vec<Watch>> = .None,
+    pub muster: Option<f64> = .None, pub fleet: Option<Fleet> = .None,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Blow { pub x: f64, pub z: f64, pub t: i32 }
+pub struct Plan { pub focus: Option<Focus> = .None, pub save: bool = false, pub danger: Option<Vec<Blow>> = .None, pub told: Option<Vec<(str, i32)>> = .None, pub farm: Option<i32> = .None }
+
+@derive(Copy, Show)
+pub struct Purse { pub f: f64, pub w: f64, pub g: f64, pub s: f64 }
+pub fn Purse.get(p: Purse, k: ResourceKey) -> f64 { match k { .F => p.f, .W => p.w, .G => p.g, .S => p.s } }
+pub fn Purse.add(mut p: Purse, k: ResourceKey, d: f64) { match k { .F => p.f = p.f + d, .W => p.w = p.w + d, .G => p.g = p.g + d, .S => p.s = p.s + d } }
+pub fn Purse.set(mut p: Purse, k: ResourceKey, v: f64) { match k { .F => p.f = v, .W => p.w = v, .G => p.g = v, .S => p.s = v } }
+
+@derive(Copy, Show)
+pub struct Market { pub f: f64, pub w: f64, pub s: f64 }
+pub fn Market.get(m: Market, k: TradeKey) -> f64 { match k { .F => m.f, .W => m.w, .S => m.s } }
+pub fn Market.set(mut m: Market, k: TradeKey, v: f64) { match k { .F => m.f = v, .W => m.w = v, .S => m.s = v } }
+
+pub struct Player {
+    pub id: i32, pub name: str, pub faction: FactionId, pub color: str, pub team: i32,
+    pub ai_level: Option<DifficultyId> = .None, pub ai: Option<Mind> = .None, pub plan: Option<Plan> = .None,
+    pub res: Purse, pub age: u8 = 0u8, pub techs: Vec<TechId> = [],
+    pub pop: i32 = 0, pub cap: i32 = 0, pub dead: bool = false,
+    pub vis: Vec<u8> = [], pub exp: Vec<u8> = [], pub stat: Stats = Stats {},
+    pub alarm: f64 = 0.0, pub called: Option<i32> = .None, pub struck: Option<Blow> = .None,
+    pub market: Market, pub us: Vec<UnitStats> = [], pub bs: Vec<BuildingStats> = [],
+    pub names: Vec<(UnitId, str)> = [], pub m: Economy,
+    pub u_speed: [f64; 35] = [0.0; 35], pub u_los: [f64; 35] = [0.0; 35],
+    pub u_atk: [f64; 35] = [0.0; 35], pub u_range: [f64; 35] = [0.0; 35],
+    pub u_min_range: [f64; 35] = [0.0; 35], pub u_rate: [f64; 35] = [0.0; 35],
+    pub u_hp: [f64; 35] = [0.0; 35], pub u_regen: [f64; 35] = [0.0; 35],
+    pub u_m_ar: [f64; 35] = [0.0; 35], pub u_p_ar: [f64; 35] = [0.0; 35], pub u_time: [f64; 35] = [0.0; 35],
+    pub b_los: [f64; 22] = [0.0; 22], pub b_pop: [f64; 22] = [0.0; 22],
+    pub b_time: [f64; 22] = [0.0; 22], pub b_m_ar: [f64; 22] = [0.0; 22], pub b_p_ar: [f64; 22] = [0.0; 22],
+    pub bld_vis_cache: Vec<u8> = [], pub bld_vis_sig: u64 = 0u64,
+}
+pub fn Player.has_tech(p: Player, id: TechId) -> bool { for i in 0..p.techs.len() { if p.techs[i] == id { return true } }; false }
+pub fn Player.add_tech(mut p: Player, id: TechId) { if !p.has_tech(id) { p.techs.push(id) } }
+
+@derive(Copy, Eq, Show)
+pub struct Verdict { pub team: i32, pub why: WinReason, pub time: f64 }
+@derive(Copy, Eq, Show)
+pub enum CallRefusal { Attacked, Few, Way, Away }
+pub fn CallRefusal.as_str(r: CallRefusal) -> str { match r { .Attacked => "attacked", .Few => "few", .Way => "way", .Away => "away" } }
+@derive(Copy, Eq, Show)
+pub struct CallAnswer { pub p: i32, pub n: i32, pub had: Option<i32> = .None, pub why: Option<CallRefusal> = .None }
+@derive(Copy, Eq, Show)
+pub enum WorkEventKind { Gather(GatherType), Build }
+pub fn WorkEventKind.as_str(k: WorkEventKind) -> str { match k { .Gather(g) => g.as_str(), .Build => "build" } }
+
+pub enum GameEvent {
+    Hint { p: i32, what: HintKind, k: Option<ResourceKey> }
+    Gone { id: i32, res_type: ResourceType, x: f64, z: f64, v: f64 }
+    Age { p: i32, id: TechId }, Tech { p: i32, id: TechId }, Defeat { p: i32, town: bool }
+    Herd { x: f64, z: f64, p: i32 }, Hold { p: i32, why: HoldReason }, Over { team: i32, why: WinReason }
+    Relic { p: i32, x: f64, z: f64 }, Heal { x: f64, z: f64, id: i32 }, Chant { x: f64, z: f64, id: i32, from: i32 }
+    Converted { x: f64, z: f64, p: i32, old: i32, id: i32 }, Clash { x: f64, z: f64, big: bool, b: bool }
+    Shot { kind: Missile, x: f64, z: f64, d: f64 }, Boom { kind: Missile, x: f64, z: f64, r: f64 }
+    Alarm { p: i32, x: f64, z: f64, b: bool }, Call { p: i32, x: f64, z: f64, answers: Vec<CallAnswer> }
+    Die { type_id: UnitId, x: f64, z: f64, dir: f64, owner: i32, id: i32 }, Raise { x: f64, z: f64 }
+    Ruin { type_id: BuildingId, x: f64, z: f64, w: i32, d: i32, owner: i32, done: bool }
+    Work { k: WorkEventKind, x: f64, z: f64 }, Fallow { p: i32, x: f64, z: f64 }
+    Built { p: i32, type_id: BuildingId, x: f64, z: f64, id: i32 }, Housed { p: i32 }
+    Trained { p: i32, type_id: UnitId, x: f64, z: f64, id: i32 }, Refused { p: i32, why: str }
+}
+
+pub enum Command {
+    Smart { units: Vec<i32>, x: f64, z: f64, target: Option<i32>, form: Option<FormationId>, queue: bool, into: bool }
+    Move { units: Vec<i32>, x: f64, z: f64, kind: MoveKind, form: Option<FormationId>, queue: bool }
+    Rally { buildings: Vec<i32>, x: f64, z: f64, target: Option<i32> }
+    Stop { units: Vec<i32> }, Stance { units: Vec<i32>, stance: StanceId }
+    Train { buildings: Vec<i32>, unit: UnitId, count: i32 }, Research { building: i32, tech: TechId }
+    Cancel { building: i32, place: i32, unit: Option<UnitId>, tech: Option<TechId> }
+    Trade { what: TradeKey, buy: bool }, Destroy { ids: Vec<i32> }, Steady { focus: Option<Focus> }
+    Repeat { buildings: Vec<i32>, unit: UnitId, on: bool }, Save { on: bool }
+    Bell, Call, Eject { from: i32 }, Place { building: BuildingId, turned: u8, tiles: Vec<i32>, builders: Vec<i32>, queue: bool }, Resign
+}
+
+@derive(Eq, Show)
+pub enum Answer { Ok, Flag(bool), Msg(str) }
+pub fn Answer.to_js_string(a: Answer) -> str { match a { .Ok => "null", .Flag(b) => if b { "true" } else { "false" }, .Msg(s) => s.clone() } }
+
+pub struct Finds { pub n: i32, pub squares: Vec<Vec<i32>> }
+pub struct FieldCopy { pub goal: i32, pub dom: u8, pub team: i32, pub born: i32, pub shut: i32, pub level: i32, pub rows: Vec<Vec<i32>>, pub steps: str }
+pub struct Field { pub goal: i32, pub dom: u8, pub team: i32, pub born: i32, pub shut: i32, pub n: i32, pub cost: Vec<i32>, pub next: Vec<i32>, pub done: Vec<u8>, pub rows: Vec<Vec<i32>>, pub level: i32, pub waiting: i32 }
+
+@derive(Copy)
+pub struct NavCell { pub g: f32, pub meta: u32 }
+
+pub struct NavCacheEntry {
+    pub rev: u32, pub s: i32, pub x0: f64, pub z0: f64, pub x1: f64, pub z1: f64,
+    pub reach: f64, pub dom: u8, pub team: i32, pub limit: i32,
+    pub exp: i32, pub partial: bool, pub pts: Vec<PointF>,
+}
+
+pub struct Nav {
+    pub n: i32, pub ter: Vec<u8>, pub block: Vec<u8>, pub gate: Vec<u8>, pub flags: Vec<u8>,
+    pub comp0: Vec<i32>, pub comp1: Vec<i32>, pub comp2: Vec<i32>,
+    pub size0: Vec<i32>, pub size1: Vec<i32>, pub size2: Vec<i32>,
+    pub dirty: bool, pub shut: i32, pub fields: Vec<Field>,
+    pub changed: bool, pub opened: Vec<i32>, pub exp: i32, pub partial: bool, pub gen: u32,
+    pub dirty_dom: u8 = 7u8, pub rev: u32 = 1u32, pub amph_used: bool = true, pub amph_stale: bool = false,
+    pub cells: Vec<NavCell>,
+    pub heap: Vec<u64>, pub stack: Vec<i32>,
+    pub path_cache: Vec<NavCacheEntry> = [],
+}
+
+@derive(Copy, Eq, Show)
+pub struct SepEntry { pub x: f64, pub z: f64, pub r: f64, pub cx: u16, pub cz: u16, pub fl: u8 }
+pub struct CircleCacheEntry { pub key: i32, pub rows: Vec<(i32, i32)> }
+
+pub struct World {
+    pub cfg: BattleConfig, pub n: i32, pub limits: Limits, pub r: Rng, pub map: GameMap, pub nav: Nav,
+    pub occ: Vec<i32>, pub ents: Map<i32, EntityRef>,
+    pub units: Vec<Unit>, pub blds: Vec<Building>, pub ress: Vec<Resource>, pub finds: Finds,
+    pub projs: Vec<Projectile>, pub ev: Vec<GameEvent>, pub nid: i32, pub tick: i32, pub time: f64,
+    pub remap: Vec<(i32, i32)>, pub over: Option<Verdict>, pub budget: i32, pub hold: Vec<(str, i32)>,
+    pub hc: i32, pub head: Vec<i32>, pub nxt: Vec<i32>, pub players: Vec<Player>, pub circles: Vec<CircleCacheEntry>,
+    priv ent_kind: Vec<u8> = [], priv ent_idx: Vec<u32> = [],
+    pub bld_scratch: Vec<i32> = [], pub sep_buf: Vec<SepEntry> = [],
+    pub dirty_cells: Vec<u32> = [], pub row_bits: Vec<u64> = [], pub row_words: u64 = 0u64,
+    pub unit_cell: Vec<u32> = [],
+    pub projs_scratch: Vec<Projectile> = [],
+}
+
+pub fn World.ent_set(mut w: World, id: i32, er: EntityRef) {
+    if id < 0i32 { return }
+    let iu = id.to_u64()
+    while w.ent_kind.len() <= iu { w.ent_kind.push(0u8); w.ent_idx.push(0u32) }
+    match er {
+        .Unit(idx) => { w.ent_kind[iu] = 1u8; w.ent_idx[iu] = idx.to_u32() }
+        .Building(idx) => { w.ent_kind[iu] = 2u8; w.ent_idx[iu] = idx.to_u32() }
+        .Resource(idx) => { w.ent_kind[iu] = 3u8; w.ent_idx[iu] = idx.to_u32() }
+    }
+}
+pub fn World.ent_clear(mut w: World, id: i32) { if id >= 0i32 && id.to_u64() < w.ent_kind.len() { w.ent_kind[id.to_u64()] = 0u8 } }
+pub fn World.ent_reset(mut w: World) { for k in mut w.ent_kind { k = 0u8 } }
+@inline(always)
+pub fn World.get_ref(w: World, id: i32) -> Option<EntityRef> {
+    if w.ent_kind.len() == 0u64 { return w.ents.lookup(id) }
+    if id < 0i32 || id.to_u64() >= w.ent_kind.len() { return .None }
+    let iu = id.to_u64()
+    match w.ent_kind[iu] { 1u8 => .Some(.Unit(w.ent_idx[iu].to_u64())), 2u8 => .Some(.Building(w.ent_idx[iu].to_u64())), 3u8 => .Some(.Resource(w.ent_idx[iu].to_u64())), _ => .None }
+}
+@inline(always)
+pub fn World.unit_idx(w: World, id: i32) -> Option<u64> {
+    if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Unit(idx)) => .Some(idx), _ => .None } }
+    if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 1u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
+}
+@inline(always)
+pub fn World.bld_idx(w: World, id: i32) -> Option<u64> {
+    if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Building(idx)) => .Some(idx), _ => .None } }
+    if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 2u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
+}
+@inline(always)
+pub fn World.res_idx(w: World, id: i32) -> Option<u64> {
+    if w.ent_kind.len() == 0u64 { return match w.ents.lookup(id) { .Some(.Resource(idx)) => .Some(idx), _ => .None } }
+    if id >= 0i32 && id.to_u64() < w.ent_kind.len() && w.ent_kind[id.to_u64()] == 3u8 { .Some(w.ent_idx[id.to_u64()].to_u64()) } else { .None }
+}
+pub fn World.rebuild_ent_index(mut w: World) {
+    w.ent_reset()
+    for i in 0..w.units.len() { if !w.units[i].dead { w.ent_set(w.units[i].id, .Unit(i)) } }
+    for i in 0..w.blds.len() { if !w.blds[i].dead { w.ent_set(w.blds[i].id, .Building(i)) } }
+    for i in 0..w.ress.len() { if !w.ress[i].dead { w.ent_set(w.ress[i].id, .Resource(i)) } }
+}
+pub fn World.reindex_units(mut w: World) {
+    for i in 0..w.units.len() {
+        let uid = w.units[i].id
+        if uid >= 0i32 {
+            let iu = uid.to_u64()
+            if iu < w.ent_kind.len() { w.ent_kind[iu] = 1u8; w.ent_idx[iu] = i.to_u32() } else { w.ent_set(uid, .Unit(i)) }
+        }
+    }
+}
+
+@inline(always)
+pub fn World.foe(w: World, a: i32, b: i32) -> bool { w.players[a.to_u64()].team != w.players[b.to_u64()].team }
+pub fn World.u_stats(w: World, owner: i32, type_id: UnitId) -> UnitStats { w.players[owner.to_u64()].us[type_id.index()].clone() }
+pub fn World.b_stats(w: World, owner: i32, type_id: BuildingId) -> BuildingStats { w.players[owner.to_u64()].bs[type_id.index()].clone() }
+pub fn World.remap_get(w: World, id: i32) -> Option<i32> { for i in 0..w.remap.len() { if w.remap[i].0 == id { return .Some(w.remap[i].1) } }; .None }
+pub fn World.remap_set(mut w: World, from: i32, to: i32) {
+    for i in 0..w.remap.len() { if w.remap[i].0 == from { w.remap[i] = (from, to); return } }
+    w.remap.push((from, to))
+}
+pub fn World.hold_get(w: World, key: str) -> Option<i32> { for i in 0..w.hold.len() { if w.hold[i].0 == key { return .Some(w.hold[i].1) } }; .None }
+pub fn World.hold_set(mut w: World, key: str, val: i32) {
+    for i in 0..w.hold.len() { if w.hold[i].0 == key { w.hold[i] = (key.clone(), val); return } }
+    w.hold.push((key.clone(), val))
+}
+pub fn World.hold_delete(mut w: World, key: str) {
+    let out: Vec<(str, i32)> = []
+    for i in 0..w.hold.len() { if w.hold[i].0 != key { out.push((w.hold[i].0.clone(), w.hold[i].1)) } }
+    w.hold = move out
+}

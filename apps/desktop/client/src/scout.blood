@@ -1,0 +1,565 @@
+/// Finds what is worth seeing in a battle, and says how interesting it is. It reads the world and its events, and changes neither.
+/// The scores: about 15 to 40 for life in a town, 30 to 70 for armies on their way, 35 to 95 for fighting, and more than 85 for what
+/// decides the battle.
+namespace tyrants.client
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Fight, Siege, Raid, Stand, March, Sail, Fall, Defeat, End, Age, Built, First, Hold, Relic, Build, Muster, Work, Town }
+pub struct Story {
+    /// Stays the same as long as it is the same story.
+    pub key: str, pub kind: Kind, pub x: f64, pub z: f64
+    /// Tiles around the middle that matter.
+    pub r: f64
+    /// Player numbers. The first one is who it is about.
+    pub who: Vec<i32>
+    /// How interesting it is, 0 to 100, and the caption.
+    pub score: f64, pub text: str
+    /// 0 quiet, 1 something is about to happen, 2 people fight; and how many units are in it.
+    pub heat: i32 = 0, pub n: i32 = 1
+    /// For an army: seconds of battle until it meets someone.
+    pub eta: Option<f64> = .None
+}
+
+/// Ticks after a blow in which someone still counts as fighting, and seconds a fight may pause and still be the same one.
+const FRESH: f64 = 50.0
+const PAUSE: f64 = 10.0
+/// Tiles from the densest spot that still count for the middle of a long crowd, and around the middle in which a fight is one picture.
+const FRONT: f64 = 11.0
+const PICTURE: f64 = 8.0
+
+@derive(Copy)
+priv struct Dot { x: f64, z: f64, w: f64, p: i32, u: i64 = -1, b: i64 = -1 }
+priv struct Crowd { x: f64, z: f64, r: f64, w: f64, dots: Vec<Dot> }
+priv fn far(ax: f64, az: f64, bx: f64, bz: f64) -> f64 { std.f64.hypot(ax - bx, az - bz) }
+
+/// Groups dots that are less than about `cell` tiles apart. The heaviest group comes first.
+priv fn crowds(dots: [Dot], cell: f64) -> Vec<Crowd> {
+    let cells: Map<i64, Vec<u64>> = Map.new(); let order: Vec<i64> = []
+    for i in 0..dots.len() {
+        let k = (std.f64.floor(dots[i].z / cell).to_i64() + 8) * 4096 + std.f64.floor(dots[i].x / cell).to_i64() + 8
+        if cells.lookup(k) is .Some(c) { c.push(i); cells.insert(k, c) } else { cells.insert(k, [i]); order.push(k) }
+    }
+    let done: std.Set<i64> = std.Set.new(); let out: Vec<Crowd> = []; let steps: [i64; 8] = [-4097, -4096, -4095, -1, 1, 4095, 4096, 4097]
+    for first in order {
+        if !done.insert(first) { continue }
+        let open: Vec<i64> = [first]; let group: Vec<Dot> = []; let at = 0u64
+        while at < open.len() {
+            let k = open[at]; at += 1; if cells.lookup(k) is .Some(c) { for i in c { group.push(dots[i]) } }
+            for s in 0..8u64 { let q = k + steps[s]; if cells.contains(q) && done.insert(q) { open.push(q) } }
+        }
+        out.push(crowd_of(move group))
+    }
+    out.sort_by_key { c => (-c.w * 4096.0).to_i64() }; out
+}
+priv fn middle(dots: [Dot], x: f64 = 0.0, z: f64 = 0.0, within: f64 = 1e9) -> (f64, f64) {
+    let a: f64 = 0.0; let b: f64 = 0.0; let w: f64 = 0.0
+    for i in 0..dots.len() { let d = dots[i]; if far(d.x, d.z, x, z) < within { a += d.x * d.w; b += d.z * d.w; w += d.w } }
+    if w != 0.0 { (a / w, b / w) } else { (0.0, 0.0) }
+}
+priv fn crowd_of(move dots: Vec<Dot>) -> Crowd {
+    let m = middle(dots.view_of()); let long = false; let w: f64 = 0.0
+    for i in 0..dots.len() { w += dots[i].w; if far(dots[i].x, dots[i].z, m.0, m.1) > FRONT { long = true } }
+    if long { // look at its thickest part, not at the empty land between two ends
+        let best: f64 = -1.0; let at = m
+        for i in 0..dots.len() {
+            let near: f64 = 0.0; for j in 0..dots.len() { if far(dots[i].x, dots[i].z, dots[j].x, dots[j].z) < 5.0 { near += dots[j].w } }
+            if near > best { best = near; at = (dots[i].x, dots[i].z) }
+        }
+        m = middle(dots.view_of(), at.0, at.1, FRONT)
+    }
+    let away: Vec<f64> = []; for i in 0..dots.len() { away.push(far(dots[i].x, dots[i].z, m.0, m.1)) }
+    away.sort_by_key { v => (v * 4096.0).to_i64() }
+    let n = away.len(); let k = n * 8 / 10; Crowd { x: m.0, z: m.1, r: if n == 0 { 0.0 } else { away[if k < n { k } else { n - 1 }] }, w, dots }
+}
+/// Where a large crowd is thickest. It stays with the place it had, unless another is clearly thicker.
+priv fn thickest(c: Crowd, before: Option<(f64, f64)>) -> (f64, f64) {
+    let best: f64 = 0.0; let at = (c.x, c.z); let spots: Vec<(f64, f64)> = []; if before is .Some(b) { spots.push(b) }
+    for i in 0..c.dots.len() { spots.push((c.dots[i].x, c.dots[i].z)) }
+    for i in 0..spots.len() {
+        let w: f64 = 0.0; let x: f64 = 0.0; let z: f64 = 0.0
+        for j in 0..c.dots.len() {
+            let d = c.dots[j]; let k = d.w * std.f64.max(0.0, 1.0 - far(d.x, d.z, spots[i].0, spots[i].1) / PICTURE); w += k; x += d.x * k; z += d.z * k
+        }
+        if w > best { best = if i == 0 && before.is_some() { w * 1.35 } else { w }; at = (x / w, z / w) }
+    }
+    at
+}
+
+struct Battlefield { key: str, x: f64, z: f64, who: Vec<i32>, last: f64, since: f64, heart: Option<(f64, f64)> = .None, most: i32 = 0, lost: i32 = 0 }
+struct Marching { key: str, p: i32, x: f64, z: f64, last: f64 }
+/// Something that has just happened. It can be shown until `until`, in seconds of battle. `unit` may walk on.
+struct Moment { story: Story, until: f64, unit: i32 = 0 }
+/// A large fight that is over, for the chart at the end.
+pub struct GreatFight { pub t: f64, pub who: Vec<i32>, pub lost: i32 }
+
+pub struct Scout {
+    pub great: Vec<GreatFight> = []
+    /// The middle of each town, also after it has fallen.
+    pub home: Vec<(f64, f64)> = []
+    fights: Vec<Battlefield> = [], marches: Vec<Marching> = [], moments: Vec<Moment> = []
+    /// Quiet scenes of each player, looked up in turn, and what each has already built or trained once.
+    scenes: Vec<Vec<Story>> = [], had: Vec<std.Set<str>> = []
+    turn: u64 = 0, n: i64 = 0, worth: Vec<f64> = []
+}
+
+priv fn is_power(b: tyrants.sim.BuildingId) -> bool { b is .Tc | .Castle | .Wonder }
+priv fn hit_lately(w: tyrants.sim.World, at: Option<f64>) -> bool { w.tick.to_f64() - (at ?? -999.0) < FRESH }
+
+pub fn Scout.new(w: tyrants.sim.World) -> Scout {
+    let s = Scout {}
+    for i in 0..tyrants.sim.UNIT_COUNT {
+        let c = tyrants.sim.unit_def(tyrants.sim.UnitId.from_index(i) ?? .Villager).cost
+        s.worth.push(std.f64.clamp((c.f + c.w + c.g * 1.3 + c.s) / 85.0, 0.5, 5.0))
+    }
+    for _i in 0..w.players.len() { s.had.push(std.Set.new()); s.scenes.push([]); s.home.push((w.n.to_f64() / 2.0, w.n.to_f64() / 2.0)) }
+    for i in 0..w.blds.len() { if w.blds[i].done && !w.blds[i].dead { let _ = s.had[w.blds[i].owner.to_u64()].insert(w.blds[i].type_id.as_str()) } }
+    for i in 0..w.units.len() { if !w.units[i].dead { let _ = s.had[w.units[i].owner.to_u64()].insert(w.units[i].type_id.as_str()) } }
+    s.find_homes(w); for p in 1..w.players.len() { if !w.players[p].dead { s.scenes[p] = s.quiet(w, p) } }
+    s
+}
+
+/// Everything worth seeing now. Twice in a second of battle is often enough.
+pub fn Scout.look(mut s: Scout, w: tyrants.sim.World) -> Vec<Story> {
+    s.find_homes(w); s.turn = s.turn % (w.players.len() - 1) + 1; let p = s.turn // one town at a look is enough: nothing changes fast there
+    s.scenes[p] = if w.players[p].dead { [] } else { s.quiet(w, p) }
+    let left: Vec<Moment> = []; for i in 0..s.moments.len() { if s.moments[i].until > w.time { left.push(s.moments[i].clone()) } }; s.moments = left
+    let o: Vec<Story> = []; s.look_for_fights(w, mut o); s.look_for_marches(w, mut o); s.look_for_holds(w, mut o)
+    for i in 0..s.moments.len() {
+        let t = s.moments[i].story.clone()
+        if s.moments[i].unit != 0 {
+            if w.unit_idx(s.moments[i].unit) is .Some(u) && w.units[u].inside == 0 { t.x = w.units[u].x; t.z = w.units[u].z } else { continue }
+        }
+        o.push(t)
+    }
+    for i in 0..s.scenes.len() { for j in 0..s.scenes[i].len() { o.push(s.scenes[i][j].clone()) } }
+    o
+}
+fn Scout.find_homes(mut s: Scout, w: tyrants.sim.World) {
+    let sums: Vec<(f64, f64, f64)> = Vec.filled(w.players.len(), (0.0, 0.0, 0.0))
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]; if b.dead { continue }; let n: f64 = if b.type_id == .Tc { 12.0 } else if tyrants.sim.bld_wall(b.type_id) { 0.0 } else { 1.0 }
+        let q = sums[b.owner.to_u64()]; sums[b.owner.to_u64()] = (q.0 + b.x * n, q.1 + b.z * n, q.2 + n)
+    }
+    for i in 0..sums.len() { if sums[i].2 > 0.0 { s.home[i] = (sums[i].0 / sums[i].2, sums[i].1 / sums[i].2) } }
+}
+
+// ---- moments
+fn Scout.add(mut s: Scout, w: tyrants.sim.World, name: str, move t: Story, seconds: f64, unit: i32 = 0) {
+    s.n += 1; t.key = "${name}:${s.n}"; s.moments.push(Moment { story: t, until: w.time + seconds, unit })
+}
+
+/// Takes note of what has happened.
+pub fn Scout.hear(mut s: Scout, w: tyrants.sim.World, e: tyrants.sim.GameEvent) {
+    match e {
+        .Age { p, .. } => {
+            let q = w.players[p.to_u64()]; let h = s.home[p.to_u64()]; if q.dead { return }; let a = tyrants.sim.AGES[q.age.to_u64()].clone()
+            s.add(
+                w, "age",
+                Story { key: "", kind: .Age, x: h.0, z: h.1, r: 7.0, who: [p], score: 42.0 + q.age.to_f64() * 3.0, text: does(q, "reaches the ${a}", "reach the ${a}") },
+                40.0
+            )
+        }
+        .Built { p, type_id, x, z, .. } => s.finished(w, w.players[p.to_u64()], type_id, x, z)
+        .Trained { p, type_id, x, z, id } => {
+            let d = tyrants.sim.unit_def(type_id)
+            let q = w.players[p.to_u64()]
+            if d.cat is .Villager | .Infantry || !s.had[p.to_u64()].insert(type_id.as_str()) { return }
+            let worth: f64 = if type_id == tyrants.sim.faction_unique(q.faction) {
+                45.0
+            } else if type_id is .FishingShip | .Transport {
+                24.0
+            } else if d.r > 0.6 || d.cat == .Air {
+                37.0
+            } else {
+                32.0
+            }
+            s.add(
+                w, "first",
+                Story { key: "", kind: .First, x, z, r: 2.5, who: [p], score: worth, text: does(q, "trains its first ${d.name}", "train their first ${d.name}") },
+                14.0, id
+            )
+        }
+        .Die { owner, x, z, .. } => if owner != 0 { s.loss(x, z, 1) }
+        .Ruin { type_id, x, z, owner, done, .. } => {
+            s.loss(x, z, 2)
+            if done && is_power(type_id) && !w.players[owner.to_u64()].dead {
+                s.add(
+                    w, "fall",
+                    Story {
+                        key: "", kind: .Fall, x, z, r: 6.0, who: [owner], score: if type_id == .Wonder { 95.0 } else { 78.0 },
+                        text: "A ${tyrants.sim.building_def(type_id).name} of ${w.players[owner.to_u64()].name} falls", heat: 2
+                    },
+                    5.0
+                )
+            }
+        }
+        .Defeat { p, .. } => {
+            let left: Vec<Moment> = []
+            for i in 0..s.moments.len() { if s.moments[i].story.who[0] != p { left.push(s.moments[i].clone()) } }
+            s.moments = left
+            let h = s.home[p.to_u64()]
+            s.add(
+                w, "defeat",
+                Story { key: "", kind: .Defeat, x: h.0, z: h.1, r: 8.0, who: [p], score: 93.0, text: does(w.players[p.to_u64()], "is defeated", "are defeated"), heat: 2 },
+                12.0
+            )
+        }
+        .Converted { x, z, p, old, .. } => if old != 0 {
+            s.add(
+                w, "first",
+                Story {
+                    key: "", kind: .First, x, z, r: 3.0, who: [p, old], score: 34.0,
+                    text: "${does(w.players[p.to_u64()], "converts", "convert")} a unit of ${w.players[old.to_u64()].name}"
+                },
+                8.0
+            )
+        }
+        .Relic { p, x, z } => s.add(
+            w, "relic",
+            Story { key: "", kind: .Relic, x, z, r: 4.0, who: [p], score: 33.0, text: does(w.players[p.to_u64()], "brings a relic home", "bring a relic home") },
+            14.0
+        )
+        _ => {}
+    }
+}
+fn Scout.finished(mut s: Scout, w: tyrants.sim.World, p: tyrants.sim.Player, id: tyrants.sim.BuildingId, x: f64, z: f64) {
+    let first = s.had[p.id.to_u64()].insert(id.as_str()); let d = tyrants.sim.building_def(id)
+    let big: f64 = match id { .Wonder => 90.0, .Castle => 46.0, .Tc => 42.0, _ => 0.0 }
+    // nobody needs to see a house finished: they are seen while they are built
+    if big == 0.0 && (!first || id is .House | .Farm | .Palisade | .Wall | .Gate | .Mill | .Mining | .Lumber) { return }
+    let text = if first && big == 0.0 {
+        does(p, "finishes its first ${d.name}", "finish their first ${d.name}")
+    } else {
+        does(p, "finishes ${an(d.name)}", "finish ${an(d.name)}")
+    }
+    s.add(
+        w, "built", Story { key: "", kind: .Built, x, z, r: d.size + 1.0, who: [p.id], score: if big > 0.0 { big } else { 31.0 }, text },
+        if id == .Wonder { 60.0 } else { 24.0 }
+    )
+}
+/// Counts for the fight it happened in.
+fn Scout.loss(mut s: Scout, x: f64, z: f64, n: i32) {
+    for i in 0..s.fights.len() { if far(s.fights[i].x, s.fights[i].z, x, z) < 16.0 { s.fights[i].lost += n; return } }
+}
+
+// ---- fighting
+
+/// Is this unit striking at someone who is close enough to strike?
+priv fn strikes(w: tyrants.sim.World, u: tyrants.sim.Unit) -> bool {
+    let id = match u.ord { .Some(.Attack(a)) => a.id, .Some(.Convert(c)) => c.id, _ => u.tgt ?? 0 }; if id == 0 { return false }
+    let reach = tyrants.sim.unit_range_base(u.type_id) + 2.5
+    match w.get_ref(id) {
+        .Some(.Unit(i)) => { let t = w.units[i]; t.owner != 0 && w.foe(u.owner, t.owner) && (u.sw >= 0.0 || far(u.x, u.z, t.x, t.z) < reach + t.r) }
+        .Some(.Building(i)) => { let t = w.blds[i]; t.owner != 0 && w.foe(u.owner, t.owner) && (u.sw >= 0.0 || far(u.x, u.z, t.x, t.z) < reach + t.r) }
+        _ => false
+    }
+}
+fn Scout.look_for_fights(mut s: Scout, w: tyrants.sim.World, mut out: Vec<Story>) {
+    let dots: Vec<Dot> = []
+    for i in 0..w.units.len() {
+        let u = w.units[i]
+        if u.owner != 0 && u.inside == 0 && !u.dead && (hit_lately(w, u.last_hit) || strikes(w, u)) {
+            dots.push(Dot { x: u.x, z: u.z, w: s.worth[u.type_id.index()], p: u.owner, u: i.to_i64() })
+        }
+    }
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if !b.dead && hit_lately(w, b.last_hit) {
+            dots.push(Dot { x: b.x, z: b.z, w: if is_power(b.type_id) { 4.0 } else if b.w > 1 { 1.2 } else { 0.4 }, p: b.owner, b: i.to_i64() })
+        }
+    }
+    let all = crowds(dots.view_of(), 6.0)
+    for i in 0..all.len() {
+        let c = all[i]
+        let t = w.players[c.dots[0].p.to_u64()].team
+        let two = false
+        for j in 0..c.dots.len() { if w.players[c.dots[j].p.to_u64()].team != t { two = true } }
+        if two { out.push(s.fight(w, c)) }
+    }
+    let left: Vec<Battlefield> = []
+    for i in 0..s.fights.len() {
+        let f = s.fights[i].clone(); if w.time - f.last <= PAUSE { left.push(f); continue }
+        if f.most >= 14 || f.lost >= 10 { s.great.push(GreatFight { t: (f.since + f.last) / 2.0, who: f.who.clone(), lost: f.lost }) }
+    }
+    s.fights = left
+}
+/// The fight that was going on here, or a new one.
+fn Scout.known(mut s: Scout, w: tyrants.sim.World, c: Crowd, who: [i32], n: i32) -> u64 {
+    let k = s.fights.len(); let best: f64 = 1e9
+    for i in 0..s.fights.len() {
+        let q = s.fights[i]; let d = far(q.x, q.z, c.x, c.z); let shared = false; for j in 0..who.len() { if q.who.contains(who[j]) { shared = true } }
+        if q.last < w.time && d < std.f64.max(14.0, c.r + 7.0) && shared && d < best { best = d; k = i }
+    }
+    if k == s.fights.len() { s.n += 1; s.fights.push(Battlefield { key: "fight:${s.n}", x: c.x, z: c.z, who: [], last: w.time, since: w.time }) }
+    s.fights[k].x = c.x; s.fights[k].z = c.z; s.fights[k].last = w.time; if n > s.fights[k].most { s.fights[k].most = n }
+    for j in 0..who.len() { if !s.fights[k].who.contains(who[j]) { s.fights[k].who.push(who[j]) } }
+    k
+}
+@derive(Copy)
+priv struct Fighters { n: i32 = 0, w: f64 = 0.0, workers: i32 = 0, is: bool = false }
+fn Scout.fight(mut s: Scout, w: tyrants.sim.World, c: Crowd) -> Story {
+    let sides: Vec<Fighters> = Vec.filled(w.players.len(), Fighters {}); let great = -1i64; let who: Vec<i32> = []; let n = 0i32
+    for j in 0..c.dots.len() {
+        let d = c.dots[j]; let q = sides[d.p.to_u64()]; if !q.is { who.push(d.p); q.is = true }; q.w += d.w
+        if d.b >= 0 {
+            if is_power(w.blds[d.b.to_u64()].type_id) { great = d.b }
+        } else {
+            q.n += 1; n += 1; if is_worker(w.units[d.u.to_u64()].type_id) { q.workers += 1 }
+        }
+        sides[d.p.to_u64()] = q
+    }
+    let ground = owner_of(w, c, sides.view_of())
+    // the strongest first, but whoever defends their town comes after the attackers
+    who.sort_by_key { p => (if p == ground { 1000000000i64 } else { 0i64 }) - (sides[p.to_u64()].w * 1024.0).to_i64() }
+    let k = s.known(w, c, who.view_of(), n); let team = w.players[who[0].to_u64()].team; let a: f64 = 0.0; let b: f64 = 0.0
+    for p in 0..sides.len() { if sides[p].is { if w.players[p].team == team { a += sides[p].w } else { b += sides[p].w } } }
+    // 1 when both are as strong: a slaughter is worth less than a battle
+    let even = std.f64.sqrt(std.f64.min(a, b) / std.f64.max(std.f64.max(a, b), 0.1)); let worth = (8.0 + 15.0 * std.f64.log2(1.0 + c.w)) * (0.74 + 0.26 * even)
+    let kind: Kind = .Fight
+    let first = w.players[who[0].to_u64()]
+    let foe = for i in 0..who.len() { if w.foe(who[0], who[i]) { break who[i] } } else { who[if who.len() > 1 { 1u64 } else { 0u64 }] }
+    let text = ""
+    if ground != 0 && who[0] != ground {
+        let d = sides[ground.to_u64()]
+        let q = w.players[ground.to_u64()]
+        let own = 0u64
+        for i in 0..w.blds.len() { if !w.blds[i].dead && w.blds[i].owner == ground && !tyrants.sim.bld_wall(w.blds[i].type_id) { own += 1 } }
+        if w.time > 480.0 && (q.pop <= 8 || own <= 4) { kind = .Stand; worth += 14.0; text = "The last stand of ${q.name}" }
+        else if great >= 0 && w.blds[great.to_u64()].owner == ground {
+            let id = w.blds[great.to_u64()].type_id
+            kind = .Siege
+            worth += if id == .Wonder { 30.0 } else { 9.0 }
+            text = "${does(first, "attacks", "attack")} a ${tyrants.sim.building_def(id).name} of ${q.name}"
+        }
+        else if d.workers >= 2 && d.workers * 2 > d.n { kind = .Raid; worth += 9.0; text = "${does(first, "raids", "raid")} the villagers of ${q.name}" }
+        else { text = "${does(first, "attacks", "attack")} ${q.name}" }
+    } else {
+        let wet = 0u64
+        for j in 0..c.dots.len() { if over_water(w, c.dots[j]) { wet += 1 } }
+        let sea = if wet * 2 > c.dots.len() { " at sea" } else { "" }
+        let names: Vec<str> = []
+        if n >= 12 { for i in 0..who.len() { names.push(w.players[who[i].to_u64()].name.clone()) }; text = "Battle${sea} between ${list_of(names.view_of())}" }
+        else {
+            if foe != who[0] { names.push(w.players[foe.to_u64()].name.clone()) }
+            for i in 1..who.len() { if who[i] != foe { names.push(w.players[who[i].to_u64()].name.clone()) } }
+            text = "${does(first, "fights", "fight")} ${list_of(names.view_of())}${sea}"
+        }
+    }
+    // the middle of a battle around a whole town can be an empty square
+    let wide = c.r > PICTURE; s.fights[k].heart = if wide { .Some(thickest(c, s.fights[k].heart)) } else { .None }; let at = s.fights[k].heart ?? (c.x, c.z)
+    Story {
+        key: s.fights[k].key.clone(), kind, x: at.0, z: at.1, r: if wide { PICTURE + 1.0 } else { std.f64.max(3.0, c.r + 1.0) }, who,
+        score: std.f64.min(96.0, worth), text, heat: 2, n
+    }
+}
+/// Whose town this is, among those who fight here.
+priv fn owner_of(w: tyrants.sim.World, c: Crowd, sides: [Fighters]) -> i32 {
+    let o = 0i32; let d: f64 = 13.0
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if !b.dead && sides[b.owner.to_u64()].is && b.type_id != .Farm && !tyrants.sim.bld_wall(b.type_id) {
+            let q = far(b.x, b.z, c.x, c.z); if q < d { d = q; o = b.owner }
+        }
+    }
+    o
+}
+priv fn over_water(w: tyrants.sim.World, d: Dot) -> bool {
+    w.map.ter[(std.f64.floor(d.z).to_i64() * w.n.to_i64() + std.f64.floor(d.x).to_i64()).to_u64()] == tyrants.sim.TER_WATER
+}
+
+// ---- armies on their way
+fn Scout.look_for_marches(mut s: Scout, w: tyrants.sim.World, mut out: Vec<Story>) {
+    let going: Vec<Vec<Dot>> = []; for _i in 0..w.players.len() { going.push([]) }
+    for i in 0..w.units.len() {
+        let u = w.units[i]; if u.owner == 0 || u.inside != 0 || u.dead { continue }; let .Some(o) = u.ord else { continue }; let p = u.owner.to_u64()
+        if (u.relic ?? 0) != 0 {
+            out.push(Story {
+                key: "relic:${u.id}", kind: .Relic, x: u.x, z: u.z, r: 3.0, who: [u.owner], score: 30.0,
+                text: does(w.players[p], "carries a relic home", "carry a relic home")
+            })
+        }
+        let cargo = if u.type_id == .Transport { if u.gar is .Some(g) { g.len().to_i32() } else { 0 } } else { 0 }
+        match o {
+            .Unload(t) => if cargo > 2 { out.push(sail(w, u, i, cargo, t.x, t.z)) }
+            .Move(m) => {
+                if cargo > 2 && m.kind == .Move { out.push(sail(w, u, i, cargo, m.x, m.z)) }
+                else if m.kind == .Amove && is_soldier(u.type_id) && (u.mv ?? 0) != 0 && !hit_lately(w, u.last_hit) && far(u.x, u.z, m.x, m.z) > 5.0 && far(
+                    u.x, u.z, s.home[p].0, s.home[p].1
+                ) > 11.0 {
+                    going[p].push(Dot { x: u.x, z: u.z, w: s.worth[u.type_id.index()], p: u.owner, u: i.to_i64() })
+                }
+            }
+            _ => {}
+        }
+    }
+    for p in 0..going.len() {
+        let all = crowds(going[p].view_of(), 6.0); for i in 0..all.len() { if all[i].dots.len() > 3 && all[i].w > 4.0 { s.march(w, all[i], mut out) } }
+    }
+    let left: Vec<Marching> = []; for i in 0..s.marches.len() { if w.time - s.marches[i].last < 6.0 { left.push(s.marches[i].clone()) } }; s.marches = left
+}
+fn Scout.march(mut s: Scout, w: tyrants.sim.World, c: Crowd, mut out: Vec<Story>) {
+    let p = c.dots[0].p; let .Some(.Move(o)) = w.units[c.dots[0].u.to_u64()].ord else { return }; let .Some(near) = nearest_foe(w, p, c.x, c.z) else { return }
+    let foe = match nearest_foe(w, p, o.x, o.z, true) { .Some(f) => f.2, .None => near.2 }; let speed: f64 = 1e9; let ships = 0u64; let wet = 0u64
+    for j in 0..c.dots.len() {
+        let id = w.units[c.dots[j].u.to_u64()].type_id
+        speed = std.f64.min(speed, w.players[p.to_u64()].u_speed[id.index()])
+        if tyrants.sim.unit_cat(id) == .Ship { ships += 1 }
+        if over_water(w, c.dots[j]) { wet += 1 }
+    }
+    let d = far(near.0, near.1, c.x, c.z); let eta = std.f64.max(0.0, (d - c.r - 5.0) / speed)
+    let k = for i in 0..s.marches.len() {
+        let q = s.marches[i]; if q.p == p && q.last < w.time && far(q.x, q.z, c.x, c.z) < 12.0 { break i }
+    } else {
+        s.n += 1; s.marches.push(Marching { key: "march:${s.n}", p, x: 0.0, z: 0.0, last: 0.0 }); s.marches.len() - 1
+    }
+    s.marches[k].x = c.x; s.marches[k].z = c.z; s.marches[k].last = w.time
+    // close to the enemy the camera looks ahead, so that both are in the picture when they meet
+    let ahead = std.f64.min(6.0, d * 0.45) * std.f64.max(0.0, 1.0 - eta / 14.0)
+    let by = ahead / (if d == 0.0 { 1.0 } else { d })
+    let q = w.players[p.to_u64()]
+    let f = w.players[foe.to_u64()].name
+    let text = if ships * 2 > c.dots.len() {
+        "The fleet of ${q.name} sails against ${f}"
+    } else if wet * 2 > c.dots.len() {
+        "${does(q, "crosses", "cross")} the water to attack ${f}"
+    } else {
+        "${does(q, "marches", "march")} on ${f}"
+    }
+    out.push(Story {
+        key: s.marches[k].key.clone(), kind: .March, x: c.x + (near.0 - c.x) * by, z: c.z + (near.1 - c.z) * by, r: std.f64.max(3.0, c.r + 1.0 + ahead * 0.7),
+        who: [p, foe], score: std.f64.min(76.0, 20.0 + 6.5 * std.f64.log2(1.0 + c.w) + 22.0 * std.f64.max(0.0, 1.0 - eta / 26.0)), text, heat: 1,
+        n: c.dots.len().to_i32(), eta: .Some(eta)
+    })
+}
+priv fn sail(w: tyrants.sim.World, u: tyrants.sim.Unit, i: u64, n: i32, x: f64, z: f64) -> Story {
+    let p = w.players[u.owner.to_u64()]; let near = nearest_foe(w, u.owner, x, z); let armed = false
+    let crew = tyrants.sim.cargo_unit(w, i); for j in 0..crew.len() { if is_soldier(w.units[crew[j]].type_id) { armed = true } }
+    if near is .Some(f) && armed && far(f.0, f.1, x, z) < 20.0 {
+        return Story {
+            key: "sail:${u.id}", kind: .Sail, x: u.x, z: u.z, r: 4.0, who: [p.id, f.2], score: 48.0,
+            text: "${does(p, "sails", "sail")} for the shore of ${w.players[f.2.to_u64()].name}", heat: 1, n
+        }
+    }
+    Story {
+        key: "sail:${u.id}", kind: .Sail, x: u.x, z: u.z, r: 4.0, who: [p.id], score: 32.0,
+        text: does(p, "sends settlers across the water", "send settlers across the water"), n
+    }
+}
+/// The nearest enemy building, or soldier who stands in the way, and whose it is.
+priv fn nearest_foe(w: tyrants.sim.World, p: i32, x: f64, z: f64, buildings: bool = false) -> Option<(f64, f64, i32)> {
+    let best: Option<(f64, f64, i32)> = .None; let d: f64 = 1e9
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if !b.dead && w.foe(p, b.owner) && !tyrants.sim.bld_wall(b.type_id) {
+            let q = far(b.x, b.z, x, z); if q < d { d = q; best = .Some((b.x, b.z, b.owner)) }
+        }
+    }
+    if !buildings {
+        for i in 0..w.units.len() {
+            let u = w.units[i]
+            if u.owner != 0 && !u.dead && u.inside == 0 && w.foe(p, u.owner) && is_soldier(u.type_id) {
+                let q = far(u.x, u.z, x, z); if q < d { d = q; best = .Some((u.x, u.z, u.owner)) }
+            }
+        }
+    }
+    best
+}
+
+/// Who is about to win without fighting.
+fn Scout.look_for_holds(s: Scout, w: tyrants.sim.World, mut out: Vec<Story>) {
+    let _ = s
+    for i in 0..w.hold.len() {
+        let key = w.hold[i].0.clone()
+        let left = w.hold[i].1.to_f64()
+        let p = (key.byte(0) - 48).to_u64()
+        let relics = key.ends_with("relics")
+        let at = w.blds.len()
+        if p >= w.players.len() { continue }
+        for j in 0..w.blds.len() {
+            let b = w.blds[j]
+            if !b.dead && b.owner.to_u64() == p && (if relics { b.relics > 0 } else { b.type_id == .Wonder }) && (at == w.blds.len() || b.relics > w.blds[at].relics) {
+                at = j
+            }
+        }
+        if at < w.blds.len() {
+            out.push(Story {
+                key: "hold:${key}", kind: .Hold, x: w.blds[at].x, z: w.blds[at].z, r: if relics { 5.0 } else { 6.0 }, who: [p.to_i32()],
+                score: if left < 25.0 { 97.0 } else { 58.0 + (1.0 - left / 200.0) * 25.0 },
+                text: if relics { does(w.players[p], "holds every relic", "hold every relic") } else { does(w.players[p], "guards a Wonder", "guard a Wonder") },
+                heat: 1
+            })
+        }
+    }
+}
+
+// ---- life in a town
+
+/// What villagers do at each thing, and how good it looks.
+priv fn work_of(g: tyrants.sim.GatherType) -> (u64, str, f64) {
+    match g {
+        .Tree => (0, "cut wood", 17.0)
+        .Gold => (1, "dig for gold", 18.0)
+        .Stone => (2, "break stone", 18.0)
+        .Berry => (3, "pick berries", 18.0)
+        .Farm => (4, "work the farms", 17.0)
+        .Fish => (5, "catch fish", 22.0)
+        .Carcass => (6, "bring in the hunt", 20.0)
+    }
+}
+fn Scout.quiet(s: Scout, w: tyrants.sim.World, at: u64) -> Vec<Story> {
+    let p = w.players[at]; let h = s.home[at]; let start = w.time < (w.players.len() - 1).to_f64() * 14.0 // everyone is introduced first
+    let o: Vec<Story> = [Story {
+        key: "${at}:town", kind: .Town, x: h.0, z: h.1, r: if start { 5.0 } else { 8.0 }, who: [p.id], score: if start { 36.0 } else { 15.0 },
+        text: if start { "${p.name}, led by ${tyrants.sim.leader_name(p.faction)}" } else { "The town of ${p.name}" }
+    }]
+    let jobs: Vec<Vec<Dot>> = [[], [], [], [], [], [], [], []]
+    let says: [(str, f64); 8] = [("", 0.0), ("", 0.0), ("", 0.0), ("", 0.0), ("", 0.0), ("", 0.0), ("", 0.0), ("hunt", 23.0)]
+    let idle: Vec<Dot> = []
+    for i in 0..w.units.len() {
+        let u = w.units[i]; if u.owner != p.id || u.inside != 0 || u.dead { continue }; let d = Dot { x: u.x, z: u.z, w: 1.0, p: p.id, u: i.to_i64() }
+        if is_worker(u.type_id) {
+            match u.ord {
+                .Some(.Gather(g)) => { let q = work_of(g.res); says[q.0] = (q.1.clone(), q.2); jobs[q.0].push(d) }
+                .Some(.Attack(a)) => if w.unit_idx(a.id) is .Some(t) && w.units[t].owner == 0 { jobs[7].push(d) }
+                _ => {}
+            }
+        } else if is_soldier(u.type_id) && u.ord is .None { d.w = s.worth[u.type_id.index()]; idle.push(d) }
+    }
+    for k in 0..8u64 {
+        let all = crowds(jobs[k].view_of(), 5.0); if all.len() == 0 { continue }; let c = all[0]; let n = c.dots.len(); if n < 2 { continue }; let boats = false
+        for j in 0..n { if w.units[c.dots[j].u.to_u64()].type_id == .FishingShip { boats = true } }
+        o.push(Story {
+            key: "${at}:work${k}", kind: .Work, x: c.x, z: c.z, r: std.f64.clamp(c.r + 1.0, 2.5, 7.0), who: [p.id],
+            score: says[k].1 + std.f64.min(6.0, n.to_f64() * 0.6), text: "${if boats { "Boats" } else { "Villagers" }} of ${p.name} ${says[k].0}"
+        })
+    }
+    let army = crowds(idle.view_of(), 5.0)
+    if army.len() > 0 && army[0].dots.len() > 5 {
+        let c = army[0]
+        o.push(Story {
+            key: "${at}:muster", kind: .Muster, x: c.x, z: c.z, r: std.f64.clamp(c.r + 1.0, 3.0, 8.0), who: [p.id], score: 19.0 + std.f64.min(12.0, c.w * 0.6),
+            text: does(p, "gathers an army", "gather an army")
+        })
+    }
+    for i in 0..w.blds.len() {
+        let b = w.blds[i]
+        if b.dead || b.owner != p.id || b.done || w.tick - (b.wt ?? -999) >= 40 { continue }
+        let had = s.had[at].contains(b.type_id.as_str())
+        let v: f64 = match b.type_id {
+            .Wonder => 44.0 + b.prog * 20.0
+            .Castle => 34.0
+            .Tc => 30.0
+            .Farm | .Palisade | .Wall | .Gate => 0.0
+            .House => if had { 0.0 } else { 27.0 }
+            _ => if had { 19.0 } else { 26.0 }
+        }
+        if v > 0.0 {
+            let name = an(tyrants.sim.building_def(b.type_id).name)
+            o.push(Story {
+                key: "${at}:site${b.id}", kind: .Build, x: b.x, z: b.z, r: b.w.to_f64() / 2.0 + 2.0, who: [p.id], score: v,
+                text: does(p, "builds ${name}", "build ${name}")
+            })
+        }
+    }
+    o
+}

@@ -1,0 +1,562 @@
+/// Vast map shared sketch primitives, strokes, walk grids, coast drawing, ground queries and woods.
+/// Ports `packages/sim/src/map/vast/{sketch,strokes,walks,ground,coast,woods}.ts`.
+namespace tyrants.sim
+
+pub const VAST_NEVER: f64 = 1e9
+pub const VAST_NEVER_F32: f32 = 1e9f32
+priv const WALK_STRAIGHT: i32 = 5
+priv const WALK_ASLANT: i32 = 7
+
+@derive(Copy, Eq, Show)
+pub enum IsleRank { Home, Middle, Own }
+
+@derive(Copy, Eq, Show)
+pub struct Isle { pub x: f64, pub z: f64, pub r: f64, pub rank: IsleRank }
+
+pub struct Drawing { pub wet: Vec<u8>, pub ford: Vec<u8>, pub bare: Vec<u8>, pub steep: bool }
+pub fn Drawing.blank(n: i32) -> Drawing {
+    let t = (n * n).to_u64()
+    Drawing { wet: Vec.filled<u8>(t, 0u8), ford: Vec.filled<u8>(t, 0u8), bare: Vec.filled<u8>(t, 0u8), steep: false }
+}
+
+pub struct DryRiseData { pub has_data: bool, pub n: i32, pub ridges_off: Vec<f32>, pub beds_off: Vec<f32>, pub wind: f64, pub wave: f64, pub high: f64 }
+pub fn DryRiseData.none() -> DryRiseData { DryRiseData { has_data: false, n: 0, ridges_off: [], beds_off: [], wind: 0.0, wave: 1.0, high: 0.0 } }
+
+pub fn dry_rise_eval(d: DryRiseData, m: Draft, x: i32, z: i32) -> f64 {
+    if !d.has_data { return 0.0 }
+    let i = (imin(d.n - 1, z) * d.n + imin(d.n - 1, x)).to_u64(); let ridge = fmax(0.0, fmin(1.0, (5.0 - d.ridges_off[i].to_f64()) / 5.0)) * 1.7
+    let xf = x.to_f64(); let zf = z.to_f64(); let warp = (m.g.eval(xf * 0.03, zf * 0.03, 2u64) - 0.5) * 60.0
+    let sand = if d.high != 0.0 { fmax(0.0, sin(((xf * cos(d.wind) + zf * sin(d.wind) + warp) / d.wave) * TAU)) * d.high } else { 0.0 }
+    fmax(ridge, sand) * fmax(0.0, fmin(1.0, (d.beds_off[i].to_f64() + 1.0) / 5.0))
+}
+
+pub fn dry_woods_eval(d: DryRiseData, x: i32, z: i32) -> f64 {
+    if !d.has_data { return 0.0 }
+    let i = (imin(d.n - 1, z) * d.n + imin(d.n - 1, x)).to_u64(); let b = d.beds_off[i].to_f64()
+    if b < 0.8 || d.ridges_off[i].to_f64() < 0.0 { -1.0 } else if b < 4.0 { 0.09 } else { 0.0 }
+}
+
+pub struct Sketch { pub drawing: Drawing, pub isles: Vec<Isle>, pub sea: bool, pub joined: bool, pub dry: DryRiseData }
+
+// --- strokes.ts ---
+@derive(Copy, Eq, Show)
+pub struct Bends { pub swing: f64, pub long: f64, pub turn: f64 = 0.0 }
+
+pub fn winding_rng_width(
+    mut r: Rng, from: PointF, heading: f64, most: f64, bends: Bends,
+    width: (mut Rng, f64) -> f64, stop: (f64, f64, i32) -> bool, has_phase: bool, phase_in: f64,
+) -> Vec<Disc> {
+    let phase = if has_phase { phase_in } else { r.next() * TAU }
+    let out: Vec<Disc> = []; let second = r.next() * TAU; let x = from.x; let z = from.z; let s: i32 = 0
+    while s.to_f64() < most {
+        if stop(x, z, s) { break }
+        let sf = s.to_f64(); out.push(Disc { x, z, r: width(mut r, sf) })
+        let swing = bends.swing * (0.75 + 0.35 * sin((sf / bends.long) * 2.3 + second))
+        let a = heading + swing * sin((sf / bends.long) * TAU + phase) + (bends.turn * sf) / 100.0; x += cos(a); z += sin(a); s += 1
+    }
+    out
+}
+
+pub fn winding(
+    mut r: Rng, from: PointF, heading: f64, most: f64, bends: Bends,
+    width: f64 -> f64, stop: (f64, f64, i32) -> bool, has_phase: bool, phase_in: f64,
+) -> Vec<Disc> { winding_rng_width(mut r, from, heading, most, bends, { mut _r, sf => width(sf) }, stop, has_phase, phase_in) }
+
+pub struct Cut { pub n: i32, pub off: Vec<f32>, pub near: Vec<i32>, pub count: i32, pub rim: f64 }
+pub fn Cut.new(n: i32, rim: f64 = 7.0) -> Cut {
+    let t = (n * n).to_u64()
+    Cut { n, off: Vec.filled<f32>(t, rim.to_f32()), near: Vec.filled<i32>(t, -1), count: 0, rim }
+}
+
+@overflow(wrap)
+priv fn cut_line_core(n: i32, nf1: f64, rim: f64, first: i32, points: [Disc], mut off: [f32], mut near: [i32]) {
+    for k in 0..points.len() {
+        let p = points[k]; let r = p.r + rim; let r2 = r * r
+        let z0 = imax(0, std.f64.ceil(p.z - r).to_i32()); let z1 = fmin(nf1, p.z + r).to_i32(); let ki = first + k.to_i32()
+        for z in z0..(z1 + 1) {
+            let dz = z.to_f64() - p.z; let dz2 = dz * dz
+            if dz2 > r2 { continue }
+            let chord = std.f64.sqrt(r2 - dz2); let x0 = imax(0, std.f64.ceil(p.x - chord).to_i32()); let x1 = fmin(nf1, p.x + chord).to_i32()
+            let base = z * n
+            for x in x0..(x1 + 1) {
+                let i = (base + x).to_u64(); let cur = off[i].to_f64() + p.r
+                if cur > 0.0 {
+                    let dx = x.to_f64() - p.x; let dd = dx * dx + dz2
+                    if dd < cur * cur {
+                        let d = std.f64.sqrt(dd) - p.r
+                        if d < off[i].to_f64() { off[i] = d.to_f32(); near[i] = ki }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn Cut.line(mut cut: Cut, points: Vec<Disc>) -> i32 {
+    let first = cut.count
+    cut_line_core(cut.n, (cut.n - 1).to_f64(), cut.rim, first, points.view_of(), mut cut.off, mut cut.near)
+    cut.count += points.len().to_i32(); first
+}
+
+pub struct CoastNoiseData { pub from: f64, pub sway_a: Vec<f32>, pub sway_b: Vec<f32> }
+pub fn CoastNoiseData.new(n: i32, from: f64) -> CoastNoiseData {
+    let len = (n + 1).to_u64(); let a = Vec.with_capacity<f32>(len); let b = Vec.with_capacity<f32>(len)
+    for i in 0..len { let fi = i.to_f64(); a.push((sin(fi * 0.071 + from) * 7.0).to_f32()); b.push((sin(fi * 0.071 + from + 2.0) * 7.0).to_f32()) }
+    CoastNoiseData { from, sway_a: a, sway_b: b }
+}
+pub fn CoastNoiseData.eval(cn: CoastNoiseData, m: Draft, x: i32, z: i32, scale: f64, octaves: u64) -> f64 {
+    let xf = x.to_f64(); let zf = z.to_f64(); let u = xf * 0.82 - zf * 0.57 + cn.sway_a[z.to_u64()].to_f64()
+    let v = xf * 0.57 + zf * 0.82 + cn.sway_b[x.to_u64()].to_f64()
+    m.f.eval(u * scale + cn.from, v * scale, octaves) - 0.5
+}
+
+// --- walks.ts ---
+pub struct WalkGrid { pub step: i32, pub n: i32, pub open: Vec<u8>, pub rimmed: Vec<u8>, pub base_cost: Vec<i32> }
+
+@overflow(wrap)
+pub fn grid_of(n_tiles: i32, step: i32, is_open: u64 -> bool) -> WalkGrid {
+    let n = n_tiles / step; let out = Vec.filled<u8>((n * n).to_u64(), 0u8); let half_req = step * step
+    for b in 0..n {
+        for a in 0..n {
+            let k: i32 = 0
+            for z in (b * step)..((b + 1) * step) { for x in (a * step)..((a + 1) * step) { if is_open((z * n_tiles + x).to_u64()) { k += 1 } } }
+            if k * 2 >= half_req { out[(b * n + a).to_u64()] = 1u8 }
+        }
+    }
+    let w = n + 2; let ww = (w * w).to_u64(); let rimmed = Vec.filled<u8>(ww, 0u8); let base_cost = Vec.filled<i32>(ww, -1)
+    for b in 0..n {
+        for a in 0..n {
+            let v = out[(b * n + a).to_u64()]
+            if v != 0u8 {
+                let ri = ((b + 1) * w + (a + 1)).to_u64(); rimmed[ri] = 1u8; base_cost[ri] = 1_000_000_000
+            }
+        }
+    }
+    WalkGrid { step, n, open: out, rimmed, base_cost }
+}
+
+pub fn walkable(m: Draft, step: i32) -> WalkGrid { grid_of(m.n, step, { i => m.ter[i] != TER_WATER }) }
+
+@inline(always)
+pub fn square_at(g: WalkGrid, x: f64, z: f64) -> i32 {
+    let max_i = g.n - 1; let ax = imax(0, imin(max_i, std.f64.floor(x / g.step.to_f64()).to_i32()))
+    let az = imax(0, imin(max_i, std.f64.floor(z / g.step.to_f64()).to_i32()))
+    az * g.n + ax
+}
+
+pub struct WalkScratch { pub cost: Vec<i32>, pub buckets: Vec<i32>, pub stride: u64 }
+
+pub fn WalkScratch.new(n: i32) -> WalkScratch {
+    let w = n + 2; let stride = (w * w).to_u64()
+    WalkScratch { cost: Vec.filled<i32>(stride, -1), buckets: Vec.filled<i32>(stride * 8u64, 0), stride }
+}
+
+@overflow(wrap)
+priv fn walk_from_slice(
+    n: i32, step: i32, w: i32, first: i32, stride: u64,
+    bc: [i32], mut cost: [i32], mut buckets: [i32], mut far: [f32],
+) {
+    let inf: i32 = 1_000_000_000; let _ = std.slice.copy_from(mut cost, bc)
+    let lens: [u64; 8] = [0u64; 8]; let start = ((first / n) + 1) * w + (first % n) + 1; cost[start.to_u64()] = 0; buckets[0u64] = start
+    lens[0u64] = 1u64; let waiting: i32 = 1; let level: i32 = 0
+    while waiting > 0 {
+        let r_cur = (level & 7).to_u64(); let qi = lens[r_cur]
+        if qi == 0u64 { level += 1; continue }
+        let r_st = ((level + WALK_STRAIGHT) & 7).to_u64(); let r_as = ((level + WALK_ASLANT) & 7).to_u64()
+        let off_cur = r_cur * stride; let off_st = r_st * stride; let off_as = r_as * stride; let n_st = lens[r_st]
+        let n_as = lens[r_as]; let c = level + WALK_STRAIGHT; let d = level + WALK_ASLANT
+        while qi > 0u64 {
+            qi -= 1u64; let i = buckets[off_cur + qi]; waiting -= 1
+            if cost[i.to_u64()] != level { continue }
+            let ie = (i + 1).to_u64(); let iw = (i - 1).to_u64(); let is_ = (i + w).to_u64(); let in_ = (i - w).to_u64()
+            let ce = cost[ie]; let cw = cost[iw]; let cs = cost[is_]; let cn = cost[in_]
+            if ce > c { cost[ie] = c; buckets[off_st + n_st] = i + 1; n_st += 1u64; waiting += 1 }
+            if cw > c { cost[iw] = c; buckets[off_st + n_st] = i - 1; n_st += 1u64; waiting += 1 }
+            if cs > c { cost[is_] = c; buckets[off_st + n_st] = i + w; n_st += 1u64; waiting += 1 }
+            if cn > c { cost[in_] = c; buckets[off_st + n_st] = i - w; n_st += 1u64; waiting += 1 }
+            if ce >= 0 {
+                if cs >= 0 { let nb = (i + w + 1).to_u64(); if cost[nb] > d { cost[nb] = d; buckets[off_as + n_as] = i + w + 1; n_as += 1u64; waiting += 1 } }
+                if cn >= 0 { let nb = (i - w + 1).to_u64(); if cost[nb] > d { cost[nb] = d; buckets[off_as + n_as] = i - w + 1; n_as += 1u64; waiting += 1 } }
+            }
+            if cw >= 0 {
+                if cs >= 0 { let nb = (i + w - 1).to_u64(); if cost[nb] > d { cost[nb] = d; buckets[off_as + n_as] = i + w - 1; n_as += 1u64; waiting += 1 } }
+                if cn >= 0 { let nb = (i - w - 1).to_u64(); if cost[nb] > d { cost[nb] = d; buckets[off_as + n_as] = i - w - 1; n_as += 1u64; waiting += 1 } }
+            }
+        }
+        lens[r_cur] = 0u64; lens[r_st] = n_st; lens[r_as] = n_as; level += 1
+    }
+    let step_f = step.to_f64()
+    for b in 0..n {
+        let cb = (b + 1) * w + 1; let fb = b * n
+        for a in 0..n {
+            let c = cost[(cb + a).to_u64()]
+            far[(fb + a).to_u64()] = if c >= 0 && c < inf { ((c.to_f64() * step_f) / 5.0).to_f32() } else { VAST_NEVER_F32 }
+        }
+    }
+}
+
+@overflow(wrap)
+pub fn walk_from_into(g: WalkGrid, x: f64, z: f64, mut sc: WalkScratch, mut far: Vec<f32>) {
+    let n = g.n; let w = n + 2; let ww = (w * w).to_u64(); let nn = (n * n).to_u64()
+    if sc.cost.len() != ww { sc.cost = Vec.filled<i32>(ww, -1) }
+    if sc.stride < ww || sc.buckets.len() < ww * 8u64 {
+        sc.stride = ww; sc.buckets = Vec.filled<i32>(ww * 8u64, 0)
+    }
+    if far.len() != nn { far = Vec.filled<f32>(nn, VAST_NEVER_F32) }
+    let first = square_at(g, x, z)
+    walk_from_slice(n, g.step, w, first, sc.stride, g.base_cost.view_of(), mut sc.cost, mut sc.buckets, mut far)
+}
+
+@overflow(wrap)
+pub fn walk_from(g: WalkGrid, x: f64, z: f64) -> Vec<f32> {
+    let sc = WalkScratch.new(g.n); let far = Vec.filled<f32>((g.n * g.n).to_u64(), VAST_NEVER_F32)
+    walk_from_into(g, x, z, mut sc, mut far)
+    far
+}
+
+@overflow(wrap)
+priv fn distance_to_slice(n: i32, mut far: [f32]) {
+    let nu = n.to_u64(); let n1 = n - 1
+    // Row 0
+    let prev = far[0u64]
+    for x in 1..n {
+        let i = x.to_u64(); let d = far[i]
+        if d != 0.0f32 { let l = prev + 1.0f32; if l < d { prev = l; far[i] = prev } else { prev = d } }
+        else { prev = 0.0f32 }
+    }
+    // Rows 1..n forward
+    for z in 1..n {
+        let base = (z * n).to_u64(); let pbase = base - nu; let um = far[pbase]; let ur = far[pbase + 1u64]; let d0 = far[base]
+        if d0 != 0.0f32 {
+            let u0 = um + 1.0f32; if u0 < d0 { d0 = u0 }
+            let ur0 = (ur.to_f64() + 1.4).to_f32(); if ur0 < d0 { d0 = ur0 }
+            prev = d0; far[base] = prev
+        } else { prev = 0.0f32 }
+        let ul = um; um = ur
+        for x in 1..n1 {
+            let i = base + x.to_u64(); let next_ur = far[pbase + x.to_u64() + 1u64]; let d = far[i]
+            if d != 0.0f32 {
+                let a = prev + 1.0f32; if a < d { d = a }
+                let b = um + 1.0f32; if b < d { d = b }
+                let dm = if ul < next_ur { ul } else { next_ur }
+                let c = (dm.to_f64() + 1.4).to_f32(); if c < d { d = c }
+                prev = d; far[i] = prev
+            } else { prev = 0.0f32 }
+            ul = um; um = next_ur
+        }
+        let il = base + n1.to_u64(); let dl = far[il]
+        if dl != 0.0f32 {
+            let al = prev + 1.0f32; if al < dl { dl = al }
+            let bl = um + 1.0f32; if bl < dl { dl = bl }
+            let cl = (ul.to_f64() + 1.4).to_f32(); if cl < dl { dl = cl }
+            far[il] = dl
+        }
+    }
+    // Last row backward
+    let lbase = (n1 * n).to_u64(); prev = far[lbase + n1.to_u64()]; let lx = n1 - 1
+    while lx >= 0 {
+        let i = lbase + lx.to_u64(); let d = far[i]
+        if d != 0.0f32 {
+            let r = prev + 1.0f32
+            if r < d { prev = r; far[i] = prev } else { prev = d }
+        } else { prev = 0.0f32 }
+        lx -= 1
+    }
+    // Rows n-2..0 backward
+    let z = n1 - 1
+    while z >= 0 {
+        let base = (z * n).to_u64(); let nbase = base + nu; let dm = far[nbase + n1.to_u64()]; let dl_n = far[nbase + (n1 - 1).to_u64()]
+        let il = base + n1.to_u64(); let dl = far[il]
+        if dl != 0.0f32 {
+            let bl = dm + 1.0f32; if bl < dl { dl = bl }
+            let cl = (dl_n.to_f64() + 1.4).to_f32(); if cl < dl { dl = cl }
+            prev = dl; far[il] = prev
+        } else { prev = 0.0f32 }
+        let dr = dm; dm = dl_n; let x = n1 - 1
+        while x >= 1 {
+            let i = base + x.to_u64(); let next_dl = far[nbase + (x - 1).to_u64()]; let d = far[i]
+            if d != 0.0f32 {
+                let a = prev + 1.0f32; if a < d { d = a }
+                let b = dm + 1.0f32; if b < d { d = b }
+                let dg = if next_dl < dr { next_dl } else { dr }
+                let c = (dg.to_f64() + 1.4).to_f32(); if c < d { d = c }
+                prev = d; far[i] = prev
+            } else { prev = 0.0f32 }
+            dr = dm; dm = next_dl; x -= 1
+        }
+        let d0 = far[base]
+        if d0 != 0.0f32 {
+            let a0 = prev + 1.0f32; if a0 < d0 { d0 = a0 }
+            let b0 = dm + 1.0f32; if b0 < d0 { d0 = b0 }
+            let e0 = (dr.to_f64() + 1.4).to_f32(); if e0 < d0 { d0 = e0 }
+            far[base] = d0
+        }
+        z -= 1
+    }
+}
+
+@overflow(wrap)
+pub fn distance_to(n: i32, counts: u64 -> bool) -> Vec<f32> {
+    let total = (n * n).to_u64(); let far = Vec.filled<f32>(total, VAST_NEVER_F32)
+    for i in 0..total { if counts(i) { far[i] = 0.0f32 } }
+    distance_to_slice(n, mut far)
+    far
+}
+
+@derive(Copy, Eq, Show)
+pub struct Claim { pub p: i32, pub d: f64, pub margin: f64 }
+pub struct Reach { pub grid: WalkGrid, pub far: Vec<Vec<f32>> }
+
+pub fn Reach.new(m: Draft) -> Reach {
+    let grid = walkable(m, 2); let far: Vec<Vec<f32>> = []; let sc = WalkScratch.new(grid.n); let nn = (grid.n * grid.n).to_u64()
+    for i in 0..m.starts.len() {
+        let s = m.starts[i]; let out = Vec.filled<f32>(nn, VAST_NEVER_F32)
+        walk_from_into(grid, s.x.to_f64(), s.z.to_f64(), mut sc, mut out)
+        far.push(move out)
+    }
+    Reach { grid, far }
+}
+pub fn Reach.from(reach: Reach, p: i32, x: f64, z: f64) -> f64 { reach.far[p.to_u64()][square_at(reach.grid, x, z).to_u64()].to_f64() }
+pub fn Reach.at(reach: Reach, i: i32) -> Claim {
+    let iu = i.to_u64(); let p: i32 = 0; let d = VAST_NEVER; let next = VAST_NEVER
+    for k in 0..reach.far.len() {
+        let e = reach.far[k][iu].to_f64()
+        if e < d { next = d; d = e; p = k.to_i32() } else { next = fmin(next, e) }
+    }
+    Claim { p, d, margin: next - d }
+}
+pub fn Reach.claim(reach: Reach, x: f64, z: f64) -> Claim { reach.at(square_at(reach.grid, x, z)) }
+
+// --- coast.ts ---
+@overflow(wrap)
+pub fn find_patches(n: i32, counts: u64 -> bool) -> Vec<Vec<i32>> {
+    let total_i = n * n; let n1 = n - 1; let seen = Vec.filled<u8>(total_i.to_u64(), 0u8); let out: Vec<Vec<i32>> = []
+    let qx: Vec<i32> = Vec.with_capacity<i32>((n * 4).to_u64()); let sx: i32 = 0
+    for s in 0..total_i {
+        let cur_x = sx; sx += 1; if sx == n { sx = 0 }
+        let su = s.to_u64(); if seen[su] != 0u8 || !counts(su) { continue }
+        seen[su] = 1u8; let patch: Vec<i32> = [s]; qx.truncate(0u64); qx.push(cur_x); let q: u64 = 0u64
+        while q < patch.len() {
+            let i = patch[q]; let x = qx[q]
+            if x > 0 { let ju = (i - 1).to_u64(); if seen[ju] == 0u8 && counts(ju) { seen[ju] = 1u8; patch.push(i - 1); qx.push(x - 1) } }
+            if x < n1 { let ju = (i + 1).to_u64(); if seen[ju] == 0u8 && counts(ju) { seen[ju] = 1u8; patch.push(i + 1); qx.push(x + 1) } }
+            if i >= n { let ju = (i - n).to_u64(); if seen[ju] == 0u8 && counts(ju) { seen[ju] = 1u8; patch.push(i - n); qx.push(x) } }
+            if i + n < total_i { let ju = (i + n).to_u64(); if seen[ju] == 0u8 && counts(ju) { seen[ju] = 1u8; patch.push(i + n); qx.push(x) } }
+            q += 1u64
+        }
+        out.push(move patch)
+    }
+    out
+}
+
+pub fn middle_of(n: i32, tiles: Vec<i32>) -> PointF {
+    let x: f64 = 0.0; let z: f64 = 0.0; let len_f = tiles.len().to_f64()
+    for k in 0..tiles.len() { let i = tiles[k]; let zi = i / n; x += (i - zi * n).to_f64() / len_f; z += zi.to_f64() / len_f }
+    PointF { x, z }
+}
+
+@overflow(wrap)
+priv fn tidy_pass(n: i32, mut wet: [u8], want: u8, flip: u8, limit: u64, mut seen: [u8], mut q_buf: [i32], mut qx_buf: [i32]) {
+    let total_i = n * n; let n1 = n - 1
+    for se in mut seen { se = 0u8 }
+    let sx: i32 = 0
+    for s in 0..total_i {
+        let cur_x = sx; sx += 1; if sx == n { sx = 0 }
+        let su = s.to_u64()
+        if seen[su] != 0u8 || wet[su] != want { continue }
+        seen[su] = 1u8; q_buf[0u64] = s; qx_buf[0u64] = cur_x; let head: u64 = 0u64; let tail: u64 = 1u64
+        while head < tail {
+            let i = q_buf[head]; let x = qx_buf[head]; head += 1u64
+            if x > 0 { let ju = (i - 1).to_u64(); if seen[ju] == 0u8 && wet[ju] == want { seen[ju] = 1u8; q_buf[tail] = i - 1; qx_buf[tail] = x - 1; tail += 1u64 } }
+            if x < n1 { let ju = (i + 1).to_u64(); if seen[ju] == 0u8 && wet[ju] == want { seen[ju] = 1u8; q_buf[tail] = i + 1; qx_buf[tail] = x + 1; tail += 1u64 } }
+            if i >= n { let ju = (i - n).to_u64(); if seen[ju] == 0u8 && wet[ju] == want { seen[ju] = 1u8; q_buf[tail] = i - n; qx_buf[tail] = x; tail += 1u64 } }
+            if i + n < total_i { let ju = (i + n).to_u64(); if seen[ju] == 0u8 && wet[ju] == want { seen[ju] = 1u8; q_buf[tail] = i + n; qx_buf[tail] = x; tail += 1u64 } }
+        }
+        if tail < limit { for k in 0..tail { wet[q_buf[k].to_u64()] = flip } }
+    }
+}
+
+pub fn tidy_drawing(n: i32, mut d: Drawing, puddle: u64, scrap: u64) {
+    let total = (n * n).to_u64(); let seen = Vec.filled<u8>(total, 0u8)
+    let q_buf = Vec.filled<i32>(total, 0); let qx_buf = Vec.filled<i32>(total, 0)
+    tidy_pass(n, mut d.wet, 1u8, 0u8, puddle, mut seen, mut q_buf, mut qx_buf)
+    tidy_pass(n, mut d.wet, 0u8, 1u8, scrap, mut seen, mut q_buf, mut qx_buf)
+}
+
+@overflow(wrap)
+pub fn lay_coast(mut m: Draft, d: Drawing) {
+    let n = m.n; let to_land = distance_to(n, { i => d.wet[i] == 0u8 }); let to_water = distance_to(n, { i => d.wet[i] != 0u8 }); let flat = m.r.next() * 500.0
+    for z in 0..n {
+        let zf = z.to_f64(); let base = z * n
+        for x in 0..n {
+            let xf = x.to_f64(); let i = (base + x).to_u64()
+            if d.wet[i] != 0u8 {
+                let tl = to_land[i].to_f64()
+                let shelf = if !d.steep && tl < 5.0 { fmax(1.2, (m.f.eval(xf * 0.06 + flat, zf * 0.06, 2u64) - 0.5) * 14.0) } else { 1.2 }
+                m.ter[i] = if d.ford[i] != 0u8 || tl <= shelf { TER_SHALLOW } else { TER_WATER }
+                continue
+            }
+            let tw = to_water[i].to_f64(); let beach = if tw < 5.0 { 0.7 + m.f.eval(xf * 0.11, zf * 0.11 + flat, 2u64) * 1.6 } else { 0.0 }
+            m.ter[i] = if tw <= beach || d.bare[i] == 2u8 { TER_SAND } else if d.bare[i] != 0u8 || m.g.eval(xf * 0.09, zf * 0.09, 3u64) > 0.62 { TER_DIRT } else { TER_GRASS }
+        }
+    }
+}
+
+// --- ground.ts ---
+priv const GROUND_APART: f64 = 9.0
+priv const GROUND_TRIES: i32 = 160
+
+@derive(Copy, Show)
+pub struct OwnSquare { pub i: i32, pub d: f64 }
+pub struct Ground { pub land: Vec<i32>, pub reach: Reach, pub taken: Vec<TakenSpot>, pub own: Vec<Vec<OwnSquare>> }
+
+pub fn Ground.new(m: Draft) -> Ground {
+    let land = map_pieces(m); let reach = Reach.new(m); let own: Vec<Vec<OwnSquare>> = []
+    for _p in 0..m.starts.len() { own.push([]) }
+    let n = reach.grid.n
+    for i in 0..(n * n) { let c = reach.at(i); if c.d < VAST_NEVER { own[c.p.to_u64()].push(OwnSquare { i, d: c.d }) } }
+    for list in mut own {
+        list.sort_by { a, b =>
+            if a.d < b.d { Ordering.Less } else if a.d > b.d { Ordering.Greater }
+            else if a.i < b.i { Ordering.Less } else if a.i > b.i { Ordering.Greater } else { Ordering.Equal }
+        }
+    }
+    Ground { land, reach, taken: [], own }
+}
+
+pub fn Ground.depth(g: Ground, share: f64) -> f64 {
+    let best = VAST_NEVER
+    for p in 0..g.own.len() {
+        let len = g.own[p].len(); let d = if len == 0u64 { 0.0 } else { g.own[p][std.f64.floor((len - 1u64).to_f64() * share).to_u64()].d }
+        best = fmin(best, d)
+    }
+    best
+}
+pub fn Ground.acres(g: Ground, p: i32) -> u64 { g.own[p.to_u64()].len() }
+
+priv fn ground_spot(mut m: Draft, g: Ground, i: i32) -> Spot {
+    let n = g.reach.grid.n; let step = g.reach.grid.step
+    Spot { x: (i % n) * step + (if m.r.next() < 0.5 { 0 } else { 1 }), z: (i / n) * step + (if m.r.next() < 0.5 { 0 } else { 1 }) }
+}
+
+priv fn ground_fits(m: Draft, g: Ground, at: Spot, gap: f64, room: i32) -> bool {
+    if !inside(m, at.x - 3, at.z - 3) || !inside(m, at.x + 3, at.z + 3) || !map_free(m, at.x, at.z, room) { return false }
+    let xf = at.x.to_f64(); let zf = at.z.to_f64()
+    for i in 0..g.taken.len() { if hypot(g.taken[i].x.to_f64() - xf, g.taken[i].z.to_f64() - zf) < gap { return false } }
+    true
+}
+
+priv fn ground_take(mut g: Ground, at: Spot, p: i32) -> Spot { g.taken.push(TakenSpot { x: at.x, z: at.z, p }); at }
+priv fn ground_first(list: [OwnSquare], v: f64) -> u64 {
+    let a: u64 = 0u64; let b = list.len()
+    while a < b { let c = (a + b) >> 1u64; if list[c].d < v { a = c + 1u64 } else { b = c } }
+    a
+}
+
+pub fn ground_own_place(mut m: Draft, mut g: Ground, p: i32, d: f64, room: i32 = 2) -> Option<Spot> {
+    let pu = p.to_u64()
+    for k in 0..GROUND_TRIES {
+        let wide = 2.5 + k.to_f64() * 0.12
+        let a = ground_first(g.own[pu].view_of(), fmax(12.0, d - wide)); let b = ground_first(g.own[pu].view_of(), d + wide)
+        if b <= a { continue }
+        let at = ground_spot(mut m, g, g.own[pu][a + std.f64.floor(m.r.next() * (b - a).to_f64()).to_u64()].i)
+        let kf = k.to_f64(); let tf = GROUND_TRIES.to_f64()
+        if ground_fits(m, g, at, if kf < tf * 0.7 { GROUND_APART } else { GROUND_APART / 2.0 }, if kf < tf * 0.6 { room } else { 1 }) {
+            return .Some(ground_take(mut g, at, p))
+        }
+    }
+    let best: Option<Spot> = .None; let off = VAST_NEVER; let n = g.reach.grid.n; let step = g.reach.grid.step
+    for idx in 0..g.own[pu].len() {
+        let c = g.own[pu][idx]; let e = std.f64.abs(c.d - d)
+        if c.d > 11.0 && e < off {
+            let at = Spot { x: (c.i % n) * step, z: (c.i / n) * step }
+            if ground_fits(m, g, at, GROUND_APART / 2.0, 1) { off = e; best = .Some(at) }
+        }
+    }
+    if best is .Some(at) { return .Some(ground_take(mut g, at, p)) }
+    .None
+}
+
+pub fn ground_border_place(mut m: Draft, mut g: Ground, p: i32) -> Option<Spot> {
+    let n = g.reach.grid.n; let nf_sq = (n * n).to_f64()
+    for k in 0..900 {
+        let i = std.f64.floor(m.r.next() * nf_sq).to_i32(); let c = g.reach.at(i)
+        if c.p != p || c.margin > 5.0 + k.to_f64() * 0.012 || c.d < 22.0 { continue }
+        let at = ground_spot(mut m, g, i)
+        if ground_fits(m, g, at, if k < 500 { 18.0 } else { GROUND_APART }, 2) { return .Some(ground_take(mut g, at, p)) }
+    }
+    .None
+}
+
+pub fn ground_even_place(mut m: Draft, mut g: Ground) -> Option<Spot> {
+    let n = g.reach.grid.n; let nf_sq = (n * n).to_f64(); let far_len = g.reach.far.len(); let best: Option<Spot> = .None; let least = VAST_NEVER
+    for _k in 0..700 {
+        let i = std.f64.floor(m.r.next() * nf_sq).to_i32(); let iu = i.to_u64()
+        let most: f64 = -1.0; let min_d = VAST_NEVER; let d0: f64 = 0.0; let d1: f64 = 0.0
+        for p in 0..far_len {
+            let v = g.reach.far[p][iu].to_f64()
+            if p == 0u64 { d0 = v }
+            if p == 1u64 { d1 = v }
+            most = fmax(most, v); min_d = fmin(min_d, v)
+        }
+        if most >= VAST_NEVER || min_d < 26.0 { continue }
+        let uneven = if far_len > 2u64 { most - min_d } else { fmax(0.0, std.f64.abs(d0 - d1) - 6.0) }
+        if uneven >= least { continue }
+        let at = ground_spot(mut m, g, i)
+        if ground_fits(m, g, at, 14.0, 5) { least = uneven; best = .Some(at) }
+    }
+    if best is .Some(at) { return .Some(ground_take(mut g, at, g.reach.claim(at.x.to_f64(), at.z.to_f64()).p)) }
+    .None
+}
+
+// --- woods.ts ---
+priv const WOODS_ENOUGH: i32 = 130
+priv const WOODS_CLOSE: i32 = 24
+
+priv fn wood_height(m: Draft, dry: DryRiseData, look: i32, far: f64, ca: f64, sa: f64, x: i32, z: i32) -> f64 {
+    let like = dry_woods_eval(dry, x, z); if like < -0.5 { return 0.0 }
+    let xf = x.to_f64(); let zf = z.to_f64(); let nv = if look == 2 { m.g.eval(xf * 0.13 + far, zf * 0.13 + 50.0, 2u64) }
+        else if look == 0 { m.g.eval(xf * 0.045 + far, zf * 0.045 + 50.0, 3u64) * 0.75 + m.g.eval(xf * 0.15, zf * 0.15 + far, 2u64) * 0.25 }
+        else { let u = xf * ca + zf * sa; let v = zf * ca - xf * sa; m.g.eval(u * 0.028 + far, v * 0.1 + 50.0, 3u64) * 0.85 + m.g.eval(xf * 0.16, zf * 0.16 + far, 2u64) * 0.15 }
+    nv + like
+}
+
+@overflow(wrap)
+pub fn grow_woods(mut m: Draft, g: Ground, dry: DryRiseData) {
+    let cover = match m.kind { .Plains => 0.2, .River => 0.3, .Isles => 0.34, .Dunes => 0.07, .Fjord => 0.35 }
+    let look = std.f64.floor(m.r.next() * 3.0).to_i32(); let far = m.r.next() * 600.0; let a = m.r.next() * PI; let ca = cos(a); let sa = sin(a)
+    let n = m.n; let some: Vec<f64> = []; let z: i32 = 2
+    while z < n {
+        let x: i32 = 2
+        while x < n { if is_land(m, (z * n + x).to_u64()) { some.push(wood_height(m, dry, look, far, ca, sa, x, z)) }; x += 4 }
+        z += 4
+    }
+    some.sort_by { p, q => if q < p { Ordering.Less } else if q > p { Ordering.Greater } else { Ordering.Equal } }
+    let line = if some.len() > 0u64 { some[std.f64.floor(some.len().to_f64() * cover).to_u64()] } else { 1.0 }
+    let dunes = m.kind is .Dunes
+    for zz in 1..(n - 1) {
+        for xx in 1..(n - 1) {
+            let i = (zz * n + xx).to_u64()
+            if m.used[i] != 0u8 || !is_land(m, i) || (m.ter[i] == TER_SAND && !dunes) { continue }
+            let d = start_distance(m, xx.to_f64(), zz.to_f64()); if d < 13.0 { continue }
+            let nv_adj = wood_height(m, dry, look, far, ca, sa, xx, zz) - fmax(0.0, 18.0 - d) * 0.025
+            if (nv_adj > line && m.r.next() < 0.93) || m.r.next() < 0.006 { map_plant(mut m, xx, zz) }
+        }
+    }
+    for p in 0..m.starts.len() {
+        let s = m.starts[p]; let pi = p.to_i32(); let count: i32 = 0
+        for ti in 0..m.things.len() {
+            let t = m.things[ti]
+            if (t.t is .Tree) && imax(t.x - s.x, s.x - t.x) < WOODS_CLOSE && imax(t.z - s.z, s.z - t.z) < WOODS_CLOSE && near_home(s, g, pi, t.x, t.z) { count += 1 }
+        }
+        let k: i32 = 0
+        while k < 6 && count < WOODS_ENOUGH {
+            if map_near(mut m, s, 13.0, 20.0, 1, { x, z => near_home(s, g, pi, x, z) }) is .Some(q) {
+                let was = m.things.len(); map_blob(mut m, .Tree, q, 24); count += (m.things.len() - was).to_i32()
+            }
+            k += 1
+        }
+    }
+    mark_forest(mut m)
+}

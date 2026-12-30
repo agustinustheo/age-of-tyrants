@@ -1,0 +1,590 @@
+/// Exact battle state copy/paste for spectators matching `packages/sim/src/copy.ts`.
+namespace tyrants.sim
+
+pub fn runs_i32(a: [i32]) -> Vec<i32> {
+    let o: Vec<i32> = []; let len = a.len()
+    if len == 0u64 { return o }
+    let from: u64 = 0u64
+    for i in 1..(len + 1u64) { if i == len || a[i] != a[from] { o.push(a[from]); o.push((i - from).to_i32()); from = i } }
+    o
+}
+
+pub fn names_of(comp: [i32]) -> Vec<i32> {
+    let seen: Set<i32> = Set.new(); let out: Vec<i32> = []; let last: i32 = 0i32
+    for i in 0..comp.len() {
+        let c = comp[i]
+        if c != 0i32 && c != last {
+            if !seen.contains(c) { let _ = seen.insert(c); out.push(c) }
+            last = c
+        }
+    }
+    out
+}
+
+pub fn copy_world_json(w: World) -> str {
+    let more: str = "{\"fields\":["; let f_first = true
+    for i in 0..w.nav.fields.len() {
+        if w.tick - w.nav.fields[i].born < (if w.nav.fields[i].shut == w.nav.shut { 600i32 } else { 60i32 }) {
+            if !f_first { more.push(",") }; f_first = false
+            let fc = w.nav.fields[i].to_copy()
+            more.push("{\"born\":"); std.text.push_i64(mut more, fc.born.to_i64())
+            more.push(",\"dom\":"); std.text.push_i64(mut more, fc.dom.to_i64())
+            more.push(",\"goal\":"); std.text.push_i64(mut more, fc.goal.to_i64())
+            more.push(",\"level\":"); std.text.push_i64(mut more, fc.level.to_i64()); more.push(",\"rows\":[")
+            for r in 0..fc.rows.len() { if r > 0u64 { more.push(",") }; j_i32_arr(mut more, fc.rows[r].view_of()) }
+            more.push("],\"shut\":"); std.text.push_i64(mut more, fc.shut.to_i64())
+            more.push(",\"steps\":"); push_json_str(mut more, fc.steps)
+            more.push(",\"team\":"); std.text.push_i64(mut more, fc.team.to_i64()); more.push("}")
+        }
+    }
+    let comp2_tmp: Vec<i32> = if w.nav.amph_stale {
+        let s = (w.nav.n * w.nav.n).to_u64(); let c2 = Vec.filled<i32>(s, 0i32)
+        let st = Vec.filled<i32>(s, 0i32); let _ = flood_domain(w.nav.n, w.nav.flags.view_of(), DOM_AMPH, mut c2, mut st)
+        c2
+    } else { [] }
+    let comp2_v = if w.nav.amph_stale { comp2_tmp.view_of() } else { w.nav.comp2.view_of() }
+    more.push("],\"names\":")
+    if w.nav.dirty {
+        more.push("[[],[],[]],\"old\":{\"changed\":"); more.push(if w.nav.changed { "true" } else { "false" }); more.push(",\"comp\":[")
+        j_i32_arr(mut more, runs_i32(w.nav.comp0.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, runs_i32(w.nav.comp1.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, runs_i32(comp2_v).view_of())
+        more.push("],\"opened\":"); j_i32_arr(mut more, w.nav.opened.view_of()); more.push("}")
+    } else {
+        more.push("[")
+        j_i32_arr(mut more, names_of(w.nav.comp0.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, names_of(w.nav.comp1.view_of()).view_of()); more.push(",")
+        j_i32_arr(mut more, names_of(comp2_v).view_of()); more.push("]")
+    }
+    more.push(",\"paths\":["); let p_first = true
+    for i in 0..w.units.len() {
+        if w.units[i].path is .Some(path) {
+            if !p_first { more.push(",") }; p_first = false
+            more.push("["); std.text.push_i64(mut more, w.units[i].id.to_i64()); more.push(",[")
+            for j in 0..path.len() {
+                if j > 0u64 { more.push(",") }
+                more.push("["); push_js_f64(mut more, path[j].x); more.push(","); push_js_f64(mut more, path[j].z); more.push("]")
+            }
+            more.push("]]")
+        }
+    }
+    more.push("],\"shut\":"); std.text.push_i64(mut more, w.nav.shut.to_i64()); more.push(",\"vis\":[")
+    for i in 0..w.players.len() {
+        if i > 0u64 { more.push(",") }
+        if w.players[i].id != 0i32 { j_i32_arr(mut more, pack_runs(w.players[i].vis.view_of()).view_of()) } else { more.push("[]") }
+    }
+    more.push("],\"work\":["); let w_first = true
+    for i in 0..w.ress.len() {
+        if w.ress[i].wk != 0i32 || w.ress[i].wt is .Some(_) {
+            if !w_first { more.push(",") }; w_first = false
+            more.push("["); std.text.push_i64(mut more, w.ress[i].id.to_i64()); more.push(","); std.text.push_i64(mut more, w.ress[i].wk.to_i64()); more.push(",")
+            match w.ress[i].wk2 { .Some(v) => std.text.push_i64(mut more, v.to_i64()), .None => more.push("null") }
+            more.push(",")
+            match w.ress[i].wt { .Some(v) => std.text.push_i64(mut more, v.to_i64()), .None => more.push("null") }
+            more.push("]")
+        }
+    }
+    more.push("]}")
+    let out = std.text.with_capacity(65536u64); push_save_world_json(mut out, w, true, .Some(more)); out
+}
+
+priv fn is_whole_nonneg(n: std.json.DocNode) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && std.f64.trunc(x) == x && x >= 0.0, .None => false }
+}
+priv fn is_int_node(n: std.json.DocNode) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && std.f64.trunc(x) == x, .None => false }
+}
+priv fn is_finite_num(n: std.json.DocNode) -> bool { n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x), .None => false } }
+priv fn fills_runs(arr: std.json.DocNode, start: u64, step: u64, tiles: f64) -> bool {
+    if !arr.is_array() || arr.len() < start { return false }
+    let sum: f64 = 0.0
+    for idx in start..arr.len() {
+        let .Some(el) = arr.at(idx) else { return false }
+        if !is_whole_nonneg(el) { return false }
+        if ((idx - start) + 1u64) % step == 0u64 { sum += el.as_f64() ?? 0.0 }
+    }
+    sum == tiles
+}
+priv fn is_tile_list(arr: std.json.DocNode, tiles: f64) -> bool {
+    if !arr.is_array() { return false }
+    let it = arr.elems()
+    while it.next(arr) is .Some(el) { if !is_whole_nonneg(el) || (el.as_f64() ?? tiles) >= tiles { return false } }
+    true
+}
+
+priv fn read_copy_node(root: std.json.DocNode, w: World) -> bool {
+    if !root.is_object() || !(read_save_node(root, true) is .Ok) { return false }
+    let .Some(cfg) = root.get("cfg") else { return false }
+    let .Some(players) = root.get("players") else { return false }
+    if ((cfg.get("size") ?? cfg).as_f64() ?? -1.0) != w.n.to_f64() || players.len() != w.players.len() { return false }
+    let .Some(more) = root.get("more") else { return false }
+    if !more.is_object() { return false }
+    let tiles = (w.n * w.n).to_f64(); let tiles_u = (w.n * w.n).to_u64(); let .Some(paths) = more.get("paths") else { return false }
+    if !paths.is_array() { return false }
+    let pit = paths.elems()
+    while pit.next(paths) is .Some(entry) {
+        if !entry.is_array() || entry.len() < 2u64 { return false }
+        let .Some(idn) = entry.at(0u64) else { return false }
+        let .Some(path) = entry.at(1u64) else { return false }
+        if !is_whole_nonneg(idn) || !path.is_array() { return false }
+        let pt_it = path.elems()
+        while pt_it.next(path) is .Some(pt) {
+            if !pt.is_array() || pt.len() != 2u64 || !is_finite_num(pt.at(0u64) ?? pt) || !is_finite_num(pt.at(1u64) ?? pt) { return false }
+        }
+    }
+    let .Some(work) = more.get("work") else { return false }
+    if !work.is_array() { return false }
+    let wit = work.elems(); while wit.next(work) is .Some(el) { if !el.is_array() { return false } }
+    let .Some(vis) = more.get("vis") else { return false }
+    if !vis.is_array() || vis.len() != w.players.len() || !(vis.at(0u64) ?? vis).is_array() { return false }
+    for vi in 1..vis.len() { if !fills_runs(vis.at(vi) ?? vis, 1u64, 1u64, tiles) { return false } }
+    if !is_whole_nonneg(more.get("shut") ?? more) { return false }
+    let .Some(names) = more.get("names") else { return false }
+    if !names.is_array() || names.len() != 3u64 { return false }
+    for di in 0..3u64 {
+        let .Some(no) = names.at(di) else { return false }
+        if !no.is_array() { return false }
+        let max_c = no.len().to_f64(); let nit = no.elems()
+        while nit.next(no) is .Some(cn) { let c = cn.as_f64() ?? 0.0; if !is_whole_nonneg(cn) || c <= 0.0 || c > max_c { return false } }
+    }
+    if more.get("old") is .Some(old) {
+        let .Some(comp) = old.get("comp") else { return false }
+        if !old.is_object() || !comp.is_array() || comp.len() != 3u64 { return false }
+        for di in 0..3u64 { if !fills_runs(comp.at(di) ?? comp, 0u64, 2u64, tiles) { return false } }
+        if !(old.get("changed") ?? old).is_bool() || !is_tile_list(old.get("opened") ?? old, tiles) { return false }
+    }
+    let .Some(fields) = more.get("fields") else { return false }
+    if !fields.is_array() { return false }
+    let fit = fields.elems()
+    while fit.next(fields) is .Some(f) {
+        if !f.is_object() { return false }
+        let goal = f.get("goal") ?? f; let dom = f.get("dom") ?? f; let dom_v = dom.as_f64() ?? -1.0
+        let rows = f.get("rows") ?? f; let steps = f.get("steps") ?? f
+        if !is_whole_nonneg(goal) || (goal.as_f64() ?? tiles) >= tiles || !dom.is_number() || (dom_v != 0.0 && dom_v != 1.0 && dom_v != 2.0)
+            || !is_int_node(f.get("team") ?? f) || !is_int_node(f.get("born") ?? f)
+            || !is_whole_nonneg(f.get("shut") ?? f) || !is_whole_nonneg(f.get("level") ?? f)
+            || !rows.is_array() || rows.len() != 8u64 { return false }
+        let rit = rows.elems(); while rit.next(rows) is .Some(row) { if !is_tile_list(row, tiles) { return false } }
+        let .Some(st) = steps.as_str() else { return false }
+        if st.len() != tiles_u || !steps_of_a_field_valid(st) { return false }
+    }
+    true
+}
+
+pub fn read_copy(json: str, w: World) -> bool {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return false }
+    read_copy_node(doc.root(), w)
+}
+
+priv fn remap_comp_vec(mut comp: Vec<i32>, mut sizes: Vec<i32>, names: [i32]) {
+    let now_len = sizes.len()
+    if names.len() != now_len - 1u64 { return }
+    let same = for k in 0..names.len() { if names[k] != (k + 1u64).to_i32() { break false } } else { true }
+    if same { return }
+    let next_size = Vec.filled<i32>(now_len, 0i32)
+    for k in 0..names.len() { let c = names[k].to_u64(); if c < next_size.len() { next_size[c] = sizes[k + 1u64] } }
+    sizes = move next_size
+    for i in 0..comp.len() { if comp[i] != 0i32 { comp[i] = names[(comp[i] - 1i32).to_u64()] } }
+}
+
+priv fn restore_comp_runs(mut comp: Vec<i32>, o: std.json.DocNode) -> Vec<i32> {
+    let size: Vec<i32> = [0i32]; let i: u64 = 0u64; let k: u64 = 0u64; let len = o.len()
+    while k + 1u64 < len {
+        let c = (o.at(k) ?? o).as_i64() ?? 0i64; let n = (o.at(k + 1u64) ?? o).as_i64() ?? 0i64
+        let c_i32 = c.to_i32(); let c_u = c.to_u64(); let n_u = n.to_u64(); let end = if i + n_u > comp.len() { comp.len() } else { i + n_u }
+        for j in i..end { comp[j] = c_i32 }
+        if size.len() <= c_u { size.reserve(c_u + 1u64 - size.len()); while size.len() <= c_u { size.push(0i32) } }
+        if c_i32 != 0i32 { size[c_u] = size[c_u] + n.to_i32() }
+        i += n_u; k += 2u64
+    }
+    size
+}
+
+priv fn node_i32_vec(arr: std.json.DocNode) -> Vec<i32> {
+    let out: Vec<i32> = []; let it = arr.elems()
+    while it.next(arr) is .Some(el) { out.push((el.as_i64() ?? 0i64).to_i32()) }
+    out
+}
+
+pub fn paste_world_json(mut w: World, json: str) -> bool {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return false }
+    let root = doc.root()
+    if !read_copy_node(root, w) { return false }
+    let .Some(more) = root.get("more") else { return false }
+    w.nav = Nav.new(w.n, w.map.ter.clone())
+    for oc in mut w.occ { oc = 0i32 }
+    w.ent_reset(); w.units = []; w.blds = []; w.ress = []; w.finds = Finds.new(w.n); w.budget = 0i32
+    restore_from_node(mut w, root) catch { SaveParseError { .. } => return false }
+    for i in 0..w.units.len() {
+        if w.units[i].dead { w.ent_clear(w.units[i].id) }
+        w.units[i].px = w.units[i].x; w.units[i].pz = w.units[i].z
+    }
+    if more.get("paths") is .Some(paths) {
+        let pit = paths.elems()
+        while pit.next(paths) is .Some(entry) {
+            let uid_i = ((entry.at(0u64) ?? entry).as_i64() ?? -1i64).to_i32(); let .Some(pnode) = entry.at(1u64) else { continue }
+            let pts: Vec<PointF> = []; let pt_it = pnode.elems()
+            while pt_it.next(pnode) is .Some(pt) { pts.push(PointF { x: (pt.at(0u64) ?? pt).as_f64() ?? 0.0, z: (pt.at(1u64) ?? pt).as_f64() ?? 0.0 }) }
+            for ui in 0..w.units.len() { if w.units[ui].id == uid_i { w.units[ui].path = .Some(move pts); break } }
+        }
+    }
+    if more.get("work") is .Some(work) {
+        let wit = work.elems()
+        while wit.next(work) is .Some(entry) {
+            let rid = ((entry.at(0u64) ?? entry).as_i64() ?? -1i64).to_i32()
+            if w.res_idx(rid) is .Some(ri) {
+                w.ress[ri].wk = ((entry.at(1u64) ?? entry).as_i64() ?? 0i64).to_i32()
+                w.ress[ri].wk2 = match entry.at(2u64) { .Some(n) => if n.is_null() { .None } else { .Some((n.as_i64() ?? 0i64).to_i32()) }, .None => .None }
+                w.ress[ri].wt = match entry.at(3u64) { .Some(n) => if n.is_null() { .None } else { .Some((n.as_i64() ?? 0i64).to_i32()) }, .None => .None }
+            }
+        }
+    }
+    let tiles = (w.n * w.n).to_u64()
+    if more.get("vis") is .Some(vis) {
+        for i in 0..w.players.len() {
+            if w.players[i].id != 0i32 && vis.at(w.players[i].id.to_u64()) is .Some(vo) {
+                w.players[i].vis = unpack_runs(node_i32_vec(vo).view_of(), tiles)
+            }
+        }
+    }
+    w.nav.regions()
+    if more.get("old") is .Some(old) {
+        if old.get("comp") is .Some(ca) {
+            if ca.at(0u64) is .Some(o0) { w.nav.size0 = restore_comp_runs(mut w.nav.comp0, o0) }
+            if ca.at(1u64) is .Some(o1) { w.nav.size1 = restore_comp_runs(mut w.nav.comp1, o1) }
+            if ca.at(2u64) is .Some(o2) { w.nav.size2 = restore_comp_runs(mut w.nav.comp2, o2) }
+        }
+        w.nav.dirty = true; w.nav.dirty_dom = 7u8; w.nav.changed = match old.get("changed") { .Some(ch) => ch.as_bool() ?? false, .None => false }
+        w.nav.opened = match old.get("opened") { .Some(op) => node_i32_vec(op), .None => [] }
+    } else if more.get("names") is .Some(names) {
+        if names.at(0u64) is .Some(d0) { remap_comp_vec(mut w.nav.comp0, mut w.nav.size0, node_i32_vec(d0).view_of()) }
+        if names.at(1u64) is .Some(d1) { remap_comp_vec(mut w.nav.comp1, mut w.nav.size1, node_i32_vec(d1).view_of()) }
+        if names.at(2u64) is .Some(d2) { remap_comp_vec(mut w.nav.comp2, mut w.nav.size2, node_i32_vec(d2).view_of()) }
+    }
+    if more.get("shut") is .Some(sn) { w.nav.shut = (sn.as_i64() ?? 0i64).to_i32() }
+    let restored: Vec<Field> = []
+    if more.get("fields") is .Some(fields) {
+        let fit = fields.elems()
+        while fit.next(fields) is .Some(f) {
+            if f.get("rows") is .Some(rn) && (f.get("steps") ?? f).as_str() is .Some(steps) {
+                let rows: Vec<Vec<i32>> = []; let rit = rn.elems()
+                while rit.next(rn) is .Some(row) { rows.push(node_i32_vec(row)) }
+                let fc = FieldCopy {
+                    goal: ((f.get("goal") ?? f).as_i64() ?? 0i64).to_i32(), dom: ((f.get("dom") ?? f).as_i64() ?? 0i64).to_u8(),
+                    team: ((f.get("team") ?? f).as_i64() ?? 0i64).to_i32(), born: ((f.get("born") ?? f).as_i64() ?? 0i64).to_i32(),
+                    shut: ((f.get("shut") ?? f).as_i64() ?? 0i64).to_i32(), level: ((f.get("level") ?? f).as_i64() ?? 0i64).to_i32(), rows, steps,
+                }
+                restored.push(Field.from_copy(w.nav, fc))
+            }
+        }
+    }
+    w.nav.fields = move restored; rebuild_grid(mut w); true
+}
+
+// ---- Untrusted save validation (`check-save.ts`) ----
+
+@derive(Copy, Eq, Show)
+pub enum SaveFault { Newer, Damaged }
+
+@derive(Copy, Eq, Show)
+pub enum SaveCheckResult { Ok, Fault(SaveFault) }
+
+@derive(Copy)
+priv struct UnknownName {}
+
+priv const CHECK_WIDEST: f64 = 400.0
+priv const CHECK_MOST_PLAYERS: f64 = 12.0
+priv const CHECK_LONGEST_WAY: u64 = 400u64
+priv const CHECK_MAX_ID: f64 = 2147483647.0
+
+priv fn is_word(b: u8) -> bool { (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8 }
+priv fn is_hex(b: u8) -> bool { (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8) }
+priv fn utf16_len(s: str) -> u64 { let n: u64 = 0u64; for ch in s.chars() { n += if ch <= 0xFFFFu32 { 1u64 } else { 2u64 } }; n }
+priv fn is_safe_key(k: str) -> bool {
+    if k.len() == 0u64 || k.len() > 40u64 { return false }
+    for i in 0..k.len() { if !is_word(k.byte(i)) { return false } }
+    true
+}
+priv fn is_safe_str(s: str) -> bool {
+    let start: u64 = if s.len() > 0u64 && s.byte(0u64) == 35u8 { 1u64 } else { 0u64 }
+    if s.len() - start > 40u64 { return false }
+    for i in start..s.len() { let b = s.byte(i); if !is_word(b) && b != 45u8 { return false } }
+    true
+}
+priv fn is_name_node(n: std.json.DocNode) -> bool { match n.as_str() { .Some(s) => utf16_len(s) <= 40u64, .None => false } }
+priv fn is_color_node(n: std.json.DocNode) -> bool {
+    let .Some(s) = n.as_str() else { return false }
+    if (s.len() != 4u64 && s.len() != 7u64) || s.byte(0u64) != 35u8 { return false }
+    for i in 1..s.len() { if !is_hex(s.byte(i)) { return false } }
+    true
+}
+priv fn is_num(n: std.json.DocNode) -> bool { n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x), .None => false } }
+priv fn is_flag(n: std.json.DocNode) -> bool { n.is_bool() || (n.is_number() && match n.as_f64() { .Some(x) => x == 0.0 || x == 1.0, .None => false }) }
+priv fn is_whole(n: std.json.DocNode, lo: f64, hi: f64) -> bool {
+    n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && std.f64.trunc(x) == x && x >= lo && x <= hi, .None => false }
+}
+priv fn is_id(n: std.json.DocNode) -> bool { is_whole(n, 0.0, CHECK_MAX_ID) }
+priv fn is_at(n: std.json.DocNode, size: f64) -> bool { n.is_number() && match n.as_f64() { .Some(x) => std.f64.is_finite(x) && x >= -1.0 && x <= size + 1.0, .None => false } }
+priv fn is_id_arr(n: std.json.DocNode) -> bool {
+    if !n.is_array() { return false }
+    let it = n.elems(); while it.next(n) is .Some(el) { if !is_id(el) { return false } }
+    true
+}
+priv fn maybe_num(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || is_num(n), .None => true } }
+priv fn maybe_id(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || is_id(n), .None => true } }
+priv fn maybe_str(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || n.is_str(), .None => true } }
+priv fn maybe_obj(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || n.is_object(), .None => true } }
+priv fn maybe_flag(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || is_flag(n), .None => true } }
+priv fn maybe_id_list(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => n.is_null() || is_id_arr(n), .None => true } }
+priv fn has_num(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => is_num(n), .None => false } }
+priv fn has_id(o: std.json.DocNode, k: str) -> bool { match o.get(k) { .Some(n) => is_id(n), .None => false } }
+priv fn has_whole(o: std.json.DocNode, k: str, lo: f64, hi: f64) -> bool { match o.get(k) { .Some(n) => is_whole(n, lo, hi), .None => false } }
+priv fn check_pt(n: std.json.DocNode) -> bool { n.is_object() && has_num(n, "x") && has_num(n, "z") }
+priv fn check_blow(n: std.json.DocNode) -> bool { check_pt(n) && has_num(n, "t") }
+priv fn check_known(n: std.json.DocNode, ok: str -> bool) -> bool fails { UnknownName } {
+    let .Some(s) = n.as_str() else { return false }
+    if !ok(s) { fail UnknownName {} }; true
+}
+priv fn check_uid(n: std.json.DocNode) -> bool fails { UnknownName } { check_known(n, { s => UnitId.from_str(s) is .Some(_) })? }
+priv fn check_tid(n: std.json.DocNode) -> bool fails { UnknownName } { check_known(n, { s => TechId.from_str(s) is .Some(_) })? }
+priv fn check_bid(n: std.json.DocNode) -> bool fails { UnknownName } { check_known(n, { s => BuildingId.from_str(s) is .Some(_) })? }
+priv fn check_did(n: std.json.DocNode) -> bool fails { UnknownName } { check_known(n, { s => DifficultyId.from_str(s) is .Some(_) })? }
+
+priv fn check_land(n: std.json.DocNode) -> bool fails { UnknownName } {
+    if n.is_number() {
+        let .Some(x) = n.as_f64() else { fail UnknownName {} }
+        if x == 2.0 || x == 3.0 || x == 4.0 || x == 5.0 { return true }
+    } else if n.is_str() {
+        let s = n.as_str() ?? ""
+        if s == "2" || s == "3" || s == "4" || s == "5" { return true }
+    }
+    fail UnknownName {}
+}
+
+priv fn check_harmless(n: std.json.DocNode, depth: i32, skip_more: bool) -> bool {
+    if n.is_str() { return match n.as_str() { .Some(s) => is_safe_str(s), .None => false } }
+    if !n.is_object() && !n.is_array() { return true }
+    if depth >= 12i32 { return false }
+    if n.is_array() {
+        let it = n.elems(); while it.next(n) is .Some(el) { if !check_harmless(el, depth + 1i32, false) { return false } }
+        return true
+    }
+    let it = n.fields()
+    while it.next(n) is .Some(f) {
+        let k = f.key_str()
+        if skip_more && k == "more" { continue }
+        if !is_safe_key(k) { return false }
+        if k == "name" { if !is_name_node(f.value) { return false } }
+        else if !check_harmless(f.value, depth + 1i32, false) { return false }
+    }
+    true
+}
+
+priv fn check_order(n: std.json.DocNode) -> bool {
+    if !n.is_object() || !(n.get("t") ?? n).is_str() || !maybe_id(n, "id") || !maybe_num(n, "x") || !maybe_num(n, "z")
+        || !maybe_num(n, "v") || !maybe_num(n, "v0") || !maybe_num(n, "wait") || !maybe_num(n, "go") { return false }
+    if n.get("way") is .Some(wn) && !wn.is_null() {
+        if !wn.is_array() || wn.len() > CHECK_LONGEST_WAY { return false }
+        let it = wn.elems()
+        while it.next(wn) is .Some(el) {
+            if !el.is_array() || el.len() != 2u64 || !is_num(el.at(0u64) ?? el) || !is_num(el.at(1u64) ?? el) { return false }
+        }
+    }
+    true
+}
+
+priv fn check_config(cfg: std.json.DocNode) -> bool fails { UnknownName } {
+    if !cfg.is_object() || !check_known(cfg.get("map") ?? cfg, { s => MapId.from_str(s) is .Some(_) })?
+        || !has_whole(cfg, "size", 40.0, CHECK_WIDEST) || !has_num(cfg, "seed") { return false }
+    if cfg.get("land") is .Some(ln) && !check_land(ln)? { return false }
+    let .Some(ps) = cfg.get("players") else { return false }
+    if !ps.is_array() || ps.len().to_f64() > CHECK_MOST_PLAYERS { return false }
+    let it = ps.elems()
+    while it.next(ps) is .Some(s) {
+        if !s.is_object() || !is_name_node(s.get("name") ?? s)
+            || !check_known(s.get("faction") ?? s, { x => FactionId.from_str(x) is .Some(_) })?
+            || !is_color_node(s.get("color") ?? s) || !maybe_num(s, "team") { return false }
+        if s.get("ai") is .Some(an) && !an.is_null() && !check_did(an)? { return false }
+    }
+    if cfg.get("start") is .Some(stn) && !stn.is_null() && !check_known(stn, { x => StartId.from_str(x) is .Some(_) })? { return false }
+    maybe_num(cfg, "popCap") && maybe_num(cfg, "speed")
+}
+
+priv fn check_ai(ai: std.json.DocNode) -> bool fails { UnknownName } {
+    if !ai.is_object() || !check_pt(ai.get("home") ?? ai) || !(ai.get("cd") ?? ai).is_object() { return false }
+    if ai.get("ferries") is .Some(fn_n) && !fn_n.is_null() {
+        if !fn_n.is_array() { return false }
+        let it = fn_n.elems()
+        while it.next(fn_n) is .Some(el) {
+            if !el.is_object() || !has_id(el, "ship") || !is_id_arr(el.get("crew") ?? el) || !check_blow(el) || !(el.get("step") ?? el).is_str() { return false }
+        }
+    }
+    if ai.get("hands") is .Some(hn) && !hn.is_null() {
+        if !hn.is_object() || !has_num(hn, "left") || !has_num(hn, "t") || !maybe_str(hn, "next") { return false }
+    }
+    if !maybe_num(ai, "began") || !maybe_num(ai, "joined") || !maybe_num(ai, "raider") || !maybe_num(ai, "muster") { return false }
+    if ai.get("plan") is .Some(pn) && !pn.is_null() {
+        if !pn.is_object() || !(pn.get("kind") ?? pn).is_str() || !has_num(pn, "size")
+            || !maybe_num(pn, "x") || !maybe_num(pn, "z") || !maybe_num(pn, "until") || !maybe_num(pn, "asked") { return false }
+    }
+    if ai.get("pact") is .Some(pn) && !pn.is_null() {
+        if !pn.is_object() || !has_id(pn, "by") || !has_id(pn, "since") || !has_whole(pn, "foe", 1.0, CHECK_MOST_PLAYERS)
+            || !has_num(pn, "go") || !has_num(pn, "strike") || !maybe_num(pn, "x") || !maybe_num(pn, "z") { return false }
+    }
+    if ai.get("watch") is .Some(wn) && !wn.is_null() {
+        if !wn.is_array() { return false }
+        let it = wn.elems()
+        while it.next(wn) is .Some(el) {
+            if !el.is_object() || !has_whole(el, "to", 1.0, CHECK_MOST_PLAYERS) || !has_num(el, "t") || !has_num(el, "last") || !maybe_num(el, "done") { return false }
+        }
+    }
+    if ai.get("aid") is .Some(an) && !an.is_null() {
+        if !an.is_array() { return false }
+        let it = an.elems()
+        while it.next(an) is .Some(el) {
+            if !el.is_object() || !has_whole(el, "to", 1.0, CHECK_MOST_PLAYERS) || !is_id_arr(el.get("ids") ?? el)
+                || !has_num(el, "x") || !has_num(el, "z") || !check_known(el.get("step") ?? el, { x => AidStep.from_str(x) is .Some(_) })?
+                || !has_num(el, "seen") || !has_num(el, "until") { return false }
+        }
+    }
+    if ai.get("fleet") is .Some(fl) && !fl.is_null() {
+        if !fl.is_object() || !check_known(fl.get("step") ?? fl, { x => FleetStep.from_str(x) is .Some(_) })?
+            || !has_num(fl, "x") || !has_num(fl, "z") || !has_num(fl, "t") || !maybe_id(fl, "scout") || !maybe_num(fl, "met") { return false }
+        if fl.get("mend") is .Some(mn) && !mn.is_null() {
+            if !mn.is_array() { return false }
+            let it = mn.elems(); while it.next(mn) is .Some(el) { if !el.is_object() || !has_id(el, "id") || !has_num(el, "t") { return false } }
+        }
+        if fl.get("seen") is .Some(sn) && !sn.is_null() && (!check_blow(sn) || !has_num(sn, "n")) { return false }
+        if fl.get("foes") is .Some(fs) && !fs.is_null() {
+            if !fs.is_object() { return false }
+            let it = fs.fields()
+            while it.next(fs) is .Some(f) { if UnitId.from_str(f.key_str()) is .None { fail UnknownName {} }; if !is_num(f.value) { return false } }
+        }
+    }
+    true
+}
+
+priv fn check_player(p: std.json.DocNode, is_nature: bool) -> bool fails { UnknownName } {
+    let .Some(techs) = p.get("techs") else { return false }
+    if !p.is_object() || !has_whole(p, "age", 0.0, 3.0) || !techs.is_array() { return false }
+    let tit = techs.elems(); while tit.next(techs) is .Some(t) { if !check_tid(t)? { return false } }
+    if !maybe_flag(p, "dead") || !maybe_num(p, "pop") || !maybe_num(p, "cap") || !maybe_num(p, "alarm") || !maybe_id(p, "called") { return false }
+    if p.get("ai") is .Some(ai) && !ai.is_null() && !check_ai(ai)? { return false }
+    if p.get("lv") is .Some(lv) && !lv.is_null() && !check_did(lv)? { return false }
+    if p.get("struck") is .Some(st) && !st.is_null() && !check_blow(st) { return false }
+    if p.get("plan") is .Some(pl) && !pl.is_null() {
+        if !pl.is_object() || !maybe_num(pl, "farm") { return false }
+        if pl.get("focus") is .Some(fn_n) && !fn_n.is_null() && !check_known(fn_n, { x => Focus.from_str(x) is .Some(_) })? { return false }
+        if pl.get("danger") is .Some(dn) && !dn.is_null() {
+            if !dn.is_array() { return false }
+            let dit = dn.elems(); while dit.next(dn) is .Some(el) { if !check_blow(el) { return false } }
+        }
+        if pl.get("told") is .Some(tn) && !tn.is_null() {
+            if !tn.is_object() { return false }
+            let tfit = tn.fields(); while tfit.next(tn) is .Some(f) { if !f.value.is_null() && !is_num(f.value) { return false } }
+        }
+    }
+    let .Some(rn) = p.get("res") else { return false }
+    if !maybe_id_list(p, "exp") || !rn.is_object() { return false }
+    if is_nature { return true }
+    let .Some(st) = p.get("stat") else { return false }
+    let .Some(mk) = p.get("market") else { return false }
+    has_num(rn, "f") && has_num(rn, "w") && has_num(rn, "g") && has_num(rn, "s")
+        && st.is_object() && has_num(st, "kills") && has_num(st, "lost") && has_num(st, "gathered") && has_num(st, "trained") && has_num(st, "converted")
+        && mk.is_object() && has_num(mk, "f") && has_num(mk, "w") && has_num(mk, "s")
+}
+
+priv fn check_ent(e: std.json.DocNode, size: f64, players: f64) -> bool {
+    e.is_object() && has_id(e, "id") && has_whole(e, "owner", 0.0, players) && has_num(e, "hp") && has_num(e, "max") && has_num(e, "r")
+        && is_at(e.get("x") ?? e, size) && is_at(e.get("z") ?? e, size)
+}
+
+priv fn check_things_of(root: std.json.DocNode, size: f64, players: f64) -> bool fails { UnknownName } {
+    let .Some(units) = root.get("units") else { return false }
+    if !units.is_array() { return false }
+    let uit = units.elems()
+    while uit.next(units) is .Some(u) {
+        let .Some(qn) = u.get("q") else { return false }
+        if !check_ent(u, size, players) || ((u.get("k") ?? u).as_str() ?? "") != "u" || !check_uid(u.get("type") ?? u)?
+            || !has_num(u, "dir") || !has_id(u, "inside") || !qn.is_array()
+            || !maybe_id_list(u, "gar") || !maybe_num(u, "auto") || !maybe_num(u, "stay") { return false }
+        if u.get("ord") is .Some(on) && !on.is_null() && !check_order(on) { return false }
+        let qit = qn.elems(); while qit.next(qn) is .Some(oe) { if !check_order(oe) { return false } }
+        if u.get("spot") is .Some(sn) && !sn.is_null() && (!check_pt(sn) || !has_id(sn, "id")) { return false }
+        if u.get("carry") is .Some(cn) && !cn.is_null() && (!cn.is_object() || !(cn.get("k") ?? cn).is_str() || !has_num(cn, "n")) { return false }
+    }
+    let .Some(blds) = root.get("blds") else { return false }
+    if !blds.is_array() { return false }
+    let bit = blds.elems()
+    while bit.next(blds) is .Some(b) {
+        let .Some(qn) = b.get("q") else { return false }
+        if !check_ent(b, size, players) || ((b.get("k") ?? b).as_str() ?? "") != "b" || !check_bid(b.get("type") ?? b)?
+            || !maybe_flag(b, "rot") || !is_flag(b.get("done") ?? b) || !has_num(b, "prog") || !qn.is_array()
+            || !is_id_arr(b.get("gar") ?? b) || !maybe_num(b, "due")
+            || !has_whole(b, "tx", 0.0, size - 1.0) || !has_whole(b, "tz", 0.0, size - 1.0)
+            || !has_whole(b, "w", 1.0, 12.0) || !has_whole(b, "d", 1.0, 12.0) { return false }
+        let qit = qn.elems()
+        while qit.next(qn) is .Some(je) {
+            let .Some(idn) = je.get("id") else { return false }
+            if !je.is_object() || !has_num(je, "t") || !(je.get("c") ?? je).is_object() { return false }
+            let is_u = ((je.get("k") ?? je).as_str() ?? "") == "u"
+            if !(if is_u { check_uid(idn)? } else { check_tid(idn)? }) { return false }
+        }
+        if b.get("rally") is .Some(rn) && !rn.is_null() && !check_pt(rn) { return false }
+        if b.get("rep") is .Some(repn) && !repn.is_null() && !check_uid(repn)? { return false }
+    }
+    let .Some(ress) = root.get("ress") else { return false }
+    if !ress.is_array() { return false }
+    let rit = ress.elems()
+    while rit.next(ress) is .Some(r) {
+        if !r.is_array() || r.len() < 9u64 { return false }
+        let r6 = r.at(6u64) ?? r; let r7 = r.at(7u64) ?? r
+        if !is_id(r.at(0u64) ?? r) || !check_known(r.at(1u64) ?? r, { x => ResourceType.from_str(x) is .Some(_) })?
+            || !is_at(r.at(2u64) ?? r, size) || !is_at(r.at(3u64) ?? r, size) || !is_num(r.at(4u64) ?? r) || !is_num(r.at(5u64) ?? r)
+            || (!r6.is_null() && !check_uid(r6)?) || (!r7.is_null() && !is_num(r7)) || !is_num(r.at(8u64) ?? r) { return false }
+    }
+    true
+}
+
+priv fn check_world_body(root: std.json.DocNode) -> bool fails { UnknownName } {
+    let .Some(cfg) = root.get("cfg") else { return false }
+    if !check_config(cfg)? { return false }
+    let .Some(hold) = root.get("hold") else { return false }
+    if !has_id(root, "tick") || !has_num(root, "time") || !has_id(root, "nid")
+        || !hold.is_object() || !maybe_num(root, "rng") || !maybe_obj(root, "over") { return false }
+    if root.get("remap") is .Some(rm) && !rm.is_null() {
+        if !rm.is_array() { return false }
+        let rit = rm.elems(); while rit.next(rm) is .Some(pair) { if !is_id_arr(pair) { return false } }
+    }
+    if root.get("projs") is .Some(ps) && !ps.is_null() {
+        if !ps.is_array() { return false }
+        let pit = ps.elems()
+        while pit.next(ps) is .Some(p) {
+            if !p.is_object() || !has_num(p, "x") || !has_num(p, "z") || !has_num(p, "t") || !has_num(p, "T") || !(p.get("dmg") ?? p).is_object() { return false }
+        }
+    }
+    let size = (cfg.get("size") ?? cfg).as_f64() ?? 0.0; let seats_len = (cfg.get("players") ?? cfg).len(); let hit = hold.fields()
+    while hit.next(hold) is .Some(f) {
+        let k = f.key_str()
+        if !is_num(f.value) || k.len() == 0u64 { return false }
+        let b0 = k.byte(0u64)
+        if b0 < 49u8 || b0 > 57u8 || (b0 - 49u8).to_u64() >= seats_len { return false }
+    }
+    let .Some(players) = root.get("players") else { return false }
+    if !players.is_array() || players.len() != seats_len + 1u64 { return false }
+    for i in 0..players.len() { if !check_player(players.at(i) ?? players, i == 0u64)? { return false } }
+    check_things_of(root, size, seats_len.to_f64())?
+}
+
+pub fn read_save_node(root: std.json.DocNode, skip_more: bool) -> SaveCheckResult {
+    if !root.is_object() { return .Fault(.Damaged) }
+    if root.get("v") is .Some(vn) && vn.is_number() && vn.as_f64() is .Some(vf) && vf > SAVE_FORMAT.to_f64() { return .Fault(.Newer) }
+    if !check_harmless(root, 0i32, skip_more) { return .Fault(.Damaged) }
+    let ok = check_world_body(root) catch { UnknownName {} => return .Fault(.Newer) }
+    if ok { .Ok } else { .Fault(.Damaged) }
+}
+
+pub fn read_save(json: str) -> SaveCheckResult {
+    let doc = std.json.Doc.parse(json) catch { std.json.Bad { .. } => return .Fault(.Damaged) }
+    read_save_node(doc.root(), false)
+}

@@ -1,0 +1,855 @@
+/// The panels around the battlefield, as markup. It is what `apps/web/src/hud` writes, so that the same style sheets fit.
+namespace tyrants.client
+
+/// What a button of the command grid does.
+@derive(Copy)
+pub enum Do {
+    Place(tyrants.sim.BuildingId), Open(Menu), Aim(Mode), Unload, Stop, Stance(tyrants.sim.StanceId), Form(tyrants.sim.FormationId), Train(tyrants.sim.UnitId),
+    Learn(tyrants.sim.TechId), SaveUp(bool), Bell, Eject(i32), Trade { k: tyrants.sim.TradeKey, buy: bool }, Remove
+}
+/// A button of the command grid: `face` is its picture, `why` the reason that it cannot be used now, `hold` what the right button does.
+pub struct Slot {
+    pub name: str, pub text: str = "", pub face: str, pub run: Do, pub cost: Option<tyrants.sim.Cost> = .None, pub why: Option<str> = .None, pub on: bool = false, pub badge: str = "", pub key: str = ""
+    pub unit: Option<tyrants.sim.UnitId> = .None, pub again: bool = false, pub more: str = "", pub hold: Option<(tyrants.sim.UnitId, bool)> = .None
+}
+
+// ---- pieces
+
+/// In the order of the top bar.
+const ORDER: [tyrants.sim.ResourceKey; 4] = [.W, .F, .G, .S]
+pub fn symbol(k: tyrants.sim.ResourceKey) -> str {
+    match k { .F => svg("food", "#e8705c"), .W => svg("wood", "#c58a4e"), .G => svg("gold", "#f0c542"), .S => svg("stone", "#b9bcc0") }
+}
+/// The address of a picture that is taken of a model when it is needed: see `take_portrait`.
+pub fn unit_pic(u: tyrants.sim.UnitId, color: str, woman: bool = false) -> str { "model:u${u.as_str()}${if woman { "Woman" } else { "" }}|${color}" }
+pub fn building_pic(b: tyrants.sim.BuildingId, f: tyrants.sim.FactionId, color: str) -> str {
+    "model:b${b.as_str()}${tyrants.sim.faction_def(f).style.as_str()}|${color}"
+}
+pub fn image(src: str) -> str { "<img alt=\"\" src=\"${src}\">" }
+/// How far villagers can see, and all the other numbers, to one decimal.
+priv fn tenth(v: f64) -> str { "${num(std.f64.round(v * 10.0) / 10.0)}" }
+priv fn stat(icon: str, v: str, tip: str) -> str { "<span data-tip=\"${tip}\">${svg(icon)}${v}</span>" }
+/// The numbers of a unit or building. The panel shows its hit points on their own, and how far it sees.
+priv fn stats_line(hp: f64, atk: f64, volley: f64, armour: (f64, f64), range: f64, speed: f64, los: f64, panel: bool) -> str {
+    let o = "<div class=\"stats\">"; if !panel { o.push(stat("heart", "${num(hp)}", "Hit points")) }
+    if atk > 0.0 { o.push(stat("sword", "${num(atk)}${if volley > 0.0 { " ×${num(volley)}" } else { "" }}", "Attack")) }
+    o.push(stat("shield", "${num(armour.0)}/${num(armour.1)}", "Melee and pierce armour"))
+    if range > 0.0 { o.push(stat("bow", tenth(range), "Range")) }
+    if speed > 0.0 { o.push(stat("boot", tenth(speed), "Speed")) }
+    if panel && los > 0.0 { o.push(stat("eye", tenth(los), "Sight")) }
+    o.push("</div>")
+    o
+}
+priv fn unit_line(d: tyrants.sim.UnitStats, panel: bool) -> str { stats_line(d.hp, d.atk, d.volley ?? 0.0, (d.m_ar, d.p_ar), d.range, d.speed, d.los, panel) }
+priv fn note(text: str) -> str { "<p class=\"note\">${text}</p>" }
+
+// ---- what the selection can do
+
+pub fn Game.make_slots(g: Game) -> Vec<Option<Slot>> {
+    let o: Vec<Option<Slot>> = []
+    for _i in 0..15u64 { o.push(.None) }
+    if g.sel.len() == 0 || g.is_show || g.w.players[g.me.to_u64()].dead || g.owner(g.sel[0]) != g.me { return o }
+    let .Some(t) = thing(g.w, g.sel[0]) else { return o }
+    let last = Slot {
+        name: if t.kind == 0 { "Dismiss" } else { "Demolish" }, key: "Del", face: svg("trash"), run: .Remove,
+        text: if g.sel.len() > 1 { "Removes the first of the selection for good. Hold Shift to remove them all." } else { "Removes it for good." }
+    }
+    if t.kind == 0 {
+        if g.menu == .None { g.unit_slots(mut o); o[14] = .Some(last) } else { g.menu_slots(mut o) }
+    } else if t.kind == 1 {
+        if g.w.blds[t.k].done { g.building_slots(t.k, mut o) }; o[14] = .Some(last)
+    }
+    o
+}
+/// The buildings a villager can put up.
+priv fn Game.menu_slots(g: Game, mut o: Vec<Option<Slot>>) {
+    let p = g.w.players[g.me.to_u64()]; let all = tyrants.sim.build_menu(); let k = if g.menu == .Eco { 0u64 } else { 1 }
+    for i in 0..all[k].len() {
+        let b = all[k][i]
+        let d = tyrants.sim.building_def(b)
+        o[i] = .Some(Slot {
+            name: d.name, text: d.desc, face: image(building_pic(b, p.faction, p.color)), cost: .Some(tyrants.sim.b_cost(p, b)),
+            why: tyrants.sim.bld_ok(g.w, g.me, b), on: g.mode is .Build { what, .. } && what == b, run: .Place(b)
+        })
+    }
+    o[14] = .Some(Slot { name: "Back", face: svg("back"), run: .Open(.None) })
+}
+const STANCES: [tyrants.sim.StanceId; 4] = [.Aggressive, .Defensive, .Stand, .Passive]
+const FORMATIONS: [tyrants.sim.FormationId; 4] = [.Line, .Box, .Stagger, .Flank]
+priv fn Game.unit_slots(g: Game, mut o: Vec<Option<Slot>>) {
+    let vill = false; let mil = false; let cargo = false; let same: [bool; 4] = [true, true, true, true]; let n = 0u64
+    for i in g.sel {
+        let .Some(k) = g.w.unit_idx(i) else { continue }
+        let u = g.w.units[k]
+        n += 1
+        if u.type_id == .Villager { vill = true } else { mil = true }
+        if tyrants.sim.cargo_unit(g.w, k).len() > 0 { cargo = true }
+        for j in 0..4u64 { if u.stance != STANCES[j] { same[j] = false } }
+    }
+    let eco = Slot { name: "Economy and town", text: "Houses, camps, farms, docks, markets and more.", face: svg("eco"), run: .Open(.Eco) }
+    if mil {
+        o[3] = .Some(Slot { name: "Attack-move", text: "Advance to a point and fight everything on the way.", face: svg("attack"), on: g.mode == .Amove, run: .Aim(.Amove) })
+        o[0] = .Some(Slot { name: "Patrol", text: "March back and forth between here and a point.", face: svg("patrol"), on: g.mode == .Patrol, run: .Aim(.Patrol) })
+        if vill { o[2] = .Some(eco) }
+    } else {
+        o[0] = .Some(eco)
+        o[1] = .Some(Slot { name: "Military buildings", text: "Barracks, ranges, pens, aeries, walls and castles.", face: svg("mil"), run: .Open(.Mil) })
+    }
+    if cargo {
+        o[1] = .Some(Slot { name: "Unload", text: "Land everyone on board, here or at a point you right-click on the shore.", face: svg("eject"), run: .Unload })
+    }
+    o[4] = .Some(Slot {
+        name: "Garrison", text: "Enter a town center, tower, castle or transport. Everyone inside a building adds arrows.", face: svg("garrison"),
+        on: g.mode == .Garrison, run: .Aim(.Garrison)
+    })
+    o[9] = .Some(Slot { name: "Stop", text: "Drop all orders.", face: svg("stop"), run: .Stop })
+    if mil {
+        for i in 0..4u64 {
+            let d = tyrants.sim.stance_def(STANCES[i])
+            o[5 + i] = .Some(Slot { name: d.name, text: d.desc, face: svg(STANCES[i].as_str()), on: same[i], run: .Stance(STANCES[i]) })
+        }
+    }
+    if n > 1 {
+        for i in 0..4u64 {
+            let d = tyrants.sim.formation_def(FORMATIONS[i])
+            o[10 + i] = .Some(Slot { name: "${d.name} formation", text: d.desc, face: svg(FORMATIONS[i].as_str()), on: g.form == FORMATIONS[i], run: .Form(FORMATIONS[i]) })
+        }
+    }
+}
+/// The finished buildings of the same kind as the first one: they share the work of training.
+pub fn Game.alike_buildings(g: Game) -> Vec<i32> {
+    let o: Vec<i32> = []
+    if g.sel.len() == 0 { return o }
+    let .Some(f) = g.w.bld_idx(g.sel[0]) else { return o }
+    for i in g.sel {
+        if g.w.bld_idx(i) is .Some(k) && g.w.blds[k].type_id == g.w.blds[f].type_id && g.w.blds[k].done && g.w.blds[k].owner == g.me { o.push(i) }
+    }
+    o
+}
+priv fn Game.building_slots(g: Game, k: u64, mut o: Vec<Option<Slot>>) {
+    let p = g.w.players[g.me.to_u64()]
+    let b = g.w.blds[k]
+    let same: Vec<u64> = []
+    for i in g.alike_buildings() { if g.w.bld_idx(i) is .Some(j) { same.push(j) } }
+    let n: u64 = 0
+    for u in tyrants.sim.unlocked_units(p.faction, b.type_id) {
+        let each = true
+        let some = false
+        let waits = 0i32
+        for j in same {
+            if g.w.blds[j].rep == .Some(u) { some = true } else { each = false }; for q in g.w.blds[j].q { if q is .Unit { id, .. } && id == u { waits += 1 } }
+        }
+        let s = p.us[u.index()]
+        o[n] = .Some(Slot {
+            name: s.name, text: s.desc, face: image(unit_pic(u, p.color)), cost: .Some(s.cost), unit: .Some(u), why: tyrants.sim.unit_ok(p, u),
+            badge: if waits > 0 { "${waits}" } else { "" }, again: some, more: if each { "Right-click: stop repeating." } else { "Right-click: keep training." },
+            run: .Train(u), hold: .Some((u, !each))
+        })
+        n += 1
+    }
+    if n > 0 && n < 5 { n = 5 }
+    if b.type_id == .Market {
+        let fee = std.f64.max(0.05, p.m.fee); let i = 0u64
+        for t in [tyrants.sim.TradeKey.F, .W, .S] {
+            let r: tyrants.sim.ResourceKey = match t { .F => .F, .W => .W, .S => .S }
+            let price = p.market.get(t)
+            let what = tyrants.sim.res_name(r).lower()
+            let c = tyrants.sim.Cost.empty()
+            c.set(r, 100.0)
+            o[i] = .Some(Slot {
+                name: "Buy 100 ${what}", text: "Prices rise as you buy.", face: symbol(r),
+                cost: .Some(tyrants.sim.Cost.g(tyrants.sim.js_round(price * (1.0 + fee)))), badge: "+", run: .Trade { k: t, buy: true }
+            })
+            o[5 + i] = .Some(Slot {
+                name: "Sell 100 ${what} for ${tyrants.sim.js_round(price * (1.0 - fee))} gold", text: "Prices fall as you sell.", face: symbol(r),
+                cost: .Some(c), badge: "−", run: .Trade { k: t, buy: false }
+            })
+            i += 1
+        }
+        n = 10
+    }
+    for t in tyrants.sim.techs_at(p, b.type_id) {
+        if n >= 14 || tyrants.sim.researching(g.w, g.me, t.id) { continue }
+        let cost = tyrants.sim.t_cost(p, t.id)
+        let up = t.age_up.is_some()
+        let saves = up && p.plan is .Some(q) && q.save
+        let early = up && !tyrants.sim.can_pay(p, cost)
+        let s = Slot {
+            name: t.name, text: t.desc, face: svg(t.icon ?? "star"), cost: .Some(cost), why: tyrants.sim.tech_ok(g.w, g.me, t.id), on: saves,
+            run: if early { .SaveUp(!saves) } else { .Learn(t.id) }
+        }
+        if t.line is .Some(l) { s.face = image(unit_pic(l.0, p.color)); s.badge = "▲" }
+        if early {
+            s.more = if saves {
+                "You are saving for it: repeat training leaves its price alone. Click to stop saving."
+            } else {
+                "Click to save for it: repeat training then leaves its price alone."
+            }
+        }
+        o[n] = .Some(s)
+        n += 1
+    }
+    if b.type_id == .Tc {
+        o[13] = .Some(Slot { name: "Town bell", key: "V", text: "Send all villagers to shelter. Ring again to send them back to work.", face: svg("bell"), run: .Bell })
+    }
+    if b.gar.len() > 0 {
+        o[12] = .Some(Slot { name: "Empty the building", text: "Send everyone outside.", face: svg("eject"), badge: "${b.gar.len()}", run: .Eject(b.id) })
+    }
+}
+/// Presses a button of the grid. False when there is none.
+pub fn Game.use_slot(mut g: Game, i: u64, shift: bool) -> bool {
+    let all = g.make_slots()
+    if i >= all.len() { return false }
+    let .Some(c) = all[i] else { return false }
+    if c.why is .Some(why) { g.say(why, "no"); return true }
+    match c.run {
+        .Place(b) => g.mode = .Build { what: b, rot: 0, from: .None }, .Open(m) => { g.menu = m; g.mode = .None }, .Aim(m) => g.mode = m
+        .Unload => for id in g.my_units() {
+            if g.w.unit_idx(id) is .Some(k) && tyrants.sim.cargo_unit(g.w, k).len() > 0 { let _ = g.attempt(.Eject { from: id }, "splash") }
+        }
+        .Stop => { let units = g.my_units(); let _ = g.cmd(.Stop { units }); g.play("order") }
+        .Stance(stance) => { let units = g.my_units(); let _ = g.cmd(.Stance { units, stance }) }
+        .Form(f) => { g.form = f; g.reform() }
+        .Train(unit) => { let buildings = g.alike_buildings(); let _ = g.attempt(.Train { buildings, unit, count: if shift { 5 } else { 1 } }, "click") }
+        .Learn(tech) => { let building = g.sel[0]; let _ = g.attempt(.Research { building, tech }, "click") }
+        .SaveUp(on) => g.save_for_age(on)
+        .Bell => g.ring_bell()
+        .Eject(from) => { let _ = g.cmd(.Eject { from }) }
+        .Trade { k, buy } => { let _ = g.attempt(.Trade { what: k, buy }, "coin") }
+        .Remove => g.destroy(shift)
+    }
+    if c.cost is .None { g.play("click") }; true
+}
+/// What the right button does on a button of the grid. False when there is nothing.
+pub fn Game.more(mut g: Game, i: u64) -> bool {
+    let all = g.make_slots()
+    if i >= all.len() { return false }
+    let .Some(c) = all[i] else { return false }
+    let .Some(h) = c.hold else { return false }
+    if c.why is .Some(why) { g.say(why, "no") } else { g.keep_training(h.0, h.1) }
+    true
+}
+
+// ---- work without orders
+
+/// The choices in the order of their number keys: what it is called, what it means, and what the player hears. None for nobody.
+struct Work { focus: Option<tyrants.sim.Focus>, name: str, text: str, told: str }
+priv fn works() -> [Work; 6] {
+    [
+        Work {
+            focus: .Some(.Balanced), name: "Balanced",
+            text: "Villagers with nothing to do gather what you need most and help to build. When other food runs out they lay out farms, but always leave you ${tyrants.sim.farm_leaves(.Balanced) ?? 0.0} wood.",
+            told: "Free villagers gather what you need most."
+        }
+        Work {
+            focus: .Some(.F), name: "Food",
+            text: "Two of three gather food, and lay out farms when nothing else is left to eat. The others get what you need most.",
+            told: "Free villagers gather food first."
+        }
+        Work {
+            focus: .Some(.W), name: "Wood", text: "Two of three cut wood. The others get what you need most. Nobody lays out farms.",
+            told: "Free villagers cut wood first."
+        }
+        Work {
+            focus: .Some(.G), name: "Gold", text: "Two of three dig gold. The others get what you need most. Nobody lays out farms.",
+            told: "Free villagers dig gold first."
+        }
+        Work {
+            focus: .Some(.S), name: "Stone", text: "Two of three dig stone. The others get what you need most. Nobody lays out farms.",
+            told: "Free villagers dig stone first."
+        }
+        Work {
+            focus: .None, name: "Off",
+            text: "Every villager stops at once, even those you sent, and nobody takes work by themselves. Choose Off again to stop everyone.",
+            told: "All villagers have stopped and wait for your orders."
+        }
+    ]
+}
+priv fn work_face(f: Option<tyrants.sim.Focus>) -> str {
+    match f {
+        .Some(.F) => symbol(.F)
+        .Some(.W) => symbol(.W)
+        .Some(.G) => symbol(.G)
+        .Some(.S) => symbol(.S)
+        .Some(.Balanced) => svg("scales")
+        .None => svg("stop")
+    }
+}
+pub fn Game.focus(g: Game) -> Option<tyrants.sim.Focus> { match g.w.players[g.me.to_u64()].plan { .Some(p) => p.focus, .None => .None } }
+pub fn Game.work_now(g: Game) -> u64 { let f = g.focus(); let all = works(); for i in 0..6u64 { if all[i].focus == f { return i } }; 5 }
+/// Takes a choice by its place in the list.
+pub fn Game.choose_work(mut g: Game, i: u64) {
+    if i > 5 { return }
+    let all = works()
+    let focus = all[i].focus
+    let _ = g.cmd(.Steady { focus })
+    g.set.work = focus
+    g.wishes.push(.Keep)
+    g.play("click")
+    g.tell(all[i].told)
+    g.work_open = false
+}
+/// The number of workers on each resource, and of those who stand about. A new battle begins with the choice of the last one; in a match
+/// the order needs a battle that runs.
+pub fn Game.count_workers(mut g: Game) {
+    let n: [i32; 4] = [0, 0, 0, 0]; let idle = 0i32
+    for i in 0..g.w.units.len() {
+        let u = g.w.units[i]
+        if u.dead || u.owner != g.me || !is_worker(u.type_id) { continue }
+        if u.ord is .None && u.inside == 0 { idle += 1 }
+        if u.ord is .Some(.Gather(q)) { n[match q.res { .Tree => 0u64, .Gold => 2, .Stone => 3, _ => 1 }] += 1 }
+    }
+    g.workers = n; g.idle = idle
+    if !g.asked_work && !g.is_show && (!g.net.on || g.w.tick > 0) {
+        g.asked_work = true
+        let p = g.w.players[g.me.to_u64()]
+        if g.set.work.is_some() && p.plan is .None && !p.dead && g.w.tick < 400 { let focus = g.set.work; let _ = g.cmd(.Steady { focus }) }
+    }
+}
+
+// ---- the page
+
+/// Everything on the page, from the panels of a battle to the menus and dialogs.
+pub fn Game.body(g: Game) -> str {
+    let o = "<canvas id=\"gl\"></canvas>"; if g.battle() { g.put_hud(mut o) }
+    if g.tip.len() > 0 { o.push(g.tip) }; if !g.battle() { o.push("<main id=\"menu\">"); g.put_screen(mut o); o.push("</main>") }
+    if g.dialog != .None { o.push("<div id=\"modal\"><div class=\"box\">"); g.put_dialog(mut o); o.push("</div></div>") }; o
+}
+priv fn put_tools(mut o: str, attr: str, all: [(str, str)], on: str) {
+    for t in all {
+        o.push("<button class=\"tool${if on == t.0 { " on" } else { "" }}\" type=\"button\" data-${attr}=\"${t.0}\">${svg(if on == t.0 { "play" } else { t.0.clone() })}</button>")
+    }
+}
+priv fn Game.put_hud(g: Game, mut o: str) {
+    let p = g.w.players[g.me.to_u64()]; let show = g.is_show; let allied = g.has_allies()
+    o.push("<div id=\"hud\" class=\"${if show { "show " } else { "" }}${if show && g.show.clean { "clean " } else { "" }}${if g.net.on { "net " } else { "" }}${if allied { "allied" } else { "" }}\"><header id=\"top\"><div id=\"res\">")
+    if !show { g.put_resources(mut o, p) }; o.push("</div><div id=\"age\">"); if !show { g.put_age(mut o, p) }; o.push("</div><div id=\"tools\">")
+    if !show {
+        o.push("<time>${clock(g.w.time)}</time>")
+        put_tools(
+            mut o, "t", [("chat", ""), ("tree", ""), ("pause", ""), ("help", ""), ("menu", "")],
+            if g.place == .Paused || g.net.paused.len() > 0 { "pause" } else { "" }
+        )
+    }
+    o.push("</div></header><div id=\"hold\">"); g.put_countdowns(mut o); o.push("</div>")
+    if show && !g.show.clean { g.put_watch(mut o) } else { o.push("<div id=\"ranks\"></div><div id=\"deck\"></div><div id=\"shot\"></div>") }
+    let wait = g.net.waiting(g.now); o.push("<div id=\"wait\"${if wait.len() == 0 { " hidden" } else { "" }}>${wait}</div><div id=\"log\">")
+    for m in g.log {
+        let who = if m.who is .Some(q) { "<b style=\"color:${readable(q.1)}\">${esc(q.0)}: </b>" } else { "" }
+        o.push("<p data-born=\"${m.born}\" class=\"${if m.warn { "warn" } else if m.who.is_some() { "said" } else { "" }}\">${who}${esc(m.text)}</p>")
+    }
+    o.push("</div><div id=\"advice\">"); if !show && !g.no_advice { g.put_advice(mut o, p) }; o.push("</div>"); if g.work_open && !show { g.put_work(mut o) }
+    o.push("<div id=\"scores\">")
+    if !show {
+        for i in by_score(g.w) {
+            let q = g.w.players[i]
+            let ally = if q.id != g.me && !g.w.foe(g.me, q.id) { " <small>ally</small>" } else { "" }
+            let t = "<span style=\"color:${readable(q.color)}\">${esc(q.name)}${ally} ${score(q)}</span>"
+            o.push("<div>${if q.dead { "<s>${t}</s>" } else { t }}</div>")
+        }
+        let w = g.net.watchers()
+        if w.len() > 0 { o.push("<p>${esc(w)}</p>") }
+    }
+    o.push("</div>")
+    if g.field == .Chat {
+        o.push("<form id=\"chat\"><input data-field=\"chat\"${g.focused(.Chat)} maxlength=\"200\" placeholder=\"Say something, then Enter\" value=\"${esc(g.typed)}\"></form>")
+    }
+    o.push("<footer id=\"bar\"><div id=\"cmd\">")
+    if !show { g.put_grid(mut o, p) }
+    o.push("</div><div id=\"info\">")
+    g.put_selection(mut o)
+    o.push("</div><div id=\"mapbox\"><canvas id=\"mini\" width=\"640\" height=\"320\"></canvas>")
+    let f = g.focus()
+    o.push("<button id=\"idle\" class=\"c${if g.idle > 0 { " has" } else { "" }}${if g.work_open { " open" } else { "" }}\" type=\"button\">${if f.is_some() { work_face(f) } else { svg("idle") }}${if g.idle > 0 { "<em>${g.idle}</em>" } else { "" }}</button>")
+    if allied {
+        let wait = std.f64.ceil(tyrants.sim.call_wait(g.w, g.me))
+        o.push(" <button id=\"call\" class=\"c ${if wait > 0.0 { "wait" } else if tyrants.sim.raid_on(g.w, g.me).is_some() { "ready" } else { "calm" }}\" type=\"button\" style=\"--left:${wait / tyrants.sim.CALL_WAIT * 100.0}%\">${svg("horn")}<em>${if wait > 0.0 { "${num(wait)}" } else { "" }}</em></button>")
+    }
+    o.push("</div></footer></div>")
+}
+priv fn res_key(k: tyrants.sim.ResourceKey) -> str { match k { .F => "f", .W => "w", .G => "g", .S => "s" } }
+priv fn focus_on(f: Option<tyrants.sim.Focus>, k: tyrants.sim.ResourceKey) -> bool {
+    match f { .Some(.F) => k == .F, .Some(.W) => k == .W, .Some(.G) => k == .G, .Some(.S) => k == .S, _ => false }
+}
+priv fn Game.put_resources(g: Game, mut o: str, p: tyrants.sim.Player) {
+    let f = g.focus()
+    for i in 0..4u64 {
+        let k = ORDER[i]
+        o.push("<div class=\"res${if f.is_some() { " may" } else { "" }}${if focus_on(f, k) { " first" } else { "" }}\" data-k=\"${res_key(k)}\">${symbol(k)}${num(std.f64.floor(p.res.get(k)))}<i>${g.workers[i]}</i></div>")
+    }
+    o.push("<div class=\"res${if p.pop >= p.cap && p.cap < (g.w.cfg.pop_cap ?? 200) { " bad" } else { "" }}\" data-k=\"pop\">${svg("pop")}${p.pop}/${p.cap}</div>")
+}
+/// The age, and how far the next one is, or how much of its price is there for a player who saves for it.
+priv fn Game.put_age(g: Game, mut o: str, p: tyrants.sim.Player) {
+    let part: f64 = -1.0
+    let saving = false
+    for i in 0..g.w.blds.len() {
+        let b = g.w.blds[i]
+        if b.owner == g.me && !b.dead && b.q.len() > 0 && b.q[0] is .Tech { id, t, .. } {
+            let d = tyrants.sim.tech_def(id); if d.age_up.is_some() { part = std.f64.round(t / d.time * 100.0) }
+        }
+    }
+    if part < 0.0 && p.plan is .Some(q) && q.save && tyrants.sim.next_age(p.age) is .Some(id) {
+        let c = tyrants.sim.t_cost(p, id)
+        part = 1.0
+        saving = true
+        for k in c.keys() { part = std.f64.min(part, p.res.get(k) / std.f64.max(1.0, c.amount(k))) }
+        part = std.f64.floor(part * 100.0)
+    }
+    o.push("<b>${tyrants.sim.AGES[p.age.to_u64()]}</b>")
+    if part >= 0.0 { o.push("<u class=\"${if saving { "saving" } else { "" }}\"><i style=\"width:${part}%\"></i></u>") }
+}
+/// Who will win soon by a Wonder or the relics. In a watched battle the players are called by their factions, and one of those is plural.
+priv fn Game.put_countdowns(g: Game, mut o: str) {
+    for h in g.w.hold {
+        let p = g.w.players[(h.0.byte(0) - 48).to_u64()]
+        let relics = h.0.ends_with("relics")
+        let one = if relics { "holds every relic" } else { "guards a Wonder" }
+        o.push("<div>${esc(if g.is_show { does(p, one, if relics { "hold every relic" } else { "guard a Wonder" }) } else { "${p.name} ${one}" })}: ${clock(h.1.to_f64())}</div>")
+    }
+}
+priv fn Game.put_grid(g: Game, mut o: str, p: tyrants.sim.Player) {
+    let i = 0u64; for s in g.make_slots() {
+        if s is .Some(c) {
+            let poor = c.cost is .Some(q) && !tyrants.sim.can_pay(p, q)
+            let state = "${if c.on { " on" } else { "" }}${if c.again { " again" } else { "" }}${if c.why.is_some() { " why" } else if poor { " poor" } else { "" }}"
+            o.push("<button type=\"button\" class=\"c${state}\" data-i=\"${i}\">${c.face}<kbd>${KEYS[i..i + 1]}</kbd>${if c.badge.len() > 0 { "<em>${c.badge}</em>" } else { "" }}${if c.again { "<s>${svg("again")}</s>" } else { "" }}</button>")
+        } else { o.push("<div class=\"c nil\"></div>") }; i += 1
+    }
+}
+priv fn Game.put_work(g: Game, mut o: str) {
+    let now = g.work_now(); let all = works(); o.push("<div id=\"work\"><h4>Villagers without orders</h4><div class=\"choices\">")
+    for i in 0..6u64 {
+        o.push("<button type=\"button\" data-n=\"${i}\" class=\"${if i == now { "on" } else { "" }}\" aria-pressed=\"${i == now}\">${work_face(all[i].focus)}<b>${all[i].name}</b><kbd>${i + 1}</kbd></button>")
+    }
+    o.push("</div><p>${all[now].text}</p>")
+    if g.idle > 0 {
+        o.push("<button type=\"button\" class=\"idle\">${svg("idle")}Show ${if g.idle == 1 { "the one who stands" } else { "the ${g.idle} who stand" }} about<kbd>.</kbd></button>")
+    }
+    o.push("</div>")
+}
+priv fn Game.has_built(g: Game, t: tyrants.sim.BuildingId) -> bool {
+    for i in 0..g.w.blds.len() { let b = g.w.blds[i]; if b.owner == g.me && b.done && !b.dead && b.type_id == t { return true } }; false
+}
+/// Goals for a first battle, one at a time.
+priv fn Game.put_advice(g: Game, mut o: str, p: tyrants.sim.Player) {
+    let v = 0i32; for i in 0..g.w.units.len() { let u = g.w.units[i]; if u.owner == g.me && !u.dead && u.type_id == .Villager { v += 1 } }; let up = p.age > 0
+    let goals: [(str, str, bool); 8] = [
+        ("Your villagers work by themselves", "Click the button beside the map to choose what they gather first.", g.focus() is .None || g.w.time > 40.0)
+        (
+            "Put your villagers to work", "Drag a box around them, then right-click the berries, a herd animal or trees.",
+            g.workers[0] + g.workers[1] + g.workers[2] + g.workers[3] >= 3 || g.w.time > 240.0
+        )
+        ("Build houses", "Select a villager, press Q for the economy page, then Q again for a house.", up || g.has_built(.House))
+        ("Train more villagers", "Select the Town Center and right-click the villager: it keeps training them. Aim for ten.", v >= 10 || up)
+        ("Build two camps", "A lumber camp beside trees and a mill beside berries or fish shorten every trip.", up || (g.has_built(.Mill) && g.has_built(.Lumber)))
+        ("Reach the Feather Age", "Research it at the Town Center for 500 food. Click it early to save for it. It unlocks archers and flyers.", up)
+        ("Raise an army", "Build a barracks, then an Aerie or Raptor Pens. Drag-select troops and pick a formation.", p.stat.trained - v > 8)
+        ("Break your enemy", "Use attack-move to advance together. Bring breachers or bombers for walls.", g.w.time > 1500.0 || p.stat.kills > 25)
+    ]
+    for i in 0..8u64 {
+        if !goals[i].2 {
+            o.push("<div><h4>${goals[i].0}</h4><p>${goals[i].1}</p><button type=\"button\" data-hide=\"1\">${svg("close")}</button></div>"); return
+        }
+    }
+}
+
+// ---- the panel in the middle: one unit or building in detail, or all that are selected
+
+priv fn part(k: f64) -> str { "${num(std.f64.round(k * 10000.0) / 100.0)}%" }
+priv fn Game.portrait_of(g: Game, t: Thing) -> str {
+    let p = g.w.players[t.owner.to_u64()]
+    if t.kind == 0 {
+        let u = g.w.units[t.k].type_id; unit_pic(u, p.color, u is .Villager | .Archer && is_woman(t.id))
+    } else {
+        building_pic(g.w.blds[t.k].type_id, p.faction, p.color)
+    }
+}
+priv fn progress(text: str, k: f64) -> str { "<div class=\"prog\">${text}<div><i style=\"width:${part(k)}\"></i></div></div>" }
+priv fn holding(k: tyrants.sim.ResourceKey, text: str) -> str { "<div class=\"stats\"><span>${symbol(k)}${text}</span></div>" }
+priv fn Game.put_selection(g: Game, mut o: str) {
+    let all: Vec<Thing> = []; for i in g.sel { if thing(g.w, i) is .Some(t) { all.push(t) } }; if all.len() == 0 { return }
+    if all.len() > 1 {
+        o.push("<div class=\"many\">"); let n = 0u64
+        for t in all {
+            if t.kind == 2 || n == 44 { continue }
+            n += 1
+            let hp = if t.kind == 0 { (g.w.units[t.k].hp, g.w.units[t.k].max) } else { (g.w.blds[t.k].hp, g.w.blds[t.k].max) }
+            let rep = t.kind == 1 && t.owner == g.me && g.w.blds[t.k].rep.is_some()
+            o.push("<button type=\"button\" class=\"c\" data-u=\"${t.id}\" data-tip=\"${esc(g.name_of(t))}\"><img alt=\"\" src=\"${g.portrait_of(t)}\"><u><i style=\"width:${num(std.f64.round(hp.0 / hp.1 * 20.0) * 5.0)}%\"></i></u>${if rep { "<s>${svg("again")}</s>" } else { "" }}</button>")
+        }
+        o.push("</div>")
+    } else if all[0].kind == 2 { g.put_resource(mut o, g.w.ress[all[0].k]) } else { g.put_fighter(mut o, all[0]) }
+}
+priv fn Game.name_of(g: Game, t: Thing) -> str {
+    let p = g.w.players[t.owner.to_u64()]
+    if t.kind == 0 { p.us[g.w.units[t.k].type_id.index()].name.clone() } else { p.bs[g.w.blds[t.k].type_id.index()].name.clone() }
+}
+priv fn Game.put_resource(g: Game, mut o: str, e: tyrants.sim.Resource) {
+    let near = false
+    if e.type_id == .Fish { for z in -1..2i32 { for x in -1..2i32 { if g.w.nav.pass(e.x + x.to_f64(), e.z + z.to_f64(), 0, -1) { near = true } } } }
+    let biome = tyrants.sim.map_def(g.w.map.kind).biome
+    let (name, pic, key): (str, str, tyrants.sim.ResourceKey) = match e.type_id {
+        .Tree => ("Tree", if biome == .Desert { "npalm0" } else if biome == .Snow { "npine0" } else { "noak0" }, .W)
+        .Berry => ("Berry Bush", "nbush0", .F)
+        .Gold => ("Gold Vein", "ngold0", .G)
+        .Stone => ("Stone Outcrop", "nstone0", .S)
+        .Fish => ("Shoal of Fish", "nfish0", .F), .Carcass => ("Carcass", "u${(e.a ?? .Dryo).as_str()}", .F), .Relic => ("Amber Relic", "nrelic0", .G)
+    }
+    let about = if e.type_id == .Relic {
+        note("A shaman can carry it to a shrine, where it yields gold. Hold every relic for 200 seconds to win.")
+    } else {
+        holding(key, "${num(std.f64.ceil(e.amt))} ${tyrants.sim.res_name(key).lower()} left")
+    }
+    if e.type_id == .Fish {
+        about.push(note(if near { "Villagers can fish here from the shore. So can fishing boats." } else { "Too far from the shore for villagers. It needs a fishing boat." }))
+    }
+    o.push("<div class=\"face\"><div>${image("model:${pic}|${tyrants.sim.faction_def(.Iron).color}")}</div></div><div class=\"about\"><h3>${name}</h3>${about}</div>")
+}
+priv fn Game.put_fighter(g: Game, mut o: str, t: Thing) {
+    // who watches may know everything
+    let p = g.w.players[t.owner.to_u64()]
+    let mine = t.owner == g.me || g.is_show
+    let hp: f64 = 0.0
+    let max: f64 = 1.0
+    let inside: u64 = 0
+    let line = ""
+    let desc = ""
+    let doing = ""
+    let animal = false
+    if t.kind == 0 {
+        let u = g.w.units[t.k]
+        hp = u.hp
+        max = u.max
+        line = unit_line(p.us[u.type_id.index()], true)
+        desc = tyrants.sim.unit_def(u.type_id).desc
+        animal = tyrants.sim.unit_cat(u.type_id) == .Animal
+        if u.gar is .Some(q) { inside = q.len() }
+        if mine { doing = g.unit_note(t.k) }
+    }
+    else {
+        let b = g.w.blds[t.k]
+        hp = b.hp
+        max = b.max
+        let d = p.bs[b.type_id.index()]
+        let armed = tyrants.sim.bld_has_arrows(b.type_id)
+        line = stats_line(d.hp, if armed { d.atk ?? 0.0 } else { 0.0 }, 0.0, (d.m_ar, d.p_ar), if armed { d.range ?? 0.0 } else { 0.0 }, 0.0, d.los, true)
+        desc = tyrants.sim.building_def(b.type_id).desc
+        inside = b.gar.len()
+        if mine { doing = g.building_note(b) }
+    }
+    let f = hp / max
+    let owner = if t.owner != 0 {
+        "<b style=\"color:${readable(p.color, "#86a9f5")}\">${esc(p.name)}</b>${if g.is_show { "" } else { ", ${tyrants.sim.faction_def(p.faction).name}" }}"
+    } else if animal {
+        "Wild"
+    } else {
+        ""
+    }
+    o.push("<div class=\"face\"><div>${image(g.portrait_of(t))}</div><div class=\"hp${if f < 0.3 { " low" } else if f < 0.6 { " mid" } else { "" }}\"><i style=\"width:${part(f)}\"></i></div><small>${num(std.f64.ceil(hp))} / ${num(max)}</small></div><div class=\"about\"><h3>${esc(g.name_of(t))}</h3><p>${owner}${if mine && inside > 0 { ". ${inside} garrisoned" } else { "" }}</p>${line}${if doing.len() > 0 { doing } else { note(esc(desc)) }}</div>")
+}
+/// What one of the player's own units carries.
+priv fn Game.unit_note(g: Game, k: u64) -> str {
+    let u = g.w.units[k]
+    let aboard = tyrants.sim.cargo_unit(g.w, k).len()
+    if aboard > 0 { return note("${aboard} of ${tyrants.sim.unit_cap_base(u.type_id)} aboard.") }
+    if u.carry is .Value(c) && c.n >= 1.0 { holding(c.k, "Carrying ${num(std.f64.floor(c.n))} ${tyrants.sim.res_name(c.k).lower()}") } else { "" }
+}
+/// What one of the player's own buildings is busy with.
+priv fn Game.building_note(g: Game, b: tyrants.sim.Building) -> str {
+    if !b.done { return progress("Under construction, ${num(std.f64.round(b.prog * 100.0))}%", b.prog) }
+    if b.q.len() > 0 || b.rep.is_some() { return g.queue(b) }
+    if b.type_id == .Farm {
+        holding(.F, "${num(std.f64.ceil(b.food))} food left")
+    } else if b.type_id == .Shrine && b.relics > 0 {
+        note("Relics held: ${b.relics}")
+    } else {
+        ""
+    }
+}
+priv fn Game.queue(g: Game, b: tyrants.sim.Building) -> str {
+    let p = g.w.players[b.owner.to_u64()]
+    let again = ""
+    if b.rep is .Some(u) && !g.is_show {
+        again = "<button type=\"button\" class=\"c again\" data-rep=\"1\" data-tip=\"Repeats: ${esc(p.us[u.index()].name)}\" data-d=\"It is trained again whenever you can pay for it and there is room. Click to stop.\">${image(unit_pic(u, p.color))}<s>${svg("again")}</s></button>"
+    }
+    if b.q.len() == 0 { return if b.rep is .Some(u) { "<div class=\"queue\"><div class=\"prog\">${g.waits(p, u)}</div>${again}</div>" } else { "" } }
+    let (name, k) = match b.q[0] {
+        .Unit { id, t, .. } => (p.us[id.index()].name.clone(), t / (p.us[id.index()].time ?? 1.0))
+        .Tech { id, t, .. } => { let d = tyrants.sim.tech_def(id); (d.name, t / d.time) }
+    }
+    let o = "<div class=\"queue\">${progress("${esc(name)}${if b.held.is_some() { " waits for houses" } else { "" }}", std.f64.min(1.0, k))}"
+    for i in 0..b.q.len() {
+        if i == 11 { break }
+        let name = ""
+        let pic = ""
+        match b.q[i] {
+            .Unit { id, .. } => { name = tyrants.sim.unit_def(id).name; pic = image(unit_pic(id, p.color)) }
+            .Tech { id, .. } => {
+                let d = tyrants.sim.tech_def(id); pic = if d.line is .Some(l) { image(unit_pic(l.0, p.color)) } else { svg(d.icon ?? "star") }; name = d.name
+            }
+        }
+        o.push("<button type=\"button\" class=\"c\" data-q=\"${i}\" data-tip=\"${if g.is_show { "" } else { "Cancel " }}${esc(name)}\">${pic}</button>")
+    }
+    o.push("${again}</div>"); o
+}
+/// What keeps a building from training the next one.
+priv fn Game.waits(g: Game, p: tyrants.sim.Player, u: tyrants.sim.UnitId) -> str {
+    let d = p.us[u.index()]
+    let name = esc(d.name)
+    if p.pop + tyrants.sim.unit_pop(u).to_i32() > p.cap {
+        return "${name}: ${if p.cap < (g.w.cfg.pop_cap ?? 200) { "waits for houses" } else { "your population is at its limit" }}"
+    }
+    let short: Vec<str> = []; for k in ORDER { if p.res.get(k) < d.cost.amount(k) { short.push(tyrants.sim.res_name(k).lower()) } }
+    "${name}: waits ${if short.len() > 0 { "for ${std.text.join(short, " and ")}" } else if p.plan is .Some(q) && q.save { "while you save for the ${tyrants.sim.AGES[p.age.to_u64() + 1]}" } else { "its turn" }}"
+}
+
+// ---- the panels of a battle that is watched
+
+pub const ROMAN: [str; 4] = ["I", "II", "III", "IV"]
+priv fn Game.put_watch(g: Game, mut o: str) {
+    let people = count_people(g.w)
+    let first = if g.show.outcome is .Some(q) { q.team } else { strongest(g.w) }
+    let all: Vec<u64> = []
+    let teams: Vec<i32> = []
+    // in the order of their sides, so that nobody jumps around
+    for i in 1..g.w.players.len() { all.push(i); if !teams.contains(g.w.players[i].team) { teams.push(g.w.players[i].team) } }
+    all.sort_by_key { i => g.w.players[i].team.to_i64() * 100 + i.to_i64() }
+    let on = if g.show.watching is .Player { p, .. } { p } else { 0 }
+    o.push("<div id=\"ranks\"><div class=\"heads\"><b></b>")
+    let h = 0i32
+    for icon in ["up", "pop", "sword", "axe", "star"] { o.push("<span data-tip=\"${h}\">${svg(icon)}</span>"); h += 1 }
+    o.push("</div>")
+    for j in 0..all.len() {
+        let i = all[j]; let p = g.w.players[i]; let gap = j > 0 && teams.len() < all.len() && g.w.players[all[j - 1]].team != p.team
+        let cells = if p.dead {
+            "<em>Defeated</em>"
+        } else {
+            "<span>${ROMAN[p.age.to_u64()]}</span><span>${p.pop}</span><span>${people[i].0}</span><span>${people[i].1}</span>"
+        }
+        o.push("<button type=\"button\" class=\"who${if p.team == first { " first" } else { "" }}${if p.dead { " dead" } else { "" }}${if gap { " gap" } else { "" }}\" data-p=\"${p.id}\" style=\"--c:${p.color};--t:${readable(p.color)}\" aria-pressed=\"${p.id == on}\"${if p.dead { " disabled" } else { "" }}><kbd>${p.id}</kbd><b>${esc(p.name)}</b>${cells}<span>${score(p)}</span></button>")
+    }
+    let paused = g.place == .Paused
+    o.push("</div><div id=\"deck\"><time>${clock(g.w.time + 0.01)}${if g.show.limit > 0.0 { " <i>/ ${clock(g.show.limit)}</i>" } else { "" }}</time><div class=\"paces\">")
+    let mode = g.show.pacer.mode
+    for k in PACES {
+        o.push("<button type=\"button\" data-pace=\"${num(k)}\" aria-pressed=\"${k == mode}\">${if k == 0.0 { "Auto <i>${if mode == 0.0 { "${num(std.f64.round(g.show.pacer.now * 2.0) / 2.0)}×" } else { "" }}</i>" } else { "${num(k)}×" }}</button>")
+    }
+    o.push("</div>")
+    put_tools(mut o, "w", [("pause", ""), ("eye", ""), ("help", ""), ("menu", "")], if paused { "pause" } else { "" })
+    if g.show.behind is .Some(b) && !g.held() { o.push("<p>This computer manages ${num(b)}×.</p>") }
+    o.push("</div><div id=\"shot\">")
+    let text = g.show.caption()
+    if text.len() > 0 {
+        o.push("<p>"); for c in g.show.cast() { o.push("<i style=\"background:${g.w.players[c.to_u64()].color}\"></i>") }; o.push("${esc(text)}</p>")
+    }
+    let back = "<button type=\"button\" data-do=\"back\">Back to the director <kbd>Space</kbd></button>"
+    match g.show.watching {
+        .Director => {}
+        .Hand => o.push("<div><span>You move the camera</span>${back}</div>")
+        .Player { p, eyes } => o.push("<div><span>Following ${esc(g.w.players[p.to_u64()].name)}</span><button type=\"button\" data-do=\"eyes\" aria-pressed=\"${eyes}\">Only what they see <kbd>V</kbd></button>${back}</div>")
+    }
+    o.push("</div>")
+}
+
+// ---- the box beside the pointer that explains a button
+
+struct Tip {
+    name: str = "", key: str = "", text: str = "", why: str = "", more: str = "", cost: Option<tyrants.sim.Cost> = .None,
+    unit: Option<tyrants.sim.UnitId> = .None
+}
+/// What the box says about the element under the pointer, as markup, or nothing.
+pub fn Game.tip_for(g: Game, p: Page, n: u64) -> str {
+    let q = Tip {}; if !g.battle() || g.dialog != .None { return "" }; let up = false; if p.closest(n, "#bar").is_some() { up = true }
+    if p.said(n, "data-i") is .Some(i) {
+        let all = g.make_slots()
+        let k = std.num.parse_u64(i) ?? 0
+        if k < all.len() && all[k] is .Some(c) {
+            q = Tip {
+                name: c.name.clone(), key: if c.key.len() > 0 { c.key.clone() } else { KEYS[k..k + 1].clone() }, text: c.text.clone(),
+                why: if c.why is .Some(w) { w.clone() } else { "" }, more: c.more.clone(), cost: c.cost, unit: c.unit
+            }
+        }
+    }
+    else if p.said(n, "data-k") is .Some(k) { q = g.resource_tip(k) }
+    else if p.said(n, "data-t") is .Some(k) {
+        q = match k {
+            "chat" => Tip { name: "Talk to the others", key: "Enter" }
+            "tree" => Tip { name: "Tech tree", key: "F2" }
+            "pause" => Tip { name: "Pause", key: "P" }
+            "help" => Tip { name: "How to play", key: "F1" }
+            _ => Tip { name: "Game menu", key: "Esc" }
+        }
+    }
+    else if p.said(n, "data-w") is .Some(k) {
+        q = match k {
+            "pause" => Tip { name: "Pause", key: "P" }
+            "eye" => Tip { name: "Show only the battle", key: "H", text: "A click or Esc brings everything back." }
+            "help" => Tip { name: "How to watch", key: "F1" }
+            _ => Tip { name: "Game menu", key: "Esc" }
+        }
+    }
+    else if p.closest(n, "#idle").is_some() {
+        if !g.work_open {
+            q = Tip {
+                name: "Villagers without orders: ${works()[g.work_now()].name}", key: "I",
+                text: "Choose what they do by themselves. The number counts those who stand about: . selects the next one."
+            }
+        }
+    }
+    else if p.closest(n, "#call").is_some() {
+        let wait = std.f64.ceil(tyrants.sim.call_wait(g.w, g.me))
+        q = Tip {
+            name: "Call your allies", key: "N",
+            text: "Computer allies send some of their soldiers to where you are attacked. Other players see where it is. You can call again after ${num(tyrants.sim.CALL_WAIT)} seconds.",
+            why: if wait > 0.0 { "You can call again in ${num(wait)} s" } else if tyrants.sim.raid_on(g.w, g.me).is_some() { "" } else { "Nobody is attacking your land" }
+        }
+    }
+    else if p.said(n, "data-tip") is .Some(k) {
+        if p.closest(n, "#ranks").is_some() {
+            let i = std.num.parse_u64(k) ?? 0
+            let heads: [(str, str); 5] = [
+                ("Age", "From I to IV."), ("Population", "Everyone this player has."), ("Army", "Soldiers, siege weapons and warships."),
+                ("Economy", "Villagers and fishing ships."), ("Score", "What was gathered, trained, learned and destroyed.")
+            ]
+            if i < 5 { q = Tip { name: heads[i].0.clone(), text: heads[i].1.clone() } }
+        }
+        else { q = Tip { name: k, text: p.said(n, "data-d") ?? "" } }
+    }
+    if q.name.len() == 0 { return "" }; let me = g.w.players[g.me.to_u64()]; let o = "<h4>${esc(q.name)}<kbd>${q.key}</kbd></h4>"
+    if q.cost is .Some(c) && c.keys().len() > 0 {
+        o.push("<div class=\"cost\">")
+        for k in ORDER {
+            if c.amount(k) > 0.0 { o.push("<span class=\"${if me.res.get(k) < c.amount(k) { "no" } else { "" }}\">${symbol(k)}${num(c.amount(k))}</span>") }
+        }
+        o.push("</div>")
+    }
+    if q.text.len() > 0 { o.push("<div>${esc(q.text)}</div>") }
+    if q.unit is .Some(u) { o.push(unit_line(me.us[u.index()], false)) }
+    if q.more.len() > 0 && q.why.len() == 0 { o.push("<div class=\"more\">${esc(q.more)}</div>") }
+    if q.why.len() > 0 { o.push("<div class=\"why\">${esc(q.why)}.</div>") }
+    let x = std.f64.max(6.0, std.f64.min(p.w - 306.0, g.p.x - 40.0))
+    let y = if g.p.y > p.h / 2.0 {
+        "top:auto;bottom:${p.h - std.f64.min(g.p.y - 18.0, p.h - (if up { 196.0 } else { 0.0 }))}px"
+    } else {
+        "top:${g.p.y + 26.0}px"
+    }
+    "<div id=\"tip\" style=\"left:${x}px;${y}\">${o}</div>"
+}
+priv fn Game.resource_tip(g: Game, k: str) -> Tip {
+    if k == "pop" { return Tip { name: "Population", text: "Units you have and the most your houses can support. Build houses, town centers and castles to raise it." } }
+    let i: u64 = match k { "w" => 0, "f" => 1, "g" => 2, _ => 3 }
+    let from = match i {
+        0 => "From trees."
+        1 => "From berries, herds, hunting, farms and fish. Villagers fish from the shore, boats anywhere."
+        2 => "From gold veins, relics in a shrine, or the market."
+        _ => "From stone outcrops. Used for castles, towers and walls."
+    }
+    let f = g.focus()
+    Tip {
+        name: tyrants.sim.res_name(ORDER[i]),
+        text: "${from} ${g.workers[i]} villagers on it now.${if f is .None { "" } else if focus_on(f, ORDER[i]) { " Free villagers gather this first. Click to go back to Balanced." } else { " Click to have free villagers gather this first." }}"
+    }
+}
+
+// ---- what is drawn right over the battlefield
+
+/// Health bars, group numbers, ranges, the selection box, and the veil of a cut.
+pub fn Game.draw_over(g: Game, mut t: Paint) needs { TyrantsSheet } {
+    let s = t.scale; let cam = g.v.cam; let full = Area { x: 0.0, y: 0.0, w: cam.w * s, h: cam.h * s }
+    if !(g.is_show && g.show.clean) {
+        for i in 0..g.v.shown.len() { g.health_bar(mut t, g.v.shown[i]) }
+        for n in 0..10u64 { for id in g.groups[n] {
+            if !g.sel.contains(id) { continue }
+            let .Some(k) = g.w.unit_idx(id) else { continue }
+            let u = g.w.units[k]
+            if u.dead || u.inside != 0 { continue }
+            let at = screen_at(cam, u.x, g.v.unit_y(g.w, u, u.x, u.z), u.z)
+            let f = Face { size: 14.0, weight: 600, head: true }
+            t.letters("${n}", f, (at.0 - 19.0) * s, (at.1 + 1.0) * s, SOOT); t.letters("${n}", f, (at.0 - 20.0) * s, at.1 * s, CHALK)
+        } }
+        if g.v.reach is .Some(r) {
+            let at = screen_at(cam, r.x, r.y, r.z)
+            let k = r.r * PPU * cam.zoom
+            t.dashes(at.0, at.1, k, 4.0, Rgba { r: 0, g: 0, b: 0, a: 170 })
+            t.dashes(at.0, at.1, k, 1.5, parse_hex_rgba("#ffe9ae"))
+        }
+        if g.p.drag is .Some(d) && d.what == .Box && d.moved {
+            let x = std.f64.floor(std.f64.min(d.x0, d.x1))
+            let y = std.f64.floor(std.f64.min(d.y0, d.y1))
+            let w = std.f64.floor(std.f64.abs(d.x1 - d.x0))
+            let h = std.f64.floor(std.f64.abs(d.y1 - d.y0))
+            t.outline(x + 1.0, y + 1.0, w, h, SOOT)
+            t.outline(x, y, w, h, CHALK)
+        }
+    }
+    if g.is_show && g.show.crane.veil > 0.0 { t.fill(full, Rgba { r: 0, g: 0, b: 0, a: std.f64.round(std.f64.min(1.0, g.show.crane.veil) * 255.0).to_u8() }) }
+}
+priv fn Paint.bar(mut t: Paint, x: f64, y: f64, w: f64, h: f64, c: Rgba) { let s = t.scale; t.fill(Area { x: x * s, y: y * s, w: w * s, h: h * s }, c) }
+priv fn Paint.outline(mut t: Paint, x: f64, y: f64, w: f64, h: f64, c: Rgba) {
+    t.bar(x, y, w + 1.0, 1.0, c); t.bar(x, y + h, w + 1.0, 1.0, c); t.bar(x, y + 1.0, 1.0, h - 1.0, c); t.bar(x + w, y + 1.0, 1.0, h - 1.0, c)
+}
+/// A circle on the ground in strokes of 9 with gaps of 7.
+priv fn Paint.dashes(mut t: Paint, x: f64, y: f64, r: f64, wide: f64, c: Rgba) {
+    let s = t.scale; let n = std.f64.ceil(r * 2.0).to_u64(); let run: f64 = 0.0; let was = (x + r, y); if n < 8 { n = 8 }
+    for i in 1..n + 1 {
+        let a = i.to_f64() / n.to_f64() * 2.0 * std.f64.PI
+        let now = (x + std.f64.cos(a) * r, y + std.f64.sin(a) * r / 2.0)
+        let d = std.f64.hypot(now.0 - was.0, now.1 - was.1)
+        let from: f64 = 0.0
+        while from < d {
+            let at = (run + from) % 16.0
+            let step = std.f64.min(d - from, (if at < 9.0 { 9.0 } else { 16.0 }) - at + 1e-6)
+            if at < 9.0 {
+                let k = from / d
+                let j = std.f64.min(1.0, (from + step) / d)
+                t.line(
+                    (was.0 + (now.0 - was.0) * k) * s, (was.1 + (now.1 - was.1) * k) * s, (was.0 + (now.0 - was.0) * j) * s, (was.1 + (now.1 - was.1) * j) * s,
+                    wide * s, c
+                )
+            }
+            from += step
+        }
+        run += d; was = now
+    }
+}
+priv fn Game.health_bar(g: Game, mut t: Paint, q: Shown) {
+    if q.at is .Resource(_) { return }
+    let .Some(e) = thing(g.w, q.id) else { return }
+    let bld = e.kind == 1
+    let hp: f64 = 0.0
+    let max: f64 = 1.0
+    let hit: Option<f64> = .None
+    let wall = false
+    let prog: f64 = 1.0
+    if bld {
+        let b = g.w.blds[e.k]
+        if b.type_id == .Farm { return }
+        hp = b.hp
+        max = b.max
+        hit = b.last_hit
+        wall = tyrants.sim.bld_wall(b.type_id)
+        if !b.done { prog = b.prog }
+    } else {
+        let u = g.w.units[e.k]; hp = u.hp; max = u.max; hit = u.last_hit
+    }
+    let chosen = g.hover == q.id || g.sel.contains(q.id); if !chosen && (wall || hp >= max || g.w.tick.to_f64() - (hit ?? -999.0) >= 80.0) { return }
+    let at = screen_at(g.v.cam, q.x, q.y + q.h + (if bld { 0.5 } else { 0.22 }), q.z)
+    let k = std.f64.clamp(std.f64.sqrt(g.v.cam.zoom), 0.55, 1.6)
+    let w = std.f64.round(k * (if bld { 26.0 + q.r * 22.0 } else { std.f64.max(24.0, q.r * 50.0) }))
+    let x = std.f64.round(at.0 - w / 2.0)
+    let y = std.f64.round(at.1)
+    let c = if g.is_show && e.owner != 0 {
+        readable(g.w.players[e.owner.to_u64()].color)
+    } else if e.owner == g.me {
+        "#43d648"
+    } else if e.owner != 0 && g.w.foe(g.me, e.owner) {
+        "#ff5e48"
+    } else {
+        "#f0cf4c"
+    }
+    t.bar(x - 1.0, y - 1.0, w + 2.0, 6.0, SOOT)
+    t.bar(x, y, w, 4.0, Rgba { r: 107, g: 18, b: 10, a: 255 })
+    t.bar(x, y, std.f64.ceil(w * std.f64.max(0.0, hp / max)), 4.0, parse_hex_rgba(c))
+    if prog < 1.0 { t.bar(x, y + 5.0, std.f64.ceil(w * prog), 2.0, Rgba { r: 232, g: 226, b: 210, a: 255 }) }
+}

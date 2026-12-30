@@ -1,0 +1,398 @@
+/// Wire protocol: room codes, hash-lock proofs, gzip squeeze, field checks, relay & match messages, and battle setup.
+namespace tyrants.net
+
+pub const CODE_LETTERS: str = "fhjklmqrwxy2346789"; pub const PROOF_STEPS: u64 = 1000u64; pub const PROOF_MISSED: u64 = 50u64; pub const SQUEEZE_MAX_OUT: u64 = 33_554_432u64
+pub const OUR_LAND: u64 = 5u64; pub const OLD_LAND: u64 = 4u64; pub const RELAY_PATH: str = "/play"; pub const BEAT: u64 = 4000u64
+pub const LEFT: u16 = 4000u16; pub const SIGN: str = "{\"b\":1}"; pub const SEATS: i64 = 6i64; pub const TURN: i64 = 4i64
+pub const CHUNK: u64 = 2600u64; pub const LONG_TURN: i64 = 1_000_000_000i64
+
+// -- Room codes, SHA-256 hash-lock proof chain, and gzip+base64 squeeze
+priv fn is_alnum_lo(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) }
+pub fn is_code(s: str) -> bool { s.len() == 5u64 && for i in 0u64..5u64 { if !is_alnum_lo(s.byte(i)) { break false } } else { true } }
+pub fn show_code(code: str) -> str { std.text.upper(code) }
+pub fn code_from_bytes(bytes: [u8]) -> str requires bytes.len() >= 5u64 {
+    let o: str = ""; for i in 0u64..5u64 { let ch = CODE_LETTERS.byte(bytes[i].to_u64() % CODE_LETTERS.len()); if ch < 128u8 { std.text.push_byte(mut o, ch) } }; o
+}
+pub fn new_code() -> str needs { std.sys.Random } fails { std.os.Errno } { code_from_bytes(std.sys.Random.bytes(5u64)?.view_of()) }
+pub fn read_code(typed: str) -> Option<str> {
+    let raw: str = ""; let found = false; let i = 0u64; let n = typed.len()
+    while i + 6u64 <= n {
+        let b = typed.byte(i)
+        if (b == 63u8 || b == 38u8) && typed[i + 1u64..i + 6u64] == "join=" {
+            let s = i + 6u64; let e = s
+            while e < n {
+                let d = std.text.decode_char(typed, e); let c = d.c
+                if c == 38u32 || c == 35u32 || (c >= 0x09u32 && c <= 0x0Du32) || c == 0x20u32 || c == 0xA0u32 || c == 0x1680u32
+                    || (c >= 0x2000u32 && c <= 0x200Au32) || c == 0x2028u32 || c == 0x2029u32 || c == 0x202Fu32 || c == 0x205Fu32 || c == 0x3000u32 || c == 0xFEFFu32 { break }
+                e += d.len
+            }
+            raw = typed[s..e].clone(); found = true; break
+        }
+        i += 1u64
+    }
+    if !found { if typed.contains("/") || typed.contains("?") { return .None }; raw = typed.clone() }
+    let lo = std.text.lower(raw); let out: str = ""; let k = 0u64
+    while k < lo.len() {
+        let b = lo.byte(k)
+        if b == 37u8 && k + 2u64 < lo.len() && lo.byte(k + 1u64) == 50u8 && lo.byte(k + 2u64) == 48u8 { k += 3u64; continue }
+        if is_alnum_lo(b) { let m = match b { 98u8 => 56u8, 103u8 => 54u8, 105u8 => 108u8, 110u8 => 109u8, 111u8 => 113u8, 115u8 => 102u8, 122u8 => 50u8, 48u8 => 113u8, 49u8 => 108u8, _ => b }; if m < 128u8 { std.text.push_byte(mut out, m) } }
+        k += 1u64
+    }
+    if is_code(out) { .Some(out) } else { .None }
+}
+
+pub fn sha256_hex(text: str) -> str { let b = std.bytes.Bytes.new(); b.push_str(text); std.enc.hex_str_in(std.crypto.sha256(b.view_of()), std.enc.Case.Lower) }
+priv fn scramble(s: str) -> str { sha256_hex(s)[0u64..32u64].clone() }
+pub fn tag_of(key: str) -> str { sha256_hex("tag $key")[0u64..14u64].clone() }
+pub fn locks_of(key: str) -> Vec<str> {
+    let all: Vec<str> = Vec.with_capacity(PROOF_STEPS); all.push(scramble(key))
+    while all.len() < PROOF_STEPS { all.push(scramble(all[all.len() - 1u64])) }; all
+}
+pub fn opens(shown: str, lock: str) -> bool { let s = shown.clone(); for _i in 0u64..PROOF_MISSED { s = scramble(s); if s == lock { return true } }; false }
+pub fn squeeze(text: str) -> str { let b = std.bytes.Bytes.new(); b.push_str(text); std.enc.base64_str(std.compress.gzip.compress(b.view_of()).view_of(), std.enc.Base64.Standard) }
+pub fn unsqueeze(b64: str) -> str fails { std.Malformed, std.compress.gzip.Error } {
+    let raw = std.bytes.Bytes.new(); raw.push_str(b64)
+    std.text.from_utf8(std.compress.gzip.decompress(std.enc.base64_decode_vec(raw.view_of(), std.enc.Base64.Standard)?.view_of(), SQUEEZE_MAX_OUT)?)?
+}
+priv fn try_unsqueeze(b64: str) -> Option<str> { try unsqueeze(b64) }
+
+// -- Untrusted JSON helpers & land field rules
+@derive(Copy, Eq, Show)
+pub struct Field { pub size: Option<i64>, pub land: Option<u64> }
+pub fn is_known_land_str(s: str) -> bool { s == "2" || s == "3" || s == "4" || s == "5" }
+pub fn is_speed_f64(v: f64) -> bool { v == 1.0 || v == 1.5 || v == 2.0 || v == 3.0 }
+
+priv fn parse_json_val(raw: str) -> Option<std.json.Value> { try std.json.Value.parse(raw) }
+priv fn j_f64(v: view std.json.Value) -> Option<f64> { match v { .Number { value } => try std.num.parse_f64(value.text), _ => .None } }
+priv fn j_int(v: view std.json.Value) -> Option<i64> {
+    let x = j_f64(v)?; if std.f64.is_finite(x) && std.f64.trunc(x) == x && x >= -9_007_199_254_740_991.0 && x <= 9_007_199_254_740_991.0 { .Some(x.to_i64()) } else { .None }
+}
+priv fn j_whole(v: view std.json.Value, a: i64, b: i64) -> Option<i64> { let n = j_int(v)?; if n >= a && n <= b { .Some(n) } else { .None } }
+priv fn j_field_whole(obj: view std.json.Value, key: str, a: i64, b: i64, def: i64) -> i64 { match obj.get_view(key) { .Some(v) => j_whole(v, a, b) ?? def, .None => def } }
+priv fn j_to_f64_opt(v: view std.json.Value) -> Option<f64> {
+    match v {
+        .Null => .Some(0.0), .Bool { value } => .Some(if value { 1.0 } else { 0.0 }), .Number { value } => try std.num.parse_f64(value.text)
+        .Str { value } => { let t = std.text.trim_view(value); if t.len() == 0u64 { .Some(0.0) } else { try std.num.parse_f64(t.to_owned()) } }
+        .List { items } => if items.len() == 0u64 { .Some(0.0) } else if items.len() == 1u64 { j_to_f64_opt(items.get(0u64)) } else { .None }
+        .Object { .. } => .None
+    }
+}
+priv fn j_to_f64(v: view std.json.Value) -> f64 { match j_to_f64_opt(v) { .Some(x) => if std.f64.is_finite(x) { x } else { 0.0 }, .None => 0.0 } }
+@overflow(wrap)
+priv fn js_to_i32(x: f64) -> i32 {
+    if !std.f64.is_finite(x) || x == 0.0 { return 0i32 }
+    let t = std.f64.trunc(x); let r = t - std.f64.floor(t / 4_294_967_296.0) * 4_294_967_296.0
+    (if r >= 2_147_483_648.0 { r - 4_294_967_296.0 } else { r }).to_i64().to_i32()
+}
+priv fn j_truthy(v: view std.json.Value) -> bool {
+    match v {
+        .Null => false, .Bool { value } => value, .Str { value } => value.len() > 0u64, .List { .. } | .Object { .. } => true
+        .Number { value } => match try std.num.parse_f64(value.text) { .Ok(x) => x != 0.0 && !std.f64.is_nan(x), .Err(_) => false }
+    }
+}
+priv fn j_field_truthy(obj: view std.json.Value, key: str) -> bool { match obj.get_view(key) { .Some(v) => j_truthy(v), .None => false } }
+priv fn j_js_str(v: view std.json.Value) -> str {
+    match v {
+        .Null => "null", .Bool { value } => if value { "true" } else { "false" }, .Str { value } => value.clone(), .Object { .. } => "[object Object]"
+        .Number { value } => match try std.num.parse_f64(value.text) { .Ok(x) => { let o: str = ""; tyrants.sim.push_js_f64(mut o, x); o }, .Err(_) => value.text.clone() }
+        .List { items } => { let o: str = ""; for i in 0u64..items.len() { if i > 0u64 { o.push(",") }; let e = items.get(i); if !(e is .Null) { o.push(j_js_str(e)) } }; o }
+    }
+}
+priv fn utf16_prefix(s: str, max_u: u64) -> str {
+    let o: str = ""; let u = 0u64; let i = 0u64
+    while i < s.len() && u < max_u { let d = std.text.decode_char(s, i); let c = if d.c <= 0xFFFFu32 { 1u64 } else { 2u64 }; if u + c > max_u { break }; std.text.push_scalar(mut o, d.c); u += c; i += d.len }; o
+}
+priv fn clean_text(s: str, max_u: u64 = 20u64) -> str {
+    let o: str = ""; let i = 0u64
+    while i < s.len() {
+        let d = std.text.decode_char(s, i); let c = d.c
+        if !(c <= 0x1Fu32 || (c >= 0x7Fu32 && c <= 0x9Fu32) || (c >= 0x200Bu32 && c <= 0x200Fu32) || (c >= 0x2028u32 && c <= 0x202Eu32) || (c >= 0x2060u32 && c <= 0x206Fu32) || c == 0xFEFFu32) { std.text.push_scalar(mut o, c) }
+        i += d.len
+    }
+    utf16_prefix(std.text.trim_view(o).to_owned(), max_u)
+}
+priv fn j_clean(obj: view std.json.Value, key: str, max_u: u64 = 20u64) -> str { match obj.get_view(key) { .Some(.Null) | .None => "", .Some(v) => clean_text(j_js_str(v), max_u) } }
+priv fn j_truthy_str(obj: view std.json.Value, key: str, max_u: u64 = 0u64) -> str {
+    match obj.get_view(key) { .Some(v) => if j_truthy(v) { let s = j_js_str(v); if max_u > 0u64 { utf16_prefix(s, max_u) } else { s } } else { "" }, .None => "" }
+}
+priv fn j_raw_str(obj: view std.json.Value, key: str) -> str { match obj.get_view(key) { .Some(.Str { value }) => value.clone(), _ => "" } }
+priv fn j_opt_str(obj: view std.json.Value, key: str, max_u: u64 = 200u64) -> Option<str> {
+    match obj.get_view(key) { .Some(.Str { value }) => if value.len() > 0u64 { .Some(utf16_prefix(value, max_u)) } else { .None }, _ => .None }
+}
+priv fn j_str_list(obj: view std.json.Value, key: str) -> Option<Vec<str>> {
+    match obj.get_view(key) { .Some(.List { items }) => { let o: Vec<str> = []; for i in 0u64..items.len() { if items.get(i) is .Str { value } { o.push(value.clone()) } }; .Some(o) }, _ => .None }
+}
+priv fn j_pair(v: view std.json.Value) -> Option<(f64, f64)> {
+    match v { .List { items } => .Some((if items.len() > 0u64 { j_to_f64(items.get(0u64)) } else { 0.0 }, if items.len() > 1u64 { j_to_f64(items.get(1u64)) } else { 0.0 })), _ => .None }
+}
+
+priv fn jw_k(mut o: str, k: str, first: bool) -> bool { if !first { o.push(",") }; tyrants.sim.push_json_str(mut o, k); o.push(":"); false }
+priv fn jw_s(mut o: str, k: str, v: str, first: bool = false) -> bool { let f = jw_k(mut o, k, first); tyrants.sim.push_json_str(mut o, v); f }
+priv fn jw_os(mut o: str, k: str, v: Option<str>, first: bool = false) -> bool { match v { .Some(s) => jw_s(mut o, k, s, first), .None => first } }
+priv fn jw_f(mut o: str, k: str, v: f64, first: bool = false) -> bool { let f = jw_k(mut o, k, first); tyrants.sim.push_js_f64(mut o, v); f }
+priv fn jw_sl(mut o: str, xs: [str]) { o.push("["); for i in 0u64..xs.len() { if i > 0u64 { o.push(",") }; tyrants.sim.push_json_str(mut o, xs[i]) }; o.push("]") }
+priv fn jw_il(mut o: str, xs: [i64]) { o.push("["); for i in 0u64..xs.len() { if i > 0u64 { o.push(",") }; std.text.push_i64(mut o, xs[i]) }; o.push("]") }
+priv fn jw_fl(mut o: str, xs: [f64]) { o.push("["); for i in 0u64..xs.len() { if i > 0u64 { o.push(",") }; tyrants.sim.push_js_f64(mut o, xs[i]) }; o.push("]") }
+priv fn jw_pair(mut o: str, k: str, p: (f64, f64)) { let _ = jw_k(mut o, k, false); o.push("["); tyrants.sim.push_js_f64(mut o, p.0); o.push(","); tyrants.sim.push_js_f64(mut o, p.1); o.push("]") }
+
+pub fn read_field_val(cfg: view std.json.Value) -> Field {
+    if !cfg.is_object() { return Field { size: .None, land: .None } }
+    let land: Option<u64> = match cfg.get_view("land") { .Some(v) => if is_known_land_str(j_js_str(v)) { match j_to_f64_opt(v) { .Some(x) => .Some(x.to_i64().to_u64()), .None => .None } } else { .None }, .None => .None }
+    Field { size: match cfg.get_view("size") { .Some(v) => j_whole(v, 40i64, 400i64), .None => .None }, land: land }
+}
+pub fn read_field(cfg_json: str) -> Field { match parse_json_val(cfg_json) { .Some(v) => read_field_val(v), .None => Field { size: .None, land: .None } } }
+pub fn strange_val(room: view std.json.Value) -> bool {
+    room.is_object() && ((room.get_view("map") is .Some(v) && tyrants.sim.MapId.from_str(j_js_str(v)) is .None)
+        || (room.get_view("size") is .Some(v) && tyrants.sim.MapSizeId.from_str(j_js_str(v)) is .None)
+        || (room.get_view("cfg") is .Some(cfg) && cfg.is_object() && cfg.get_view("land") is .Some(lv) && !is_known_land_str(j_js_str(lv))))
+}
+pub fn strange(room_json: str) -> bool { match parse_json_val(room_json) { .Some(v) => strange_val(v), .None => false } }
+
+// -- Relay wire protocol (`relay.ts`)
+@derive(Copy, Eq, Hash, Show)
+pub enum RoomNow { Open, Full, Begun }
+pub fn RoomNow.as_str(n: RoomNow) -> str { match n { .Open => "open", .Full => "full", .Begun => "begun" } }
+@derive(Copy, Eq, Hash, Show)
+pub enum Refusal { Missing, Over, Away, Full, Begun, Crowded, Busy, Many, Site, Stopping, Today, Idle }
+pub fn Refusal.as_str(r: Refusal) -> str { match r { .Missing => "missing", .Over => "over", .Away => "away", .Full => "full", .Begun => "begun", .Crowded => "crowded", .Busy => "busy", .Many => "many", .Site => "site", .Stopping => "stopping", .Today => "today", .Idle => "idle" } }
+pub fn Refusal.from_str(s: str) -> Option<Refusal> { match s { "missing" => .Some(.Missing), "over" => .Some(.Over), "away" => .Some(.Away), "full" => .Some(.Full), "begun" => .Some(.Begun), "crowded" => .Some(.Crowded), "busy" => .Some(.Busy), "many" => .Some(.Many), "site" => .Some(.Site), "stopping" => .Some(.Stopping), "today" => .Some(.Today), "idle" => .Some(.Idle), _ => .None } }
+@derive(Copy, Eq, Hash, Show)
+pub enum RoomStatus { Open, Refused(Refusal) }
+pub fn RoomStatus.from_str(s: str) -> Option<RoomStatus> { if s == "open" { .Some(.Open) } else { match Refusal.from_str(s) { .Some(r) => .Some(.Refused(r)), .None => .None } } }
+
+@derive(Eq, Show)
+pub struct Ad { pub host: str, pub map: str, pub n: i32, pub now: RoomNow, pub run: bool }
+@derive(Eq, Show)
+pub struct OpenRoom { pub code: str, pub host: str, pub map: str, pub n: i32, pub now: RoomNow, pub run: bool }
+@derive(Eq, Show)
+pub enum Arrival { List, Open, Ask { code: str }, Join { code: str, back: bool, watch: bool, was: Option<str>, pass: Option<str> } }
+@derive(Eq, Show)
+pub enum ToRelay { Come(Arrival), Data { d_json: str, to: Option<Vec<str>> }, SetAd { ad: Option<Ad> } }
+@derive(Eq, Show)
+pub enum RoomsField { Absent, Null, List(Vec<OpenRoom>) }
+@derive(Eq, Show)
+pub struct FromRelay { pub i: Option<str>, pub k: Option<str>, pub c: Option<str>, pub s: Option<str>, pub u: Option<Vec<str>>, pub p: Option<Vec<str>>, pub w: Option<Vec<str>>, pub f: Option<str>, pub d_json: Option<str>, pub rooms: RoomsField, pub is_status: Option<RoomStatus>, pub no: Option<Refusal>, pub b: bool }
+pub fn FromRelay.empty() -> FromRelay { FromRelay { i: .None, k: .None, c: .None, s: .None, u: .None, p: .None, w: .None, f: .None, d_json: .None, rooms: .Absent, is_status: .None, no: .None, b: false } }
+@derive(Eq, Show)
+pub enum RelayAddress { List, Open, Room { code: str } }
+
+pub fn address_for(a: Arrival) -> str { match a { .List => "$RELAY_PATH?list", .Open => "$RELAY_PATH?open", .Ask { code } | .Join { code, .. } => "$RELAY_PATH?room=$code" } }
+pub fn read_address(search: str) -> Option<RelayAddress> {
+    let q: view str = if search.starts_with("?") { search[1u64..search.len()] } else { search[0u64..search.len()] }
+    if q == "list" { .Some(.List) } else if q == "open" { .Some(.Open) }
+    else if q.starts_with("room=") { let c = q[5u64..q.len()].clone(); if is_code(c) { .Some(.Room { code: c }) } else { .None } } else { .None }
+}
+pub fn read_ad_val(v: view std.json.Value) -> Option<Ad> {
+    if !v.is_object() { return .None }
+    .Some(Ad { host: j_truthy_str(v, "host", 24u64), map: j_truthy_str(v, "map", 16u64), n: match v.get_view("n") { .Some(nv) => js_to_i32(j_to_f64(nv)), .None => 0i32 }, now: match j_raw_str(v, "now") { "full" => .Full, "begun" => .Begun, _ => .Open }, run: match v.get_view("run") { .Some(.Bool { value }) => value, _ => false } })
+}
+pub fn read_to_relay(raw: str) -> Option<ToRelay> {
+    let m = parse_json_val(raw)?; if !m.is_object() { return .None }
+    if m.get_view("d") is .Some(dv) {
+        let to: Option<Vec<str>> = match j_str_list(m, "to") { .Some(xs) => { if xs.len() > 40u64 { xs.truncate(40u64) }; .Some(xs) }, .None => .None }
+        return .Some(.Data { d_json: std.json.Value.encode(dv), to: to })
+    }
+    if m.get_view("ad") is .Some(av) { return .Some(.SetAd { ad: read_ad_val(av) }) }
+    if j_field_truthy(m, "list") { return .Some(.Come(.List)) }; if j_field_truthy(m, "open") { return .Some(.Come(.Open)) }
+    if m.get_view("ask") is .Some(av) { let c = j_js_str(av); return if is_code(c) { .Some(.Come(.Ask { code: c })) } else { .None } }
+    let code = j_js_str(m.get_view("join")?); if !is_code(code) { return .None }
+    .Some(.Come(.Join { code: code, back: j_field_truthy(m, "back"), watch: j_field_truthy(m, "watch"), was: j_opt_str(m, "was"), pass: j_opt_str(m, "pass") }))
+}
+pub fn read_from_relay(raw: str) -> Option<FromRelay> {
+    let m = parse_json_val(raw)?; if !m.is_object() { return .None }; let o = FromRelay.empty()
+    o.i = j_opt_str(m, "i"); o.k = j_opt_str(m, "k"); o.c = j_opt_str(m, "c"); o.s = j_opt_str(m, "s")
+    o.u = j_str_list(m, "u"); o.p = j_str_list(m, "p"); o.w = j_str_list(m, "w"); o.f = j_opt_str(m, "f")
+    if m.get_view("d") is .Some(v) { o.d_json = .Some(std.json.Value.encode(v)) }
+    match m.get_view("rooms") {
+        .Some(.Null) => o.rooms = .Null
+        .Some(.List { items }) => {
+            let list: Vec<OpenRoom> = []
+            for idx in 0u64..items.len() { let el = items.get(idx); if read_ad_val(el) is .Some(ad) && el.get_view("code") is .Some(cv) { let code = j_js_str(cv); if is_code(code) { list.push(OpenRoom { code: code, host: ad.host, map: ad.map, n: ad.n, now: ad.now, run: ad.run }) } } }
+            o.rooms = .List(list)
+        }
+        _ => {}
+    }
+    if m.get_view("is") is .Some(.Str { value }) { o.is_status = RoomStatus.from_str(value) }
+    if m.get_view("no") is .Some(.Str { value }) { o.no = Refusal.from_str(value) }
+    if m.get_view("b") is .Some(v) && j_int(v) == .Some(1i64) { o.b = true }; .Some(o)
+}
+priv fn push_ad(mut o: str, ad: Ad) { let _ = jw_s(mut o, "host", ad.host, true); let _ = jw_s(mut o, "map", ad.map); o.push(",\"n\":${ad.n}"); let _ = jw_s(mut o, "now", RoomNow.as_str(ad.now)); if ad.run { o.push(",\"run\":true") } }
+pub fn encode_arrival(a: Arrival) -> str {
+    let o: str = "{"
+    match a {
+        .List => o.push("\"list\":1"), .Open => o.push("\"open\":1"), .Ask { code } => { let _ = jw_s(mut o, "ask", code, true) }
+        .Join { code, back, watch, was, pass } => { let _ = jw_s(mut o, "join", code, true); if back { o.push(",\"back\":true") }; if watch { o.push(",\"watch\":true") }; let _ = jw_os(mut o, "was", was); let _ = jw_os(mut o, "pass", pass) }
+    }
+    o.push("}"); o
+}
+pub fn encode_to_relay(m: ToRelay) -> str {
+    match m {
+        .Come(a) => encode_arrival(a)
+        .Data { d_json, to } => { let o: str = "{\"d\":$d_json"; if to is .Some(xs) { o.push(",\"to\":"); jw_sl(mut o, xs.view_of()) }; o.push("}"); o }
+        .SetAd { ad } => match ad { .Some(a) => { let o: str = "{\"ad\":{"; push_ad(mut o, a); o.push("}}"); o }, .None => "{\"ad\":null}" }
+    }
+}
+priv fn jw_osl(mut o: str, k: str, val: Option<Vec<str>>, first: bool) -> bool { match val { .Some(xs) => { let f = jw_k(mut o, k, first); jw_sl(mut o, xs.view_of()); f }, .None => first } }
+pub fn encode_from_relay(m: FromRelay) -> str {
+    let o: str = "{"; let f = jw_os(mut o, "i", m.i, true); f = jw_os(mut o, "k", m.k, f); f = jw_os(mut o, "c", m.c, f); f = jw_os(mut o, "s", m.s, f)
+    f = jw_osl(mut o, "u", m.u, f); f = jw_osl(mut o, "p", m.p, f); f = jw_osl(mut o, "w", m.w, f); f = jw_os(mut o, "f", m.f, f)
+    if m.d_json is .Some(d) { f = jw_k(mut o, "d", f); o.push(d) }
+    match m.rooms {
+        .Absent => {}, .Null => { f = jw_k(mut o, "rooms", f); o.push("null") }
+        .List(xs) => {
+            f = jw_k(mut o, "rooms", f); o.push("[")
+            for idx in 0u64..xs.len() { if idx > 0u64 { o.push(",") }; let r = xs[idx]; o.push("{"); let _ = jw_s(mut o, "code", r.code, true); o.push(","); push_ad(mut o, Ad { host: r.host.clone(), map: r.map.clone(), n: r.n, now: r.now, run: r.run }); o.push("}") }
+            o.push("]")
+        }
+    }
+    if m.is_status is .Some(st) { f = jw_s(mut o, "is", match st { .Open => "open", .Refused(r) => Refusal.as_str(r) }, f) }
+    if m.no is .Some(r) { f = jw_s(mut o, "no", Refusal.as_str(r), f) }; if m.b { let _ = jw_k(mut o, "b", f); o.push("1") }; o.push("}"); o
+}
+
+// -- Match wire messages (`match.ts`) & battle setup (`setup.ts`)
+@derive(Copy, Eq, Hash, Show)
+pub enum SeatKind { Human, Cpu }
+@derive(Eq, Show)
+pub struct Seat { pub k: SeatKind, pub p: Option<str>, pub g: Option<str>, pub x: Option<str>, pub n: Option<str>, pub f: tyrants.sim.FactionId, pub m: i64, pub d: Option<tyrants.sim.DifficultyId>, pub r: bool, pub v: Option<i64>, pub ai: bool, pub told: bool }
+@derive(Eq, Show)
+pub struct Viewer { pub p: str, pub n: str }
+@derive(Copy, Eq, Show)
+pub struct RoomOptions { pub map: tyrants.sim.MapId, pub size: tyrants.sim.MapSizeId, pub seed: i64, pub start: tyrants.sim.StartId, pub speed: f64 }
+@derive(Eq, Show)
+pub struct Lobby { pub e: i64, pub h: str, pub map: tyrants.sim.MapId, pub size: tyrants.sim.MapSizeId, pub seed: i64, pub start: tyrants.sim.StartId, pub speed: f64, pub seats: Vec<Seat>, pub out: Vec<str>, pub cfg_json: Option<str>, pub n: i64, pub q: Vec<f64>, pub w: Vec<Viewer>, pub s: Option<(f64, f64)> }
+@derive(Eq, Show)
+pub struct HeardLobby { pub lob: Lobby, pub begun: bool, pub field: Field, pub strange: bool, pub has_w: bool }
+@derive(Eq, Show)
+pub struct SentOrder { pub q: i64, pub op: str, pub raw_json: str }
+@derive(Eq, Show)
+pub struct TurnOrder { pub player: i64, pub q: i64, pub op: str, pub raw_json: str }
+@derive(Eq, Show)
+pub struct Turn { pub n: i64, pub k: i64, pub s: f64, pub c: Vec<TurnOrder> }
+@derive(Eq, Show)
+pub struct Hello { pub n: str, pub g: str, pub x: str, pub f: str, pub m: i64, pub r: bool, pub v: i64 }
+@derive(Eq, Show)
+pub enum Message {
+    Lob(Lobby), HeardLob(HeardLobby), Hi(Hello), T(Turn), Bye, N { a: i64, b: i64 }, L { c_json: Vec<str> }, C { c: Vec<SentOrder> }
+    A { at: i64, top: i64, h: Option<(f64, f64)> }, Sn { n: f64, miss: Option<Vec<i64>> }
+    S { n: i64, to: Vec<i64>, i: i64, z: i64, d: str }, W { n: str, at: Option<i64> }, V { n: i64, i: i64, z: i64, d: str }
+}
+
+priv fn parse_speed(m: view std.json.Value, k: str) -> f64 { match m.get_view(k) { .Some(v) => match j_f64(v) { .Some(x) => if is_speed_f64(x) { x } else { 1.5 }, .None => 1.5 }, .None => 1.5 } }
+priv fn read_piece(m: view std.json.Value) -> Option<(i64, i64, i64, str)> {
+    let (n, i, z) = (j_int(m.get_view("n")?)?, j_int(m.get_view("i")?)?, j_int(m.get_view("z")?)?)
+    if z <= 0i64 || z >= 400i64 || i < 0i64 || i >= z { return .None }
+    match m.get_view("d")? { .Str { value } => .Some((n, i, z, value.clone())), _ => .None }
+}
+pub fn read_turn_val(v: view std.json.Value) -> Option<Turn> {
+    if !v.is_object() { return .None }; let n = j_int(v.get_view("n")?)?; let c: Vec<TurnOrder> = []
+    match v.get_view("c")? {
+        .List { items } => for idx in 0u64..items.len() { let el = items.get(idx); if el is .List { items: xs } && xs.len() >= 3u64 && j_int(xs.get(0u64)) is .Some(pl) && xs.get(2u64) is .Str { value: op } { c.push(TurnOrder { player: pl, q: j_int(xs.get(1u64)) ?? 0i64, op: op.clone(), raw_json: std.json.Value.encode(el) }) } }
+        _ => return .None
+    }
+    .Some(Turn { n: n, k: match v.get_view("k") { .Some(kv) => if j_int(kv) == .Some(0i64) { 0i64 } else { TURN }, .None => TURN }, s: parse_speed(v, "s"), c: c })
+}
+pub fn read_turn(raw: str) -> Option<Turn> { read_turn_val(parse_json_val(raw)?) }
+
+priv fn read_lobby_val(m: view std.json.Value) -> Option<HeardLobby> {
+    let seats: Vec<Seat> = []
+    match m.get_view("seats")? {
+        .List { items } => {
+            if items.len() > SEATS.to_u64() { return .None }
+            for i in 0u64..items.len() {
+                let s = items.get(i); if !s.is_object() { return .None }
+                seats.push(Seat { k: if j_raw_str(s, "k") == "c" { .Cpu } else { .Human }, p: .Some(j_truthy_str(s, "p")), g: .Some(j_truthy_str(s, "g")), x: .Some(j_truthy_str(s, "x", 64u64)), n: .Some(j_clean(s, "n")), f: tyrants.sim.FactionId.from_str(j_raw_str(s, "f")) ?? .Iron, m: j_field_whole(s, "m", 1i64, SEATS, 1i64), d: .Some(tyrants.sim.DifficultyId.from_str(j_raw_str(s, "d")) ?? .Easy), r: j_field_truthy(s, "r"), v: .Some(j_field_whole(s, "v", 1i64, 999i64, OLD_LAND.to_i64())), ai: j_field_truthy(s, "ai"), told: false })
+            }
+        }
+        _ => return .None
+    }
+    let e = j_int(m.get_view("e")?)?; let out: Vec<str> = []; let q: Vec<f64> = []; let w: Vec<Viewer> = []; let has_w = false
+    if m.get_view("out") is .Some(.List { items }) { for i in 0u64..(if items.len() < 40u64 { items.len() } else { 40u64 }) { out.push(j_js_str(items.get(i))) } }
+    if m.get_view("q") is .Some(.List { items }) { for i in 0u64..items.len() { q.push(j_to_f64(items.get(i))) } }
+    if m.get_view("w") is .Some(.List { items }) { has_w = true; for i in 0u64..(if items.len() < 12u64 { items.len() } else { 12u64 }) { let el = items.get(i); if el.is_object() { w.push(Viewer { p: j_truthy_str(el, "p", 64u64), n: j_clean(el, "n") }) } } }
+    .Some(HeardLobby {
+        lob: Lobby { e: e, h: match m.get_view("h") { .Some(hv) => j_js_str(hv), .None => "undefined" }, map: tyrants.sim.MapId.from_str(j_raw_str(m, "map")) ?? .Plains, size: tyrants.sim.MapSizeId.from_str(j_raw_str(m, "size")) ?? .Small, seed: j_field_whole(m, "seed", 1i64, 99_999i64, 7i64), start: tyrants.sim.StartId.from_str(j_raw_str(m, "start")) ?? .Standard, speed: parse_speed(m, "speed"), seats: seats, out: out, cfg_json: .None, n: j_field_whole(m, "n", 0i64, LONG_TURN, 0i64), q: q, w: w, s: match m.get_view("s") { .Some(sv) => j_pair(sv), .None => .None } }
+        begun: j_field_truthy(m, "cfg"), field: match m.get_view("cfg") { .Some(cv) => read_field_val(cv), .None => Field { size: .None, land: .None } }, strange: strange_val(m), has_w: has_w
+    })
+}
+
+pub fn read_message(raw: str) -> Option<Message> {
+    let m = parse_json_val(raw)?; if !m.is_object() { return .None }
+    match j_raw_str(m, "t") {
+        "lob" => .Some(.HeardLob(read_lobby_val(m)?)), "bye" => .Some(.Bye), "T" => .Some(.T(read_turn_val(m)?))
+        "hi" => .Some(.Hi(Hello { n: j_clean(m, "n"), g: j_truthy_str(m, "g", 32u64), x: j_truthy_str(m, "x", 64u64), f: j_raw_str(m, "f"), m: j_field_whole(m, "m", 1i64, SEATS, 0i64), r: j_field_truthy(m, "r"), v: j_field_whole(m, "v", 1i64, 999i64, OLD_LAND.to_i64()) }))
+        "N" => .Some(.N { a: j_field_whole(m, "a", 0i64, LONG_TURN, 0i64), b: j_field_whole(m, "b", 0i64, LONG_TURN, 0i64) })
+        "L" => match m.get_view("c")? { .List { items } => { let xs: Vec<str> = []; for i in 0u64..items.len() { xs.push(std.json.Value.encode(items.get(i))) }; .Some(.L { c_json: xs }) }, _ => .None }
+        "C" => match m.get_view("c")? {
+            .List { items } => { let xs: Vec<SentOrder> = []; for i in 0u64..items.len() { let el = items.get(i); if el is .List { items: a } && a.len() >= 2u64 && j_int(a.get(0u64)) is .Some(q) && a.get(1u64) is .Str { value: op } { xs.push(SentOrder { q: q, op: op.clone(), raw_json: std.json.Value.encode(el) }) } }; .Some(.C { c: xs }) }
+            _ => .None
+        }
+        "A" => .Some(.A { at: j_field_whole(m, "at", 0i64, LONG_TURN, 0i64), top: j_field_whole(m, "top", 0i64, LONG_TURN, 0i64), h: match m.get_view("h") { .Some(hv) => j_pair(hv), .None => .None } })
+        "SN" => .Some(.Sn { n: match m.get_view("n") { .Some(nv) => j_to_f64(nv), .None => 0.0 }, miss: match m.get_view("miss") { .Some(.List { items }) => { let xs: Vec<i64> = []; for i in 0u64..items.len() { if xs.len() >= 60u64 { break }; if j_int(items.get(i)) is .Some(x) { xs.push(x) } }; .Some(xs) }, _ => .None } })
+        "S" => { let (n, i, z, d) = read_piece(m)?; let to: Vec<i64> = []; match m.get_view("to")? { .List { items } => for idx in 0u64..items.len() { if j_int(items.get(idx)) is .Some(x) { to.push(x) } }, _ => return .None }; .Some(.S { n: n, to: to, i: i, z: z, d: d }) }
+        "W" => .Some(.W { n: j_clean(m, "n"), at: match m.get_view("at") { .Some(av) => match j_int(av) { .Some(x) => .Some(if x < -1i64 { -1i64 } else { x }), .None => .None }, .None => .None } })
+        "V" => { let (n, i, z, d) = read_piece(m)?; .Some(.V { n: n, i: i, z: z, d: d }) }
+        _ => .None
+    }
+}
+
+priv fn push_seat_json(mut o: str, s: Seat) {
+    o.push("{\"k\":\"${match s.k { .Human => "h", .Cpu => "c" }}\"")
+    let _ = jw_os(mut o, "p", s.p); let _ = jw_os(mut o, "g", s.g); let _ = jw_os(mut o, "x", s.x); let _ = jw_os(mut o, "n", s.n)
+    let _ = jw_s(mut o, "f", tyrants.sim.FactionId.as_str(s.f)); o.push(",\"m\":${s.m}")
+    if s.d is .Some(diff) { let _ = jw_s(mut o, "d", tyrants.sim.DifficultyId.as_str(diff)) }
+    o.push(",\"r\":${if s.r { "true" } else { "false" }}"); if s.v is .Some(ver) { o.push(",\"v\":$ver") }
+    if s.ai { o.push(",\"ai\":true") }; if s.told { o.push(",\"told\":1") }; o.push("}")
+}
+pub fn encode_turn(t: Turn) -> str {
+    let o: str = "{\"t\":\"T\",\"n\":${t.n},\"k\":${t.k}"; let _ = jw_f(mut o, "s", t.s); o.push(",\"c\":[")
+    for i in 0u64..t.c.len() { if i > 0u64 { o.push(",") }; o.push(t.c[i].raw_json) }; o.push("]}"); o
+}
+pub fn encode_message(m: Message) -> str {
+    match m {
+        .Lob(l) => {
+            let o: str = "{\"t\":\"lob\",\"e\":${l.e}"; let _ = jw_s(mut o, "h", l.h); let _ = jw_s(mut o, "map", tyrants.sim.MapId.as_str(l.map))
+            let _ = jw_s(mut o, "size", tyrants.sim.MapSizeId.as_str(l.size)); o.push(",\"seed\":${l.seed}"); let _ = jw_s(mut o, "start", tyrants.sim.StartId.as_str(l.start)); let _ = jw_f(mut o, "speed", l.speed)
+            o.push(",\"seats\":["); for i in 0u64..l.seats.len() { if i > 0u64 { o.push(",") }; push_seat_json(mut o, l.seats[i]) }
+            o.push("],\"out\":"); jw_sl(mut o, l.out.view_of()); o.push(",\"cfg\":"); o.push(l.cfg_json ?? "null"); o.push(",\"n\":${l.n},\"q\":"); jw_fl(mut o, l.q.view_of()); o.push(",\"w\":[")
+            for i in 0u64..l.w.len() { if i > 0u64 { o.push(",") }; o.push("{"); let _ = jw_s(mut o, "p", l.w[i].p, true); let _ = jw_s(mut o, "n", l.w[i].n); o.push("}") }
+            o.push("]"); if l.s is .Some(pair) { jw_pair(mut o, "s", pair) }; o.push("}"); o
+        }
+        .HeardLob(_) => "{}", .Bye => "{\"t\":\"bye\"}", .T(t) => encode_turn(t), .N { a, b } => "{\"t\":\"N\",\"a\":$a,\"b\":$b}"
+        .Hi(h) => { let o: str = "{\"t\":\"hi\""; let _ = jw_s(mut o, "n", h.n); let _ = jw_s(mut o, "g", h.g); let _ = jw_s(mut o, "x", h.x); let _ = jw_s(mut o, "f", h.f); o.push(",\"m\":${h.m},\"r\":${if h.r { "true" } else { "false" }},\"v\":${h.v}}"); o }
+        .L { c_json } => { let o: str = "{\"t\":\"L\",\"c\":["; for i in 0u64..c_json.len() { if i > 0u64 { o.push(",") }; o.push(c_json[i]) }; o.push("]}"); o }
+        .C { c } => { let o: str = "{\"t\":\"C\",\"c\":["; for i in 0u64..c.len() { if i > 0u64 { o.push(",") }; o.push(c[i].raw_json) }; o.push("]}"); o }
+        .A { at, top, h } => { let o: str = "{\"t\":\"A\",\"at\":$at,\"top\":$top"; if h is .Some(p) { jw_pair(mut o, "h", p) }; o.push("}"); o }
+        .Sn { n, miss } => { let o: str = "{\"t\":\"SN\""; let _ = jw_f(mut o, "n", n); o.push(",\"miss\":"); match miss { .Some(xs) => jw_il(mut o, xs.view_of()), .None => o.push("null") }; o.push("}"); o }
+        .S { n, to, i, z, d } => { let o: str = "{\"t\":\"S\",\"n\":$n,\"to\":"; jw_il(mut o, to.view_of()); o.push(",\"i\":$i,\"z\":$z"); let _ = jw_s(mut o, "d", d); o.push("}"); o }
+        .W { n, at } => { let o: str = "{\"t\":\"W\""; let _ = jw_s(mut o, "n", n); o.push(",\"at\":${match at { .Some(a) => "$a", .None => "null" }}}"); o }
+        .V { n, i, z, d } => { let o: str = "{\"t\":\"V\",\"n\":$n,\"i\":$i,\"z\":$z"; let _ = jw_s(mut o, "d", d); o.push("}"); o }
+    }
+}
+
+pub fn behind_seat(size: tyrants.sim.MapSizeId, seats: [Seat]) -> Option<Seat> {
+    let needed = tyrants.sim.land_for(size, seats.len().to_i32() - 1i32).1.to_i64()
+    for i in 0u64..seats.len() { if seats[i].k == .Human && (seats[i].v ?? OLD_LAND.to_i64()) < needed { return .Some(seats[i].clone()) } }; .None
+}
+pub fn setup_of(room: RoomOptions, seats: [Seat], size_ov: Option<i32> = .None, land_ov: Option<Option<u8>> = .None) -> tyrants.sim.BattleConfig {
+    let nl = tyrants.sim.land_for(room.size, seats.len().to_i32() - 1i32); let facs: Vec<tyrants.sim.FactionId> = []
+    for i in 0u64..seats.len() { facs.push(seats[i].f) }
+    let cols = tyrants.sim.battle_colors_all(facs); let players: Vec<tyrants.sim.SeatConfig> = []
+    for i in 0u64..seats.len() {
+        let s = seats[i]
+        players.push(tyrants.sim.SeatConfig { name: match s.k { .Cpu => tyrants.sim.leader_name(s.f), .Human => opt_str_or_empty(s.n) }, faction: s.f, color: cols[i].clone(), team: .Some(s.m.to_i32()), ai: match s.k { .Cpu => .Some(s.d ?? .Easy), .Human => .None } })
+    }
+    tyrants.sim.BattleConfig { map: room.map, size: size_ov ?? nl.0, land: match land_ov { .Some(ov) => ov, .None => .Some(nl.1) }, seed: room.seed.to_i32(), players: players, start: .Some(room.start), pop_cap: .Some(150i32), speed: .Some(room.speed) }
+}
+pub fn encode_battle_config(cfg: tyrants.sim.BattleConfig) -> str {
+    let o: str = "{"; let _ = jw_s(mut o, "map", tyrants.sim.MapId.as_str(cfg.map), true); o.push(",\"size\":${cfg.size}")
+    if cfg.land is .Some(lv) { o.push(",\"land\":$lv") }; o.push(",\"seed\":${cfg.seed}")
+    if cfg.start is .Some(st) { let _ = jw_s(mut o, "start", tyrants.sim.StartId.as_str(st)) }
+    if cfg.speed is .Some(sp) { let _ = jw_f(mut o, "speed", sp) }; if cfg.pop_cap is .Some(pc) { o.push(",\"popCap\":$pc") }; o.push(",\"players\":[")
+    for i in 0u64..cfg.players.len() {
+        if i > 0u64 { o.push(",") }; let p = cfg.players[i]; o.push("{"); let _ = jw_s(mut o, "name", p.name, true)
+        let _ = jw_s(mut o, "faction", tyrants.sim.FactionId.as_str(p.faction)); let _ = jw_s(mut o, "color", p.color)
+        if p.team is .Some(tm) { o.push(",\"team\":$tm") }
+        o.push(",\"ai\":"); match p.ai { .Some(d) => tyrants.sim.push_json_str(mut o, tyrants.sim.DifficultyId.as_str(d)), .None => o.push("null") }; o.push("}")
+    }
+    o.push("]}"); o
+}

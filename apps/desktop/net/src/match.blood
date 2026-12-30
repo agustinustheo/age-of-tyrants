@@ -1,0 +1,784 @@
+/// Lockstep match controller: room lobby, seat presence/migration, turn log, desync repair, live spectator sync, and tick driver.
+namespace tyrants.net
+
+pub const NEWER_MSG: str = "The host has a newer version of the game. Load this page again to"
+pub const FAR: i64 = 400i64
+priv const KEEP_TURNS: i64 = 4000i64
+priv const MAX_SUMS: u64 = 80u64
+priv const T_LOB: u64 = 0u64; priv const T_HI: u64 = 1u64; priv const T_PEND: u64 = 2u64; priv const T_NEED: u64 = 3u64
+priv const T_ACK: u64 = 4u64; priv const T_SNAP: u64 = 5u64; priv const T_PIECE: u64 = 6u64
+
+@derive(Eq, Show)
+pub struct Who { pub name: str, pub key: str, pub faction: tyrants.sim.FactionId, pub team: i64, pub ready: bool, pub watches: bool }
+@derive(Eq, Show)
+pub struct Parcel { pub n: i64, pub to: Vec<i64>, pub d: Vec<str> }
+@derive(Eq, Show)
+pub struct Incoming { pub n: i64, pub d: Vec<Option<str>>, pub got: i64 }
+@derive(Copy, Show)
+pub struct Progress { pub at: i64, pub top: i64, pub t: f64 }
+@derive(Copy, Show)
+pub struct GaveCopy { pub at: f64, pub n: i64 }
+@derive(Show)
+pub struct PackedCopy { pub n: i64, pub d: Vec<str>, pub at: f64 }
+@derive(Eq, Show)
+pub struct CopyRound { pub to: Vec<str>, pub i: u64, pub n: i64, pub d: Vec<str> }
+pub struct Service { pub wants: std.Set<str>, pub turns: Map<str, f64>, pub gave: Map<str, GaveCopy>, pub copy: Option<PackedCopy>, pub round: Option<CopyRound>, pub began: f64 }
+pub struct Lookout { pub early: bool, pub copy: Option<Incoming>, pub heard: f64, pub got: f64, pub asked: i64, pub what: Option<i64>, pub at: f64, pub gap: f64, pub alone: f64, pub sum: Option<(i64, u32)>, pub differs: bool }
+priv fn new_service() -> Service { Service { wants: std.Set.new(), turns: Map.new(), gave: Map.new(), copy: .None, round: .None, began: -1.0e9 } }
+priv fn new_lookout() -> Lookout { Lookout { early: false, copy: .None, heard: -1.0e9, got: -1.0e9, asked: 0i64, what: .None, at: -1.0e9, gap: 0.0, alone: 0.0, sum: .None, differs: false } }
+
+pub struct Match {
+    pub who: Who, pub tag: str, pub locks: Vec<str>, pub watches: bool, pub lookout: Lookout
+    pub host: bool, pub playing: bool, pub slot: i64, pub lob: Option<Lobby>, pub lob_cfg: Option<tyrants.sim.BattleConfig>
+    pub refused: Option<str>, pub outdated: bool, pub dead: bool, pub now: f64, pub last: Option<f64>, pub timers: [f64; 7]
+    pub q: i64, pub was: Option<str>, pub born: Option<f64>, pub seed: Option<i64>, pub stale: Option<i64>
+    pub lost: f64, pub since: f64, pub shown: str, pub twin: f64, pub behind: f64, pub waits: Option<str>
+    pub drift: i64, pub resynced: i64, pub link_id: Option<str>, pub link_up: bool, pub link_peers: Vec<str>, pub link_piece: u64
+    pub outbound: Vec<OutboundMsg>, pub events: Vec<MatchEvent>, pub rng_state: u32
+    pub log: Map<i64, Turn>, pub base: i64, pub pos: i64, pub top: i64, pub max: i64, pub left: i64, pub acc: f64, pub hacc: f64
+    pub pend: Vec<SentOrder>, pub inbox: Vec<TurnOrder>, pub inq: Map<i64, i64>, pub seenq: Map<i64, i64>
+    pub sums: std.OrderedMap<i64, u32>, pub st: Map<i64, Progress>, pub synced: i64, pub snap: Option<Incoming>, pub spoilt: i64
+    pub said: std.Set<str>, pub blob: Option<Parcel>, pub halt: bool, pub paused: Option<str>, pub elect: f64
+    pub gone: Map<i64, f64>, pub speed: f64, pub pace: f64, pub hush: bool, pub cool: Map<i64, f64>, pub service: Service
+}
+
+@overflow(wrap)
+priv fn seed_rng(tag: str, start_q: i64) -> u32 { let x = tyrants.sim.hash_text(tag, 0x811c9dc5u32) ^ start_q.to_u32() ^ (start_q >> 16i64).to_u32(); if x == 0u32 { 0x6d2b79f5u32 } else { x } }
+@overflow(wrap)
+priv fn next_rand(mut m: Match) -> u32 { let x = m.rng_state; x = x ^ (x << 13u32); x = x ^ (x >> 17u32); x = x ^ (x << 5u32); m.rng_state = if x == 0u32 { 0x6d2b79f5u32 } else { x }; m.rng_state }
+
+pub fn Match.new(who: Who, host_opts: Option<RoomOptions> = .None, start_q: i64 = 0i64, link_id: Option<str> = .None, link_piece: u64 = WS_PIECE) -> Match {
+    let tag = tag_of(who.key)
+    let m = Match {
+        who: who.clone(), tag: tag.clone(), locks: locks_of(who.key), watches: who.watches, lookout: new_lookout()
+        host: host_opts is .Some(_) && !who.watches, playing: false, slot: 0i64, lob: .None, lob_cfg: .None
+        refused: .None, outdated: false, dead: false, now: 0.0, last: .None, timers: [-1.0e9; 7], q: start_q, was: link_id.clone()
+        born: .None, seed: .None, stale: .None, lost: 0.0, since: -1.0e9, shown: "", twin: 0.0, behind: 0.0, waits: .None
+        drift: 0i64, resynced: 0i64, link_id: link_id.clone(), link_up: false, link_peers: [], link_piece: if link_piece == 0u64 { WS_PIECE } else { link_piece }
+        outbound: [], events: [], rng_state: seed_rng(tag, start_q), log: Map.new(), base: 0i64, pos: 0i64, top: 0i64, max: -1i64
+        left: 0i64, acc: 0.0, hacc: 0.0, pend: [], inbox: [], inq: Map.new(), seenq: Map.new(), sums: std.OrderedMap.new(), st: Map.new()
+        synced: -1i64, snap: .None, spoilt: 0i64, said: std.Set.new(), blob: .None, halt: false, paused: .None, elect: 0.0
+        gone: Map.new(), speed: 1.5, pace: 0.0, hush: false, cool: Map.new(), service: new_service()
+    }
+    if host_opts is .Some(o) && m.host {
+        let my_id = opt_str_or_empty(m.link_id); let cn = clean_text(m.who.name, 20u64)
+        let seat = Seat { k: .Human, p: .Some(my_id.clone()), g: .Some(m.tag.clone()), x: .Some(m.locks[m.locks.len() - 1u64].clone()), n: .Some(if cn.len() > 0u64 { cn } else { "Player 1" }), f: m.who.faction, m: 1i64, d: .None, r: true, v: .Some(OUR_LAND.to_i64()), ai: false, told: false }
+        m.lob = .Some(Lobby { e: 1i64, h: my_id, map: o.map, size: o.size, seed: clamp_whole(o.seed, 1i64, 99_999i64, 7i64), start: o.start, speed: if is_speed_f64(o.speed) { o.speed } else { 1.5 }, seats: [seat], out: [], cfg_json: .None, n: 0i64, q: [], w: [], s: .None })
+    }
+    m
+}
+
+pub fn Match.fresh(mut m: Match) {
+    m.log = Map.new(); m.pos = 0i64; m.top = 0i64; m.max = -1i64; m.base = 0i64; m.left = 0i64; m.acc = 0.0; m.hacc = 0.0
+    m.pend = []; m.inbox = []; m.inq = Map.new(); m.seenq = Map.new(); m.sums = std.OrderedMap.new(); m.st = Map.new()
+    m.synced = -1i64; m.snap = .None; m.spoilt = 0i64; m.said = std.Set.new(); m.blob = .None; m.halt = false; m.paused = .None
+    m.elect = 0.0; m.gone = Map.new(); m.speed = 1.5; m.pace = 0.0; m.hush = false; m.cool = Map.new(); m.service = new_service()
+}
+
+pub fn Match.sync_link(mut m: Match, id: Option<str>, up: bool, peers: Vec<str>, piece: u64 = WS_PIECE) { m.link_id = id.clone(); m.link_up = up; m.link_peers = peers.clone(); if piece > 0u64 { m.link_piece = piece } }
+pub fn Match.drain_outbound(mut m: Match) -> Vec<OutboundMsg> { std.mem.replace(mut m.outbound, []) }
+pub fn Match.drain_events(mut m: Match) -> Vec<MatchEvent> { std.mem.replace(mut m.events, []) }
+pub fn Match.seat_opt(m: Match, slot: i64) -> Option<Seat> { match m.lob { .Some(l) => if slot >= 1i64 && slot.to_u64() <= l.seats.len() { .Some(l.seats[(slot - 1i64).to_u64()].clone()) } else { .None }, .None => .None } }
+pub fn Match.here(m: Match, p: Option<str>) -> bool { match p { .Some(id) => id.len() > 0u64 && str_slice_contains(m.link_peers.view_of(), id), .None => false } }
+priv fn every_t(mut m: Match, idx: u64, s: f64) -> bool { if m.now - m.timers[idx] < s { return false }; m.timers[idx] = m.now; true }
+pub fn Match.send(mut m: Match, msg: Message, to: Option<Vec<str>> = .None) { m.outbound.push(.Send { msg: msg.clone(), to: to.clone() }) }
+pub fn Match.emit_note(mut m: Match, text: str, warn: bool = false) { m.events.push(.Note { text: text.clone(), warn: warn }) }
+pub fn Match.fault(mut m: Match, where_at: str, msg: str) { m.events.push(.Fault { where_at: where_at.clone(), msg: msg.clone() }) }
+pub fn Match.changed(mut m: Match) { m.timers[T_LOB] = -1.0e9; m.events.push(.RoomChanged) }
+pub fn Match.why(m: Match) -> Option<str> { match m.lob { .Some(l) => why_not_start(l.size, l.seats.view_of()), .None => .None } }
+pub fn Match.leave(mut m: Match) { if !m.watches { m.send(.Bye) }; m.playing = false; m.dead = true }
+pub fn Match.latest_sum_wire(m: Match) -> Option<(f64, f64)> {
+    let n = m.sums.len(); if n == 0u64 { return .None }
+    match (m.sums.key_view_at(n - 1u64), m.sums.value_view_at(n - 1u64)) { (.Some(k), .Some(v)) => .Some((k.to_owned().to_f64(), v.to_owned().to_f64())), _ => .None }
+}
+priv fn seat_idx_tag(seats: [Seat], tag: str) -> Option<u64> { for i in 0u64..seats.len() { if opt_str_eq(seats[i].g, tag) { return .Some(i) } }; .None }
+priv fn seat_idx_peer(seats: [Seat], p: str) -> Option<u64> { for i in 0u64..seats.len() { if opt_str_eq(seats[i].p, p) { return .Some(i) } }; .None }
+priv fn can_edit_room(m: Match) -> bool { m.host && match m.lob { .Some(l) => l.cfg_json is .None, .None => false } }
+
+// -- Pre-battle room, greeting/proof, host election, and battle start (`room.ts`)
+
+pub fn hail(mut m: Match) {
+    let shown = show_lock(m); m.shown = shown.clone()
+    m.send(.Hi(Hello { n: m.who.name.clone(), g: m.tag.clone(), x: shown, f: tyrants.sim.FactionId.as_str(m.who.faction), m: m.who.team, r: m.who.ready, v: OUR_LAND.to_i64() }))
+}
+pub fn update_me(mut m: Match, name: Option<str> = .None, faction: Option<tyrants.sim.FactionId> = .None, team: Option<i64> = .None, ready: Option<bool> = .None) {
+    if name is .Some(v) { m.who.name = v.clone() }; if faction is .Some(v) { m.who.faction = v }
+    if team is .Some(v) { m.who.team = v }; if ready is .Some(v) { m.who.ready = v }
+    if m.watches { return }; if !m.host { hail(mut m); return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if seat_idx_tag(l.seats.view_of(), m.tag) is .Some(i) {
+            let cn = clean_text(m.who.name, 20u64); if cn.len() > 0u64 { l.seats[i].n = .Some(cn) }
+            l.seats[i].f = m.who.faction; l.seats[i].m = clamp_whole(m.who.team, 1i64, SEATS, l.seats[i].m)
+        }
+        m.lob = .Some(l); m.changed()
+    }
+}
+pub fn change_settings(mut m: Match, map: Option<tyrants.sim.MapId> = .None, size: Option<tyrants.sim.MapSizeId> = .None, seed: Option<i64> = .None, start: Option<tyrants.sim.StartId> = .None, speed: Option<f64> = .None) {
+    if !can_edit_room(m) { return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if map is .Some(v) { l.map = v }; if size is .Some(v) { l.size = v }; if start is .Some(v) { l.start = v }
+        if speed is .Some(v) && is_speed_f64(v) { l.speed = v }; if seed is .Some(v) { l.seed = clamp_whole(v, 1i64, 99_999i64, l.seed) }
+        m.lob = .Some(l); m.changed()
+    }
+}
+priv fn free_side(seats: [Seat]) -> i64 {
+    for side in 1i64..(SEATS + 1i64) { if !(for i in 0u64..seats.len() { if seats[i].m == side { break true } } else { false }) { return side } }; 1i64
+}
+pub fn add_computer(mut m: Match) {
+    if !can_edit_room(m) { return }
+    let r = next_rand(mut m); let added = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if l.seats.len() < SEATS.to_u64() {
+            let free: Vec<tyrants.sim.FactionId> = []
+            for idx in 0u64..tyrants.sim.FACTION_COUNT {
+                if tyrants.sim.FactionId.from_index(idx) is .Some(fid) && !(for j in 0u64..l.seats.len() { if l.seats[j].f == fid { break true } } else { false }) { free.push(fid) }
+            }
+            let picked: tyrants.sim.FactionId = if free.len() > 0u64 { free[r.to_u64() % free.len()] } else { .Iron }
+            l.seats.push(Seat { k: .Cpu, p: .None, g: .None, x: .None, n: .None, f: picked, m: free_side(l.seats.view_of()), d: .Some(.Easy), r: true, v: .None, ai: false, told: false })
+            added = true
+        }
+        m.lob = .Some(l)
+    }
+    if added { m.changed() }
+}
+pub fn remove_seat(mut m: Match, i: u64) {
+    if !can_edit_room(m) { return }; let rem = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if i < l.seats.len() && !opt_str_eq(l.seats[i].g, m.tag) {
+            if l.seats[i].k == .Human { let g = opt_str_or_empty(l.seats[i].g); if g.len() > 0u64 { l.out.push(g) } }
+            let _ = l.seats.remove(i) catch { std.NotFound { .. } => { m.lob = .Some(l); return } }; rem = true
+        }
+        m.lob = .Some(l)
+    }
+    if rem { m.changed() }
+}
+/// The host changes the seat of a computer player.
+pub fn edit_seat(mut m: Match, i: u64, faction: Option<tyrants.sim.FactionId> = .None, team: Option<i64> = .None, level: Option<tyrants.sim.DifficultyId> = .None) {
+    if !can_edit_room(m) { return }
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if i < l.seats.len() && l.seats[i].k == .Cpu { if faction is .Some(f) { l.seats[i].f = f }; if team is .Some(t) { l.seats[i].m = clamp_whole(t, 1i64, SEATS, l.seats[i].m) }; if level is .Some(d) { l.seats[i].d = .Some(d) } }
+        m.lob = .Some(l); m.changed()
+    }
+}
+pub fn why_not_start(size: tyrants.sim.MapSizeId, seats: [Seat]) -> Option<str> {
+    if behind_seat(size, seats) is .Some(old) {
+        let nm = opt_str_or_empty(old.n)
+        return .Some("${if nm.len() > 0u64 { nm } else { "One player" }} has an older version of the game. They have to load the page again, or you can choose a small map.")
+    }
+    if seats.len() < 2u64 { return .Some("Wait for a friend to join, or add a computer player.") }
+    let teams: std.Set<i64> = std.Set.new(); for i in 0u64..seats.len() { let _ = teams.insert(seats[i].m) }
+    if teams.len() < 2u64 { return .Some("Everyone is on the same side. Put someone on another one.") }
+    for i in 0u64..seats.len() { if !seats[i].r { return .Some("Waiting for everyone to be ready.") } }
+    .None
+}
+pub fn start_battle(mut m: Match) {
+    if !can_edit_room(m) || m.why() is .Some(_) { return }
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let cfg = setup_of(RoomOptions { map: l.map, size: l.size, seed: l.seed, start: l.start, speed: l.speed }, l.seats.view_of())
+    let cj = encode_battle_config(cfg); l.cfg_json = .Some(cj.clone()); let (sp, sd, ss) = (l.speed, l.seed, l.seats.clone())
+    m.lob = .Some(l); m.lob_cfg = .Some(cfg)
+    if !open_battle(mut m, sp, sd, ss.view_of(), cj) { if move std.mem.replace(mut m.lob, .None) is .Some(l2) { l2.cfg_json = .None; m.lob = .Some(l2) }; m.lob_cfg = .None }
+    m.changed()
+}
+pub fn open_battle(mut m: Match, l_speed: f64, l_seed: i64, seats: [Seat], cfg_json: str, copy_json: Option<str> = .None) -> bool {
+    m.fresh(); m.slot = match seat_idx_tag(seats, m.tag) { .Some(i) => (i + 1u64).to_i64(), .None => 0i64 }
+    if m.slot == 0i64 && !m.watches { return false }
+    let cfg = match m.lob_cfg { .Some(c) => c, .None => return false }
+    m.speed = l_speed; m.seed = .Some(l_seed); m.playing = true; m.born = .None; m.timers[T_ACK] = -1.0e9; m.q += 1i64
+    m.events.push(.BeginBattle { cfg_json: cfg_json.clone(), cfg: cfg.clone(), slot: m.slot.to_i32(), copy_json: copy_json.clone() }); true
+}
+pub fn match_begin_failed(mut m: Match, msg: str) {
+    m.playing = false; m.stale = m.seed; m.fault("begin", msg)
+    if m.host && m.born is .None && m.pos == 0i64 && m.top == 0i64 {
+        if move std.mem.replace(mut m.lob, .None) is .Some(l) { l.cfg_json = .None; m.lob = .Some(l) }; m.lob_cfg = .None; m.changed()
+    }
+}
+pub fn back_to_room(mut m: Match) {
+    m.playing = false; m.fresh(); m.who.ready = false
+    if m.host {
+        let r = next_rand(mut m)
+        if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+            l.cfg_json = .None; l.n = 0i64; l.seed = 1i64 + (r.to_i64() % 99_998i64); let kept: Vec<Seat> = []
+            for i in 0u64..l.seats.len() { let s = l.seats[i].clone(); if s.k == .Cpu || m.here(s.p) { s.r = s.k == .Cpu || opt_str_eq(s.g, m.tag); s.ai = false; kept.push(s) } }
+            l.seats = kept; m.lob = .Some(l); m.lob_cfg = .None
+        }
+        m.changed()
+    } else {
+        m.stale = match m.lob_cfg { .Some(c) => .Some(c.seed.to_i64()), .None => .None }
+        if !m.watches { hail(mut m) }; m.events.push(.RoomChanged)
+    }
+}
+
+priv fn apply_hi(mut s: Seat, hi: Hello) -> bool {
+    let prev = s.clone(); if hi.n.len() > 0u64 { s.n = .Some(hi.n.clone()) }
+    if tyrants.sim.FactionId.from_str(hi.f) is .Some(fid) { s.f = fid }
+    s.m = clamp_whole(hi.m, 1i64, SEATS, s.m); s.r = hi.r; s.v = .Some(hi.v)
+    let ch = s != prev || !s.told; if ch { s.told = true }; ch
+}
+priv fn greet(mut m: Match, from: str, hi: Hello) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    if str_slice_contains(l.out.view_of(), hi.g) { m.lob = .Some(l); m.changed(); return }
+    match seat_idx_tag(l.seats.view_of(), hi.g) {
+        .Some(i) => {
+            let slot = (i + 1u64).to_i64()
+            if !opt_str_eq(l.seats[i].p, from) {
+                if !opens(hi.x, opt_str_or_empty(l.seats[i].x)) { m.lob = .Some(l); m.changed(); return }
+                if m.here(l.seats[i].p) && !opt_str_eq(l.seats[i].p, opt_str_or_empty(m.link_id)) { m.lob = .Some(l); return }
+                l.seats[i].p = .Some(from.clone()); l.seats[i].x = .Some(hi.x.clone()); let _ = m.st.remove(slot)
+            }
+            if l.cfg_json is .Some(_) {
+                let needed = match m.lob_cfg { .Some(cfg) => match cfg.land { .Some(lv) => lv.to_i64(), .None => 0i64 }, .None => 0i64 }
+                m.lob = .Some(l)
+                if hi.v >= needed { present(mut m, slot); if m.now - 1.6 < m.timers[T_LOB] { m.timers[T_LOB] = m.now - 1.6 } }
+                return
+            }
+            let ch = apply_hi(mut l.seats[i], hi); m.lob = .Some(l); if ch { m.changed() }
+        }
+        .None => {
+            if l.cfg_json is .Some(_) || l.seats.len() >= SEATS.to_u64() { m.lob = .Some(l); m.changed(); return }
+            let nm = if hi.n.len() > 0u64 { hi.n.clone() } else { "Player ${l.seats.len() + 1u64}" }
+            let ns = Seat { k: .Human, p: .Some(from.clone()), g: .Some(hi.g.clone()), x: .Some(hi.x.clone()), n: .Some(nm.clone()), f: .Iron, m: free_side(l.seats.view_of()), d: .None, r: false, v: .None, ai: false, told: false }
+            m.emit_note("$nm has joined.")
+            let ch = apply_hi(mut ns, hi); l.seats.push(ns); m.lob = .Some(l); if ch { m.changed() }
+        }
+    }
+}
+priv fn may_host(m: Match, from: str, h: HeardLobby) -> bool {
+    if h.lob.h != from { return false }
+    let l = match m.lob { .Some(v) => v, .None => return true }
+    if from == l.h { return h.lob.e >= l.e }
+    if !m.watches && seat_idx_tag(l.seats.view_of(), m.tag) is .None { return !m.here(.Some(l.h)) }
+    let ns = match seat_idx_peer(h.lob.seats.view_of(), from) { .Some(i) => h.lob.seats[i].clone(), .None => return false }
+    let ks = match seat_idx_tag(l.seats.view_of(), opt_str_or_empty(ns.g)) { .Some(i) => if l.seats[i].k == .Human { l.seats[i].clone() } else { return false }, .None => return false }
+    (opt_str_eq(ks.p, from) || opens(opt_str_or_empty(ns.x), opt_str_or_empty(ks.x))) && (h.lob.e > l.e || (h.lob.e == l.e && from < l.h))
+}
+priv fn host_tag_of(h: str, seats: [Seat]) -> str { match seat_idx_peer(seats, h) { .Some(i) => opt_str_or_empty(seats[i].g), .None => "" } }
+priv fn new_host(mut m: Match, seats: [Seat], from: str, another: bool) {
+    if another { let nm = match seat_idx_peer(seats, from) { .Some(i) => opt_str_or_empty(seats[i].n), .None => "" }; m.emit_note("${if nm.len() > 0u64 { nm } else { "Another player" }} is hosting now.") }
+    m.timers[T_ACK] = -1.0e9; drop_ahead(mut m)
+}
+priv fn heed(mut m: Match, from: str, heard: HeardLobby) -> bool {
+    if !may_host(m, from, heard) { return false }
+    let hl = heard.lob.clone()
+    let (moved, another) = match m.lob {
+        .Some(prev) => if prev.h != from { (true, host_tag_of(prev.h, prev.seats.view_of()) != host_tag_of(hl.h, hl.seats.view_of())) } else { (false, false) }
+        .None => (false, false)
+    }
+    let seat_idx = seat_idx_tag(hl.seats.view_of(), m.tag)
+    if m.host {
+        m.host = false; m.elect = 0.0
+        for i in 0u64..m.inbox.len() { if m.inbox[i].player == m.slot { m.pend.push(turn_to_sent_order(m.inbox[i])) } }
+        m.pend.sort_by { a, b => if a.q < b.q { Ordering.Less } else if a.q > b.q { Ordering.Greater } else { Ordering.Equal } }
+    }
+    let cfg_opt: Option<tyrants.sim.BattleConfig> = if heard.begun {
+        let rs = RoomOptions { map: hl.map, size: hl.size, seed: hl.seed, start: hl.start, speed: hl.speed }
+        .Some(setup_of(rs, hl.seats.view_of(), match heard.field.size { .Some(sz) => .Some(sz.to_i32()), .None => .None }, .Some(match heard.field.land { .Some(lv) => .Some(lv.to_u8()), .None => .None })))
+    } else { .None }
+    let cj: Option<str> = match cfg_opt { .Some(c) => .Some(encode_battle_config(c)), .None => .None }
+    let seats_v = hl.seats.clone(); let out_v = hl.out.clone(); let (h_speed, h_seed, h_n, h_q) = (hl.speed, hl.seed, hl.n, hl.q.clone())
+    hl.cfg_json = cj.clone(); m.lob = .Some(hl); m.lob_cfg = cfg_opt; m.outdated = heard.strange
+    if heard.strange { m.refused = .Some("$NEWER_MSG ${if m.watches { "watch" } else { "play" }}."); m.events.push(.RoomChanged); return true }
+    if m.watches { if moved { new_host(mut m, seats_v.view_of(), from, another) }; return true }
+    let sitting = match seat_idx { .Some(si) => m.link_id is .Some(_) && opt_str_eq(seats_v[si].p, opt_str_or_empty(m.link_id)), .None => false }
+    if seat_idx is .Some(_) && !sitting && show_lock(m) != m.shown { m.timers[T_HI] = -1.0e9 }
+    m.twin = match seat_idx { .Some(si) => if !sitting && m.here(seats_v[si].p) { if m.twin == 0.0 { m.now } else { m.twin } } else { 0.0 }, .None => 0.0 }
+    m.refused = if seat_idx is .Some(_) { if m.twin != 0.0 && m.now - m.twin > 16.0 { .Some("You are already in this battle in another tab or on another device.") } else { .None } }
+        else if str_slice_contains(out_v.view_of(), m.tag) { .Some("The host has closed this room to you.") }
+        else if heard.begun { .Some("This battle has already begun.") }
+        else if seats_v.len() >= SEATS.to_u64() { .Some("This room is full.") } else { .None }
+    if seat_idx is .Some(si) && !heard.begun && m.who.team == 0i64 { m.who.team = seats_v[si].m }
+    if moved { new_host(mut m, seats_v.view_of(), from, another) }
+    if seat_idx is .Some(_) && cj is .Some(cfg_str) && (sitting || m.playing) {
+        if if m.playing { m.seed != .Some(h_seed) } else { m.stale != .Some(h_seed) } { let _ = open_battle(mut m, h_speed, h_seed, seats_v.view_of(), cfg_str) }
+        if m.playing {
+            if h_n - 1i64 > m.max { m.max = h_n - 1i64 }
+            if m.slot >= 1i64 && (m.slot - 1i64).to_u64() < h_q.len() { let q = h_q[(m.slot - 1i64).to_u64()]; if q > 0.0 && m.top >= h_n { m.pend.retain({ c => c.q.to_f64() > q }) } }
+        }
+    } else if !heard.begun { m.stale = .None }
+    m.events.push(.RoomChanged); true
+}
+
+// -- Seat presence, proof presentation, AI takeover, host migration (`seats.ts`)
+
+priv fn show_lock_in(m: Match, seats: [Seat]) -> str {
+    let last_lock = if m.locks.len() > 0u64 { m.locks[m.locks.len() - 1u64].clone() } else { "" }
+    if seat_idx_tag(seats, m.tag) is .Some(i) {
+        let s = seats[i]; let lock = opt_str_or_empty(s.x)
+        if m.link_id is .Some(my_id) && opt_str_eq(s.p, my_id) { return lock }
+        for j in 0u64..m.locks.len() { if m.locks[j] == lock { return if j > 0u64 { m.locks[j - 1u64].clone() } else { last_lock } } }
+    }
+    last_lock
+}
+priv fn show_lock(m: Match) -> str { match m.lob { .Some(l) => show_lock_in(m, l.seats.view_of()), .None => if m.locks.len() > 0u64 { m.locks[m.locks.len() - 1u64].clone() } else { "" } } }
+priv fn sit_down(mut m: Match, mut l: Lobby) {
+    let my_id = opt_str_or_empty(m.link_id)
+    if seat_idx_tag(l.seats.view_of(), m.tag) is .Some(i) && !opt_str_eq(l.seats[i].p, my_id) { l.seats[i].x = .Some(show_lock_in(m, l.seats.view_of())); l.seats[i].p = .Some(my_id) }
+}
+priv fn by_computer(slot: i64, on: i64) -> TurnOrder { make_turn_order(0i64, 0i64, "ai", "[$slot,$on]") }
+priv fn present(mut m: Match, slot: i64) {
+    let _ = m.gone.remove(slot); let off = false
+    if move std.mem.replace(mut m.lob, .None) is .Some(l) {
+        if slot >= 1i64 && slot.to_u64() <= l.seats.len() && l.seats[(slot - 1i64).to_u64()].ai { l.seats[(slot - 1i64).to_u64()].ai = false; off = true }
+        m.lob = .Some(l)
+    }
+    if off { m.inbox.push(by_computer(slot, 0i64)); m.changed() }
+}
+priv fn watch_seats(mut m: Match) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let changed = false; let i = l.seats.len()
+    while i > 0u64 {
+        i -= 1u64; let slot = (i + 1u64).to_i64()
+        if l.seats[i].k != .Human || opt_str_eq(l.seats[i].g, m.tag) { continue }
+        if m.here(l.seats[i].p) {
+            match m.gone.get_cloned(slot) { .Some(s) => if s > 0.0 { let _ = m.gone.remove(slot); if l.seats[i].ai { l.seats[i].ai = false; m.inbox.push(by_computer(slot, 0i64)); changed = true } }, .None => continue }
+        } else if !m.gone.contains(slot) { let _ = m.gone.put(slot, m.now) }
+        let away = m.now - (m.gone.get_cloned(slot) ?? m.now)
+        if l.cfg_json is .None {
+            if away > 4.0 { m.emit_note("${opt_str_or_empty(l.seats[i].n)} has left."); let _ = l.seats.remove(i) catch { std.NotFound { .. } => continue }; m.gone = Map.new(); changed = true }
+        } else if away > 20.0 && !l.seats[i].ai && m.playing { l.seats[i].ai = true; m.inbox.push(by_computer(slot, 1i64)); changed = true }
+    }
+    m.lob = .Some(l); if changed { m.changed() }
+}
+priv fn watch_host(mut m: Match) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    if !m.link_up || m.here(.Some(l.h.clone())) { m.lost = 0.0; m.lob = .Some(l); return }
+    if m.lost == 0.0 { m.lost = m.now }
+    if m.now - m.lost < (if m.now - m.since < 10.0 { 6.0 } else { 3.0 }) { m.lob = .Some(l); return }
+    let first_idx: Option<u64> = for i in 0u64..l.seats.len() {
+        let s = l.seats[i]; if s.k == .Human && !opt_str_eq(s.p, l.h) && (opt_str_eq(s.g, m.tag) || m.here(s.p)) { break .Some(i) }
+    } else { .None }
+    if !(match first_idx { .Some(idx) => opt_str_eq(l.seats[idx].g, m.tag), .None => false }) {
+        if first_idx is .None || m.now - m.lost > 12.0 { m.events.push(.Wait(.Some("The host has gone and nobody can take over. You can leave from the game menu."))) }
+        m.lob = .Some(l); return
+    }
+    m.lost = 0.0; m.host = true
+    if first_idx is .Some(idx) { l.seats[idx].r = true; l.seats[idx].v = .Some(OUR_LAND.to_i64()) }
+    sit_down(mut m, mut l); l.h = opt_str_or_empty(m.link_id); l.e += 1i64
+    let is_battle = l.cfg_json is .Some(_) && m.playing
+    m.inq = Map.new(); let ks = m.seenq.keys(); for i in 0u64..ks.len() { let _ = m.inq.put(ks[i], m.seenq.get_cloned(ks[i]) ?? 0i64) }
+    let ni: Vec<TurnOrder> = []; for i in 0u64..m.pend.len() { ni.push(sent_to_turn_order(m.slot, m.pend[i])) }
+    if m.pend.len() > 0u64 { let _ = m.inq.put(m.slot, m.pend[m.pend.len() - 1u64].q) }
+    m.inbox = ni; m.st = Map.new(); m.gone = Map.new(); m.elect = if is_battle { m.now } else { 0.0 }
+    m.hush = m.paused is .Some(_); m.pace = m.speed; m.hacc = 0.0; m.halt = false; m.lob = .Some(l)
+    m.emit_note("The host has gone. You are hosting now."); m.changed()
+}
+
+// -- Turn log (`log.ts`) & order queueing / execution (`turns.ts`)
+
+priv fn take_turn(mut m: Match, t: Turn) {
+    if m.watches && !m.playing { if m.log.len() > 5000u64 { m.log.clear() }; let _ = m.log.put(t.n, t.clone()); return }
+    if t.n > m.top + 20_000i64 { return }
+    if t.n < m.top || m.log.contains(t.n) {
+        let known: Vec<i64> = []
+        if m.log.get_view(t.n) is .Some(mine) { for i in 0u64..mine.c.len() { if mine.c[i].op == "say" { known.push(mine.c[i].q) } } }
+        overhear_skip(mut m, t, known.view_of()); return
+    }
+    let tn = t.n; let _ = m.log.put(tn, t.clone()); if tn > m.max { m.max = tn }; sweep(mut m)
+}
+priv fn overhear_skip(mut m: Match, t: Turn, known_qs: [i64]) {
+    for i in 0u64..t.c.len() { let o = t.c[i]; if o.op == "say" && !i64_slice_contains(known_qs, o.q) { talk(mut m, o.player, o.q, order_elem_str(o.raw_json, 3u64) ?? "") } }
+}
+priv fn talk(mut m: Match, player: i64, q: i64, text: str) {
+    let id = "$player $q"; let s = clean_text(text, 200u64)
+    if s.len() > 0u64 && !m.said.contains_str(id) { let _ = m.said.insert(id); m.events.push(.Say { player: player.to_i32(), text: s }) }
+}
+priv fn drop_ahead(mut m: Match) { let ks = m.log.keys(); for i in 0u64..ks.len() { if ks[i] >= m.top { let _ = m.log.remove(ks[i]) } }; m.max = m.top - 1i64 }
+priv fn sweep(mut m: Match) {
+    loop {
+        let os = match m.log.get_view(m.top) { .Some(t) => t.c.clone(), .None => break }
+        for i in 0u64..os.len() { if os[i].player != 0i64 && os[i].q > (m.seenq.get_cloned(os[i].player) ?? 0i64) { let _ = m.seenq.put(os[i].player, os[i].q) } }
+        m.top += 1i64
+    }
+}
+priv fn send_turns(mut m: Match, a: i64, b: i64, to: Option<Vec<str>> = .None) {
+    let i = if a > m.base { a } else { m.base }; let end = if b < m.top { b } else { m.top }; let some: Vec<str> = []; let n = 0u64
+    while i < end {
+        if m.log.get_view(i) is .Some(t) {
+            let enc = encode_turn(t)
+            if n + enc.len() > CHUNK && some.len() > 0u64 { m.send(.L { c_json: some }, to); some = []; n = 0u64 }
+            n += enc.len(); some.push(enc)
+        }
+        i += 1i64
+    }
+    if some.len() > 0u64 { m.send(.L { c_json: some }, to) }
+}
+pub fn give_order(mut m: Match, op: str, args_json: str = "[]") {
+    if m.watches { return }
+    m.q += 1i64; let order = make_sent_order(m.q, op, round_order_args_json(args_json))
+    if m.host { let _ = m.inq.put(m.slot, m.q); accept(mut m, m.slot, order) } else { m.pend.push(order); m.timers[T_PEND] = -1.0e9 }
+}
+priv fn accept(mut m: Match, slot: i64, c: SentOrder) {
+    if c.op == "speed" {
+        let is_h = match m.lob { .Some(l) => match m.seat_opt(slot) { .Some(s) => opt_str_eq(s.p, l.h), .None => false }, .None => false }
+        if !is_h || !(match order_elem_f64(c.raw_json, 2u64) { .Some(v) => is_speed_f64(v), .None => false }) { return }
+    }
+    if c.raw_json.len() <= 3000u64 { m.inbox.push(sent_to_turn_order(slot, c)) }
+}
+priv fn confirmed(m: Match, slot: i64) -> i64 {
+    for i in 0u64..m.inbox.len() { if m.inbox[i].player == slot { return m.inbox[i].q - 1i64 } }; m.inq.get_cloned(slot) ?? 0i64
+}
+priv fn drop_played(mut m: Match) {
+    let kept: Vec<TurnOrder> = []; for i in 0u64..m.inbox.len() { let o = m.inbox[i]; if o.player == 0i64 || o.q > (m.seenq.get_cloned(o.player) ?? 0i64) { kept.push(o.clone()) } }
+    m.inbox = kept; let ks = m.seenq.keys()
+    for i in 0u64..ks.len() { let q = m.seenq.get_cloned(ks[i]) ?? 0i64; if q > (m.inq.get_cloned(ks[i]) ?? 0i64) { let _ = m.inq.put(ks[i], q) } }
+}
+priv fn emit_turn(mut m: Match, k: i64) {
+    let c: Vec<TurnOrder> = []; let ticks = k; let n = 0u64; let taken = 0u64
+    while taken < m.inbox.len() {
+        let o = m.inbox[taken]
+        if o.op == "sync" { if c.len() == 0u64 { c.push(o.clone()); taken += 1u64; ticks = 0i64 }; break }
+        if n + o.raw_json.len() > CHUNK && c.len() > 0u64 { break }
+        n += o.raw_json.len(); c.push(o.clone()); taken += 1u64
+        if o.op == "pause" { m.hush = true } else if o.op == "resume" { m.hush = false }
+        else if o.op == "speed" && order_elem_f64(o.raw_json, 3u64) is .Some(sp) && is_speed_f64(sp) { m.pace = sp }
+    }
+    if taken > 0u64 { let rest: Vec<TurnOrder> = []; for i in taken..m.inbox.len() { rest.push(m.inbox[i].clone()) }; m.inbox = rest }
+    let t = Turn { n: m.top, k: ticks, s: if m.pace != 0.0 { m.pace } else { m.speed }, c: c }
+    take_turn(mut m, t); m.send(.T(t)); if move std.mem.replace(mut m.lob, .None) is .Some(l) { l.n = m.top; m.lob = .Some(l) }
+}
+priv fn apply_order<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, ord: TurnOrder, n: i64) {
+    let pid = ord.player; if pid == m.slot { let oq = ord.q; m.pend.retain({ c => c.q > oq }) }
+    let nm = match m.seat_opt(pid) { .Some(s) => opt_str_or_empty(s.n), .None => "" }
+    match ord.op {
+        "pause" => { if m.host { m.hush = true }; m.paused = .Some(if pid == m.slot { "You" } else { nm }); m.events.push(.StateChanged) }
+        "resume" => {
+            if m.host { m.hush = false }; if m.paused is .Some(_) { m.emit_note(if pid == m.slot { "The battle goes on." } else { "$nm ended the pause." }) }
+            m.paused = .None; m.events.push(.StateChanged)
+        }
+        "speed" => m.emit_note("Game speed ${order_elem_str(ord.raw_json, 3u64) ?? ""}×")
+        "say" => talk(mut m, pid, ord.q, order_elem_str(ord.raw_json, 3u64) ?? "")
+        _ => if pid == 0i64 && ord.op == "sync" { reload_all(mut m, mut w, n, order_elem_i64_list(ord.raw_json, 3u64)) }
+        else if pid == 0i64 && ord.op == "ai" {
+            let tgt = order_elem_i64(ord.raw_json, 3u64) ?? 0i64; let on = order_elem_truthy(ord.raw_json, 4u64)
+            if tgt >= 1i64 {
+                with_world(mut w, (), { mut ww => ww.set_seat_ai(tgt.to_i32(), on) })
+                let pn = match m.seat_opt(tgt) { .Some(s) => opt_str_or_empty(s.n), .None => "" }
+                if pn.len() > 0u64 { m.emit_note(if on { "$pn has gone. A computer is minding the town." } else { "$pn is back." }, on) }
+            }
+        } else { let args = extract_order_args_json(ord.raw_json); with_world(mut w, (), { mut ww => ww.exec_order_json(pid.to_i32(), ord.op, args) }) }
+    }
+}
+
+// -- Shared chunk reassembly, desync repair (`repair.ts`), and spectator sync (`watching.ts`)
+
+priv fn take_chunk(mut slot: Option<Incoming>, n: i64, i: i64, z: i64, d: str, reset_on_z: bool) -> (bool, Option<str>) {
+    let need_new = match slot {
+        .Some(ex) => if ex.n > n { return (false, .None) } else if reset_on_z { ex.n != n || ex.d.len().to_i64() != z } else { ex.n < n }
+        .None => true
+    }
+    if need_new { let ps: Vec<Option<str>> = Vec.with_capacity(z.to_u64()); for _k in 0i64..z { ps.push(.None) }; slot = .Some(Incoming { n: n, d: ps, got: 0i64 }) }
+    let s = match move std.mem.replace(mut slot, .None) { .Some(v) => v, .None => return (false, .None) }
+    if s.n != n || s.d.len().to_i64() != z || s.d[i.to_u64()] is .Some(_) { slot = .Some(s); return (reset_on_z, .None) }
+    s.d[i.to_u64()] = .Some(d.clone()); s.got += 1i64
+    if s.got < z { slot = .Some(s); return (true, .None) }
+    let o: str = ""; for idx in 0u64..s.d.len() { if s.d[idx] is .Some(part) { o.push(part) } }; (true, .Some(o))
+}
+priv fn resync(mut m: Match, slot: i64) {
+    if m.now - (m.cool.get_cloned(slot) ?? -1.0e9) < 6.0 || !m.playing { return }
+    let _ = m.cool.put(slot, m.now)
+    for i in 0u64..m.inbox.len() {
+        if m.inbox[i].op == "sync" {
+            let list = order_elem_i64_list(m.inbox[i].raw_json, 3u64); list.push(slot)
+            let args: str = "["; jw_il(mut args, list.view_of()); args.push("]"); m.inbox[i] = make_turn_order(0i64, 0i64, "sync", args); return
+        }
+    }
+    let next: Vec<TurnOrder> = [make_turn_order(0i64, 0i64, "sync", "[[$slot]]")]
+    for i in 0u64..m.inbox.len() { next.push(m.inbox[i].clone()) }; m.inbox = next
+}
+priv fn reload_all<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, n: i64, to: Vec<i64>) {
+    m.synced = n; if !m.host && i64_slice_contains(to.view_of(), m.slot) { m.halt = true; m.timers[T_SNAP] = m.now; return }
+    let text = match with_world_opt(mut w, { mut ww => ww.save_json() }) { .Some(s) => s, .None => return }
+    let _ = with_world(mut w, false, { mut ww => ww.reload_json(text) })
+    if m.host { let p = Parcel { n: n, to: to.clone(), d: split_chunks(squeeze(text), m.link_piece) }; m.blob = .Some(p.clone()); ship(mut m, p, .None) }
+}
+priv fn ship(mut m: Match, p: Parcel, only: Option<[i64]>) {
+    let z = p.d.len().to_i64()
+    for i in 0u64..p.d.len() { if match only { .Some(xs) => i64_slice_contains(xs, i.to_i64()), .None => true } { m.send(.S { n: p.n, to: p.to.clone(), i: i.to_i64(), z: z, d: p.d[i].clone() }) } }
+}
+priv fn take_piece<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, n: i64, to: Vec<i64>, i: i64, z: i64, d: str) {
+    if !i64_slice_contains(to.view_of(), m.slot) || !m.playing || n < m.pos || z <= 0i64 || i < 0i64 || i >= z { return }
+    let (acc, done) = take_chunk(mut m.snap, n, i, z, d, false); if acc { m.timers[T_SNAP] = m.now }
+    let joined = match done { .Some(j) => j, .None => return }
+    let state_json = match try_unsqueeze(joined) { .Some(t) => t, .None => { m.halt = true; m.spoilt += 1i64; m.fault("the state from the host", "Failed to decompress repair snapshot"); return } }
+    if !m.playing || m.host { return }
+    if !with_world(mut w, false, { mut ww => ww.reload_json(state_json) }) { m.halt = true; m.spoilt += 1i64; m.fault("the state from the host", "Failed to reload repair snapshot"); return }
+    m.spoilt = 0i64; m.events.push(.Drift { what: .Repaired, turn: n.to_i32(), behind: (n - m.pos).to_i32() })
+    m.synced = n; go_on_from(mut m, n + 1i64); m.resynced += 1i64; m.events.push(.StateChanged)
+}
+priv fn go_on_from(mut m: Match, next: i64) {
+    let old = m.pos; m.pos = next; if m.pos > m.top { m.top = m.pos }
+    m.left = 0i64; m.acc = 0.0; m.halt = false; m.sums.clear()
+    let ks = m.log.keys(); let empty: [i64] = []
+    for i in 0u64..ks.len() { if ks[i] < m.pos { let rem = m.log.remove(ks[i]); if ks[i] >= old { if rem is .Some(t) { overhear_skip(mut m, t, empty) } } } }
+    m.base = m.pos; sweep(mut m)
+}
+priv fn pow2_i64(exp: i64) -> f64 { let o: f64 = 1.0; let i = 0i64; while i < exp && o < 1_000_000.0 { o *= 2.0; i += 1i64 }; o }
+
+priv fn hear_viewer(mut m: Match, from: str, name: str, at: Option<i64>) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    if seat_idx_peer(l.seats.view_of(), from) is .Some(_) { m.lob = .Some(l); return }
+    let added = false
+    if !(for i in 0u64..l.w.len() { if l.w[i].p == from { break true } } else { false }) {
+        if l.w.len() >= 12u64 { m.lob = .Some(l); return }
+        let cn = clean_text(name, 20u64); l.w.push(Viewer { p: from.clone(), n: cn.clone() })
+        if l.cfg_json is .None { m.emit_note("${if cn.len() > 0u64 { cn } else { "Someone" }} is watching.") }; added = true
+    }
+    m.lob = .Some(l); if added { m.changed() }
+    if !m.playing { return }; let want = match at { .Some(a) => a, .None => return }
+    if want < m.base || want > m.top || m.top - want > FAR { let _ = m.service.wants.insert(from.clone()) }
+    else if m.now - (m.service.turns.get_cloned(from) ?? -1.0e9) > 0.8 { let _ = m.service.turns.put(from.clone(), m.now); send_turns(mut m, want, m.top, .Some([from.clone()])) }
+}
+priv fn serve(mut m: Match) {
+    let l = match move std.mem.replace(mut m.lob, .None) { .Some(v) => v, .None => return }
+    let here: Vec<Viewer> = []
+    for i in 0u64..l.w.len() { if m.here(.Some(l.w[i].p.clone())) && seat_idx_peer(l.seats.view_of(), l.w[i].p) is .None { here.push(l.w[i].clone()) } }
+    let dropped = here.len() < l.w.len()
+    if dropped {
+        for i in 0u64..l.w.len() {
+            let vp = l.w[i].p.clone()
+            if !(for j in 0u64..here.len() { if here[j].p == vp { break true } } else { false }) { let _ = m.service.wants.remove(vp); let _ = m.service.turns.remove(vp); let _ = m.service.gave.remove(vp) }
+        }
+        l.w = here
+    }
+    m.lob = .Some(l); if dropped { m.changed() }
+    if m.service.round is .None || !every_t(mut m, T_PIECE, 0.1) { return }
+    if move std.mem.replace(mut m.service.round, .None) is .Some(r) {
+        if r.i < r.d.len() { m.send(.V { n: r.n, i: r.i.to_i64(), z: r.d.len().to_i64(), d: r.d[r.i].clone() }, .Some(r.to.clone())); r.i += 1u64 }
+        if r.i < r.d.len() { m.service.round = .Some(r) }
+    }
+}
+priv fn start_copy_round(mut m: Match, to: Vec<str>) -> bool {
+    let (cn, cd, cat) = match m.service.copy { .Some(c) => (c.n, c.d.clone(), c.at), .None => return false }
+    let all_had = for i in 0u64..to.len() { match m.service.gave.get_cloned(to[i]) { .Some(g) => if g.n != cn { break false }, .None => break false } } else { true }
+    if m.now - cat < (if all_had { 30.0 } else { 10.0 }) && cn >= m.base && (m.top - cn).to_f64() < FAR.to_f64() * 0.75 {
+        m.service.round = .Some(CopyRound { to: to.clone(), i: 0u64, n: cn, d: cd }); m.service.began = m.now
+        for i in 0u64..to.len() { let p = to[i].clone(); let _ = m.service.wants.remove(p); let _ = m.service.gave.put(p, GaveCopy { at: m.now, n: cn }) }
+        return true
+    }
+    false
+}
+priv fn give_copy<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>) {
+    if m.service.wants.len() == 0u64 || m.service.round is .Some(_) || m.now - m.service.began < 5.0 { return }
+    let all_w = m.service.wants.items(); let to: Vec<str> = []
+    for i in 0u64..all_w.len() { let p = all_w[i].clone(); if m.now - (match m.service.gave.get_cloned(p) { .Some(g) => g.at, .None => -1.0e9 }) > 10.0 { to.push(p) } }
+    if to.len() == 0u64 || start_copy_round(mut m, to) { return }
+    let wj = match with_world_opt(mut w, { mut ww => ww.copy_json() }) { .Some(c) => c, .None => return }
+    let po: Option<str> = match m.paused { .Some(p) => if p == "You" { match m.seat_opt(m.slot) { .Some(s) => s.n, .None => .None } } else { .Some(p.clone()) }, .None => .None }
+    let pl: str = "{\"paused\":"; match po { .Some(ps) => tyrants.sim.push_json_str(mut pl, ps), .None => pl.push("null") }; pl.push(",\"world\":$wj}")
+    m.service.copy = .Some(PackedCopy { n: m.pos, d: split_chunks(squeeze(pl), if m.link_piece > 0u64 { m.link_piece } else { WS_PIECE }), at: m.now })
+    let _ = start_copy_round(mut m, to)
+}
+priv fn see_room(mut m: Match, has_w: bool, sum_wire: Option<(f64, f64)>) {
+    if !has_w { m.refused = .Some("This battle cannot be watched, because its host has an older version of the game open."); return }
+    m.refused = .None
+    let (co, sp, sd, ln, ss) = match m.lob { .Some(l) => (l.cfg_json.clone(), l.speed, l.seed, l.n, l.seats.clone()), .None => return }
+    match co {
+        .None => { m.stale = .None; if !m.playing { m.log.clear(); let o = new_lookout(); o.early = true; m.lookout = o } }
+        .Some(cj) => {
+            if if m.playing { m.seed != .Some(sd) } else { m.stale != .Some(sd) && m.lookout.early } { let _ = open_battle(mut m, sp, sd, ss.view_of(), cj); m.lookout = new_lookout() }
+            if m.playing && ln - 1i64 > m.max { m.max = ln - 1i64 }
+            if sum_wire is .Some(p) && std.f64.is_finite(p.0) && std.f64.is_finite(p.1) && p.0 >= 0.0 && p.0 <= 1_000_000_000.0 && p.1 >= 0.0 && p.1 <= 4_294_967_295.0 {
+                let st = p.0.to_i64(); if m.lookout.sum is .None && (st > m.pos || m.sums.contains(st)) { m.lookout.sum = .Some((st, p.1.to_u32())) }
+            }
+        }
+    }
+}
+priv fn missing_turn(mut m: Match, seed: i64) -> Option<i64> {
+    if !m.playing { return if m.stale == .Some(seed) { .None } else { .Some(-1i64) } }; if m.seed != .Some(seed) { return .None }
+    if m.lookout.sum is .Some(p) && m.pos >= p.0 {
+        if m.sums.get_cloned(p.0) is .Some(mine) && mine != p.1 && !m.lookout.differs { m.lookout.differs = true; m.events.push(.Drift { what: .Watched, turn: p.0.to_i32(), behind: 0i32 }) }
+        m.lookout.sum = .None
+    }
+    let hi = if m.max > m.top - 1i64 { m.max } else { m.top - 1i64 }
+    if m.lookout.differs || hi - m.pos > FAR { return if m.now - m.lookout.got > 60.0 { .Some(-1i64) } else { .None } }
+    m.lookout.gap = if m.max >= m.top { if m.lookout.gap == 0.0 { m.now } else { m.lookout.gap } } else { 0.0 }
+    if m.lookout.gap != 0.0 && m.now - m.lookout.gap > 0.5 { .Some(m.top) } else { .None }
+}
+priv fn look_on(mut m: Match) {
+    if !m.link_up || m.refused is .Some(_) { return }
+    let my_id = opt_str_or_empty(m.link_id)
+    let (known, has_cfg, seed) = match m.lob { .Some(l) => (for i in 0u64..l.w.len() { if l.w[i].p == my_id { break true } } else { false }, l.cfg_json is .Some(_), l.seed), .None => (false, false, 0i64) }
+    let at: Option<i64> = if has_cfg { missing_turn(mut m, seed) } else { .None }
+    if known && at is .None { m.lookout.asked = 0i64; return }
+    if known && m.lookout.copy is .Some(_) && m.now - m.lookout.heard < 6.0 { return }
+    if at != m.lookout.what { if m.lookout.what is .None && at == .Some(-1i64) { m.lookout.at = -1.0e9 }; m.lookout.asked = 0i64; m.lookout.what = at }
+    let base = match at { .Some(a) => if a < 0i64 { 3.0 } else { 1.0 }, .None => 3.0 }
+    if m.now - m.lookout.at < std.f64.min(60.0, base * pow2_i64(m.lookout.asked - 1i64)) { return }
+    m.lookout.at = m.now; m.lookout.asked += 1i64; m.send(.W { n: m.who.name.clone(), at: at })
+}
+priv fn take_copy<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, n: i64, i: i64, z: i64, d: str) {
+    let (sp, sd, ln, ss, cj) = match m.lob { .Some(l) => match l.cfg_json { .Some(c) => (l.speed, l.seed, l.n, l.seats.clone(), c.clone()), .None => return }, .None => return }
+    if (m.playing && n <= m.pos && !m.lookout.differs) || z <= 0i64 || i < 0i64 || i >= z { return }
+    let (heard, done) = take_chunk(mut m.lookout.copy, n, i, z, d, true); if heard { m.lookout.heard = m.now }
+    let joined = match done { .Some(j) => j, .None => return }
+    let dec = match try_unsqueeze(joined) { .Some(t) => t, .None => { m.fault("the battle from the host", "Failed to decompress spectator copy"); return } }
+    if m.dead || match m.lob { .Some(cl) => cl.seed != sd || cl.cfg_json is .None, .None => true } { return }
+    let root = match parse_json_val(dec) { .Some(v) => if v.is_object() { v } else { m.fault("the battle from the host", "Spectator copy not object"); return }, .None => { m.fault("the battle from the host", "Invalid spectator copy JSON"); return } }
+    let wj = match root.get_view("world") { .Some(wv) => std.json.Value.encode(wv), .None => { m.fault("the battle from the host", "Spectator copy missing world"); return } }
+    let ps = j_clean(root, "paused")
+    if m.playing && w is .Some(_) { if !with_world(mut w, false, { mut ww => ww.paste_json(wj) }) { m.fault("the battle from the host", "Failed to paste spectator copy"); return } }
+    else { let sl = std.mem.replace(mut m.log, Map.new()); let ok = open_battle(mut m, sp, sd, ss.view_of(), cj, .Some(wj)); m.log = sl; if !ok { return }; m.top = 0i64; m.pos = 0i64 }
+    let o = new_lookout(); o.got = m.now; m.lookout = o; go_on_from(mut m, n)
+    if ln - 1i64 > m.max { m.max = ln - 1i64 }; m.paused = if ps.len() > 0u64 { .Some(ps) } else { .None }; m.events.push(.StateChanged)
+}
+priv fn why_still(mut m: Match) -> Option<str> {
+    let played = match m.lob { .Some(l) => for i in 0u64..l.seats.len() { if l.seats[i].k == .Human && m.here(l.seats[i].p) { break true } } else { false }, .None => false }
+    if played { m.lookout.alone = 0.0; return .None }; if m.lookout.alone == 0.0 { m.lookout.alone = m.now }
+    if m.now - m.lookout.alone < 20.0 { .Some("Waiting for the players…") } else { .Some("Everyone has left this battle.") }
+}
+
+// -- Tick driver & message dispatcher (`clock.ts`, `hear.ts`)
+
+pub fn match_tick<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, now: f64, budget_ms: f64 = 14.0) {
+    if m.dead { return }
+    let dt = std.f64.min(1.0, std.f64.max(0.0, now - (m.last ?? now))); m.last = .Some(now); m.now = now
+    if m.link_id != m.was {
+        if m.was is .Some(_) && m.lob is .Some(_) {
+            if m.host && move std.mem.replace(mut m.lob, .None) is .Some(l) { sit_down(mut m, mut l); l.h = opt_str_or_empty(m.link_id); l.e += 1i64; if m.playing { m.st = Map.new(); m.elect = m.now }; m.lob = .Some(l); m.changed() }
+            m.timers[T_HI] = -1.0e9; m.since = m.now
+        } else if m.host && m.link_id is .Some(nid) && move std.mem.replace(mut m.lob, .None) is .Some(l) { if l.h.len() == 0u64 { sit_down(mut m, mut l); l.h = nid.clone() }; m.lob = .Some(l) }
+        m.was = m.link_id.clone()
+    }
+    if m.lob is .None { if m.watches { look_on(mut m) } else if every_t(mut m, T_HI, 1.2) { hail(mut m) }; return }
+    if m.watches { look_on(mut m) } else if !m.host {
+        if (!m.playing || match m.seat_opt(m.slot) { .Some(s) => !opt_str_eq(s.p, opt_str_or_empty(m.link_id)) || m.link_id is .None, .None => true }) && every_t(mut m, T_HI, 1.2) { hail(mut m) }
+    }
+    if !m.host && !m.watches { watch_host(mut m) }
+    if m.host {
+        watch_seats(mut m); serve(mut m)
+        if every_t(mut m, T_LOB, if m.playing { 2.0 } else { 1.5 }) && move std.mem.replace(mut m.lob, .None) is .Some(l) {
+            let qs: Vec<f64> = []; for i in 0u64..l.seats.len() { qs.push(confirmed(m, (i + 1u64).to_i64()).to_f64()) }
+            l.q = qs; l.s = m.latest_sum_wire(); let snap = l.clone(); m.lob = .Some(l); m.send(.Lob(snap))
+        }
+    }
+    if !m.playing || w is .None { return }
+    let up = m.link_up; let wait: Option<str> = if up { .None } else { .Some("Connection lost. Trying to reach the others…") }
+    if m.host { if lead_turns(mut m, mut w, dt, up) is .Some(msg) { wait = .Some(msg) } }
+    else if m.watches { if wait is .None && !with_world(mut w, false, { mut ww => ww.is_over() }) { wait = why_still(mut m) } }
+    else { ask_for_turns(mut m) }
+    play_turns(mut m, mut w, dt, budget_ms)
+    if m.host && m.left == 0i64 { give_copy(mut m, mut w) }
+    if !m.host && (m.halt || m.max - m.pos > 40i64) {
+        if m.behind == 0.0 { m.behind = m.now }
+        if wait is .None { wait = .Some(if m.watches || m.now - m.behind < 25.0 { "Catching up with the battle…" } else { "Still catching up. If this goes on, leave the battle and come back from the title screen." }) }
+    } else { m.behind = 0.0 }
+    if wait != m.waits { m.waits = wait.clone(); m.events.push(.Wait(wait)) }
+}
+
+priv fn lead_turns<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, dt: f64, up: bool) -> Option<str> {
+    let now = m.now; if m.born is .None { m.born = .Some(now) }; let born = m.born ?? now; let heard_all = true; let slow: Option<str> = .None
+    if m.lob is .Some(l) {
+        for i in 0u64..l.seats.len() {
+            let s = l.seats[i]; let slot = (i + 1u64).to_i64()
+            if s.k != .Human || opt_str_eq(s.g, m.tag) || !m.here(s.p) { continue }
+            match m.st.get_cloned(slot) {
+                .Some(a) => { if a.top > m.top { heard_all = false }; if !m.gone.contains(slot) && now - a.t < 4.0 && m.pos - a.at > 60i64 { slow = .Some(opt_str_or_empty(s.n)) } }
+                .None => { heard_all = false; if !m.gone.contains(slot) && now - born < 25.0 { slow = .Some(opt_str_or_empty(s.n)) } }
+            }
+        }
+    }
+    if m.elect != 0.0 && now - m.elect > 1.5 && (now - m.elect > 10.0 || heard_all) { m.elect = 0.0; drop_ahead(mut m); drop_played(mut m) }
+    if !up || m.elect != 0.0 || with_world(mut w, false, { mut ww => ww.is_over() }) { return .None }
+    if m.hush { if m.inbox.len() > 0u64 { emit_turn(mut m, 0i64) }; return .None }
+    if slow is .Some(nm) { m.hacc = 0.0; if m.inbox.len() > 0u64 && m.inbox[0].op == "sync" { emit_turn(mut m, 0i64) }; return .Some("Waiting for $nm…") }
+    let turn_dt = TURN.to_f64() * tyrants.sim.DT; m.hacc += dt * (if m.pace != 0.0 { m.pace } else { m.speed })
+    while m.hacc >= turn_dt { m.hacc -= turn_dt; emit_turn(mut m, TURN) }; .None
+}
+
+priv fn ask_for_turns(mut m: Match) {
+    if m.pend.len() > 0u64 && every_t(mut m, T_PEND, 0.4) {
+        let c: Vec<SentOrder> = []; let n = 0u64
+        for i in 0u64..m.pend.len() { n += m.pend[i].raw_json.len(); if n > CHUNK && c.len() > 0u64 { break }; c.push(m.pend[i].clone()) }
+        m.send(.C { c: c })
+    }
+    if m.max >= m.top && every_t(mut m, T_NEED, 0.3) { m.send(.N { a: m.top, b: if m.max + 1i64 < m.top + 200i64 { m.max + 1i64 } else { m.top + 200i64 } }) }
+    if (m.halt || m.snap is .Some(_)) && m.now - m.timers[T_SNAP] > 1.5 {
+        m.timers[T_SNAP] = m.now
+        let req_n = if m.spoilt > 1i64 { -1.0 } else { match m.snap { .Some(s) => s.n.to_f64(), .None => m.pos.to_f64() } }
+        let miss: Option<Vec<i64>> = match m.snap { .Some(s) => { let xs: Vec<i64> = []; for i in 0u64..s.d.len() { if s.d[i] is .None { xs.push(i.to_i64()); if xs.len() >= 60u64 { break } } }; .Some(xs) }, .None => .None }
+        m.send(.Sn { n: req_n, miss: miss })
+    }
+    if every_t(mut m, T_ACK, 1.0) { m.send(.A { at: m.pos, top: m.top, h: m.latest_sum_wire() }) }
+}
+
+priv fn play_turns<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, dt: f64, budget_ms: f64) {
+    if m.halt { m.acc = 0.0; return }
+    let ready = m.left + (m.top - m.pos) * TURN; let over = if m.host { 0i64 } else { ready - 7i64 }
+    m.acc += dt * m.speed * (if m.host { 1.0 } else if over > 0i64 { 1.0 + std.f64.min(40.0, over.to_f64() * 0.08) } else if ready < 3i64 { 0.9 } else { 1.0 })
+    let base_s = (budget_ms * 50.0).to_i64(); let cl = if base_s < 200i64 { 200i64 } else { base_s }
+    let max_s = if over > 60i64 { (cl.to_f64() * 2.5).to_i64() } else { cl }; let steps = 0i64; let sim_dt = tyrants.sim.DT
+    loop {
+        if m.left == 0i64 {
+            if m.pos >= m.top { m.acc = std.f64.min(m.acc, sim_dt); break }
+            let (tn, tk, ts, tc) = match m.log.get_view(m.pos) { .Some(t) => (t.n, t.k, t.s, t.c.clone()), .None => { m.acc = std.f64.min(m.acc, sim_dt); break } }
+            if m.acc < sim_dt && tk != 0i64 { break }
+            m.speed = ts; for i in 0u64..tc.len() { apply_order(mut m, mut w, tc[i], tn) }
+            if m.halt || !m.playing { return }; m.left = tk
+            if tk == 0i64 { finish_turn(mut m, mut w); continue }
+        }
+        if m.acc < sim_dt { break }
+        with_world(mut w, (), { mut ww => ww.step_tick() }); m.acc -= sim_dt; m.left -= 1i64
+        if m.left == 0i64 { finish_turn(mut m, mut w) }
+        steps += 1i64; if steps >= max_s { m.acc = std.f64.min(m.acc, sim_dt * 2.0); break }
+    }
+}
+
+priv fn finish_turn<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>) {
+    m.pos += 1i64; if m.host { give_copy(mut m, mut w) }
+    if m.pos % 16i64 == 0i64 && with_world_opt(mut w, { mut ww => ww.checksum_u32() }) is .Some(sum) {
+        m.sums.insert(m.pos, sum); if m.sums.len() > MAX_SUMS && m.sums.key_view_at(0u64) is .Some(k) { let _ = m.sums.remove(k.to_owned()) }
+    }
+    if m.pos - m.base > KEEP_TURNS + 500i64 { let until = m.pos - KEEP_TURNS; let i = m.base; while i < until { let _ = m.log.remove(i); i += 1i64 }; m.base = until }
+}
+
+pub fn match_hear<W: MatchWorld + std.Storable>(mut m: Match, mut w: Option<W>, from: str, raw: str) {
+    if m.dead { return }
+    let h = match read_message(raw) { .Some(msg) => msg, .None => return }
+    if h is .HeardLob(hl) {
+        let (pe, ph) = match m.lob { .Some(l) => (l.e, l.h.clone()), .None => (-1i64, "") }
+        let (has_w, sp, he, hh) = (hl.has_w, hl.lob.s, hl.lob.e, hl.lob.h.clone())
+        if heed(mut m, from, hl) && m.watches && !m.outdated && (pe != he || ph != hh || m.lob is .Some(_)) { see_room(mut m, has_w, sp); m.events.push(.RoomChanged) }
+        return
+    }
+    let (lob_h, slot) = match m.lob {
+        .Some(l) => (l.h.clone(), for i in 0u64..l.seats.len() { if l.seats[i].k == .Human && opt_str_eq(l.seats[i].p, from) { break (i + 1u64).to_i64() } } else { 0i64 })
+        .None => return
+    }
+    match h {
+        .N { a, b } => if if m.host { slot > 0i64 } else { from == lob_h && !m.watches } { if m.host && (a < m.base || m.top - a > FAR) { resync(mut m, slot) } else { send_turns(mut m, a, b, .None) } }
+        .L { c_json } => if from == lob_h || (m.elect != 0.0 && slot > 0i64) { for i in 0u64..c_json.len() { if read_turn(c_json[i]) is .Some(t) { take_turn(mut m, t) } } }
+        _ => if m.host { hear_as_host(mut m, from, slot, h) } else if from == lob_h {
+            match h { .T(t) => take_turn(mut m, t), .S { n, to, i, z, d } => take_piece(mut m, mut w, n, to, i, z, d), .V { n, i, z, d } => if m.watches { take_copy(mut m, mut w, n, i, z, d) }, _ => {} }
+        }
+    }
+}
+
+priv fn hear_as_host(mut m: Match, from: str, slot: i64, h: Message) {
+    match h {
+        .W { n, at } => { hear_viewer(mut m, from, n, at); return }
+        .Hi(hi) => { if !(match m.lob { .Some(l) => for i in 0u64..l.w.len() { if l.w[i].p == from { break true } } else { false }, .None => false }) { greet(mut m, from, hi) }; return }
+        _ => {}
+    }
+    if slot <= 0i64 { return }
+    match h {
+        .Bye => { let _ = m.gone.put(slot, -1.0e9) }
+        .C { c } => if m.lob is .Some(l) && l.cfg_json is .Some(_) {
+            for i in 0u64..c.len() { if c[i].q > (m.inq.get_cloned(slot) ?? 0i64) && m.inbox.len() < 400u64 { let _ = m.inq.put(slot, c[i].q); accept(mut m, slot, c[i]) } }
+        }
+        .A { at, top, h: sum_opt } => {
+            let _ = m.st.put(slot, Progress { at: at, top: top, t: m.now })
+            if m.elect != 0.0 && top > m.top { m.send(.N { a: m.top, b: top }) }
+            if sum_opt is .Some(p) && std.f64.is_finite(p.0) && p.0 >= 0.0 && p.0 <= 1_000_000_000.0 {
+                let turn = p.0.to_i64()
+                if turn > m.synced && m.sums.get_cloned(turn) is .Some(mine) && (!std.f64.is_finite(p.1) || p.1 < 0.0 || p.1 != mine.to_f64()) {
+                    m.drift += 1i64; m.events.push(.Drift { what: .Found, turn: turn.to_i32(), behind: 0i32 }); resync(mut m, slot)
+                }
+            }
+        }
+        .Sn { n, miss } => match m.blob {
+            .Some(b) => if std.f64.is_finite(n) && n == b.n.to_f64() { let bc = b.clone(); match miss { .Some(ms) => ship(mut m, bc, .Some(ms.view_of())), .None => ship(mut m, bc, .None) } } else { resync(mut m, slot) }
+            .None => resync(mut m, slot)
+        }
+        _ => {}
+    }
+}

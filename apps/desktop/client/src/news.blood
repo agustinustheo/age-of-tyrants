@@ -1,0 +1,164 @@
+/// What happened in the simulation, as messages, sounds and effects.
+namespace tyrants.client
+
+/// Seconds between the start of a throw and the moment it strikes.
+const STRIKES: f64 = 0.25
+priv fn event_at(e: tyrants.sim.GameEvent) -> Option<(f64, f64)> {
+    match e {
+        .Gone {
+            x, z, ..
+        } | .Herd { x, z, .. } | .Relic { x, z, .. } | .Heal { x, z, .. } | .Chant { x, z, .. } | .Converted { x, z, .. } | .Clash { x, z, .. } | .Shot { x, z, .. } | .Boom { x, z, .. } | .Alarm { x, z, .. } | .Call { x, z, .. } | .Die { x, z, .. } | .Raise { x, z } | .Ruin { x, z, .. } | .Work { x, z, .. } | .Fallow { x, z, .. } | .Built { x, z, .. } | .Trained { x, z, .. } => .Some((x, z))
+        _ => .None
+    }
+}
+/// Tells everything that is new, and forgets it.
+pub fn Game.drain(mut g: Game) {
+    let news = std.mem.replace(mut g.w.ev, []); if g.is_show { g.tell_show(news); return }; let many = news.len() > 300
+    for e in news {
+        // these only matter for the eye and the ear
+        if many && e is .Clash { .. } | .Shot { .. } | .Boom { .. } | .Work { .. } | .Chant { .. } | .Heal { .. } { continue }
+        g.v.event(g.w, e); if event_at(e) is .Some(at) && in_view(g.v.cam, at.0, at.1, 2.0) && g.v.sees(g.w, at.0, at.1) { g.sound_of(e, at) }; g.tell_event(e)
+    }
+}
+/// What is heard near the camera.
+priv fn Game.sound_of(mut g: Game, e: tyrants.sim.GameEvent, at: (f64, f64)) {
+    let pan = screen_at(g.v.cam, at.0, 0.0, at.1).0 / g.v.cam.w * 1.6 - 0.8
+    match e {
+        .Clash { b, .. } => { g.play(if b { "thud" } else { "clash" }, pan); g.heat += 0.5 }
+        .Shot { kind, .. } => { g.play(if kind == .Cannon { "cannon" } else if kind == .Fire { "splash" } else { "arrow" }, pan); g.heat += 0.3 }
+        .Boom { .. } => g.play("boom", pan)
+        .Work { k, .. } => match k {
+            .Gather(.Fish) => g.play("fish", pan, STRIKES / g.speed)
+            .Gather(.Tree) => g.play("tree", pan)
+            .Gather(.Gold) => g.play("gold", pan)
+            .Gather(.Stone) => g.play("stone", pan)
+            .Build => g.play("build", pan)
+            _ => g.play("farm", pan)
+        }
+        .Die { type_id, .. } => {
+            let d = tyrants.sim.unit_def(type_id)
+            g.play(
+                if d.cat == .Ship { "ruin" } else if d.r > 0.9 { "fall" } else if d.domain == .Air { "ptero" } else if d.cat == .Animal { "raptor" } else { "die" },
+                pan
+            )
+        }
+        .Ruin { .. } => g.play("ruin", pan)
+        .Chant { .. } => g.play("chant", pan)
+        _ => {}
+    }
+}
+/// What the player is told, wherever they look.
+priv fn Game.tell_event(mut g: Game, e: tyrants.sim.GameEvent) {
+    let me = g.me; let p = me.to_u64()
+    match e {
+        .Age { p: who, .. } => {
+            let q = g.w.players[who.to_u64()]
+            let name = q.name.clone()
+            let age = tyrants.sim.AGES[q.age.to_u64()]
+            if who == me {
+                g.play("age"); g.tell("You have reached the ${age}.")
+            } else if who != 0 {
+                let foe = g.w.foe(me, who); g.tell("${name} has reached the ${age}.", foe)
+            }
+        }
+        .Tech { p: who, id } => if who == me { g.play("tech"); g.tell("${tyrants.sim.tech_def(id).name} is complete.") }
+        .Built { p: who, type_id, .. } => if who == me && !tyrants.sim.bld_wall(type_id) && type_id != .Farm { g.play("built"); g.tell("${tyrants.sim.building_def(type_id).name} built.") }
+        .Trained { p: who, .. } => if who == me { g.play("trained") }
+        .Alarm { p: who, x, z, b } => if who == me { g.raise_alarm(x, z, b) }
+        .Call { p: who, x, z, answers } => g.tell_call(who, x, z, answers)
+        .Housed { p: who } => if who == me { g.say("Build more houses: your population is at its limit.", "no") }
+        .Hint { p: who, what, k } => if who == me { g.advise(what, k) }
+        .Fallow { p: who, .. } => if who == me { g.say("A farm lies fallow. You need more wood to reseed it.") }
+        .Converted { p: who, old, .. } => {
+            g.play("relic")
+            if who == me || old == me { g.tell(if who == me { "An enemy has joined you." } else { "One of your units was converted." }, who != me) }
+        }
+        .Relic { p: who, .. } => if who == me { g.play("relic"); g.tell("The relic is safe in your shrine.") }
+        .Herd { p: who, .. } => if who == me { g.play("raptor") }
+        .Refused { p: who, why } => if who == me { g.say(why, "no") }
+        .Hold { p: who, why } => {
+            g.play("alarm")
+            let name = g.w.players[who.to_u64()].name.clone()
+            let mine = who == me
+            g.tell(
+                "${if why == .Wonder { if mine { "You have finished a Wonder" } else { "${name} has finished a Wonder" } } else if mine { "You hold every relic" } else { "${name} holds every relic" }}. 200 seconds remain.",
+                !mine
+            )
+        }
+        .Defeat { p: who, town } => {
+            let mine = who == me
+            let name = g.w.players[who.to_u64()].name.clone()
+            let how = if town { ": ${if mine { "your" } else { "their" }} last Town Center fell before the Fang Age." } else { "." }
+            g.tell("${if mine { "You have" } else { "${name} has" }} been defeated${how}", mine)
+            if mine && g.w.over is .None { g.finish(Ending { won: false, why: .Some(if town { .Town } else { .Conquest }) }) }
+        }
+        .Over { team, why } => { let won = team == g.w.players[p].team; g.finish(Ending { won, why: .Some(why) }) }
+        _ => {}
+    }
+}
+/// What villagers and buildings that work by themselves have to say.
+priv fn Game.advise(mut g: Game, what: tyrants.sim.HintKind, k: Option<tyrants.sim.ResourceKey>) {
+    let p = g.w.players[g.me.to_u64()]
+    match what {
+        .Camp => g.tell(match k { .Some(.F) => "The way home with food is long. A mill close to it saves time.", .Some(.G) => "The way home with gold is long. A mining camp by the vein saves time.", .Some(.S) => "The way home with stone is long. A mining camp by the rocks saves time.", _ => "The way home with wood is long. A lumber camp by the trees saves time." })
+        .Food => {
+            let leaves: Option<f64> = .None
+            if p.plan is .Some(q) && q.focus is .Some(f) { leaves = tyrants.sim.farm_leaves(f) }
+            let wood = tyrants.sim.b_cost(p, .Farm).amount(.W) + (leaves ?? 0.0)
+            g.tell(if tyrants.sim.bld_ok(g.w, g.me, .Farm).is_some() { "No food is left near your town. Build a mill, then villagers can farm." } else if leaves is .None { "No food is left near your town. Build farms, or have free villagers gather food." } else { "No food is left near your town. Villagers lay out a farm when you have ${wood} wood." })
+        }
+        .Houses => g.tell("Repeat training waits: build more houses.")
+        .Ready => { let age = tyrants.sim.AGES[p.age.to_u64() + 1]; g.play("coin"); g.tell("You can pay for the ${age} now.") }
+    }
+}
+priv fn Game.raise_alarm(mut g: Game, x: f64, z: f64, town: bool) {
+    g.alarm = .Some(Alarm { x, z }); g.pings.push(Ping { x, z, t: g.now })
+    if !in_view(g.v.cam, x, z, -2.0) {
+        g.play("alarm")
+        if g.w.time - g.alarm_t > 15.0 {
+            let more = if g.may_call() { ", or N to call your allies" } else { "" }
+            g.tell("Your ${if town { "town is" } else { "units are" }} under attack! Press Space to look${more}.", true)
+        }
+        g.alarm_t = g.w.time
+    }
+    g.heat += 4.0
+}
+priv fn Game.tell_call(mut g: Game, who: i32, x: f64, z: f64, answers: [tyrants.sim.CallAnswer]) {
+    if who == g.me {
+        g.play("call")
+        g.pings.push(Ping { x, z, t: g.now })
+        let people: Vec<str> = []
+        let names: Vec<str> = []
+        for i in 0..g.w.players.len() { names.push(g.w.players[i].name.clone()) }
+        for i in tyrants.sim.allies_of(g.w, who) { let q = g.w.players[i.to_u64()]; if q.ai_level is .None { people.push(q.name.clone()) } }
+        for line in answer_lines(answers, people, names) { g.tell(line) }
+    } else if !g.w.players[g.me.to_u64()].dead && !g.w.foe(g.me, who) {
+        g.play("call")
+        g.alarm = .Some(Alarm { x, z })
+        g.pings.push(Ping { x, z, t: g.now })
+        let name = g.w.players[who.to_u64()].name.clone()
+        g.tell("${name} calls for help! Press Space to look.", true)
+    }
+}
+/// The same for the eyes and ears of someone who watches. At high speed as much is heard in a second as at a brisk one.
+priv fn Game.tell_show(mut g: Game, news: [tyrants.sim.GameEvent]) {
+    let share = if g.net.on && g.net.behind > 0.0 { 0.0 } else { std.f64.min(1.0, 2.0 / g.speed) }; let cast = g.show.cast()
+    for e in news {
+        g.v.event(g.w, e)
+        if event_at(e) is .Some(at) && in_view(g.v.cam, at.0, at.1, 1.0) && g.v.sees(g.w, at.0, at.1) && ((share > 0.0 && e is .Ruin { .. } | .Boom { .. }) || share >= 1.0 || g.dice.next() < share) {
+            g.sound_of(e, at)
+        }
+        match e {
+            .Age { p, .. } => if cast.contains(p) { g.play("age") }
+            .Hold { p, why } => {
+                let name = g.w.players[p.to_u64()].name.clone()
+                g.play("alarm")
+                g.tell("${name}: ${if why == .Wonder { "a Wonder" } else { "every relic" }}. 200 seconds remain.", true)
+            }
+            .Defeat { p, .. } => { let name = g.w.players[p.to_u64()].name.clone(); g.tell("Defeated: ${name}.", true) }
+            .Over { .. } => if !g.net.on { let id = g.id.clone(); g.wishes.push(.Finish(id)) }
+            _ => {}
+        }
+    }
+    g.show.hear(g.w, news)
+}

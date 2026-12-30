@@ -1,0 +1,293 @@
+/// The mouse and the keyboard on the battlefield, and the camera they move.
+namespace tyrants.client
+
+/// Steps of a mouse wheel and of the keys. Fingers stop anywhere between the first and the last.
+const ZOOMS: [f64; 10] = [0.25, 0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0]
+/// The wheel between two events: what was rolled since the last step, and when it last rolled and stepped.
+@derive(Copy)
+pub struct Wheel { sum: f64 = 0.0, at: f64 = -1.0, step: f64 = -1.0 }
+
+// ---- the camera
+
+/// Moves the map by pixels.
+pub fn Game.pan(mut g: Game, dx: f64, dy: f64) {
+    let k = 1.0 / (PPU * g.v.cam.zoom); let a = dx * k * SQRT1_2; let b = dy * k * SQRT1_2 * 2.0; g.look_at(g.v.cam.tx + a + b, g.v.cam.tz - a + b)
+}
+/// Zooms to z. What is under this pixel stays there, on a hill as well as in the valley.
+pub fn Game.zoom_to(mut g: Game, z: f64, x: f64, y: f64) {
+    let to = std.f64.clamp(z, 0.25, 4.0)
+    if to == g.v.cam.zoom { return }
+    let by = to / g.v.cam.zoom - 1.0
+    g.v.cam.zoom = to
+    g.pan((x - g.v.cam.w / 2.0) * by, (y - g.v.cam.h / 2.0) * by)
+}
+/// One step in or out.
+pub fn Game.zoom_at(mut g: Game, in: bool, x: f64, y: f64) {
+    let z = g.v.cam.zoom
+    let to = if in { 4.0 } else { 0.25 }
+    if in { for q in ZOOMS { if q > z * 1.03 { to = q; break } } } else { for q in ZOOMS { if q < z / 1.03 { to = q } } }
+    g.zoom_to(to, x, y)
+}
+/// Scrolls with the keys that are down, and with the mouse at the edge of the window. A mouse that rests there does not take the camera from the director.
+pub fn Game.scroll(mut g: Game, dt: f64) {
+    if g.dialog != .None { return }
+    let w = g.v.cam.w
+    let h = g.v.cam.h
+    let dx = g.held_key("ArrowRight", "KeyD") - g.held_key("ArrowLeft", "KeyA")
+    let dy = g.held_key("ArrowDown", "KeyS") - g.held_key("ArrowUp", "KeyW")
+    if g.p.edge && !(g.is_show && g.show.watching != .Hand) && !(g.p.drag is .Some(d) && d.what == .Map) {
+        if g.p.x >= w - 3.0 { dx += 1.0 } else if g.p.x <= 2.0 { dx -= 1.0 }; if g.p.y >= h - 3.0 { dy += 1.0 } else if g.p.y <= 2.0 { dy -= 1.0 }
+    }
+    if dx != 0.0 || dy != 0.0 { let by = 900.0 * std.f64.max(1.0, g.w.n.to_f64() / 187.0) * dt; g.pan(dx * by, dy * by * 0.8) }
+}
+priv fn Game.held_key(g: Game, a: str, b: str) -> f64 { if g.keys.contains(a) || g.keys.contains(b) { 1.0 } else { 0.0 } }
+/// A mouse wheel goes step by step. Fingers on a trackpad glide, and the zoom follows them.
+pub fn Game.roll(mut g: Game, i: Input) {
+    if !g.battle() || g.dialog != .None || i.dy == 0.0 { return }; let by = if g.set.reversed && i.act != .Pinch { i.dy } else { -i.dy }
+    if i.act == .Pinch { g.zoom_to(g.v.cam.zoom * std.f64.exp(std.f64.clamp(-i.dy, -120.0, 120.0) * 0.015), i.x, i.y) }
+    else if i.fine { g.zoom_to(g.v.cam.zoom * std.f64.pow(2.0, std.f64.clamp(by, -120.0, 120.0) / 300.0), i.x, i.y) }
+    else {
+        let side = if by > 0.0 { 1.0 } else { -1.0 }
+        g.wheel.sum = if g.now - g.wheel.at > 0.18 || side * g.wheel.sum <= 0.0 { side * 100.0 } else { g.wheel.sum + by }
+        g.wheel.at = g.now
+        // the first touch of the wheel counts, however small
+        if std.f64.abs(g.wheel.sum) < 100.0 || g.now - g.wheel.step < 0.11 { return }; g.wheel.step = g.now; g.wheel.sum = side; g.zoom_at(by > 0.0, i.x, i.y)
+    }
+}
+
+// ---- the cursor
+
+/// The cursor over the battlefield, and what lies under it.
+pub fn Game.update_cursor(mut g: Game) needs { TyrantsGfx } {
+    let c = "default"; g.hover = 0
+    if g.is_show && g.show.clean && g.now - g.p.at > 1.2 { c = "none" } // a clean picture has no cursor either
+    else if g.is_show && g.p.drag.is_some() { c = "grabbing" }
+    else if g.p.inside && g.p.drag is .None {
+        let t = if g.sel.len() > 0 && !g.is_show { g.aim_at(g.p.x, g.p.y) } else { let all = g.all_at(g.p.x, g.p.y); if all.len() > 0 { all[0] } else { 0 } }
+        match g.mode {
+            .Build { .. } => c = "none"
+            .Amove => { c = "attack"; g.hover = t }
+            .Garrison => { c = "garrison"; g.hover = t }
+            .Patrol => { c = "patrol"; g.hover = t }
+            .None => { g.hover = t; c = g.cursor_for(t) }
+        }
+    }
+    g.cursor = c
+}
+/// What the selected units would do to it.
+priv fn Game.cursor_for(mut g: Game, id: i32) -> str {
+    let us = g.my_units()
+    let .Some(t) = thing(g.w, id) else { return "default" }
+    if us.len() == 0 { return "default" }
+    let worker = false
+    for i in us { if g.w.unit_idx(i) is .Some(k) && g.w.units[k].type_id == .Villager { worker = true } }
+    // villagers fish near the shore, boats anywhere
+    if t.kind == 2 {
+        let k = g.w.ress[t.k].type_id; return if (if k == .Fish { g.would_be(t) == "gather" } else { worker && k != .Relic }) { "axe" } else { "default" }
+    }
+    if t.owner != 0 && g.w.foe(g.me, t.owner) { return "attack" }
+    if t.owner == 0 { return if worker && t.kind == 0 && tyrants.sim.unit_food_base(g.w.units[t.k].type_id) > 0.0 { "axe" } else { "attack" } }
+    if t.kind == 1 && worker { let b = g.w.blds[t.k]; if !b.done || b.hp < b.max { return "repair" }; if b.type_id == .Farm { return "axe" } }
+    "default"
+}
+
+// ---- the mouse on the battlefield
+
+pub fn Game.down(mut g: Game, i: Input) needs { TyrantsGfx } {
+    let x = i.x; let y = i.y; if g.is_show { g.p.drag = .Some(Drag { what: .Look, x0: x, y0: y, x1: x, y1: y }); return }
+    if i.button == 1 { g.p.drag = .Some(Drag { what: .Map, x0: x, y0: y, x1: x, y1: y }); return }; let p = ground_at(g.v.cam, g.w.map, x, y)
+    if i.button == 2 {
+        if g.mode is .Build { .. } { g.mode = .None; return }; if i.mods.alt && g.my_units().len() > 0 { g.mode = .Garrison } // it sends them into a building
+        if g.my_units().len() + g.my_buildings().len() > 0 { let t = g.aim_at(x, y); g.give_order(p.0, p.1, t, i.mods.shift) }
+        return
+    }
+    match g.mode {
+        .Build { what, rot, .. } => if is_line(what) { g.mode = .Build { what, rot, from: .Some((p.0.to_i32(), p.1.to_i32())) } } else { g.put_down(i.mods.shift) }
+        .None => g.p.drag = .Some(Drag { what: .Box, x0: x, y0: y, x1: x, y1: y })
+        _ => { let t = g.aim_at(x, y); g.give_order(p.0, p.1, t, i.mods.shift) }
+    }
+}
+pub fn Game.moved(mut g: Game, i: Input) {
+    let dx = g.p.x - i.x; let dy = g.p.y - i.y; g.p.x = i.x; g.p.y = i.y; g.p.edge = true; g.p.at = g.now; let .Some(d) = g.p.drag else { return }
+    let far = d.moved || std.f64.hypot(i.x - d.x0, i.y - d.y0) > 6.0; g.p.drag = .Some(Drag { what: d.what, x0: d.x0, y0: d.y0, x1: i.x, y1: i.y, moved: far })
+    if d.what == .Map || (d.what == .Look && far) { g.pan(dx, dy) }
+}
+pub fn Game.up(mut g: Game, i: Input) needs { TyrantsGfx } {
+    let was = g.p.drag
+    g.p.drag = .None
+    if !g.battle() { return }
+    if g.mode is .Build { from: .Some(_), .. } { g.put_down(i.mods.shift); return }
+    let .Some(d) = was else { return }
+    let more = i.mods.adds(); if d.what == .Box && d.moved { g.select_box(d, i.mods) } else if d.what != .Map && !d.moved { g.click(i.x, i.y, more) }
+}
+priv fn Game.click(mut g: Game, x: f64, y: f64, more: bool) needs { TyrantsGfx } {
+    let all = g.all_at(x, y); let t = if all.len() > 0 { all[0] } else { 0 }
+    if g.is_show { if g.show.clean { g.show_panels(true) } else if t != 0 { g.choose([t]) } else { g.choose([]) }; return }
+    // what the last click took, or the first thing here
+    let here = g.p.last is .Some(l) && std.f64.hypot(x - l.x, y - l.y) < 14.0
+    let same = t
+    if here && g.sel.len() == 1 && all.contains(g.sel[0]) { same = g.sel[0] }
+    if here && g.p.last is .Some(l) && g.now - l.t < 0.4 && thing(
+        g.w, same
+    ) is .Some(a) && a.owner == g.me && a.kind != 2 && thing(g.w, l.id) is .Some(b) && a.kind == b.kind && g.alike(a, b) {
+        g.select_alike(same, more); g.p.last = .Some(Click { id: l.id, t: g.now, x: l.x, y: l.y }); return
+    }
+    // another click at the same spot takes what comes after the one that is selected, and in the end the first one again
+    let to = t
+    if here && !more && all.len() > 0 {
+        let k: u64 = 0; if g.sel.len() == 1 { for i in 0..all.len() { if all[i] == g.sel[0] { k = i + 1 } } }; to = all[k % all.len()]
+    }
+    g.p.last = if to != 0 { .Some(Click { id: to, t: g.now, x, y }) } else { .None }; let units = g.my_units().len(); let blds = g.my_buildings().len()
+    if t != 0 && more && thing(g.w, t) is .Some(q) && q.owner == g.me && ((q.kind == 0 && units > 0) || (q.kind == 1 && units == 0 && blds > 0)) {
+        if g.sel.contains(t) { g.unselect(t) } else { g.sel.push(t) }
+    } else if to != 0 {
+        g.choose([to])
+    } else {
+        g.choose([])
+    }
+}
+pub fn Game.alike(g: Game, a: Thing, b: Thing) -> bool {
+    a.kind == b.kind && (if a.kind == 0 { g.w.units[a.k].type_id == g.w.units[b.k].type_id } else { a.kind == 1 && g.w.blds[a.k].type_id == g.w.blds[b.k].type_id })
+}
+pub fn Game.unselect(mut g: Game, id: i32) { let o: Vec<i32> = []; for i in g.sel { if i != id { o.push(i) } }; g.sel = o }
+/// Hides everything but the picture, or brings it back.
+// the cursor goes at once, and comes back when it moves
+pub fn Game.show_panels(mut g: Game, on: bool) { if !g.is_show { return }; g.show.clean = !on; if !on { g.choose([]); g.p.at = -9.0 } }
+
+// ---- the keyboard
+
+/// Goes to a building with Ctrl, or selects all of its kind with Ctrl + Shift: the default keys of Age of Empires 2, plus J for our aeries.
+priv fn goto(k: str) -> Option<tyrants.sim.BuildingId> {
+    match k {
+        "KeyB" => .Some(.Barracks)
+        "KeyA" => .Some(.Range)
+        "KeyL" => .Some(.Stable)
+        "KeyJ" => .Some(.Aerie)
+        "KeyK" => .Some(.Siege)
+        "KeyV" => .Some(.Castle)
+        "KeyD" => .Some(.Dock)
+        "KeyS" => .Some(.Blacksmith)
+        "KeyM" => .Some(.Market)
+        "KeyY" => .Some(.Shrine)
+        "KeyU" => .Some(.University)
+        "KeyI" => .Some(.Mill)
+        "KeyG" => .Some(.Mining)
+        "KeyZ" => .Some(.Lumber)
+        "KeyH" => .Some(.Tc)
+        _ => .None
+    }
+}
+/// The keys of the grid. W A S D scroll the map.
+pub const KEYS: str = "QYERTJKLFGZXCVB"
+priv fn grid_key(k: str) -> Option<u64> {
+    if k.len() == 4 && k.starts_with("Key") { for i in 0..15u64 { if KEYS.byte(i) == k.byte(3) { return .Some(i) } } }; .None
+}
+priv fn number(k: str, pad: bool) -> Option<u64> {
+    if (k.len() == 6 && k.starts_with("Digit")) || (pad && k.len() == 7 && k.starts_with("Numpad")) {
+        let b = k.byte(k.len() - 1); if b >= 48 && b <= 57 { return .Some((b - 48).to_u64()) }
+    }
+    .None
+}
+
+/// Takes back one thing at a time, and opens the menu when nothing is left.
+pub fn Game.escape(mut g: Game) {
+    if g.dialog != .None { if g.saves.asks.is_some() { g.saves.ask(.None); g.field = .None } else { g.shut() } }
+    else if !g.battle() { if g.place == .Saves { if g.saves.asks.is_some() { g.saves.ask(.None); g.field = .None } else { g.go(.Title) } } }
+    else if g.is_show && g.show.clean {
+        g.show_panels(true)
+    } else if g.work_open {
+        g.work_open = false
+    } else if g.mode != .None {
+        g.mode = .None
+    } else if g.menu != .None {
+        g.menu = .None
+    } else if g.sel.len() > 0 {
+        g.choose([])
+    } else {
+        g.open(.Menu)
+    }
+}
+/// A key in a battle, while nothing is typed.
+pub fn Game.key(mut g: Game, i: Input) {
+    let c = i.text
+    let m = i.mods
+    let again = i.n == 1
+    if c == "Escape" { g.escape(); return }
+    if c == "F8" { g.act("report"); return }
+    if !g.battle() { return }
+    if g.dialog != .None { if c == "F1" || c == "F2" { g.shut() }; return }
+    if g.net.on && !g.is_show && (c == "Enter" || c == "NumpadEnter") { g.talk(); return }
+    if !m.ctrl && !m.meta && !m.alt && !g.keys.contains(c) { g.keys.push(c.clone()) }
+    if g.is_show { if !m.ctrl && !m.meta && !m.alt && !again { g.watch_key(c) }; return }
+    if g.work_open && number(c, true) is .Some(k) && k > 0 { g.choose_work(k - 1); return }; if number(c, false) is .Some(k) { g.group_key(k, m); return }
+    if m.ctrl && !m.meta && !m.alt {
+        if goto(c) is .Some(b) { if !again { g.select_every([b], !m.shift) } }
+        else if c == "Space" && m.shift { g.select_every([.Barracks, .Range, .Stable, .Aerie, .Siege, .Castle], false) }
+        else if c == "Comma" { g.select_idle(true, m) }
+        else if c == "Period" { g.select_idle(false, m) }
+        return
+    }
+    if m.alt && !m.meta && !again && grid_key(c) is .Some(k) && g.more(k) { return }
+    if m.meta || m.alt || (again && !c.starts_with("Arrow")) { return }
+    if c == "KeyR" && g.mode is .Build { what, rot, from } { g.mode = .Build { what, rot: 1 - rot, from }; g.play("click"); return }
+    if grid_key(c) is .Some(k) && g.use_slot(k, m.shift) { return }; g.plain_key(c, m)
+}
+/// With Ctrl a number names the selection. Alone it calls that group, twice or with both Ctrl and Shift it goes there.
+priv fn Game.group_key(mut g: Game, n: u64, m: Mods) {
+    let held = m.ctrl || m.meta || m.alt; if held && !m.shift { g.groups[n] = g.sel.clone(); g.tell("Group ${n} set."); return }
+    let L: Vec<i32> = []
+    for id in g.groups[n] { if thing(g.w, id).is_some() { L.push(id) } }
+    if L.len() == 0 { return }
+    let twice = g.called.0 == n.to_i32() && g.now - g.called.1 < 0.4
+    g.called = (n.to_i32(), g.now)
+    let first = L[0]; g.choose(L, m.shift && !held); if (twice || held) && thing(g.w, first) is .Some(t) { g.look_at(t.x, t.z) }
+}
+priv fn Game.plain_key(mut g: Game, c: str, m: Mods) {
+    let shift = m.shift
+    let w = g.v.cam.w / 2.0; let h = g.v.cam.h / 2.0
+    match c {
+        "Period" => g.select_idle(false, m)
+        "Comma" => g.select_idle(true, m)
+        "KeyM" => g.select_army()
+        "KeyN" => g.call_allies()
+        "KeyI" => g.work_open = !g.work_open
+        "KeyH" => g.select_every([.Tc], true)
+        "Home" => if g.alarm is .Some(a) { g.look_at(a.x, a.z) }
+        "Space" => { // to a fresh alarm, or else to the selection
+            if g.alarm is .Some(a) {
+                let seen = a.seen ?? g.w.tick
+                g.alarm = .Some(Alarm { x: a.x, z: a.z, seen: .Some(seen) })
+                if g.w.tick - seen < 200 { g.look_at(a.x, a.z); return }
+            }
+            for i in g.sel { if g.owner(i) == g.me && thing(g.w, i) is .Some(t) { g.look_at(t.x, t.z); return } }
+        }
+        "F3" | "KeyP" | "Pause" => g.toggle_pause()
+        "F1" | "Slash" => g.open(.Help)
+        "F2" => g.open(.Tree)
+        "Delete" | "Backspace" => g.destroy(shift)
+        "Equal" | "NumpadAdd" => g.change_pace(1)
+        "Minus" | "NumpadSubtract" => g.change_pace(-1)
+        "PageUp" => g.zoom_at(true, w, h), "PageDown" => g.zoom_at(false, w, h), _ => {}
+    }
+}
+pub fn Game.toggle_pause(mut g: Game) { let on = g.place != .Paused; g.pause(on) }
+/// The keys of someone who only watches.
+priv fn Game.watch_key(mut g: Game, c: str) {
+    if number(c, true) is .Some(k) && k > 0 && k < g.w.players.len() { g.show.follow(g.w, k.to_i32()) }
+    match c {
+        "Space" => g.show.direct()
+        "KeyV" => g.show.look(g.w)
+        "KeyH" => { let on = g.show.clean; g.show_panels(on) }
+        "Equal" | "NumpadAdd" => g.next_pace(1)
+        "Minus" | "NumpadSubtract" => g.next_pace(-1)
+        "KeyP" | "F3" | "Pause" | "F1" | "Slash" | "PageUp" | "PageDown" => g.plain_key(c, Mods { shift: false, ctrl: false, alt: false, meta: false }), _ => {}
+    }
+}
+/// One step slower or faster, with Auto before the slowest.
+priv fn Game.next_pace(mut g: Game, by: i32) {
+    let i = 0i32
+    for k in 0..PACES.len() { if PACES[k] == g.show.pacer.mode { i = k.to_i32() } }
+    i += by
+    let n = PACES.len().to_i32() - 1
+    g.show.pacer.mode = PACES[(if i < 0 { 0 } else if i > n { n } else { i }).to_u64()]
+}
