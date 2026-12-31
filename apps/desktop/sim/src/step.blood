@@ -70,36 +70,13 @@ pub fn every_second(mut w: World) {
         }
     }
     if w.over is .Some(_) { return }
-    let fallen = lost_towns(w)
-    for i in 0..fallen.len() { defeat(mut w, fallen[i], true) }
-    let relics_all: i32 = 0i32
-    for bi in 0..w.blds.len() { if !w.blds[bi].dead { relics_all += w.blds[bi].relics } }
-    for ri in 0..w.ress.len() { if !w.ress[ri].dead && w.ress[ri].type_id == .Relic { relics_all += 1i32 } }
-    for ui in 0..w.units.len() { if !w.units[ui].dead && (w.units[ui].relic ?? 0u8) != 0u8 { relics_all += 1i32 } }
+    let fallen = beaten(w); let by_town = false
+    for i in 0..fallen.len() { let (pid, town) = fallen[i]; if town { by_town = true }; defeat(mut w, pid, town) }
     for pi in 1..w.players.len() {
         let pid = w.players[pi].id
         if pid == 0i32 || w.players[pi].dead { continue }
-        let has_u = false; let has_v = false; let u_total: i32 = 0i32
-        for ui in 0..w.units.len() {
-            if w.units[ui].owner == pid {
-                u_total += 1i32
-                if unit_cat(w.units[ui].type_id) != .Animal { has_u = true }
-                if w.units[ui].type_id == .Villager { has_v = true }
-            }
-        }
-        let has_key = false; let has_w = false; let p_relics: i32 = 0i32
-        for bi in 0..w.blds.len() {
-            if !w.blds[bi].dead && w.blds[bi].owner == pid {
-                let bt = w.blds[bi].type_id
-                if !bld_wall(bt) && bt != .House && bt != .Farm && bt != .Tower { has_key = true }
-                if bt == .Wonder && w.blds[bi].done { has_w = true }
-                p_relics += w.blds[bi].relics
-            }
-        }
-        let ai_lost = w.players[pi].ai_level is .Some(_) && !has_v
-            && (!has_building(w, pid, .Tc) || w.players[pi].res.f < 50.0) && u_total < 6i32
-        if (!has_u && !has_key) || ai_lost { defeat(mut w, pid); continue }
-        let holds: [(bool, HoldReason); 2] = [(has_w, .Wonder), (relics_all > 1i32 && p_relics == relics_all, .Relics)]
+        let has_w = for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Wonder && w.blds[bi].done { break true } } else { false }
+        let holds: [(bool, HoldReason); 2] = [(has_w, .Wonder), (holds_relics(w, pid), .Relics)]
         for hi in 0..2u64 {
             let (on, why) = holds[hi]
             if on {
@@ -111,38 +88,165 @@ pub fn every_second(mut w: World) {
             } else if w.hold.len() > 0u64 { w.hold_delete("${pid}${why.as_str()}") }
         }
     }
-    let teams: [i32; 16] = [0i32; 16]; let n_teams: u64 = 0u64
+    let first: Option<i32> = .None; let many = false
     for pi in 1..w.players.len() {
         if w.players[pi].id != 0i32 && !w.players[pi].dead {
-            let tm = w.players[pi].team; let seen = for ti in 0..n_teams { if teams[ti] == tm { break true } } else { false }
-            if !seen && n_teams < 16u64 { teams[n_teams] = tm; n_teams += 1u64 }
+            let tm = w.players[pi].team
+            if first is .Some(t0) { if t0 != tm { many = true } } else { first = .Some(tm) }
         }
     }
-    if n_teams == 1u64 { win(mut w, teams[0u64], if fallen.len() > 0u64 { .Town } else { .Conquest }) }
+    if first is .Some(tm) && !many { win(mut w, tm, if by_town { .Town } else { .Conquest }) }
 }
 
-priv fn lost_towns(w: World) -> Vec<i32> {
-    let goes_on: [i32; 16] = [0i32; 16]; let n_go: u64 = 0u64; let tc_age = bld_age(.Tc)
+// ---- Who is beaten (`beaten.ts`) ----
+
+/// Anyone but animals and the boats without weapons.
+priv fn fights(t: UnitId) -> bool { unit_cat(t) != .Animal && t != .FishingShip && t != .Transport }
+
+/// Can this player still fight, win, or get somebody who does?
+pub fn can_go_on(w: World, pid: i32) -> bool {
+    let pu = pid.to_u64(); let team = w.players[pu].team; let helped = false; let boats = false
+    for ui in 0..w.units.len() {
+        if w.units[ui].dead { continue }
+        let t = w.units[ui].type_id; let o = w.units[ui].owner
+        if o == pid && fights(t) { return true }
+        if o == pid && t == .FishingShip { boats = true }
+        if t == .Villager && w.players[o.to_u64()].team == team { helped = true }
+    }
+    if holds_relics(w, pid) { return true }
+    // an ally's villagers can finish what is begun
+    let usable: Vec<BuildingId> = []; let room = false
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead || w.blds[bi].owner != pid || !(w.blds[bi].done || helped) { continue }
+        let bt = w.blds[bi].type_id; usable.push(bt)
+        if bt == .Wonder { return true }
+        if w.players[pu].b_pop[bt.index()] != 0.0 { room = true }
+    }
+    // without a house, a Town Center or a Castle there is room for nobody
+    if !room { return false }
+    let sells = usable.contains(.Market); let res = means(w, pid)
+    if gets(w.players[pu], usable, res, sells) { return true }
+    // fishing brings food without end, but a boat that is not there yet has to be paid for first
+    let cost = w.players[pu].us[UnitId.FishingShip.index()].cost
+    if !usable.contains(.Dock) || !(boats || affords(w.players[pu], res, cost, sells)) { return false }
+    res.f = std.f64.INFINITY
+    if !boats && cost.has_w { res.w = res.w - cost.w }
+    gets(w.players[pu], usable, res, sells)
+}
+
+priv fn gets(p: Player, usable: Vec<BuildingId>, res: Purse, sells: bool) -> bool {
+    for i in 0..usable.len() {
+        let who = unlocked_units(p.faction, usable[i])
+        for j in 0..who.len() { if fights(who[j]) && unit_ok(p, who[j]) is .None && affords(p, res, p.us[who[j].index()].cost, sells) { return true } }
+    }
+    false
+}
+
+priv fn give_back(mut res: Purse, c: Cost, part: f64) {
+    if c.has_f { res.f = res.f + c.f * part }
+    if c.has_w { res.w = res.w + c.w * part }
+    if c.has_g { res.g = res.g + c.g * part }
+    if c.has_s { res.s = res.s + c.s * part }
+}
+
+/// What a player without villagers can still lay hands on. A relic brings gold without end.
+priv fn means(w: World, pid: i32) -> Purse {
+    let pu = pid.to_u64(); let res = w.players[pu].res
+    for bi in 0..w.blds.len() {
+        if w.blds[bi].dead || w.blds[bi].owner != pid { continue }
+        // what is in training can be called off, and a site torn down
+        for qi in 0..w.blds[bi].q.len() { give_back(mut res, match w.blds[bi].q[qi] { .Unit { c } => c, .Tech { c } => c }, 1.0) }
+        if !w.blds[bi].done { give_back(mut res, b_cost(w.players[pu], w.blds[bi].type_id), 1.0 - w.blds[bi].prog) }
+        if w.blds[bi].relics != 0i32 { res.g = std.f64.INFINITY }
+    }
+    res
+}
+
+/// Is this enough to pay, after selling at a Market what is left over and buying what is missing? See `trade`.
+priv fn affords(p: Player, res: Purse, c: Cost, sells: bool) -> bool {
+    if !sells { return (!c.has_f || res.f >= c.f) && (!c.has_w || res.w >= c.w) && (!c.has_g || res.g >= c.g) && (!c.has_s || res.s >= c.s) }
+    let fee = fmax(0.05, p.m.fee); let gold = res.g - (if c.has_g { c.g } else { 0.0 })
+    let kinds: [(f64, f64); 3] = [(res.f - (if c.has_f { c.f } else { 0.0 }), p.market.f), (res.w - (if c.has_w { c.w } else { 0.0 }), p.market.w), (res.s - (if c.has_s { c.s } else { 0.0 }), p.market.s)]
+    for i in 0..3u64 {
+        let (over, price) = kinds[i]
+        if over == std.f64.INFINITY { return true }
+        while over >= 100.0 { gold += js_round(price * (1.0 - fee)); price = fmax(20.0, price - 3.0); over -= 100.0 }
+        while over < 0.0 { gold -= js_round(price * (1.0 + fee)); price = fmin(900.0, price + 3.0); over += 100.0 }
+    }
+    gold >= 0.0
+}
+
+/// Are all the relics of this map in the shrines of this player? One alone does not win a battle.
+priv fn holds_relics(w: World, pid: i32) -> bool {
+    let own: i32 = 0i32; let all: i32 = 0i32
+    for bi in 0..w.blds.len() { if !w.blds[bi].dead { all += w.blds[bi].relics; if w.blds[bi].owner == pid { own += w.blds[bi].relics } } }
+    if own <= 1i32 || own != all { return false }
+    for ri in 0..w.ress.len() { if !w.ress[ri].dead && w.ress[ri].type_id == .Relic { return false } }
+    for ui in 0..w.units.len() { if !w.units[ui].dead && (w.units[ui].relic ?? 0u8) != 0u8 { return false } }
+    true
+}
+
+/// A computer player gives up earlier: without villagers, a town that can train one, or six units. One that only minds the
+/// town of somebody who has gone does not, because they may come back.
+priv fn gives_up(w: World, pid: i32) -> bool {
+    let pu = pid.to_u64()
+    if w.cfg.players[pu - 1u64].ai is .None { return false }
+    let n: i32 = 0i32
+    for ui in 0..w.units.len() {
+        if w.units[ui].dead || w.units[ui].owner != pid { continue }
+        if w.units[ui].type_id == .Villager { return false }
+        n += 1i32
+    }
+    n < 6i32 && (!has_building(w, pid, .Tc) || w.players[pu].res.f < 50.0)
+}
+
+/// Who falls in this second, and whether for want of a Town Center. Somebody always stays: when every side would fall, the
+/// strongest one wins.
+pub fn beaten(w: World) -> Vec<(i32, bool)> {
+    let fallen: Vec<i32> = []; let rest: Vec<i32> = []
     for pi in 1..w.players.len() {
         let pid = w.players[pi].id
         if pid == 0i32 || w.players[pi].dead { continue }
-        let ok = w.players[pi].age >= tc_age
-        if !ok { for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc { ok = true; break } } }
-        if ok {
-            let tm = w.players[pi].team; let seen = for gi in 0..n_go { if goes_on[gi] == tm { break true } } else { false }
-            if !seen && n_go < 16u64 { goes_on[n_go] = tm; n_go += 1u64 }
-        }
+        if !can_go_on(w, pid) || gives_up(w, pid) { fallen.push(pid) } else { rest.push(pid) }
     }
-    if n_go == 0u64 { return [] }
-    let out: Vec<i32> = []
-    for pi in 1..w.players.len() {
-        let pid = w.players[pi].id
-        if pid != 0i32 && !w.players[pi].dead {
-            let tm = w.players[pi].team; let ok = for gi in 0..n_go { if goes_on[gi] == tm { break true } } else { false }
-            if !ok { out.push(pid) }
-        }
+    let out: Vec<(i32, bool)> = []
+    if rest.len() == 0u64 {
+        let winner = strongest(w, fallen)
+        for i in 0..fallen.len() { if w.players[fallen[i].to_u64()].team != winner { out.push((fallen[i], false)) } }
+        return out
     }
+    let towns = lost_towns(w, rest)
+    for i in 0..towns.len() { out.push((towns[i], true)) }
+    for i in 0..fallen.len() { out.push((fallen[i], false)) }
     out
+}
+
+/// Who is beaten because their side has no Town Center and nobody on it may build one yet. When that is true of every side
+/// left, nobody is: then they fight to the last.
+priv fn lost_towns(w: World, left: Vec<i32>) -> Vec<i32> {
+    let goes_on: Vec<i32> = []; let tc_age = bld_age(.Tc)
+    for i in 0..left.len() {
+        let pid = left[i]; let ok = w.players[pid.to_u64()].age >= tc_age
+        if !ok { for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == pid && w.blds[bi].type_id == .Tc { ok = true; break } } }
+        if ok { goes_on.push(w.players[pid.to_u64()].team) }
+    }
+    let out: Vec<i32> = []
+    if goes_on.len() == 0u64 { return out }
+    for i in 0..left.len() { if !goes_on.contains(w.players[left[i].to_u64()].team) { out.push(left[i]) } }
+    out
+}
+
+/// The side with the most left standing, and of equal ones the one with more kills.
+priv fn strongest(w: World, left: Vec<i32>) -> i32 {
+    let best: i32 = 0i32; let best_has: i32 = -1i32; let best_kills: i32 = -1i32
+    for i in 0..left.len() {
+        let team = w.players[left[i].to_u64()].team; let has: i32 = 0i32; let kills: i32 = 0i32
+        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner != 0i32 && w.players[w.blds[bi].owner.to_u64()].team == team { has += 1i32 } }
+        for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner != 0i32 && w.players[w.units[ui].owner.to_u64()].team == team { has += 1i32 } }
+        for j in 0..left.len() { if w.players[left[j].to_u64()].team == team { kills += w.players[left[j].to_u64()].stat.kills } }
+        if has > best_has || (has == best_has && kills > best_kills) { best = team; best_has = has; best_kills = kills }
+    }
+    best
 }
 
 pub fn win(mut w: World, team: i32, why: WinReason) {

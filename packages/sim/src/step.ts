@@ -1,19 +1,18 @@
 // One tick of the battle.
 import { think } from './ai/think.ts';
+import { beaten, holdsRelics } from './beaten.ts';
 import { updateProjectiles } from './combat.ts';
-import { BUILDINGS } from './data/buildings.ts';
 import { DIFFICULTY } from './data/rules.ts';
 import { UNITS } from './data/units.ts';
 import { defeat } from './death.ts';
 import { sq } from './exact.ts';
 import { updateBuilding } from './production.ts';
 import { trainAgain } from './repeat.ts';
-import { hasBuilding } from './rules.ts';
 import { updateSight } from './sight.ts';
 import { forNear, rebuildGrid, separate } from './space.ts';
 import { steadyWork } from './steady.ts';
 import { DT } from './time.ts';
-import type { HoldReason, Player, Unit, WinReason } from './types.ts';
+import type { HoldReason, Unit, WinReason } from './types.ts';
 import { updateUnit } from './units.ts';
 import type { World } from './world.ts';
 
@@ -123,50 +122,25 @@ export function everySecond(world: World): void {
   if (world.over) {
     return;
   }
-  const fallen = lostTowns(world);
-  for (const p of fallen) {
-    defeat(world, p, 'town');
+  const fallen = beaten(world);
+  for (const { p, why } of fallen) {
+    defeat(world, p, why);
   }
-  const relicsAll =
-    world.blds.reduce((s, b) => s + b.relics, 0) +
-    world.ress.filter((r) => r.type === 'relic').length +
-    world.units.filter((u) => u.relic).length;
   for (const p of world.players) {
     if (p.id && !p.dead) {
-      const u = world.units.some((u) => u.owner === p.id && UNITS[u.type].cat !== 'animal');
-      const v = world.units.some((u) => u.owner === p.id && u.type === 'villager');
-      const key = world.blds.some(
-        (b) =>
-          b.owner === p.id &&
-          !BUILDINGS[b.type].wall &&
-          !['house', 'farm', 'tower'].includes(b.type),
-      );
-      if (
-        (!u && !key) ||
-        (p.aiLevel &&
-          !v &&
-          (!hasBuilding(world, p, 'tc') || p.res.f < 50) &&
-          world.units.filter((u) => u.owner === p.id).length < 6)
-      ) {
-        defeat(world, p);
-        continue;
-      }
       const w = world.blds.some((b) => b.owner === p.id && b.type === 'wonder' && b.done);
-      const rel =
-        relicsAll > 1 &&
-        world.blds.reduce((s, b) => s + (b.owner === p.id ? b.relics : 0), 0) === relicsAll;
       const holds: [boolean, HoldReason][] = [
         [w, 'wonder'],
-        [rel, 'relics'],
+        [holdsRelics(world, p), 'relics'],
       ];
-      for (const [on, key2] of holds) {
-        const k = p.id + key2;
+      for (const [on, key] of holds) {
+        const k = p.id + key;
         if (on) {
           if (!(k in world.hold)) {
             world.hold[k] = HOLD;
-            world.ev.push({ t: 'hold', p: p.id, why: key2 });
+            world.ev.push({ t: 'hold', p: p.id, why: key });
           } else if (--world.hold[k] <= 0) {
-            win(world, p.team, key2);
+            win(world, p.team, key);
             return;
           }
         } else {
@@ -177,25 +151,8 @@ export function everySecond(world: World): void {
   }
   const teams = new Set(world.players.filter((p) => p.id && !p.dead).map((p) => p.team));
   if (teams.size === 1) {
-    win(world, [...teams][0], fallen.length ? 'town' : 'conquest');
+    win(world, [...teams][0], fallen.some((f) => f.why) ? 'town' : 'conquest');
   }
-}
-
-/**
- * Who is beaten because their side has no Town Center and nobody on it may build one yet. When that is true of every side
- * left, nobody is: then they fight to the last.
- */
-function lostTowns(world: World): Player[] {
-  const left = world.players.filter((p) => p.id && !p.dead);
-  const goesOn = new Set(
-    left
-      .filter(
-        (p) =>
-          p.age >= BUILDINGS.tc.age || world.blds.some((b) => b.owner === p.id && b.type === 'tc'),
-      )
-      .map((p) => p.team),
-  );
-  return goesOn.size ? left.filter((p) => !goesOn.has(p.team)) : [];
 }
 
 export function win(world: World, team: number, why: WinReason): void {

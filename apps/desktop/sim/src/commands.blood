@@ -125,7 +125,11 @@ pub fn exec_command(mut w: World, pid: i32, cmd: Command, dry: bool = false) -> 
             let b_ids = dedup_i32_limit(builders.view_of())
             opt_str_to_answer(place_all(mut w, pid, building, if turned != 0u8 { 1u8 } else { 0u8 }, tiles.view_of(), b_ids.view_of(), queue, dry))
         }
-        .Resign => { if !dry { defeat(mut w, pid) }; .Ok }
+        .Resign => {
+            // who is the last one left has won, even when the others resigned a moment ago
+            let others = for qi in 1..w.players.len() { if w.players[qi].id != 0i32 && !w.players[qi].dead && w.players[qi].team != w.players[p_u].team { break true } } else { false }
+            if !dry && others { defeat(mut w, pid) }; .Ok
+        }
     }
 }
 

@@ -66,9 +66,22 @@ jobs:
           package-manager-cache: false
       - run: node scripts/ported.ts
 
+  # who is beaten and how a battle ends, in TLA+. Needs no packages either
+  ending:
+    name: How battles end
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: packages/sim/spec/check.sh
+
   deploy:
     name: Deploy
-    needs: [checks, ported]
+    needs: [checks, ported, ending]
     # DEPLOY is a variable of the repository, to switch this off without a commit
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DEPLOY == 'on'
     runs-on: ubuntu-24.04-arm

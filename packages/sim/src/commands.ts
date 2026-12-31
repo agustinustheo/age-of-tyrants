@@ -186,7 +186,8 @@ export function execUntrusted(world: World, pid: number, c: UntrustedCommand, dr
         ? placeAll(world, p, a, b ? 1 : 0, d, idList(e), !!f, dry)
         : 'Unavailable';
     case 'resign':
-      if (!dry) {
+      // who is the last one left has won, even when the others resigned a moment ago
+      if (!dry && world.players.some((q) => q.id && !q.dead && q.team !== p.team)) {
         defeat(world, p);
       }
       return null;
