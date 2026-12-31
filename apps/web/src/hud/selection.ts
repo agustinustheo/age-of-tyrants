@@ -17,6 +17,7 @@ import type { Battle } from '../game/game.ts';
 import { esc, readable } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import { natureIcon, unitIcon } from '../view/sprites/icons.ts';
+import { lookAfter, lookOf } from '../view/stages.ts';
 import { portrait, statsLine } from './parts.ts';
 import { GIVES, ORDER, symbol } from './resources.ts';
 
@@ -166,7 +167,7 @@ function queue(g: Battle, b: Building): string {
 
 /** The unit a building trains again and again, at the end of its queue. */
 const repeats = (p: Player, type: UnitId): string =>
-  `<button type="button" class="c again" data-rep data-tip="Repeats: ${esc(p.us[type].name)}" data-d="It is trained again whenever you can pay for it and there is room. Click to stop."><img alt="" src="${unitIcon(type, p.color)}"><s>${svg('again')}</s></button>`;
+  `<button type="button" class="c again" data-rep data-tip="Repeats: ${esc(p.us[type].name)}" data-d="It is trained again whenever you can pay for it and there is room. Click to stop."><img alt="" src="${unitIcon(lookOf(p, type), p.color)}"><s>${svg('again')}</s></button>`;
 
 /** What keeps a building from training the next one. */
 function waits(g: Battle, p: Player, type: UnitId): string {
@@ -182,9 +183,9 @@ function waits(g: Battle, p: Player, type: UnitId): string {
 
 function job(p: Player, q: Job, i: number, mine: boolean): string {
   const name = q.k === 'u' ? UNITS[q.id].name : TECHS[q.id].name;
-  const unit = q.k === 'u' ? q.id : TECHS[q.id].line?.[0];
-  const picture = unit
-    ? `<img alt="" src="${unitIcon(unit, p.color)}">`
+  const look = q.k === 'u' ? lookOf(p, q.id) : lookAfter(TECHS[q.id]);
+  const picture = look
+    ? `<img alt="" src="${unitIcon(look, p.color)}">`
     : svg((q.k === 't' && TECHS[q.id].icon) || 'star');
   return `<button type="button" class="c" data-q="${i}" data-tip="${mine ? 'Cancel ' : ''}${esc(name)}">${picture}</button>`;
 }

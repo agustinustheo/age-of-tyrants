@@ -1,5 +1,6 @@
-import { BRONZE, GOLD, LEATHER, WOOD } from '../people/colours.ts';
+import { BONE, BRONZE, GOLD, LEATHER, WOOD } from '../people/colours.ts';
 import { human } from '../people/human.ts';
+import type { Pin } from '../sculpt/sculpt.ts';
 import { Sculpt } from '../sculpt/sculpt.ts';
 import { A, M } from '../shape/channels.ts';
 import { mix } from '../shape/colour.ts';
@@ -7,6 +8,7 @@ import type { Geo } from '../shape/geo.ts';
 import { smooth } from '../shape/noise.ts';
 import type { Vec } from '../shape/types.ts';
 import { sides } from './colours.ts';
+import { facePlate, lames } from './armour.ts';
 import type { Head } from './head.ts';
 import { head } from './head.ts';
 import { HEAD } from './heads.ts';
@@ -15,8 +17,10 @@ import { hide } from './hide.ts';
 import { limbs } from './limbs.ts';
 import type { Frame } from './pieces.ts';
 import { add, band, drape, horn, sheet } from './pieces.ts';
+import { skull } from './skull.ts';
 
-export function stego(g: Geo, p: number): void {
+/** `bone`: after its upgrade its thrower is built of the bones of giants. */
+export function stego(g: Geo, p: number, bone = false): void {
   const S = new Sculpt({ bob: 0.02, sig: 0.045 });
   const sk: HideOptions = {
     base: '#a5763f',
@@ -28,7 +32,10 @@ export function stego(g: Geo, p: number): void {
     freq: 8.5,
     amt: 0.7,
     mottle: 0.7,
+    ...(bone ? { base: '#6d5a4c', belly: '#c3ad8c', dark: '#1f1713', back: '#3d2d26' } : {}),
   };
+  const wood = bone ? { c: BONE, m: M.PLAIN } : { c: WOOD, m: M.WOOD };
+  const beam = bone ? { c: '#c9bd98', m: M.PLAIN } : { c: '#7a5030', m: M.WOOD };
   const tail = S.rig([A.TAIL, 0, 0.95, -0.78]);
   const neck = S.rig([A.NECK, 0, 0.72, 0.52, 0.6]);
   const jaw = S.rig(null, [A.NECK, 0, 0.72, 0.52, 0.6]);
@@ -118,16 +125,19 @@ export function stego(g: Geo, p: number): void {
         ...pin,
         cv: (a, b) =>
           mix(
-            mix('#5a3018', '#a85a28', smooth(0, 0.6, a / 6)),
-            '#e0b468',
+            bone
+              ? mix('#2a1512', '#7d2318', smooth(0, 0.6, a / 6))
+              : mix('#5a3018', '#a85a28', smooth(0, 0.6, a / 6)),
+            bone ? '#e8dcb8' : '#e0b468',
             smooth(0.5, 1, a / 6 + Math.abs(b / 2 - 1) * 0.35) * 0.8,
           ),
       }));
     }
   }
   for (const [z, l] of [
-    [-1.62, 0.36],
-    [-1.77, 0.32],
+    ...(bone ? [[-1.45, 0.46]] : []),
+    [-1.62, bone ? 0.44 : 0.36],
+    [-1.77, bone ? 0.38 : 0.32],
   ]) {
     const y = S.top(z) - 0.03;
     horn(
@@ -144,12 +154,15 @@ export function stego(g: Geo, p: number): void {
   // stone thrower on a pack frame
   const t = S.top(-0.1);
   drape(g, S, { y: 1.0, z0: -0.42, z1: 0.2, off: 0.03, drop: 0.2, team: 1, trim: GOLD, arc: 1.8 });
-  g.box(0, t + 0.03, -0.12, 0.32, 0.05, 0.7, { c: WOOD, m: M.WOOD, bob: 0.02 });
+  g.box(0, t + 0.03, -0.12, 0.32, 0.05, 0.7, { ...wood, bob: 0.02 });
   for (const s of sides) {
-    g.box(s * 0.14, t + 0.08, 0.02, 0.05, 0.34, 0.07, { c: '#7a5030', m: M.WOOD, bob: 0.02 });
-    g.rod([s * 0.14, t + 0.4, 0.02], [s * 0.14, t + 0.06, -0.36], 0.022, { c: WOOD, bob: 0.02 });
+    g.box(s * 0.14, t + 0.08, 0.02, 0.05, 0.34, 0.07, { ...beam, bob: 0.02 });
+    g.rod([s * 0.14, t + 0.4, 0.02], [s * 0.14, t + 0.06, -0.36], 0.022, { c: wood.c, bob: 0.02 });
   }
-  g.box(0, t + 0.4, 0.02, 0.36, 0.05, 0.07, { c: '#7a5030', m: M.WOOD, bob: 0.02 });
+  g.box(0, t + 0.4, 0.02, 0.36, 0.05, 0.07, { ...beam, bob: 0.02 });
+  if (bone) {
+    boneFrame(g, S, W, N1, t);
+  }
   g.cyl(-0.13, t + 0.13, -0.3, 0.05, 0.05, 0.26, {
     c: BRONZE,
     m: M.METAL,
@@ -157,10 +170,14 @@ export function stego(g: Geo, p: number): void {
     bob: 0.02,
   });
   const L = [A.SLING, 0, t + 0.12, 0.02];
-  g.rod([0, t + 0.12, 0.02], [0, t + 0.45, -0.64], 0.026, { c: '#54351b', a: L, bob: 0.02 });
+  g.rod([0, t + 0.12, 0.02], [0, t + 0.45, -0.64], bone ? 0.036 : 0.026, {
+    c: bone ? BONE : '#54351b',
+    a: L,
+    bob: 0.02,
+  });
   g.cyl(0, t + 0.43, -0.68, 0.06, 0.11, 0.07, { c: LEATHER, a: L, bob: 0.02 });
-  g.ball(0, t + 0.53, -0.69, 0.08, 0.08, 0.08, {
-    c: '#77736b',
+  g.ball(0, t + 0.53, -0.69, bone ? 0.105 : 0.08, bone ? 0.105 : 0.08, bone ? 0.105 : 0.08, {
+    c: bone ? '#4c4744' : '#77736b',
     m: M.STONE,
     s: 8,
     k: 6,
@@ -184,7 +201,40 @@ export function stego(g: Geo, p: number): void {
         helm: 'kettle',
         weapon: 'none',
         armour: '#6d6a62',
+        ...(bone ? { helm: 'horn', helmC: BONE, armour: '#8a7a5c' } : {}),
       }),
     { s: p, bob: 0.02 },
   );
+}
+
+/** Ribs that rise beside the thrower, a skull before it, and plates of bone on the neck and the face. */
+function boneFrame(g: Geo, S: Sculpt, W: Frame, pin: Pin, t: number): void {
+  const b = { bob: 0.02 };
+  for (const z of [-0.34, -0.14, 0.06]) {
+    horn(
+      g,
+      [
+        [0.15, t + 0.05, z],
+        [0.34, t + 0.16, z - 0.01],
+        [0.38, t + 0.42, z - 0.04],
+        [0.24, t + 0.66, z - 0.08],
+      ],
+      0.04,
+      { c: '#cbbf9b', tip: '#f3ead0', s: 7, n: 4, pow: 0.6, pin: b },
+    );
+  }
+  g.at(0, t + 0.42, 0.14, (k) => skull(k, [A.NONE, 0, 0, 0], '#b5a67e'), { s: 0.3, rx: 0.2, ...b });
+  const plate = { c: '#d3c8a4', m: M.PLAIN, trim: BRONZE, sides: true };
+  lames(
+    g,
+    S,
+    [
+      [0, 0.77, 0.52],
+      [0, 0.74, 0.74],
+      [0, 0.78, 0.96],
+    ],
+    4,
+    { ...plate, arc: [1.5, 1.7], off: 0.02, lift: 0.025, studs: 0.016 },
+  );
+  facePlate(g, S, W, HEAD.stego, pin, plate);
 }

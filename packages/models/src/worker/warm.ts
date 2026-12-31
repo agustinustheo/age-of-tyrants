@@ -29,6 +29,22 @@ export const BEASTS: readonly UnitModel[] = [
   'skybomber',
   'stormQuetzal',
   'boneTyrant',
+  // upgrades come later in a battle
+  'flanker2',
+  'royalGuard2',
+  'breacher2',
+  'spinethrower2',
+  'flanker3',
+  'duneRunner2',
+  'skylancer2',
+  'tyrantRider2',
+  'shadeAgent2',
+  'siegeWarden2',
+  'boneTyrant2',
+  'frostclaw2',
+  'riverReaper2',
+  'jadeCrest2',
+  'stormQuetzal2',
 ];
 
 const done = (t: Wanted): boolean => (t === '@people' ? !!U.uPpl.value : hasUnit(t));

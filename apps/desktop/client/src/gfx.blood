@@ -373,7 +373,8 @@ pub fn Studio.take(mut s: Studio, name: str, color: str) -> Option<Vec<u8>> need
         "u" => {
             let fly = false
             let swim = false
-            if tyrants.sim.UnitId.from_str(name[1..name.len()].clone().replace("Woman", "")) is .Some(u) {
+            let plain = plain_name(name[1..name.len()].clone())
+            if tyrants.sim.UnitId.from_str(plain) is .Some(u) {
                 let d = tyrants.sim.unit_def(u).domain; fly = d == .Air; swim = d == .Water
             }
             let long = !fly && !swim && hi[2] - lo[2] > 1.4

@@ -36,6 +36,20 @@ const PAINT_HASHES: Record<string, string> = {
   dryo: '90e0a52458df',
   pachy: 'e499bc6d69e3',
   wildRaptor: '45447c20f46b',
+  breacher2: '6b37007548d6',
+  duneRunner2: '0657a8f0c0e1',
+  flanker2: 'e49f15ac8bfa',
+  flanker3: '04049eec8236',
+  frostclaw2: '390f9878ee61',
+  jadeCrest2: 'db889dabaa09',
+  riverReaper2: 'aa80382548b2',
+  royalGuard2: 'd061d6c7005e',
+  shadeAgent2: 'c13680b4153e',
+  siegeWarden2: 'e66750c39ed0',
+  skylancer2: 'de659c4709f0',
+  spinethrower2: '0dc0e9fafcf7',
+  stormQuetzal2: 'c3132b651a82',
+  tyrantRider2: '2b8e4ad8ac5e',
 };
 
 const tube = (g: Geo, x: number, y: number, z: number) =>

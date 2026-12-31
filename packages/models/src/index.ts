@@ -4,6 +4,7 @@ export type { BuildingModel, NatureModel, ShotModel, UnitModel } from './library
 export {
   BLD_MODELS,
   buildingGeo,
+  modelAt,
   NATURES,
   natureGeo,
   SHOTS,
@@ -13,7 +14,7 @@ export {
 } from './library.ts';
 export type { Style } from './buildings/styles.ts';
 export { STYLES } from './buildings/styles.ts';
-export { plainName, unitOf, WOMAN } from './units/names.ts';
+export { plainName, stageOf, unitOf, upgradesOf, WOMAN } from './units/names.ts';
 export { SIZE } from './units/scale.ts';
 export { Batch } from './material/batch.ts';
 export type { MaterialOptions } from './material/material.ts';

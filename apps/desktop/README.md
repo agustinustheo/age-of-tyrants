@@ -100,7 +100,7 @@ The number of the desktop version is in `apps/desktop/version`. Its releases hav
 | `game`, `orders`, `input`, `hands`                                | The state, what the player does, and the mouse and keyboard           |
 | `screens`, `saves`, `online`, `dialogs`, `hud`, `minimap`, `news` | What the pages say, in the words and markup of `apps/web`             |
 | `page`, `layout`, `paint`                                         | Markup and style sheets, where everything goes, and how it is painted |
-| `view`, `gfx`, `camera`                                           | The battlefield, and the studio that turns models into sprites        |
+| `view`, `stages`, `gfx`, `camera`                                 | The battlefield, and the studio that turns models into sprites        |
 | `show`, `scout`, `director`, `crane`                              | A battle that is watched                                              |
 | `mac/`                                                            | The window, Metal, text and sound of a Mac                            |
 | `pc/`                                                             | The same for Windows and Linux: SDL, OpenGL, HarfBuzz and miniaudio   |

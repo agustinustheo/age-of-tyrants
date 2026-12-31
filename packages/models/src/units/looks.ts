@@ -1,5 +1,6 @@
 // necks run from the shoulders to the skull joint: [y, z, half width, half depth]
 import type { BipedLook } from '../creatures/biped.ts';
+import { M } from '../shape/channels.ts';
 
 export const NECK = {
   raptor: [
@@ -67,4 +68,147 @@ export const REX: BipedLook = {
   neck: NECK.bull,
   cell: 0.038,
   look: -0.03,
+};
+
+export const FLANKER: BipedLook = {
+  base: '#d6cab0',
+  belly: '#f6f0e0',
+  dark: '#4d3a28',
+  back: '#a08a68',
+  limb: '#6e5b45',
+  face: '#a83226',
+  faceAt: 1.3,
+  pat: 'bands',
+  freq: 14,
+  amt: 0.8,
+  head: 'raptor',
+  hs: 1.24,
+  sickle: 1,
+  arm: 1.15,
+  neck: NECK.raptor,
+  eye: '#ffb01c',
+  tack: {},
+};
+
+export const DUNE_RUNNER: BipedLook = {
+  base: '#c08a48',
+  belly: '#f0dcae',
+  dark: '#6e4522',
+  limb: '#8a6238',
+  pat: 'saddle',
+  amt: 0.75,
+  head: 'ostrich',
+  hs: 1.15,
+  girth: 0.9,
+  leg: 0.84,
+  arm: 0.85,
+  neck: NECK.ostrich,
+  tack: {},
+};
+
+export const ROYAL_GUARD: BipedLook = {
+  base: '#6d8a45',
+  belly: '#dccf92',
+  dark: '#1d2f1b',
+  back: '#3d5a30',
+  limb: '#55693c',
+  pat: 'bands',
+  freq: 11,
+  amt: 0.75,
+  mottle: 0.8,
+  head: 'allo',
+  brow: '#8a3324',
+  hs: 1.12,
+  girth: 1.14,
+  leg: 1.2,
+  arm: 1.05,
+  claws: 0.09,
+  neck: NECK.allo,
+  tack: { collar: '#c39a45', drop: 0.3, len: 0.3 },
+};
+
+export const FROSTCLAW: BipedLook = {
+  base: '#ccd3d4',
+  belly: '#f6f6f0',
+  dark: '#4e6170',
+  back: '#8ea0ac',
+  limb: '#5d5a58',
+  face: '#8f3a30',
+  faceAt: 0.99,
+  pat: 'bands',
+  freq: 11,
+  amt: 0.75,
+  head: 'ostrich',
+  beak: '#2f2a28',
+  hs: 1.55,
+  girth: 1.16,
+  barrel: 1.06,
+  leg: 1.2,
+  arm: 1.5,
+  claws: 0.24,
+  clawC: '#8a7a62',
+  tail: 0.84,
+  neck: NECK.long,
+  tack: { c: '#7a6246', m: M.FUR, trim: '#d8cdb4', trimM: M.FUR },
+};
+
+export const RIVER_REAPER: BipedLook = {
+  base: '#5c7468',
+  belly: '#d6cca0',
+  dark: '#15211d',
+  back: '#31463f',
+  limb: '#465950',
+  pat: 'bands',
+  freq: 9,
+  amt: 0.7,
+  mottle: 0.9,
+  head: 'spino',
+  hs: 1.3,
+  girth: 1.28,
+  leg: 1.34,
+  arm: 1.2,
+  claws: 0.13,
+  neck: NECK.river,
+  cell: 0.037,
+  look: 0.05,
+  eye: '#ff8a20',
+  tack: { len: 0.2, z: 0.24, rs: 0.82 },
+};
+
+export const JADE_CREST: BipedLook = {
+  base: '#558a6c',
+  belly: '#ded7a8',
+  dark: '#16302a',
+  back: '#2f5a49',
+  limb: '#4a6050',
+  face: '#b9c4b4',
+  faceAt: 1.3,
+  pat: 'bands',
+  freq: 12,
+  amt: 0.8,
+  head: 'raptor',
+  hs: 1.24,
+  sickle: 1,
+  arm: 1.15,
+  neck: NECK.raptor,
+  eye: '#f0a020',
+  crest: '#b5442e',
+  tack: { collar: '#b5442e', trim: '#d3a13a' },
+};
+
+/** The raptor at the side of a shade agent. */
+export const SHADE_RAPTOR: BipedLook = {
+  base: '#46543f',
+  belly: '#a3a27a',
+  dark: '#1b231c',
+  limb: '#39422f',
+  pat: 'bands',
+  freq: 12,
+  amt: 0.8,
+  head: 'raptor',
+  hs: 1.12,
+  sickle: 1,
+  girth: 0.94,
+  neck: NECK.raptor,
+  eye: '#ffb020',
 };

@@ -199,6 +199,8 @@ export const ships = {
       }
     }
   }),
+  galley2: sized('galley', (g, p) => warship(g, p, false)),
+  galley3: sized('galley', (g, p) => warship(g, p, true)),
   fireShip: sized('fireShip', (g, p) => {
     hull(g, 1.9, 0.72, 0.34, { c: '#4b2f1c', sheer: 0.7 });
     mast(g, -0.25, 1.5);
@@ -253,6 +255,113 @@ export const ships = {
     }
   }),
 } satisfies Partial<Record<UnitId, Draw>> & Record<string, Draw>;
+
+/** A small fort of planks on the deck, with gaps to shoot through and shields along the sides. */
+function castle(g: Geo, y: number, z: number, w: number, h: number, d: number): void {
+  g.box(0, y, z, w, h, d, { c: '#6b4526', m: M.WOOD });
+  g.box(0, y + h, z, w + 0.08, 0.04, d + 0.08, { c: '#8c6238', m: M.WOOD });
+  for (const s of [1, -1]) {
+    for (let i = -1; i < 2; i++) {
+      g.box(s * (w / 2 + 0.01), y + h + 0.04, z + i * d * 0.36, 0.05, 0.13, d * 0.2, {
+        c: WHITE,
+        team: 1,
+        m: M.WOOD,
+      });
+      g.box(i * w * 0.36, y + h + 0.04, z + s * (d / 2 + 0.01), w * 0.2, 0.13, 0.05, {
+        c: WHITE,
+        team: 1,
+        m: M.WOOD,
+      });
+    }
+  }
+}
+
+/** The galley after its upgrades: with forts at both ends, and then with three masts and gold at the bow and stern. */
+function warship(g: Geo, p: number, galleon: boolean): void {
+  hull(g, 2.35, 0.86, galleon ? 0.44 : 0.38, {
+    c: galleon ? '#4a2e1b' : '#553520',
+    sheer: galleon ? 0.95 : 0.8,
+  });
+  const top = galleon ? 0.32 : 0.27;
+  mast(g, 0.05, galleon ? 2.45 : 2.1, 0.05);
+  sail(g, 0.8, 0.09, 1.15, 0.9);
+  sail(g, 1.76, 0.09, 0.8, galleon ? 0.5 : 0.22, { full: 1 });
+  castle(g, top, -0.86, 0.56, galleon ? 0.36 : 0.2, 0.44);
+  castle(g, top, 0.72, 0.46, galleon ? 0.22 : 0.16, 0.36);
+  oars(g, galleon ? 4 : 6, 0.42, 0.27, 0.27, 0.7);
+  g.cone([0, 0.12, 1.1], [0, 0.08, 1.72], galleon ? 0.1 : 0.085, { c: BRONZE, m: M.METAL });
+  for (const s of [1, -1]) {
+    for (let i = 0; i < 6; i++) {
+      g.at(
+        s * 0.445,
+        galleon ? 0.42 : 0.37,
+        0.56 - i * 0.23,
+        (k) => {
+          k.cyl(0, 0, 0, 0.1, 0.1, 0.02, { team: 1, c: WHITE, s: 8 });
+          k.cyl(0, 0.02, 0, 0.035, 0.02, 0.02, { c: galleon ? GOLD : BRONZE, m: M.METAL, s: 6 });
+        },
+        { rz: -s * 1.5 },
+      );
+    }
+  }
+  const crew: Vec[] = [
+    [0.13, top + (galleon ? 0.26 : 0.2), 0.74],
+    [-0.13, top + (galleon ? 0.26 : 0.2), 0.68],
+    [0.15, top + (galleon ? 0.4 : 0.24), -0.82],
+    [-0.15, top + (galleon ? 0.4 : 0.24), -0.9],
+  ];
+  for (const [x, y, z] of crew) {
+    g.at(
+      x,
+      y,
+      z,
+      (k) =>
+        human(k, {
+          still: 1,
+          weapon: 'bow',
+          helm: galleon ? 'spike' : 'kettle',
+          armour: galleon ? '#a9b0b7' : '#7b7f85',
+          dress: 'mail',
+        }),
+      { s: p },
+    );
+  }
+  if (galleon) {
+    mast(g, 0.42, 1.75, 0.036);
+    sail(g, 0.95, 0.45, 0.72, 0.6, { full: 1 });
+    mast(g, -0.52, 1.95, 0.04);
+    sail(g, 1.0, -0.49, 0.85, 0.7);
+    g.cyl(0, 1.7, 0.02, 0.1, 0.13, 0.13, { c: '#6b4526', m: M.WOOD, s: 10 });
+    g.flag(0, 2.52, 0.05, 0.6, 0.24);
+    g.flag(0, 2.0, -0.52, 0.42, 0.18);
+  } else {
+    g.flag(0, 2.16, 0.05, 0.5, 0.2);
+  }
+  // the head of a beast at the bow, and its tail at the stern
+  const gold = { c: GOLD, m: M.METAL };
+  g.tube(
+    [
+      [0, 0.5, 1.08, 0.06, 0.075],
+      [0, 0.86, 1.24, 0.05, 0.06],
+      [0, 1.1, 1.4, 0.07, 0.07],
+      [0, 1.09, 1.6, 0.045, 0.05],
+      [0, 1.05, 1.74, 0.015, 0.02],
+    ],
+    gold,
+  );
+  for (const s of [1, -1]) {
+    g.cone([s * 0.04, 1.14, 1.4], [s * 0.11, 1.34, 1.28], 0.024, gold);
+  }
+  g.tube(
+    [
+      [0, 0.55, -1.12, 0.05, 0.06],
+      [0, 0.95, -1.28, 0.04, 0.05],
+      [0, 1.22, -1.16, 0.028, 0.034],
+      [0, 1.2, -1.0, 0.012, 0.014],
+    ],
+    gold,
+  );
+}
 
 /** An edge of a plank: how far out, and at what share of the height. */
 type Edge = [out: number, height: (h: number) => number];

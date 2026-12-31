@@ -1,5 +1,5 @@
 // Every model by name. Each is made once, the first time it is asked for.
-import type { FactionId } from '@tyrants/sim';
+import type { FactionId, UnitId } from '@tyrants/sim';
 import { BUILDING } from './buildings/catalogue.ts';
 import { Kit } from './buildings/kit.ts';
 import { NATURE } from './nature.ts';
@@ -7,6 +7,7 @@ import type { ModelGeometry, SentModel } from './shape/geo.ts';
 import { Geo } from './shape/geo.ts';
 import { SHOT } from './shots.ts';
 import { UNIT } from './units/catalogue.ts';
+import { stageName } from './units/names.ts';
 
 export type UnitModel = keyof typeof UNIT;
 export type NatureModel = keyof typeof NATURE;
@@ -18,6 +19,11 @@ export const UNIT_MODELS = names(UNIT);
 export const NATURES = names(NATURE);
 export const SHOTS = names(SHOT);
 export const BLD_MODELS = names(BUILDING);
+
+const NAMED = new Map<string, UnitModel>(UNIT_MODELS.map((t) => [t, t]));
+/** What a unit looks like after that many upgrades of its line. */
+export const modelAt = (unit: UnitId, stage: number): UnitModel =>
+  NAMED.get(stageName(unit, stage)) ?? unit;
 
 const ready = new Map<string, ModelGeometry>();
 

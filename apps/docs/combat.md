@@ -13,6 +13,8 @@ Scout early, read the enemy's buildings and march with the counter.
 
 Seize high ground: downhill strikes hit harder, and uphill fire deals less damage. Research **Ballistics** at the Scriptorium so archers lead moving targets. **Shamans** heal allies and convert costly enemies; heavy beasts turn slowly, so keep Shamans screened.
 
+Upgrade a line of units, and every one you field takes on its new arms and armour at once. A raptor in black steel is a **Night Talon**; a Triceratops with steel on its horns and spikes on its frill is a **Gatecrusher**. Read the enemy's armour before you charge.
+
 ## At sea
 
 ![Ships, crocodile riders and flyers fight in a strait](../../docs/sea.jpg)

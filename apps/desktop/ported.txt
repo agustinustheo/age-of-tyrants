@@ -12,7 +12,7 @@ a80a2b129da0cb27 apps/web/src/dialogs/end.ts
 3c71e784005b5cec apps/web/src/dialogs/help.ts
 3d85449468e267fa apps/web/src/dialogs/menu.ts
 3a7456f842ee3eab apps/web/src/dialogs/report.ts
-4d041c72d3e1470b apps/web/src/dialogs/tree.ts
+68fb7aef31ad025e apps/web/src/dialogs/tree.ts
 fadfcbd2a167998d apps/web/src/dialogs/trouble.ts
 c7b6e6299fa31a50 apps/web/src/dialogs/watch-end.ts
 1f9d052e51e2266d apps/web/src/game/answers.ts
@@ -31,15 +31,15 @@ b9d3f3ba3733700c apps/web/src/game/start.ts
 efdcc9f53454d766 apps/web/src/hud/advice.ts
 fffa9c000f75ad09 apps/web/src/hud/call.ts
 cda78f19f6446f90 apps/web/src/hud/chat.ts
-b0c6aa8099e5cfc5 apps/web/src/hud/commands.ts
+8318062136087602 apps/web/src/hud/commands.ts
 fb190b8c3076099f apps/web/src/hud/hud.ts
 23d486e5c945e28e apps/web/src/hud/listen.ts
 ce77e9c6d6e90b72 apps/web/src/hud/log.ts
 a92883b290a02011 apps/web/src/hud/minimap.ts
-026b8192431cbca3 apps/web/src/hud/parts.ts
+3171bae9871cbc1f apps/web/src/hud/parts.ts
 2c1fe3036fcb2c1e apps/web/src/hud/resources.ts
 5b8c99f4aed8a897 apps/web/src/hud/score.ts
-78666016cd5677d6 apps/web/src/hud/selection.ts
+e3a8264165db1659 apps/web/src/hud/selection.ts
 83cdb63ca0d123dc apps/web/src/hud/terrain.ts
 6465458a39805ba6 apps/web/src/hud/tooltip.ts
 3418f4da2ec996b1 apps/web/src/hud/watch.ts
@@ -95,7 +95,7 @@ e0c5d73301564452 apps/web/src/view/biomes.ts
 19d7d1f44de7d94b apps/web/src/view/buildings.ts
 6e9a0d2af70d87b9 apps/web/src/view/camera.ts
 f97825442f7326c7 apps/web/src/view/closeups.ts
-32203df675c3d0e8 apps/web/src/view/effects.ts
+59b2a8527500c9c0 apps/web/src/view/effects.ts
 18085cefdc471f6e apps/web/src/view/fog.ts
 443cf18e97e13dfc apps/web/src/view/ground.ts
 5101b882a19a5afd apps/web/src/view/hidden.ts
@@ -116,8 +116,9 @@ ec6bca15393f071f apps/web/src/view/sprites/pack.ts
 329815bac8482312 apps/web/src/view/sprites/shrink.ts
 9c3dea0697fb132d apps/web/src/view/sprites/sprites.ts
 f9c5d4807c0c1ad6 apps/web/src/view/sprites/studio.ts
+b5357c2c6dfe79f2 apps/web/src/view/stages.ts
 380856f25d7f59cc apps/web/src/view/tufts.ts
-b9d7134444eb6ded apps/web/src/view/units.ts
+3ee4af3cb56a2bf4 apps/web/src/view/units.ts
 0da9cb7a4ccd5eec apps/web/src/view/view.ts
 647d043bf423bdbb apps/web/src/view/women.ts
 fceffc9a58c63229 apps/web/src/watch/awake.ts

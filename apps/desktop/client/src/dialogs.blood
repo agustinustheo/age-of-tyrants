@@ -119,7 +119,7 @@ priv fn Game.put_tree(g: Game, mut o: str) {
             }
             for t in techs {
                 if t.at == b && t.age == a && (t.faction is .None || t.faction == .Some(p.faction)) {
-                    o.push(cell(t.name, t.desc, p.techs.contains(t.id), late, if t.line is .Some(l) { image(unit_pic(l.0, p.color)) } else { svg(t.icon ?? "star") }))
+                    o.push(cell(t.name, t.desc, p.techs.contains(t.id), late, if t.line is .Some(l) { image(unit_pic(l.0, p.color, stage_after(t.id))) } else { svg(t.icon ?? "star") }))
                 }
             }
             o.push("</div>")

@@ -21,7 +21,11 @@ pub fn symbol(k: tyrants.sim.ResourceKey) -> str {
     match k { .F => svg("food", "#e8705c"), .W => svg("wood", "#c58a4e"), .G => svg("gold", "#f0c542"), .S => svg("stone", "#b9bcc0") }
 }
 /// The address of a picture that is taken of a model when it is needed: see `take_portrait`.
-pub fn unit_pic(u: tyrants.sim.UnitId, color: str, woman: bool = false) -> str { "model:u${u.as_str()}${if woman { "Woman" } else { "" }}|${color}" }
+pub fn unit_pic(u: tyrants.sim.UnitId, color: str, stage: u64 = 0, woman: bool = false) -> str {
+    "model:u${stage_name(u.as_str(), stage)}${if woman { "Woman" } else { "" }}|${color}"
+}
+/// The unit as it looks for this player now.
+pub fn own_pic(p: tyrants.sim.Player, u: tyrants.sim.UnitId, woman: bool = false) -> str { unit_pic(u, p.color, stage_of(p.techs.view_of(), u), woman) }
 pub fn building_pic(b: tyrants.sim.BuildingId, f: tyrants.sim.FactionId, color: str) -> str {
     "model:b${b.as_str()}${tyrants.sim.faction_def(f).style.as_str()}|${color}"
 }
@@ -141,7 +145,7 @@ priv fn Game.building_slots(g: Game, k: u64, mut o: Vec<Option<Slot>>) {
         }
         let s = p.us[u.index()]
         o[n] = .Some(Slot {
-            name: s.name, text: s.desc, face: image(unit_pic(u, p.color)), cost: .Some(s.cost), unit: .Some(u), why: tyrants.sim.unit_ok(p, u),
+            name: s.name, text: s.desc, face: image(own_pic(p, u)), cost: .Some(s.cost), unit: .Some(u), why: tyrants.sim.unit_ok(p, u),
             badge: if waits > 0 { "${waits}" } else { "" }, again: some, more: if each { "Right-click: stop repeating." } else { "Right-click: keep training." },
             run: .Train(u), hold: .Some((u, !each))
         })
@@ -178,7 +182,7 @@ priv fn Game.building_slots(g: Game, k: u64, mut o: Vec<Option<Slot>>) {
             name: t.name, text: t.desc, face: svg(t.icon ?? "star"), cost: .Some(cost), why: tyrants.sim.tech_ok(g.w, g.me, t.id), on: saves,
             run: if early { .SaveUp(!saves) } else { .Learn(t.id) }
         }
-        if t.line is .Some(l) { s.face = image(unit_pic(l.0, p.color)); s.badge = "▲" }
+        if t.line is .Some(l) { s.face = image(unit_pic(l.0, p.color, stage_after(t.id))); s.badge = "▲" }
         if early {
             s.more = if saves {
                 "You are saving for it: repeat training leaves its price alone. Click to stop saving."
@@ -460,7 +464,7 @@ priv fn part(k: f64) -> str { "${num(std.f64.round(k * 10000.0) / 100.0)}%" }
 priv fn Game.portrait_of(g: Game, t: Thing) -> str {
     let p = g.w.players[t.owner.to_u64()]
     if t.kind == 0 {
-        let u = g.w.units[t.k].type_id; unit_pic(u, p.color, u is .Villager | .Archer && is_woman(t.id))
+        let u = g.w.units[t.k].type_id; own_pic(p, u, u is .Villager | .Archer | .Skirmisher && is_woman(t.id))
     } else {
         building_pic(g.w.blds[t.k].type_id, p.faction, p.color)
     }
@@ -571,7 +575,7 @@ priv fn Game.queue(g: Game, b: tyrants.sim.Building) -> str {
     let p = g.w.players[b.owner.to_u64()]
     let again = ""
     if b.rep is .Some(u) && !g.is_show {
-        again = "<button type=\"button\" class=\"c again\" data-rep=\"1\" data-tip=\"Repeats: ${esc(p.us[u.index()].name)}\" data-d=\"It is trained again whenever you can pay for it and there is room. Click to stop.\">${image(unit_pic(u, p.color))}<s>${svg("again")}</s></button>"
+        again = "<button type=\"button\" class=\"c again\" data-rep=\"1\" data-tip=\"Repeats: ${esc(p.us[u.index()].name)}\" data-d=\"It is trained again whenever you can pay for it and there is room. Click to stop.\">${image(own_pic(p, u))}<s>${svg("again")}</s></button>"
     }
     if b.q.len() == 0 { return if b.rep is .Some(u) { "<div class=\"queue\"><div class=\"prog\">${g.waits(p, u)}</div>${again}</div>" } else { "" } }
     let (name, k) = match b.q[0] {
@@ -584,9 +588,9 @@ priv fn Game.queue(g: Game, b: tyrants.sim.Building) -> str {
         let name = ""
         let pic = ""
         match b.q[i] {
-            .Unit { id, .. } => { name = tyrants.sim.unit_def(id).name; pic = image(unit_pic(id, p.color)) }
+            .Unit { id, .. } => { name = tyrants.sim.unit_def(id).name; pic = image(own_pic(p, id)) }
             .Tech { id, .. } => {
-                let d = tyrants.sim.tech_def(id); pic = if d.line is .Some(l) { image(unit_pic(l.0, p.color)) } else { svg(d.icon ?? "star") }; name = d.name
+                let d = tyrants.sim.tech_def(id); pic = if d.line is .Some(l) { image(unit_pic(l.0, p.color, stage_after(id))) } else { svg(d.icon ?? "star") }; name = d.name
             }
         }
         o.push("<button type=\"button\" class=\"c\" data-q=\"${i}\" data-tip=\"${if g.is_show { "" } else { "Cancel " }}${esc(name)}\">${pic}</button>")

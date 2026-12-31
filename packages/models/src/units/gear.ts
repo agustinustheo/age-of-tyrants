@@ -1,13 +1,14 @@
 // Saddles for flyers, and a sail for the river reaper.
 
 // saddle blanket and girth for flyers
+import { lames } from '../creatures/armour.ts';
 import { band, drape, sheet } from '../creatures/pieces.ts';
 import { GOLD } from '../people/colours.ts';
 import type { Sculpt } from '../sculpt/sculpt.ts';
 import { M } from '../shape/channels.ts';
 import { mix } from '../shape/colour.ts';
 import type { Geo } from '../shape/geo.ts';
-import type { Rgb, Vec } from '../shape/types.ts';
+import type { Colour, Rgb, Vec } from '../shape/types.ts';
 
 export const flyTack = (k: Geo, S: Sculpt): void => {
   drape(k, S, {
@@ -25,8 +26,38 @@ export const flyTack = (k: Geo, S: Sculpt): void => {
   band(k, S, [0, 0.02, -0.12], [0, 0, 1], 0.035, { off: 0.022, pin: {} });
 };
 
+/** The same with plates over the shoulders and the neck, for those who dive into a fight. `n` is how long the neck is. */
+export const flyArmour =
+  (c: Colour, n: number) =>
+  (k: Geo, S: Sculpt): void => {
+    flyTack(k, S);
+    const plate = { c, trim: GOLD, sides: true, off: 0.012, lift: 0.014 };
+    lames(
+      k,
+      S,
+      [
+        [0, 0.03, 0.2],
+        [0, 0.06, 0.36],
+        [0, 0.15, 0.32 + n * 0.9],
+      ],
+      6,
+      { ...plate, arc: [1.2, 1.9] },
+    );
+    lames(
+      k,
+      S,
+      [
+        [0, 0.01, -0.22],
+        [0, 0.0, -0.48],
+      ],
+      3,
+      { ...plate, arc: [1.3, 1.5], pin: {} },
+    );
+  };
+
 // spinosaur sail: skin stretched over tall spines, ragged along the top
-export const fin = (k: Geo, S: Sculpt): void => {
+/** `blades`: each spine ends in bronze. */
+export const fin = (k: Geo, S: Sculpt, blades = false): void => {
   const n = 20;
   const G: Vec[][] = [];
   const top = (t: number): number =>
@@ -61,5 +92,14 @@ export const fin = (k: Geo, S: Sculpt): void => {
       }),
       { s: 5, m: M.SCALE, bob: 0.06, c: (t) => mix('#2c3a34', '#8a4a28', t) },
     );
+    if (blades && i > 1 && i < n - 1) {
+      const p = G[i][4];
+      const q = G[i][5];
+      k.cone([0, p[1], p[2]], [0, q[1] + 0.17, q[2] - 0.04], 0.034, {
+        c: GOLD,
+        m: M.METAL,
+        bob: 0.06,
+      });
+    }
   }
 };

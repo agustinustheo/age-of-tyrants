@@ -4,15 +4,16 @@ import { FACTIONS } from '@tyrants/sim';
 import type { Glyph } from '../page/glyphs.ts';
 import { svg } from '../page/glyphs.ts';
 import { buildingIcon, unitIcon } from '../view/sprites/icons.ts';
+import { lookOf } from '../view/stages.ts';
 import { modelFor } from '../view/women.ts';
 import { ORDER, symbol } from './resources.ts';
 
 /** A unit or building as the panels show it. */
 export const portrait = (w: World, e: Fighter): string => {
-  const { color, faction } = w.players[e.owner];
+  const p = w.players[e.owner];
   return e.k === 'u'
-    ? unitIcon(modelFor(e.type, e.id), color)
-    : buildingIcon(e.type, color, FACTIONS[faction].style);
+    ? unitIcon(modelFor(lookOf(p, e.type), e.id), p.color)
+    : buildingIcon(e.type, p.color, FACTIONS[p.faction].style);
 };
 
 const tenth = (v: number): number => Math.round(v * 10) / 10;

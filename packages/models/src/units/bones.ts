@@ -1,6 +1,7 @@
 // The bone tyrant.
+import { plume } from '../creatures/armour.ts';
 import { skull } from '../creatures/skull.ts';
-import { WHITE } from '../people/colours.ts';
+import { BRONZE, STEEL, WHITE } from '../people/colours.ts';
 import { human } from '../people/human.ts';
 import { A, M } from '../shape/channels.ts';
 import { mix, shade } from '../shape/colour.ts';
@@ -8,8 +9,9 @@ import type { Geo } from '../shape/geo.ts';
 import { spline } from '../shape/noise.ts';
 import type { Joint, Vec } from '../shape/types.ts';
 
-export function bones(g: Geo, man: number): void {
-  const B = '#d6ccab';
+/** `crowned`: the elite wears iron on its blackened bones. */
+export function bones(g: Geo, man: number, crowned = false): void {
+  const B = crowned ? '#8c7f69' : '#d6ccab';
   const bob = 0.06;
   const N = [A.NECK, 0, 1.16, 0.5];
   const v = (pts: Vec[], n: number, r: number, a?: Joint, w?: (t: number) => number): void => {
@@ -115,6 +117,9 @@ export function bones(g: Geo, man: number): void {
     g.rod([s * 0.18, 1.06, 0.5], [s * 0.2, 0.9, 0.6], 0.02, { c: B, bob });
   }
   g.at(0, 1.66, 0.92, (k) => skull(k, [A.NECK, 0, -0.5, -0.42], B), { s: 1.02 });
+  if (crowned) {
+    crown(g, N, bob);
+  }
   g.ball(0, 1.02, 0.15, 0.16, 0.17, 0.28, { c: '#58d84a', m: M.GLOW, bob, k: 5 });
   for (const s of [1, -1]) {
     g.two(
@@ -127,6 +132,35 @@ export function bones(g: Geo, man: number): void {
       ],
       { c: WHITE, team: 1, m: M.CLOTH, bob },
     );
+  }
+  if (crowned) {
+    // iron hoops round the ribs, and blades along the back
+    for (const z of [-0.12, 0.12, 0.36]) {
+      g.at(
+        0,
+        1.02,
+        z,
+        (k) =>
+          k.tube(
+            Array.from({ length: 17 }, (_, i) => {
+              const a = (i / 16) * 6.2832;
+              return [Math.sin(a) * 0.44, Math.cos(a) * 0.31, 0, 0.016, 0.034];
+            }),
+            { c: STEEL, m: M.METAL, s: 6 },
+          ),
+        { bob },
+      );
+    }
+    for (let i = 0; i < 6; i++) {
+      const z = -0.34 - i * 0.17;
+      const y = 1.27 - i * 0.03;
+      g.cone([0, y, z], [0, y + 0.3 - i * 0.03, z - 0.12], 0.04, {
+        c: STEEL,
+        m: M.METAL,
+        bob,
+        a: [A.TAIL, 0, 1.2, -0.4, i * 0.09],
+      });
+    }
   }
   g.box(0, 1.4, 0, 0.26, 0.05, 0.34, { c: '#2a2030', bob });
   g.at(
@@ -142,7 +176,26 @@ export function bones(g: Geo, man: number): void {
         weapon: 'staff',
         cape: '#221a2a',
         wide: 0.6,
+        ...(crowned ? { cape: true } : {}),
       }),
     { s: man, bob },
   );
+}
+
+/** An iron crown on the skull, with fire in the sockets below it. */
+function crown(g: Geo, neck: Joint, bob: number): void {
+  const pin = { a: neck, bob };
+  const at = (i: number, r: number, y: number): Vec => {
+    const a = (i / 9) * 6.2832;
+    return [Math.sin(a) * 0.17 * r, y - Math.cos(a) * 0.03, 0.9 + Math.cos(a) * 0.17 * r];
+  };
+  for (let i = 0; i < 9; i++) {
+    g.rod(at(i, 1, 1.87), at(i + 1, 1, 1.87), 0.026, { c: BRONZE, m: M.METAL, s: 6, ...pin });
+    g.cone(at(i, 1, 1.87), at(i, 1.25, i % 3 ? 2.02 : 2.13), 0.034, {
+      c: BRONZE,
+      m: M.METAL,
+      ...pin,
+    });
+  }
+  plume(g, [0, 1.86, 0.78], [0, 0.8, -0.6], 0.34, pin);
 }

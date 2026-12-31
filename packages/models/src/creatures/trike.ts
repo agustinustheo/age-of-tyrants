@@ -1,9 +1,11 @@
-import { GOLD, LEATHER } from '../people/colours.ts';
+import { GOLD, LEATHER, STEEL } from '../people/colours.ts';
 import { human } from '../people/human.ts';
+import type { Pin } from '../sculpt/sculpt.ts';
 import { Sculpt } from '../sculpt/sculpt.ts';
 import { A, M } from '../shape/channels.ts';
 import type { Geo } from '../shape/geo.ts';
 import type { Vec } from '../shape/types.ts';
+import { facePlate, lames } from './armour.ts';
 import type { Head } from './head.ts';
 import { head } from './head.ts';
 import { HEAD } from './heads.ts';
@@ -11,9 +13,10 @@ import type { HideOptions } from './hide.ts';
 import { hide } from './hide.ts';
 import { limbs } from './limbs.ts';
 import type { Frame } from './pieces.ts';
-import { band, drape, horn } from './pieces.ts';
+import { add, band, drape, horn, sheet } from './pieces.ts';
 
-export function trike(g: Geo, p: number): void {
+/** `iron`: after its upgrade it is clad in steel, with blades on its horns. */
+export function trike(g: Geo, p: number, iron = false): void {
   const S = new Sculpt({ bob: 0.02, sig: 0.045 });
   const sk: HideOptions = {
     base: '#877a5e',
@@ -25,6 +28,7 @@ export function trike(g: Geo, p: number): void {
     freq: 7.5,
     amt: 0.72,
     mottle: 0.8,
+    ...(iron ? { base: '#6f6a60', dark: '#26241f', back: '#403d36', limb: '#524c40' } : {}),
   };
   const tail = S.rig([A.TAIL, 0, 0.82, -0.75]);
   const neck = S.rig([A.NECK, 0, 0.84, 0.5, 0.6]);
@@ -99,13 +103,39 @@ export function trike(g: Geo, p: number): void {
     ]);
   for (let i = 0; i < 15; i++) {
     const a = (i / 14 - 0.5) * 3.7;
-    horn(g, [FP(a, 0.97), FP(a, 1.07)], 0.03, {
+    horn(g, [FP(a, 0.97), FP(a, iron ? (i % 2 ? 1.14 : 1.3) : 1.07)], iron ? 0.042 : 0.03, {
       one: 1,
-      c: '#a08f6c',
-      tip: '#cfc09a',
+      c: iron ? STEEL : '#a08f6c',
+      tip: iron ? '#e4e8ec' : '#cfc09a',
+      m: iron ? M.METAL : M.PLAIN,
       pin: N1,
       n: 2,
     });
+  }
+  if (iron) {
+    ironHead(g, S, W, N1, FP);
+    const plate = { c: '#9aa1a8', trim: GOLD, sides: true, pin: { bob: 0.02 } };
+    lames(
+      g,
+      S,
+      [
+        [0, 0.92, 0.2],
+        [0, 0.86, 0.6],
+      ],
+      3,
+      { ...plate, arc: [1.35, 1.7], off: 0.03, lift: 0.03, studs: 0.024 },
+    );
+    lames(
+      g,
+      S,
+      [
+        [0, 0.95, -0.48],
+        [0, 0.8, -0.86],
+        [0, 0.6, -1.2],
+      ],
+      5,
+      { ...plate, pin: undefined, arc: [1.2, 1.5], off: 0.03, lift: 0.03, spikes: 0.13 },
+    );
   }
   // a cloth in the owner's colour and a saddle
   drape(g, S, {
@@ -113,7 +143,7 @@ export function trike(g: Geo, p: number): void {
     z0: -0.5,
     z1: 0.22,
     off: 0.03,
-    drop: 0.22,
+    drop: iron ? 0.27 : 0.22,
     team: 1,
     trim: GOLD,
     nz: 9,
@@ -149,7 +179,53 @@ export function trike(g: Geo, p: number): void {
         helmC: '#7d7a70',
         weapon: 'sword',
         cape: true,
+        ...(iron ? { armour: '#aab0b6', helmC: '#c3c9ce', plume: 0.24, len: 0.56 } : {}),
       }),
     { s: p, bob: 0.02 },
   );
+}
+
+/** Blades over the horns, a plate over the face, and one over the outer half of the frill. */
+function ironHead(
+  g: Geo,
+  S: Sculpt,
+  W: Frame,
+  pin: Pin,
+  /** A point of the frill, by its angle from the top and how far out it is. */
+  FP: (a: number, q: number) => Vec,
+): void {
+  const steel = { c: STEEL, tip: '#eef1f4', m: M.METAL, pin };
+  horn(
+    g,
+    [
+      W([0.153, 0.25, 0.26]),
+      W([0.172, 0.29, 0.36]),
+      W([0.18, 0.345, 0.5]),
+      W([0.172, 0.45, 0.78]),
+      W([0.155, 0.53, 0.94]),
+    ],
+    0.072,
+    { ...steel, s: 9, n: 4, pow: 0.8 },
+  );
+  horn(g, [W([0, 0.03, 0.35]), W([0, 0.16, 0.43]), W([0, 0.31, 0.58])], 0.066, { ...steel, s: 8 });
+  facePlate(g, S, W, HEAD.trike, pin, { c: '#9aa1a8', trim: GOLD, nose: 0.12, from: 0.02 });
+  const n = 26;
+  const out = [0.55, 0.835];
+  const rows = [0.56, 0.62, 0.8, 0.93, 0.99].map((q, i) =>
+    Array.from({ length: n + 1 }, (_, j) => {
+      const k =
+        0.05 * Math.sqrt(1 - Math.min(1, q * q)) + (i === 0 ? 0.008 : i === 4 ? 0.02 : 0.03);
+      const o = W([0, out[0] * k, out[1] * k]);
+      return add(FP((j / n - 0.5) * 3.5, q), add(o, W([0, 0, 0]), -1));
+    }),
+  );
+  sheet(g, rows, (i, j) => ({
+    ...(i === 0 || i === 3 ? { c: GOLD } : { c: j % 4 < 2 ? '#a4abb2' : '#8d949b' }),
+    m: M.METAL,
+    ...pin,
+  }));
+  for (let i = 0; i < 9; i++) {
+    const p = add(FP((i / 8 - 0.5) * 3.3, 0.76), add(W([0, 0.035, 0.053]), W([0, 0, 0]), -1));
+    g.ball(p[0], p[1], p[2], 0.026, 0.026, 0.026, { c: GOLD, m: M.METAL, s: 7, k: 5, ...pin });
+  }
 }
