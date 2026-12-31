@@ -10,7 +10,7 @@ import { computeStats } from './stats.ts';
 import type { Player } from './types.ts';
 import type { World } from './world.ts';
 
-export function can(p: Player, cost: Cost): boolean {
+export function can(p: Pick<Player, 'res'>, cost: Cost): boolean {
   return costKeys(cost).every((k) => !(p.res[k] < amount(cost, k)));
 }
 

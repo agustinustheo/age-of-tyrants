@@ -779,6 +779,48 @@ test "kill, remove_building, defeat, destroy" {
     defeat(mut w, 1i32, true); assert w.players[1].dead && w.bld_idx(b0_id) is .None && w.bld_idx(b2_id) is .None && w.units[sh].dead
 }
 
+test "who has nobody left to fight goes on only while they can win or get somebody" {
+    let broke = Purse { f: 0.0, w: 0.0, g: 0.0, s: 0.0 }; let rich = Purse { f: 9000.0, w: 9000.0, g: 9000.0, s: 9000.0 }
+    let food = Purse { f: 50.0, w: 0.0, g: 0.0, s: 0.0 }; let gold = Purse { f: 0.0, w: 0.0, g: 200.0, s: 0.0 }
+    let cases: Vec<(Vec<BuildingId>, Vec<UnitId>, Purse, bool)> = [
+        ([], [], rich, false), ([.Tower, .Gate, .Mining, .Lumber, .Mill], [], rich, false), ([.Market, .Blacksmith, .University, .House, .Farm], [], rich, false),
+        ([.Barracks, .Tower, .Mining], [], rich, false), ([.Tc], [], gold, false), ([], [.FishingShip, .Transport], rich, false), ([.Castle, .Market], [], gold, false),
+        ([], [.Villager], broke, true), ([], [.Shaman], broke, true), ([], [.Galley], broke, true), ([.Tc], [], food, true), ([.Castle], [], rich, true),
+        ([.Barracks, .House], [], rich, true), ([.Wonder], [], broke, true), ([.Tc, .Market], [], gold, true), ([.Tc, .Dock], [.FishingShip], broke, true)
+    ]
+    for i in 0..cases.len() {
+        let w = mt_world(60i32, [.Emerald, .Iron], [1i32, 2i32]); w.players[1].age = 3u8; w.players[2].age = 3u8
+        let _ = add_unit(mut w, .Villager, 1i32, 5.5, 5.5); w.players[2].res = cases[i].2
+        for j in 0..cases[i].0.len() { let _ = add_building(mut w, cases[i].0[j], 2i32, 8i32 + j.to_i32() * 7i32, 30i32, true) }
+        for j in 0..cases[i].1.len() { let _ = add_unit(mut w, cases[i].1[j], 2i32, 50.5, 50.5) }
+        every_second(mut w); assert w.players[2].dead == !cases[i].3 && w.over is .None == cases[i].3
+    }
+    // the same Market and gold do pay for a Shade Agent, who is cheaper than a Tyrant Rider
+    let e = mt_world(60i32, [.Iron, .Emerald], [1i32, 2i32]); e.players[2].age = 3u8; e.players[2].res = gold
+    let _ = add_building(mut e, .Castle, 2i32, 8i32, 30i32, true); assert !can_go_on(e, 2i32)
+    let _ = add_building(mut e, .Market, 2i32, 20i32, 30i32, true); assert can_go_on(e, 2i32)
+    // an ally's villager can finish what is left
+    let w = mt_world(40i32, [.Iron, .Emerald, .Pale], [1i32, 2i32, 2i32]); for pi in 1..w.players.len() { w.players[pi].age = 3u8; w.players[pi].res = rich }
+    let _ = add_unit(mut w, .Villager, 1i32, 5.5, 5.5); let v = add_unit(mut w, .Villager, 3i32, 30.5, 30.5)
+    let _ = add_building(mut w, .Barracks, 2i32, 20i32, 20i32, false); let _ = add_building(mut w, .House, 2i32, 14i32, 20i32, false)
+    every_second(mut w); assert !w.players[2].dead
+    kill(mut w, v, .None); for _ in 0..20u64 { step_world(mut w) }; assert w.players[2].dead && w.players[3].dead && w.over is .Some(_)
+    // when both have nothing left in the same second, the stronger one wins
+    let w2 = mt_world(40i32, [.Iron, .Emerald], [1i32, 2i32]); w2.players[1].age = 3u8; w2.players[2].age = 3u8
+    let _ = add_building(mut w2, .Tower, 1i32, 5i32, 5i32, true); let _ = add_building(mut w2, .Tower, 2i32, 20i32, 20i32, true); let _ = add_building(mut w2, .Mining, 2i32, 25i32, 20i32, true)
+    every_second(mut w2); assert w2.players[1].dead && !w2.players[2].dead && w2.over is .Some(o) && o.team == 2i32
+    // the last one left has won, and does not resign any more
+    let w3 = mt_world(40i32, [.Iron, .Emerald], [1i32, 2i32]); for pi in 1..w3.players.len() { w3.players[pi].age = 3u8 }
+    let _ = add_unit(mut w3, .Villager, 1i32, 5.5, 5.5); let _ = add_unit(mut w3, .Villager, 2i32, 30.5, 30.5)
+    let _ = exec_command(mut w3, 1i32, .Resign); let _ = exec_command(mut w3, 2i32, .Resign)
+    every_second(mut w3); assert w3.players[1].dead && !w3.players[2].dead && w3.over is .Some(o3) && o3.team == 2i32
+    // a computer that only minds the town of somebody who has gone does not give up
+    let w4 = mt_world(40i32, [.Iron, .Emerald], [1i32, 2i32]); for pi in 1..w4.players.len() { w4.players[pi].age = 3u8 }
+    let _ = add_unit(mut w4, .Villager, 1i32, 5.5, 5.5); let _ = add_unit(mut w4, .Militia, 2i32, 30.5, 30.5)
+    w4.players[2].ai_level = .Some(.Normal); every_second(mut w4); assert !w4.players[2].dead
+    w4.cfg.players[1].ai = .Some(.Normal); every_second(mut w4); assert w4.players[2].dead
+}
+
 test "smart right-click resolution, shore targeting, take_stand, raid_on" {
     let w = mt_world(48i32, [.Iron, .Emerald], [1i32, 2i32])
     for z in 0i32..48i32 { for x in 24i32..48i32 { mt_ter(mut w, x, z, TER_WATER) } }
