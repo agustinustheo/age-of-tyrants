@@ -51,6 +51,8 @@ Armour is listed as **melee / pierce**. Attack rate is seconds between shots. Al
 
 ## Unit line upgrades
 
+Every upgrade below also changes the look of all units in that line, those already on the field included.
+
 | Upgrade          | Base unit    | Building      | Age     | Cost         | Time | Stat gains                                  |
 | ---------------- | ------------ | ------------- | ------- | ------------ | ---: | ------------------------------------------- |
 | Man-at-Arms      | Militia      | Barracks      | Feather | 100 F, 40 G  | 30 s | +5 HP, +2 atk                               |

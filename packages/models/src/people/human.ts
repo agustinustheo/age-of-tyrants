@@ -1,4 +1,5 @@
 // what the trunk, arms and legs wear
+import { plume } from '../creatures/armour.ts';
 import type { Cell } from '../paint/sheet.ts';
 import { A, M } from '../shape/channels.ts';
 import { shade } from '../shape/colour.ts';
@@ -152,8 +153,9 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     : { cell: 'boot' };
   const wp = o.weapon;
   const pike = wp === 'spear' || wp === 'lance';
-  const armed = wp && wp !== 'none' && wp !== 'bow';
+  const armed = wp && !['none', 'bow', 'crossbow'].includes(wp);
   const bow = wp === 'bow';
+  const cross = wp === 'crossbow';
   const { cut } = o;
   const step = o.still ? 0 : cut ? cut.step : D.long ? 0.4 : 1;
   const bend = cut && step ? cut.bend : step;
@@ -168,6 +170,8 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     0,
     haul === 'back' ? 0 : o.still || (sat && !armed && !bow) ? 0 : wp === 'staff' ? 0.25 : 1,
   ];
+  // both hands hold a crossbow, and all of it jerks back with the shot
+  const kick: Joint = [A.RECOIL, 0, 0, 0, 0.2];
   const L = [
     A.ARMB,
     0.155,
@@ -288,7 +292,13 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
     );
   }
   if (o.plume) {
-    g.flag(0, 0.97, -0.02, 0.22, 0.08, { tail: 0.1 });
+    plume(
+      g,
+      [0, o.helm === 'spike' ? 0.88 : 0.835, -0.01],
+      [0, 1, 0],
+      o.plume === true ? 0.2 : Number(o.plume),
+      {},
+    );
   }
   if (o.cape) {
     cloak(g, { ...(o.cape === true ? TEAM : { c: o.cape }), seated: o.seated });
@@ -297,23 +307,27 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
   const h =
     haul === 'back'
       ? [-0.25, 0.665, -0.045]
-      : armed
-        ? sat
-          ? [-0.285, 0.475, 0.16]
-          : [-0.225, 0.44, 0.17]
-        : sat && !bow
-          ? [-0.05, 0.43, 0.2]
-          : [-0.2, 0.42, 0.13];
+      : cross
+        ? [-0.045, 0.485, 0.2]
+        : armed
+          ? sat
+            ? [-0.285, 0.475, 0.16]
+            : [-0.225, 0.44, 0.17]
+          : sat && !bow
+            ? [-0.05, 0.43, 0.2]
+            : [-0.2, 0.42, 0.13];
   const l =
     haul === 'back'
       ? [0.25, 0.665, -0.045]
       : haul
         ? [0.442, 0.43, 0.125]
-        : bow
-          ? [0.2, o.seated ? 0.6 : 0.54, 0.275]
-          : o.reins
-            ? [0.03, 0.44, 0.22]
-            : [0.2, 0.43, 0.1];
+        : cross
+          ? [0.04, 0.495, 0.3]
+          : bow
+            ? [0.2, o.seated ? 0.6 : 0.54, 0.275]
+            : o.reins
+              ? [0.03, 0.44, 0.22]
+              : [0.2, 0.43, 0.1];
   const S: TubeOptions = D.metal ? { ...steel } : o.sleeve ? { c: o.sleeve } : C;
   const glove: BallOptions = D.metal ? { c: shade(plate, 0.75), m: M.METAL } : BARE;
   g.mark('arm');
@@ -323,12 +337,14 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
       h,
       haul === 'back'
         ? [-0.262, 0.54, 0.035]
-        : armed
-          ? sat
-            ? [-0.24, 0.5, 0.02]
-            : [wp === 'javelin' ? -0.168 : -0.215, 0.485, 0.02]
-          : [-0.208, 0.49, 0.0],
-      R,
+        : cross
+          ? [-0.215, 0.475, 0.045]
+          : armed
+            ? sat
+              ? [-0.24, 0.5, 0.02]
+              : [wp === 'javelin' ? -0.168 : -0.215, 0.485, 0.02]
+            : [-0.208, 0.49, 0.0],
+      cross ? kick : R,
     ],
     [
       1,
@@ -337,10 +353,12 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
         ? [0.262, 0.54, 0.035]
         : haul
           ? [0.33, 0.5, -0.07]
-          : bow
-            ? [0.23, l[1] - 0.02, 0.1]
-            : [0.208, 0.49, 0.0],
-      L,
+          : cross
+            ? [0.205, 0.465, 0.12]
+            : bow
+              ? [0.23, l[1] - 0.02, 0.1]
+              : [0.208, 0.49, 0.0],
+      cross ? kick : L,
     ],
   ];
   for (const [s, p, e, a] of arms) {
@@ -439,6 +457,11 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
       { cell: 'wood', s: 6, a: R },
     );
     g.box(x, y + 0.4, z + 0.1, 0.015, 0.14, 0.12, { ...metal, a: R });
+    if (!o.seated) {
+      // on foot it is the whole weapon: a wider edge, and a hook behind to pull riders down
+      g.box(x, y + 0.375, z + 0.165, 0.011, 0.19, 0.035, { ...metal, a: R });
+      g.cone([x, y + 0.47, z + 0.045], [x, y + 0.43, z - 0.06], 0.02, { ...metal, a: R });
+    }
     g.cone([x, y + 0.54, z + 0.055], [x, y + 0.7, z + 0.07], 0.018, { ...metal, a: R });
   }
   if (bow) {
@@ -476,6 +499,9 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
         t: 0.4,
       });
     }
+  }
+  if (cross) {
+    crossbow(g, kick, !!D.greaves);
   }
   if (wp === 'staff') {
     const w = { a: [A.WRIST, x, y, z, R[4]], b: R };
@@ -524,6 +550,63 @@ export function human(g: Geo, o: HumanOptions = {}): Geo {
   return g.mark('');
 }
 
+/** A crossbow held level before the chest, and a case of bolts on the back. The heavy one is of steel. */
+function crossbow(g: Geo, a: Joint, heavy: boolean): void {
+  const y = 0.515;
+  const metal = { c: BLADE, m: M.METAL, a };
+  const wide = heavy ? 0.24 : 0.2;
+  const z = 0.47;
+  g.box(0, y - 0.018, 0.33, 0.034, 0.04, 0.36, { cell: 'wood', a });
+  g.box(0, y - 0.05, 0.19, 0.03, 0.05, 0.08, { cell: 'wood', a });
+  g.tube(
+    [
+      [-wide, y + 0.012, z - 0.09, 0.005, 0.006],
+      [-wide * 0.62, y + 0.012, z - 0.022, 0.011, 0.015],
+      [0, y + 0.012, z, 0.015, 0.019],
+      [wide * 0.62, y + 0.012, z - 0.022, 0.011, 0.015],
+      [wide, y + 0.012, z - 0.09, 0.005, 0.006],
+    ],
+    { ...(heavy ? metal : { cell: 'wood', c: '#d0b090', a }), s: 6 },
+  );
+  for (const s of [1, -1]) {
+    g.rod([s * wide, y + 0.012, z - 0.09], [0, y + 0.026, 0.27], 0.003, {
+      c: '#e9e0c8',
+      s: 3,
+      a,
+    });
+  }
+  g.rod([0, y + 0.03, 0.27], [0, y + 0.03, 0.5], 0.006, { c: '#c9a878', s: 4, a });
+  g.cone([0, y + 0.03, 0.49], [0, y + 0.03, 0.545], 0.012, metal);
+  // the stirrup in front, for the foot when it is drawn
+  for (const [p, q] of [
+    [
+      [-0.028, y, 0.5],
+      [-0.028, y, 0.56],
+    ],
+    [
+      [0.028, y, 0.5],
+      [0.028, y, 0.56],
+    ],
+    [
+      [-0.028, y, 0.56],
+      [0.028, y, 0.56],
+    ],
+  ]) {
+    g.rod(p, q, 0.006, { ...metal, s: 4 });
+  }
+  g.mark('pack').box(-0.02, 0.4, -0.135, 0.1, 0.2, 0.05, {
+    cell: 'jerkin',
+    r: [0, 0, -0.35],
+  });
+  for (let i = 0; i < 4; i++) {
+    const x = 0.026 + i * 0.02;
+    g.rod([x, 0.58 - i * 0.008, -0.135], [x + 0.022, 0.65 - i * 0.008, -0.137], 0.007, {
+      c: i % 2 ? '#efe6d0' : '#b8402c',
+      s: 4,
+    });
+  }
+}
+
 // seated rider; y is where the ground would be, the saddle is .33 above it
 export const rider = (g: Geo, x: number, y: number, z: number, s: number, o: HumanOptions): Geo =>
   g.at(x, y, z, (k) => human(k, { seated: 1, reins: 1, ...o }), { s, bob: 0.07 });
@@ -537,7 +620,17 @@ interface Dress {
   greaves?: Flag;
 }
 export interface HumanOptions {
-  weapon?: 'none' | 'sword' | 'sabre' | 'spear' | 'lance' | 'halberd' | 'bow' | 'staff' | 'javelin';
+  weapon?:
+    | 'none'
+    | 'sword'
+    | 'sabre'
+    | 'spear'
+    | 'lance'
+    | 'halberd'
+    | 'bow'
+    | 'crossbow'
+    | 'staff'
+    | 'javelin';
   /** Length of the weapon. */
   len?: number;
   pennant?: Flag;
@@ -552,7 +645,8 @@ export interface HumanOptions {
   helmC?: Colour;
   goggles?: Flag;
   hood?: Colour;
-  plume?: Flag;
+  /** Height of the feathers on the helmet, in the player's colour. */
+  plume?: number | true;
   face?: Cell;
   beard?: Colour;
   /** A woman, how her skirt is cut, and where her plaited hair hangs. */

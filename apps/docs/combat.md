@@ -13,6 +13,12 @@ Scout early, read the enemy's buildings and march with the counter.
 
 Seize high ground: downhill strikes hit harder, and uphill fire deals less damage. Research **Ballistics** at the Scriptorium so archers lead moving targets. **Shamans** heal allies and convert costly enemies; heavy beasts turn slowly, so keep Shamans screened.
 
+## Arms and armour
+
+![Three raptor riders side by side: a pale Flanker, an Outrider in bronze-edged leather and a black Night Talon in spiked dark steel](../../docs/upgrades.jpg)
+
+Upgrade a line of units, and every one you command changes its look at once, including those already on the field. Allies and enemies show their own upgrades too, so read a rival army's arms and armour before you charge. A pale raptor **Flanker** becomes an **Outrider** in bronze-edged leather, then a black **Night Talon** in spiked dark steel; a Triceratops gains steel horn blades and frill spikes as a **Gatecrusher**, **Galleys** raise masts and castles fore and aft, and each kingdom's Castle champion takes its own **Elite** armour. Units without an upgrade line do not change; for those that have one, the upgrade button and the tech tree (`F2`) show the look it brings.
+
 ## At sea
 
 ![Ships, crocodile riders and flyers fight in a strait](../../docs/sea.jpg)

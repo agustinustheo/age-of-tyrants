@@ -150,6 +150,26 @@ export function helmet(g: Geo, o: HumanOptions): void {
       }
       g.ball(0, 0.795, 0.1, 0.02, 0.02, 0.01, { c: GOLD, m: M.METAL, s: 8, k: 4 });
       break;
+    case 'circlet': // over a woman's hair: a low helmet with a brow of gold
+      g.tube(
+        [
+          [0, 0.784, -0.006, 0.088, 0.099],
+          [0, 0.806, -0.007, 0.085, 0.096],
+          [0, 0.838, -0.008, 0.066, 0.076],
+          [0, 0.862, -0.008, 0.034, 0.038],
+          [0, 0.872, -0.008, 0.008, 0.008],
+        ],
+        { ...P, cell: 'dome' },
+      );
+      g.tube(
+        [
+          [0, 0.776, -0.006, 0.09, 0.101],
+          [0, 0.796, -0.006, 0.09, 0.101],
+        ],
+        { c: GOLD, m: M.METAL, s: 16, open: 1 },
+      );
+      g.ball(0, 0.796, 0.094, 0.018, 0.024, 0.01, { c: GOLD, m: M.METAL, s: 8, k: 4 });
+      break;
     case 'cap':
       g.tube(
         [

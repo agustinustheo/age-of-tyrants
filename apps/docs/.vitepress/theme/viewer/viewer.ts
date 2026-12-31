@@ -7,6 +7,7 @@ import {
   col,
   depthMaterial,
   FISHER,
+  modelAt,
   NATURES,
   natureGeo,
   plainName,
@@ -15,7 +16,9 @@ import {
   unitGeo,
   unitMaterial,
   unitOf,
+  upgradesOf,
   warm,
+  WOMAN,
 } from '@tyrants/models';
 import { BUILDINGS, FACTIONS, UNITS } from '@tyrants/sim';
 import * as THREE from 'three';
@@ -37,13 +40,18 @@ const LOADS: [UnitModel, string][] = [
 ];
 /** An entry for the model, and one for the woman if it has one. */
 const both = (id: UnitModel, name: string): Entry[] =>
-  UNIT_MODELS.filter((t) => plainName(t) === id).map((t) => ({
+  UNIT_MODELS.filter((t) => t === id || t === id + WOMAN).map((t) => ({
     k: 'u',
     id: t,
     name: t === id ? name : `${name} (woman)`,
   }));
+/** The unit as it is trained first, and after each upgrade of its line. */
+const line = (id: UnitId): Entry[] => [
+  ...both(id, UNITS[id].name),
+  ...upgradesOf(id).flatMap((t, i) => both(modelAt(id, i + 1), t.name)),
+];
 const GROUPS: Record<string, Entry[]> = {
-  Units: (Object.keys(UNITS) as UnitId[]).flatMap((id) => both(id, UNITS[id].name)),
+  Units: (Object.keys(UNITS) as UnitId[]).flatMap(line),
   'Villagers at work': [
     ...both('fisher', 'Villager who fishes'),
     ...LOADS.flatMap(([id, what]) => both(id, `Villager with ${what}`)),

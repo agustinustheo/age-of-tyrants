@@ -6,6 +6,7 @@ import { UNITS, WATER_Y } from '@tyrants/sim';
 import { rgbOf } from './projection.ts';
 import { ATK, F, PER, WALK } from './sprites/frames.ts';
 import type { View } from './view.ts';
+import { lookOf } from './stages.ts';
 import { modelFor } from './women.ts';
 
 /** Height of flyers. */
@@ -195,8 +196,9 @@ export function drawUnits(
       s.y + (air ? Math.sin(t * 1.3 + s.n) * 0.1 : sea ? Math.sin(t * 1.4 + s.n) * 0.025 : 0);
     const p = P[u.owner];
     const load = loadOf(u);
-    const look = load ?? (fishes(u) ? 'fisher' : u.type);
-    const vr = look === u.type ? toolOf(u) : 0;
+    const work = load ?? (fishes(u) ? 'fisher' : undefined);
+    const look = work ?? lookOf(p, u.type);
+    const vr = work ? 0 : toolOf(u);
     const wk = F.walk + ((((((s.ph / 6.2832) * WALK) | 0) % WALK) + WALK) % WALK);
     const fr =
       k * PER +

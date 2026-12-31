@@ -4,6 +4,7 @@ import { Sculpt } from '../sculpt/sculpt.ts';
 import { A, M } from '../shape/channels.ts';
 import type { Geo } from '../shape/geo.ts';
 import { sides } from './colours.ts';
+import { facePlate, lames } from './armour.ts';
 import type { Head } from './head.ts';
 import { head } from './head.ts';
 import { HEAD } from './heads.ts';
@@ -13,7 +14,8 @@ import { limbs } from './limbs.ts';
 import type { Frame } from './pieces.ts';
 import { band, drape } from './pieces.ts';
 
-export function brachio(g: Geo, p: number): void {
+/** `iron`: the fort of the elite is plated, and so is the long neck. */
+export function brachio(g: Geo, p: number, iron = false): void {
   const B = 0.03;
   const S = new Sculpt({ bob: B, sig: 0.09 });
   const sk: HideOptions = {
@@ -27,7 +29,10 @@ export function brachio(g: Geo, p: number): void {
     amt: 0.7,
     mottle: 0.8,
     size: 2.3,
+    ...(iron ? { base: '#6f6b60', dark: '#2f2e27', back: '#45433a', limb: '#5a564b' } : {}),
   };
+  const wall = iron ? { c: '#8d949b', m: M.METAL } : { c: '#7a5230', m: M.WOOD };
+  const merlon = iron ? { c: '#b0b6bc', m: M.METAL } : { c: '#8a5f38', m: M.WOOD };
   const tail = S.rig([A.TAIL, 0, 1.8, -1.1]);
   const neck = S.rig([A.NECK, 0, 2.35, 0.95, 0.45]);
   const jaw = S.rig(null, [A.NECK, 0, 2.35, 0.95, 0.45]);
@@ -113,7 +118,7 @@ export function brachio(g: Geo, p: number): void {
     [W1 / 2, 0, 0.07, D],
     [-W1 / 2, 0, 0.07, D],
   ]) {
-    g.box(x, y + 0.08, z0 + z, w, 0.28, d, { c: '#7a5230', m: M.WOOD, ...b });
+    g.box(x, y + 0.08, z0 + z, w, 0.28, d, { ...wall, ...b });
     for (let i = -2; i < 3; i++) {
       g.box(
         x + (w > 0.5 ? i * 0.29 : 0),
@@ -122,7 +127,7 @@ export function brachio(g: Geo, p: number): void {
         w > 0.5 ? 0.14 : 0.08,
         0.11,
         d > 0.5 ? 0.14 : 0.08,
-        { c: '#8a5f38', m: M.WOOD, ...b },
+        { ...merlon, ...b },
       );
     }
     for (let i = -1; i < 2; i++) {
@@ -152,12 +157,37 @@ export function brachio(g: Geo, p: number): void {
       );
     }
   }
-  g.box(0, y + 0.08, z0 - 0.26, 0.56, 0.74, 0.54, { c: '#8a5c34', m: M.WOOD, ...b });
+  g.box(0, y + 0.08, z0 - 0.26, 0.56, 0.74, 0.54, {
+    ...(iron ? wall : { c: '#8a5c34', m: M.WOOD }),
+    ...b,
+  });
   g.box(0, y + 0.8, z0 - 0.26, 0.68, 0.06, 0.66, { c: '#5a3a20', m: M.WOOD, ...b });
   g.box(0, y + 0.3, z0 + 0.015, 0.18, 0.3, 0.02, { c: '#1c120b', ...b });
   g.cyl(0, y + 0.86, z0 - 0.26, 0.48, 0.02, 0.5, { c: WHITE, team: 1, m: M.TILE, s: 8, ...b });
   g.rod([0, y + 1.3, z0 - 0.26], [0, y + 1.82, z0 - 0.26], 0.018, { c: GOLD, ...b });
   g.flag(0, y + 1.8, z0 - 0.26, 0.6, 0.26, b);
+  if (iron) {
+    const plate = { c: '#9aa1a8', trim: GOLD, sides: true };
+    lames(
+      g,
+      S,
+      [
+        [0, 2.4, 0.95],
+        [0, 2.75, 1.22],
+        [0, 3.3, 1.45],
+        [0, 3.85, 1.56],
+        [0, 4.3, 1.62],
+      ],
+      11,
+      { ...plate, arc: [1.5, 2.1], off: 0.04, lift: 0.045, spikes: 0.2 },
+    );
+    facePlate(g, S, W, HEAD.brachio, N1, { ...plate, plume: 0.4 });
+    for (const s of sides) {
+      const x = (s * W1) / 2;
+      g.rod([x, y + 0.6, z0 + D / 2], [x, y + 1.5, z0 + D / 2], 0.018, { c: GOLD, ...b });
+      g.flag(x, y + 1.48, z0 + D / 2, 0.5, 0.24, b);
+    }
+  }
   for (const [x, z, r] of [
     [0.42, 0.5, 0.4],
     [-0.42, 0.5, -0.3],
@@ -169,7 +199,14 @@ export function brachio(g: Geo, p: number): void {
       x,
       y + 0.08,
       z0 + z,
-      (k) => human(k, { still: 1, weapon: 'bow', helm: 'spike', helmC: GOLD }),
+      (k) =>
+        human(k, {
+          still: 1,
+          weapon: 'bow',
+          helm: 'spike',
+          helmC: GOLD,
+          ...(iron ? { armour: '#a9b0b7', dress: 'mail', plume: 0.14 } : {}),
+        }),
       { s: p, ry: r, ...b },
     );
   }

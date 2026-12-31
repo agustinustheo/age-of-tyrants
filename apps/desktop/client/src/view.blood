@@ -87,7 +87,7 @@ priv fn nature_frames(kind: u64, v: u64) -> (Vec<Frame>, Bake) {
 @derive(Copy)
 priv struct Stride { is: bool = false, ph: f64 = 0.0, k: i32 = -1, y: f64 = 0.0, n: f64 = 0.0, mv: f64 = 0.0, wet: bool = false }
 @derive(Copy)
-priv struct Corpse { id: tyrants.sim.UnitId, woman: bool, x: f64, z: f64, k: u64, t: f64 = 0.0, c: Rgb }
+priv struct Corpse { id: tyrants.sim.UnitId, stage: u8, woman: bool, x: f64, z: f64, k: u64, t: f64 = 0.0, c: Rgb }
 @derive(Copy)
 priv struct Felled { k: u64, n: u64, x: f64, z: f64, t: f64 = 0.0 }
 @derive(Copy)
@@ -147,7 +147,7 @@ pub struct View {
     pub me: i32 = 1, pub reveal: bool = false, pub everywhere: bool = false
     /// Everything on the screen in the last frame.
     pub shown: Vec<Shown> = [], pub reach: Option<Reach> = .None
-    units: Vec<Body>, blds: Vec<Plot>, unit_model: Vec<[u64; 2]>, bld_model: Vec<u64>, nature_model: Vec<u64>, scaffold: Vec<u64>
+    units: Vec<Body>, blds: Vec<Plot>, unit_model: Vec<Vec<[u64; 2]>>, bld_model: Vec<u64>, nature_model: Vec<u64>, scaffold: Vec<u64>
     biome: tyrants.sim.Biome = .Steppe, colors: Vec<Rgb> = [], styles: Vec<tyrants.sim.FactionId> = []
     tufts: Vec<Clump> = [], strides: Vec<Stride> = [], hidden: Vec<Known> = [], corpses: Vec<Corpse> = [], felled: Vec<Felled> = [], ruins: Vec<Ruin> = [],
     parts: Vec<Particle> = []
@@ -166,13 +166,17 @@ priv fn View.rnd(mut v: View) -> f64 {
 }
 
 pub fn View.new(move s: Studio, w: f64, h: f64) -> Result<View, str> {
-    let units: Vec<Body> = []; let blds: Vec<Plot> = []; let um: Vec<[u64; 2]> = []; let bm: Vec<u64> = []; let nm: Vec<u64> = []; let sm: Vec<u64> = []
+    let units: Vec<Body> = []; let blds: Vec<Plot> = []; let um: Vec<Vec<[u64; 2]>> = []; let bm: Vec<u64> = []; let nm: Vec<u64> = []; let sm: Vec<u64> = []
     let bad = "The 3D models are from another version of the game. ${MODELS_HELP}"
+    let techs = tyrants.sim.all_tech_ids()
     for i in 0..tyrants.sim.UNIT_COUNT + 8 {
         let id = tyrants.sim.UnitId.from_index(i) ?? .Villager
         let name = if i < tyrants.sim.UNIT_COUNT { id.as_str() } else { HAUL[i - tyrants.sim.UNIT_COUNT].clone() }
-        let .Some(m) = s.find("u${name}") else { return .Err(bad) }
-        um.push([m, s.find("u${name}Woman") ?? m]); let d = tyrants.sim.unit_def(id)
+        // a man and a woman for each stage of its line
+        let last = if i < tyrants.sim.UNIT_COUNT { stage_of(techs.view_of(), id) } else { 0 }
+        let looks: Vec<[u64; 2]> = []
+        for n in 0..last + 1 { let q = stage_name(name, n); let .Some(m) = s.find("u${q}") else { return .Err(bad) }; looks.push([m, s.find("u${q}Woman") ?? m]) }
+        um.push(move looks); let d = tyrants.sim.unit_def(id)
         units.push(Body { r: d.r, h: d.h, speed: d.speed, domain: d.domain, animal: d.cat == .Animal, volley: d.volley.is_some(), meat: (d.food ?? 0.0) != 0.0 })
     }
     for i in 0..tyrants.sim.BUILDING_COUNT {
@@ -339,11 +343,11 @@ pub fn is_woman(id: i32) -> bool {
     let h = (id ^ 0x5bd1e995i32).to_u32() * 0x9e3779b1u32; h = (h ^ (h >> 15u32)) * 0x85ebca6bu32; ((h ^ (h >> 13u32)) & 1u32) == 1u32
 }
 /// The pictures of a unit or of what a villager does, and the number of the first one in them: up close every direction has a sheet of its own.
-priv fn View.unit(mut v: View, look: u64, woman: bool, vr: u64, dir: u64) -> (u64, u64) needs { TyrantsGfx } {
-    let d = v.units[look]; let ground = d.domain != .Air && d.domain != .Water; let g = if woman { 1u64 } else { 0u64 }
+priv fn View.unit(mut v: View, look: u64, stage: u64, woman: bool, vr: u64, dir: u64) -> (u64, u64) needs { TyrantsGfx } {
+    let d = v.units[look]; let ground = d.domain != .Air && d.domain != .Water; let both = v.unit_model[look][stage]; let g = if woman && both[1] != both[0] { 1u64 } else { 0u64 }
     let i = v.s.sheet(
-        (1u64 << 36) | (look << 16) | (g << 8) | vr, .Some(dir), true, Layer { at: if d.domain == .Air { 90 } else { 70 }, unit: ground, shadow: ground },
-        [v.unit_model[look][g]], { only => unit_frames(look, d, vr, only) }
+        (1u64 << 36) | (look << 16) | ((stage * 2 + g) << 8) | vr, .Some(dir), true, Layer { at: if d.domain == .Air { 90 } else { 70 }, unit: ground, shadow: ground },
+        [v.unit_model[look][stage][g]], { only => unit_frames(look, d, vr, only) }
     )
     (i, if v.s.is_near(i) { dir * PER } else { 0 })
 }
@@ -493,7 +497,7 @@ priv fn View.draw_resources(mut v: View, w: tyrants.sim.World, sel: [i32]) needs
                 v.shown.push(Shown { at: .Resource(i), id: r.id, k: 1.0, x: r.x, y, z: r.z, r: 0.3, d: 0.3, h: 1.6 })
             }
             .Carcass => {
-                let k = facing(r.dir ?? 0.0); let s = v.unit((r.a ?? .Dryo).index(), false, 0, k); let f = k * PER + F_DIE + DIE - 1 - s.1
+                let k = facing(r.dir ?? 0.0); let s = v.unit((r.a ?? .Dryo).index(), 0, false, 0, k); let f = k * PER + F_DIE + DIE - 1 - s.1
                 add_sprite(mut v.s.sheets[s.0].all, r.x, y, r.z, f, Rgb { r: 0.75, g: 0.6, b: 0.5 }, -0.2)
                 if hover { add_sprite(mut v.s.sheets[s.0].rim, r.x, y, r.z, f, WHITE) }
                 v.shown.push(Shown { at: .Resource(i), id: r.id, k: 0.5, x: r.x, y, z: r.z, r: 0.5, d: 0.5, h: 0.5 })
@@ -674,7 +678,8 @@ priv fn View.draw_units(mut v: View, w: tyrants.sim.World, sel: [i32], alpha: f6
         }
         let flash = if w.tick.to_f64() - (u.last_hit ?? -99.0) < 3.0 { 0.45 } else { 0.0 }
         let c = if u.owner == 0 && d.animal { Rgb { r: 0.6, g: 0.5, b: 0.4 } } else { v.colors[u.owner.to_u64()] }
-        let pic = v.unit(look.0, is_woman(u.id), look.1, k); let f = k * PER + act - pic.1
+        let stage = if look.0 < tyrants.sim.UNIT_COUNT { stage_of(w.players[u.owner.to_u64()].techs.view_of(), u.type_id) } else { 0 }
+        let pic = v.unit(look.0, stage, is_woman(u.id), look.1, k); let f = k * PER + act - pic.1
         add_sprite(mut v.s.sheets[pic.0].all, x, y, z, f, c, (u.id % 64).to_f64() * 0.0006, if u.hid ?? false { 0.5 } else { 1.0 }, flash)
         if v.hover == u.id { add_sprite(mut v.s.sheets[pic.0].rim, x, y, z, f, c) }
         let wet = fisher && act == F_ATK + 2; if wet && !s.wet { v.splash(x, y, z, k) }
@@ -701,7 +706,7 @@ priv fn View.draw_corpses(mut v: View, w: tyrants.sim.World, dt: f64) needs { Ty
         let sea = dom == .Water
         let last = if air { 0.8 } else { 0.5 }
         let n = (c.t / last * 3.0).to_u64()
-        let g = std.f64.max(tyrants.sim.WATER_Y, w.height(c.x, c.z)); let f = std.f64.min(1.0, c.t / last); let s = v.unit(c.id.index(), c.woman, 0, c.k)
+        let g = std.f64.max(tyrants.sim.WATER_Y, w.height(c.x, c.z)); let f = std.f64.min(1.0, c.t / last); let s = v.unit(c.id.index(), c.stage.to_u64(), c.woman, 0, c.k)
         add_sprite(
             mut v.s.sheets[s.0].all, c.x, if air { g + FLY * (1.0 - f * f) } else if sea { tyrants.sim.WATER_Y - c.t * 0.1 } else { g }, c.z,
             c.k * PER + F_DIE + (if n > 2 { 2 } else { n }) - s.1, c.c, -0.3, std.f64.min(1.0, ((if sea { 3.0 } else { 10.0 }) - c.t) / 2.5)
@@ -851,7 +856,8 @@ pub fn View.event(mut v: View, w: tyrants.sim.World, e: tyrants.sim.GameEvent) {
         .Die { type_id, dir, owner, id, .. } => {
             let d = v.units[type_id.index()]; if d.meat { return } // it leaves a carcass
             let r = d.r; let sea = d.domain == .Water
-            v.corpses.push(Corpse { id: type_id, woman: is_woman(id), x, z, k: facing(dir), c: v.colors[owner.to_u64()] })
+            let stage = stage_of(w.players[owner.to_u64()].techs.view_of(), type_id)
+            v.corpses.push(Corpse { id: type_id, stage: stage.to_u8(), woman: is_woman(id), x, z, k: facing(dir), c: v.colors[owner.to_u64()] })
             if near { v.many(x, y, z, 3.0 + r * 7.0, if sea { .Foam } else { .Dust }, r, 0.2); if r > 0.9 { v.shake(0.3) } }
         }
         .Ruin { type_id, w: bw, owner, done, .. } => {

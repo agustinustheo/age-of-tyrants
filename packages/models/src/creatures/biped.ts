@@ -6,6 +6,8 @@ import { A, M } from '../shape/channels.ts';
 import type { Geo } from '../shape/geo.ts';
 import { spline } from '../shape/noise.ts';
 import type { Colour, Flag, Vec } from '../shape/types.ts';
+import type { Barding } from './armour.ts';
+import { facePlate, lames } from './armour.ts';
 import { BOB, HORN, sides } from './colours.ts';
 import type { Head } from './head.ts';
 import { at1, head } from './head.ts';
@@ -254,7 +256,56 @@ export function biped(g: Geo, o: BipedLook): Biped {
   if (o.tack) {
     tack(g, r, o.tack);
   }
+  if (o.barding) {
+    barding(g, r, o, o.barding);
+  }
   return r;
+}
+
+// plates over the neck, the chest, the root of the tail and the face
+function barding(g: Geo, r: Biped, o: BipedLook, b: Barding): void {
+  const { S, W, N1, G } = r;
+  const nk = o.neck.map(([y, z]) => [0, y, z]);
+  const reach = b.reach ?? 0.8;
+  const round = b.round ?? 1.9;
+  if (b.chest) {
+    lames(
+      g,
+      S,
+      [
+        [0, 1.0, 0.27],
+        [0, 1.0, 0.42],
+        [0, nk[0][1] - 0.02, nk[0][2] + 0.03],
+      ],
+      b.chest,
+      { ...b, arc: [1.25, round + 0.35], sides: true, pin: { bob: BOB } },
+    );
+  }
+  if (b.neck) {
+    const line = spline(nk, 6);
+    lames(g, S, line.slice(0, Math.round(line.length * reach)), b.neck, {
+      ...b,
+      arc: [round, round * 0.85],
+      sides: true,
+    });
+  }
+  if (b.rump) {
+    const e = -0.38 - 0.17 * b.rump;
+    lames(
+      g,
+      S,
+      [
+        [0, 1.03, -0.36],
+        [0, 1.03, (e - 0.36) / 2],
+        [0, 1.02, e],
+      ],
+      b.rump,
+      { ...b, arc: [1.15 / Math.sqrt(G), 1.3], sides: true },
+    );
+  }
+  if (b.face !== false) {
+    facePlate(g, S, W, HEAD[o.head], N1, { ...b, ...b.face });
+  }
 }
 
 // saddle cloth, saddle, one breast strap and the reins
@@ -353,6 +404,7 @@ export interface BipedLook extends HideOptions {
   cell?: number;
   headCell?: number;
   tack?: Tack;
+  barding?: Barding;
 }
 /** What is needed to dress it. */
 export interface Biped {

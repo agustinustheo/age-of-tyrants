@@ -25,6 +25,7 @@ import type { Battle } from '../game/game.ts';
 import { destroy, keepTraining, reform, ringBell, saveForAge, unload } from '../game/orders.ts';
 import { svg } from '../page/glyphs.ts';
 import { buildingIcon, unitIcon } from '../view/sprites/icons.ts';
+import { lookAfter, lookOf } from '../view/stages.ts';
 import type { BuildPage } from './hud.ts';
 import { symbol } from './resources.ts';
 
@@ -246,7 +247,7 @@ function buildingCommands(g: Battle, p: Player, b: Building, same: Building[], o
   for (const t of unlockedUnits(p.faction, b.type)) {
     const again = same.every((e) => e.rep === t);
     out[n++] = {
-      picture: unitIcon(t, p.color),
+      picture: unitIcon(lookOf(p, t), p.color),
       name: p.us[t].name,
       cost: p.us[t].cost,
       text: UNITS[t].desc,
@@ -269,9 +270,10 @@ function buildingCommands(g: Battle, p: Player, b: Building, same: Building[], o
       const cost = g.w.tCost(p, t.id);
       const saves = !!t.ageUp && !!p.plan?.save;
       const early = !!t.ageUp && !g.w.can(p, cost);
+      const look = lookAfter(t);
       out[n++] = {
-        ...(t.line
-          ? { picture: unitIcon(t.line[0], p.color), badge: '▲' }
+        ...(look
+          ? { picture: unitIcon(look, p.color), badge: '▲' }
           : { icon: svg(t.icon ?? 'star') }),
         name: t.name,
         cost,

@@ -1,0 +1,42 @@
+/// An upgrade of a line of units changes how they look, on the field and in the panels: all of a player's units at once, the ones
+/// that stand there already too. It follows from what the player knows. Ported from `units/names.ts` and `apps/web/src/view/stages.ts`.
+namespace tyrants.client
+
+/// The line that a technology upgrades. The tables say it too, but they are too slow to ask for every unit in every frame.
+pub fn line_of(t: tyrants.sim.TechId) -> Option<tyrants.sim.UnitId> {
+    match t {
+        .Militia2 | .Militia3 | .Militia4 => .Some(.Militia), .Spear2 | .Spear3 => .Some(.Spearman), .Archer2 | .Archer3 => .Some(.Archer)
+        .Skirm2 => .Some(.Skirmisher), .Dune2 => .Some(.DuneRunner), .Flank2 | .Flank3 => .Some(.Flanker), .Guard2 => .Some(.RoyalGuard)
+        .Ram2 => .Some(.Breacher), .Spine2 => .Some(.Spinethrower), .Lancer2 => .Some(.Skylancer), .Galley2 | .Galley3 => .Some(.Galley)
+        .EliteIron => .Some(.TyrantRider), .EliteEmerald => .Some(.ShadeAgent), .EliteIvory => .Some(.SiegeWarden), .ElitePale => .Some(.BoneTyrant)
+        .EliteFrost => .Some(.Frostclaw), .EliteSapphire => .Some(.RiverReaper), .EliteJade => .Some(.JadeCrest), .EliteSky => .Some(.StormQuetzal)
+        _ => .None
+    }
+}
+/// How many of its upgrades a unit has when these technologies are known.
+pub fn stage_of(known: [tyrants.sim.TechId], u: tyrants.sim.UnitId) -> u64 {
+    let n = 0u64; for i in 0..known.len() { if line_of(known[i]) == .Some(u) { n += 1 } }; n
+}
+/// The stage that a technology brings its line to, 0 when it upgrades none.
+pub fn stage_after(t: tyrants.sim.TechId) -> u64 {
+    let .Some(u) = line_of(t) else { return 0 }; let n = 0u64
+    for q in tyrants.sim.all_tech_ids() { if line_of(q) == .Some(u) { n += 1 }; if q == t { return n } }
+    n
+}
+/// The name of the model at a stage: `flanker`, `flanker2`, `flanker3`.
+pub fn stage_name(name: str, stage: u64) -> str { if stage == 0 { name.clone() } else { "${name}${stage + 1}" } }
+/// The unit that a model shows, whatever its stage, man or woman.
+pub fn plain_name(model: str) -> str {
+    let s = model.replace("Woman", ""); let n = s.len(); while n > 0 && s.byte(n - 1) >= 48 && s.byte(n - 1) <= 57 { n -= 1 }; s[0..n].clone()
+}
+
+test "every upgrade of a line has a look of its own" {
+    for t in tyrants.sim.all_tech_defs() {
+        assert line_of(t.id) == (if t.line is .Some(l) { .Some(l.0) } else { .None })
+        if t.line is .Some(l) { assert stage_after(t.id) > 0 && (t.req is .Some(q) && line_of(q) == .Some(l.0)) == (stage_after(t.id) > 1) }
+    }
+    assert stage_of([.Loom, .Flank2, .Axe1, .Flank3, .Militia2], .Flanker) == 2 && stage_of([.Loom], .Flanker) == 0
+    assert stage_after(.Flank2) == 1 && stage_after(.Flank3) == 2 && stage_after(.Loom) == 0
+    assert stage_name("flanker", 0) == "flanker" && stage_name("flanker", 2) == "flanker3"
+    assert plain_name("archer2Woman") == "archer" && plain_name("flanker3") == "flanker" && plain_name("villagerWoman") == "villager"
+}

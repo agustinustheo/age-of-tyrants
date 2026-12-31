@@ -6,6 +6,7 @@ import { $, esc } from '../page/dom.ts';
 import { svg } from '../page/glyphs.ts';
 import { btn } from '../screens/parts.ts';
 import { buildingIcon, unitIcon } from '../view/sprites/icons.ts';
+import { lookAfter } from '../view/stages.ts';
 
 const ROWS: readonly BuildingId[] = [
   'tc',
@@ -56,7 +57,8 @@ function row(g: Game, p: Player | undefined, b: BuildingId): string {
     }
     for (const t of Object.values(TECHS)) {
       if (t.at === b && t.age === a && (!t.faction || t.faction === faction)) {
-        const picture = t.line ? image(unitIcon(t.line[0], color)) : svg(t.icon ?? 'star');
+        const look = lookAfter(t);
+        const picture = look ? image(unitIcon(look, color)) : svg(t.icon ?? 'star');
         L.push(cell(t, p?.techs.has(t.id) ? 'done' : late, picture));
       }
     }

@@ -81,6 +81,13 @@ function skirmisher(g: Geo, who: HumanOptions): void {
     { cell: 'jerkin', s: 9 },
   );
 }
+const ARCHER_WOMAN: HumanOptions = {
+  legs: '#6b5638',
+  woman: 1,
+  cut: COAT,
+  hair: '#9c6a34',
+  plait: 'back',
+};
 const SKIRMISHER_WOMAN: HumanOptions = {
   helm: 'band',
   helmC: '#d9cfae',
@@ -101,8 +108,44 @@ export const foot = {
   haulStone: (g) => carrier(g, 'stone'),
   haulFish: (g) => carrier(g, 'fish'),
   fisher: (g) => fisher(g),
+  // the swordsmen, from a coat of hides to gilded plate
   militia: (g) =>
-    human(g, { armour: '#7b7f85', helm: 'great', weapon: 'sword', shield: 'kite', cape: true }),
+    human(g, {
+      dress: 'jerkin',
+      helm: 'cap',
+      weapon: 'sword',
+      len: 0.36,
+      shield: 'round',
+      legs: '#6b5638',
+    }),
+  militia2: (g) =>
+    human(g, {
+      armour: '#7b7f85',
+      helm: 'spike',
+      weapon: 'sword',
+      shield: 'kite',
+      legs: '#5c4c38',
+    }),
+  militia3: (g) =>
+    human(g, {
+      armour: '#7b7f85',
+      helm: 'great',
+      weapon: 'sword',
+      shield: 'kite',
+      len: 0.5,
+      cape: true,
+    }),
+  militia4: (g) =>
+    human(g, {
+      armour: '#d0a94e',
+      helm: 'great',
+      helmC: '#ecd08a',
+      weapon: 'sword',
+      shield: 'kite',
+      len: 0.56,
+      plume: true,
+      cape: true,
+    }),
   spearman: (g) =>
     human(g, {
       helm: 'kettle',
@@ -112,9 +155,55 @@ export const foot = {
       legs: '#5c4c38',
       face: 'beard',
     }),
+  spearman2: (g) =>
+    human(g, {
+      armour: '#7b7f85',
+      helm: 'kettle',
+      weapon: 'spear',
+      len: 1.3,
+      shield: 'round',
+      legs: '#5c4c38',
+      face: 'beard',
+    }),
+  spearman3: (g) =>
+    human(g, {
+      armour: '#a9b0b7',
+      dress: 'plate',
+      helm: 'spike',
+      helmC: '#c3c9ce',
+      weapon: 'halberd',
+      plume: 0.16,
+      cape: true,
+    }),
   archer: (g) =>
     human(g, { dress: 'jerkin', hood: '#5d7a48', helm: 'none', weapon: 'bow', legs: '#6b5638' }),
+  archer2: (g) =>
+    human(g, {
+      armour: '#8a7a5c',
+      helm: 'kettle',
+      weapon: 'crossbow',
+      legs: '#6b5638',
+    }),
+  archer3: (g) =>
+    human(g, {
+      armour: '#a9b0b7',
+      dress: 'plate',
+      helm: 'spike',
+      helmC: '#c3c9ce',
+      weapon: 'crossbow',
+      plume: 0.16,
+      cape: true,
+    }),
   skirmisher: (g) => skirmisher(g, { helm: 'horn', face: 'beard' }),
+  skirmisher2: (g) =>
+    skirmisher(g, {
+      dress: 'mail',
+      armour: '#b08a48',
+      helm: 'horn',
+      helmC: '#d3a13a',
+      face: 'beard',
+      plume: 0.16,
+    }),
   shaman: (g) => {
     human(g, {
       dress: 'robe',
@@ -140,15 +229,36 @@ export const foot = {
   fisherWoman: (g) => fisher(g, WOMAN),
   archerWoman: (g) =>
     human(g, {
+      ...ARCHER_WOMAN,
       dress: 'jerkin',
       helm: 'band',
       weapon: 'bow',
-      legs: '#6b5638',
-      woman: 1,
-      cut: COAT,
-      hair: '#9c6a34',
-      plait: 'back',
       mantle: '#5d7a48',
     }),
+  archer2Woman: (g) =>
+    human(g, {
+      ...ARCHER_WOMAN,
+      armour: '#8a7a5c',
+      helm: 'kettle',
+      weapon: 'crossbow',
+    }),
+  archer3Woman: (g) =>
+    human(g, {
+      ...ARCHER_WOMAN,
+      armour: '#a9b0b7',
+      dress: 'plate',
+      helm: 'circlet',
+      weapon: 'crossbow',
+      plume: 0.16,
+    }),
   skirmisherWoman: (g) => skirmisher(g, SKIRMISHER_WOMAN),
+  skirmisher2Woman: (g) =>
+    skirmisher(g, {
+      ...SKIRMISHER_WOMAN,
+      dress: 'mail',
+      armour: '#b08a48',
+      helm: 'circlet',
+      helmC: '#d3a13a',
+      plume: 0.16,
+    }),
 } satisfies Partial<Record<UnitId, Draw>> & Record<string, Draw>;
