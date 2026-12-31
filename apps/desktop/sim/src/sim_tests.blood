@@ -784,9 +784,9 @@ test "who has nobody left to fight goes on only while they can win or get somebo
     let food = Purse { f: 50.0, w: 0.0, g: 0.0, s: 0.0 }; let gold = Purse { f: 0.0, w: 0.0, g: 200.0, s: 0.0 }
     let cases: Vec<(Vec<BuildingId>, Vec<UnitId>, Purse, bool)> = [
         ([], [], rich, false), ([.Tower, .Gate, .Mining, .Lumber, .Mill], [], rich, false), ([.Market, .Blacksmith, .University, .House, .Farm], [], rich, false),
-        ([.Barracks, .Tower, .Mining], [], rich, false), ([.Tc], [], gold, false), ([], [.FishingShip, .Transport], rich, false), ([.Castle, .Market], [], gold, false),
+        ([.Barracks, .Tower, .Mining], [], rich, false), ([.Tc], [], gold, false), ([], [.FishingShip, .Transport], rich, false), ([.Castle, .Market], [], gold, false), ([.House, .Barracks, .Dock], [], Purse { f: 0.0, w: 80.0, g: 0.0, s: 0.0 }, false),
         ([], [.Villager], broke, true), ([], [.Shaman], broke, true), ([], [.Galley], broke, true), ([.Tc], [], food, true), ([.Castle], [], rich, true),
-        ([.Barracks, .House], [], rich, true), ([.Wonder], [], broke, true), ([.Tc, .Market], [], gold, true), ([.Tc, .Dock], [.FishingShip], broke, true)
+        ([.Barracks, .House], [], rich, true), ([.Wonder], [], broke, true), ([.Tc, .Market], [], gold, true), ([.Tc, .Dock], [.FishingShip], broke, true), ([.House, .Barracks, .Dock], [], Purse { f: 0.0, w: 100.0, g: 0.0, s: 0.0 }, true)
     ]
     for i in 0..cases.len() {
         let w = mt_world(60i32, [.Emerald, .Iron], [1i32, 2i32]); w.players[1].age = 3u8; w.players[2].age = 3u8

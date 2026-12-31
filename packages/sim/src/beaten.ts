@@ -31,18 +31,24 @@ export function canGoOn(world: World, p: Player): boolean {
   if (!usable.some((b) => world.S(b).pop)) {
     return false;
   }
-  const sells = hasBuilding(world, p, 'market');
+  const sells = usable.some((b) => b.type === 'market');
   const res = means(world, p);
-  if (hasBuilding(world, p, 'dock')) {
-    const boats = units.some((u) => u.owner === p.id && u.type === 'fishingShip');
-    if (boats || affords(p, res, p.us.fishingShip.cost, sells)) {
-      res.f = Infinity;
-    }
+  const gets = (purse: Player['res']) =>
+    usable.some((b) =>
+      unlockedUnits(p.faction, b.type).some(
+        (t) => fights(t) && !unitOk(p, t) && affords(p, purse, p.us[t].cost, sells),
+      ),
+    );
+  if (gets(res)) {
+    return true;
   }
-  return usable.some((b) =>
-    unlockedUnits(p.faction, b.type).some(
-      (t) => fights(t) && !unitOk(p, t) && affords(p, res, p.us[t].cost, sells),
-    ),
+  // fishing brings food without end, but a boat that is not there yet has to be paid for first
+  const boats = units.some((u) => u.owner === p.id && u.type === 'fishingShip');
+  const { cost } = p.us.fishingShip;
+  return (
+    usable.some((b) => b.type === 'dock') &&
+    (boats || affords(p, res, cost, sells)) &&
+    gets({ ...res, f: Infinity, w: res.w - (boats ? 0 : amount(cost, 'w')) })
   );
 }
 

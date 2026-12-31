@@ -117,6 +117,12 @@ test('an ally with villagers can still finish what is begun', () => {
   expect(play(w).over).toMatchObject(BEATEN);
 });
 
+test('an ally can finish the Dock that feeds a town', () => {
+  const k: Kingdom = { has: ['tc'], sites: ['dock'], res: {} };
+  expect(play(battle([1, 2, 2], { 2: k })).players[2].dead).toBe(false);
+  expect(play(battle([1, 2, 3], { 2: k })).players[2].dead).toBe(true);
+});
+
 test('when both sides have nothing left in the same second, the stronger one wins', () => {
   const w = play(battle([1, 2], { 1: { has: ['tower'] }, 2: { has: ['tower', 'mining'] } }));
   expect(w.over).toMatchObject({ team: 2, why: 'conquest' });
@@ -129,6 +135,7 @@ test.each(['iron', 'emerald', 'pale'] as const)('the rule agrees with the game: 
     {},
     { f: 60 },
     { w: 80 },
+    { w: 110 },
     { g: 200 },
     { g: 420 },
     { f: 60, g: 30 },
@@ -181,9 +188,16 @@ function couldTrain(w: World, has: readonly BuildingId[], boat: boolean): boolea
     Object.assign(p.market, before.market);
     return ok;
   };
-  const fishes = boat || trained.some((t) => t.u === 'fishingShip' && gets(t));
-  if (has.includes('dock') && fishes) {
-    p.res.f = 1e5; // the shoals of a long afternoon
+  const soldier = () => trained.some((t) => !BOATS.includes(t.u) && gets(t));
+  if (soldier()) {
+    return true;
   }
-  return trained.some((t) => !BOATS.includes(t.u) && gets(t));
+  const ship = trained.find((t) => t.u === 'fishingShip');
+  if (!ship || (!boat && !gets(ship))) {
+    return false;
+  }
+  // the shoals of a long afternoon, after paying for the boat
+  p.res.w -= boat ? 0 : (p.us.fishingShip.cost.w ?? 0);
+  p.res.f = 1e5;
+  return soldier();
 }

@@ -16,6 +16,7 @@ The script also puts back each mistake that was once in the rules, and fails whe
 | `camps`           | A Mining Camp kept a kingdom without people in the battle             |
 | `no-housing`      | So did a Barracks without a house                                     |
 | `no-money`        | So did a town that could not pay for a villager                       |
+| `wood-twice`      | The same wood was counted for a fishing boat and for a soldier        |
 | `all-fall`        | When every side fell in the same second, the battle never ended       |
 | `all-resign`      | When everybody resigned in the same second, it never ended either     |
 | `connection-lost` | The computer that minds a town gave up for a player who had only gone |

@@ -46,6 +46,7 @@ holds battle
 run camps Kingdom 's/"paid"/"old"/' &
 run no-housing Kingdom 's/"paid"/"trains"/' &
 run no-money Kingdom 's/"paid"/"housed"/' &
+run wood-twice Kingdom 's/"paid"/"twice"/' &
 wait
 run all-fall Battle 's/"spare", //' &
 run all-resign Battle 's/"resign", //' &
@@ -54,6 +55,7 @@ wait
 finds camps NoGhost
 finds no-housing NoGhost
 finds no-money NoGhost
+finds wood-twice NoGhost
 finds all-fall Somebody
 finds all-resign Somebody
 finds connection-lost NoTheft

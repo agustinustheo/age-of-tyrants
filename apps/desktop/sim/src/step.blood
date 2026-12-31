@@ -124,13 +124,20 @@ pub fn can_go_on(w: World, pid: i32) -> bool {
     }
     // without a house, a Town Center or a Castle there is room for nobody
     if !room { return false }
-    let sells = has_building(w, pid, .Market); let res = means(w, pid)
-    if has_building(w, pid, .Dock) && (boats || affords(w.players[pu], res, w.players[pu].us[UnitId.FishingShip.index()].cost, sells)) { res.f = std.f64.INFINITY }
+    let sells = usable.contains(.Market); let res = means(w, pid)
+    if gets(w.players[pu], usable, res, sells) { return true }
+    // fishing brings food without end, but a boat that is not there yet has to be paid for first
+    let cost = w.players[pu].us[UnitId.FishingShip.index()].cost
+    if !usable.contains(.Dock) || !(boats || affords(w.players[pu], res, cost, sells)) { return false }
+    res.f = std.f64.INFINITY
+    if !boats && cost.has_w { res.w = res.w - cost.w }
+    gets(w.players[pu], usable, res, sells)
+}
+
+priv fn gets(p: Player, usable: Vec<BuildingId>, res: Purse, sells: bool) -> bool {
     for i in 0..usable.len() {
-        let who = unlocked_units(w.players[pu].faction, usable[i])
-        for j in 0..who.len() {
-            if fights(who[j]) && unit_ok(w.players[pu], who[j]) is .None && affords(w.players[pu], res, w.players[pu].us[who[j].index()].cost, sells) { return true }
-        }
+        let who = unlocked_units(p.faction, usable[i])
+        for j in 0..who.len() { if fights(who[j]) && unit_ok(p, who[j]) is .None && affords(p, res, p.us[who[j].index()].cost, sells) { return true } }
     }
     false
 }

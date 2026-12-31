@@ -185,7 +185,7 @@ fe52d3e16f0e8169 packages/sim/src/ai/raiders.ts
 1cdd1309c6df7293 packages/sim/src/ai/town.ts
 2d54aefcc465e387 packages/sim/src/ai/turn.ts
 afaceaf8ddc5bd41 packages/sim/src/animals.ts
-b886f11209623fcb packages/sim/src/beaten.ts
+b580e89e0e734756 packages/sim/src/beaten.ts
 1df6e6ba28e49ebd packages/sim/src/call.ts
 d9b5755686a5fb40 packages/sim/src/check-save.ts
 e4917599622bc6d1 packages/sim/src/combat.ts
