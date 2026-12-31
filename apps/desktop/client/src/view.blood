@@ -344,7 +344,7 @@ pub fn is_woman(id: i32) -> bool {
 }
 /// The pictures of a unit or of what a villager does, and the number of the first one in them: up close every direction has a sheet of its own.
 priv fn View.unit(mut v: View, look: u64, stage: u64, woman: bool, vr: u64, dir: u64) -> (u64, u64) needs { TyrantsGfx } {
-    let d = v.units[look]; let ground = d.domain != .Air && d.domain != .Water; let g = if woman { 1u64 } else { 0u64 }
+    let d = v.units[look]; let ground = d.domain != .Air && d.domain != .Water; let both = v.unit_model[look][stage]; let g = if woman && both[1] != both[0] { 1u64 } else { 0u64 }
     let i = v.s.sheet(
         (1u64 << 36) | (look << 16) | ((stage * 2 + g) << 8) | vr, .Some(dir), true, Layer { at: if d.domain == .Air { 90 } else { 70 }, unit: ground, shadow: ground },
         [v.unit_model[look][stage][g]], { only => unit_frames(look, d, vr, only) }
