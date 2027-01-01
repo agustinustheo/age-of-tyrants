@@ -1,10 +1,9 @@
 // Temples, schools, castles and wonders, and the scaffold around a building site.
 import type { BuildingId } from '@tyrants/sim';
-import { biped } from '../creatures/biped.ts';
 import { BONE, GOLD, WOOD } from '../people/colours.ts';
 import { M } from '../shape/channels.ts';
-import { REX } from '../units/looks.ts';
 import type { Layout } from './kit.ts';
+import { WONDERS } from './wonders/index.ts';
 
 export const great = {
   shrine(g) {
@@ -135,44 +134,7 @@ export const great = {
     }
   },
   wonder(g) {
-    g.box(0, -0.8, 0, 4.8, 1.05, 4.8, { c: g.st.base, m: M.STONE });
-    g.box(0, 0.25, 0, 4.0, 0.4, 4.0, g.W());
-    g.box(0, 0.65, 0, 3.2, 0.4, 3.2, { c: g.st.base, m: M.STONE });
-    g.box(0, 1.05, 0, 2.5, 0.5, 2.7, g.W());
-    g.box(0, 1.55, 0, 2.6, 0.1, 2.8, g.T());
-    for (const x of [1, -1]) {
-      for (const z of [1, -1]) {
-        g.tower(x * 2.0, z * 2.0, 0.34, 2.8, { cap: 0.9 });
-      }
-    }
-    g.at(
-      0,
-      1.62,
-      0.15,
-      (k) =>
-        biped(k, {
-          ...REX,
-          base: '#d9a63a',
-          belly: '#e8c469',
-          dark: '#9a6a1c',
-          limb: '#c9962f',
-          mottle: 0.2,
-          amt: 0.5,
-          eye: '#ff5a20',
-          m: M.METAL,
-          cell: 0.045,
-          headCell: 0.024,
-        }),
-      { s: 2.35 },
-    );
-    for (let i = 0; i < 6; i++) {
-      g.box(0, 0.0 + i * 0.17, 2.5 - i * 0.16, 1.0, 0.18, 0.3, { c: g.st.base, m: M.STONE });
-    }
-    for (const s of [1, -1]) {
-      g.banner(s * 0.85, 1.5, 1.38, 0.4, 0.5);
-      g.cyl(s * 1.2, 0.62, 1.75, 0.12, 0.2, 0.34, { c: '#3a3230', m: M.METAL });
-      g.ball(s * 1.2, 1.1, 1.75, 0.15, 0.28, 0.15, { c: g.st.glow, m: M.GLOW, s: 7, k: 5 });
-    }
+    WONDERS[g.st.kind](g);
   },
   scaffold(g) {
     for (const x of [-0.46, 0, 0.46]) {

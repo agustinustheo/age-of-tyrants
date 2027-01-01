@@ -110,9 +110,9 @@ e898734ec0a914c4 apps/web/src/view/rings.ts
 c2a309a93398ead5 apps/web/src/view/scenery.ts
 202c76e5637b67e0 apps/web/src/view/sheets.ts
 8fbcda270dbb6bb4 apps/web/src/view/sprites/bake.ts
-a8c4efcaf4296d8a apps/web/src/view/sprites/frames.ts
+a7542ca344f7132f apps/web/src/view/sprites/frames.ts
 d112a4f0449ded67 apps/web/src/view/sprites/icons.ts
-ec6bca15393f071f apps/web/src/view/sprites/pack.ts
+e9dbc4e208c2bc7c apps/web/src/view/sprites/pack.ts
 329815bac8482312 apps/web/src/view/sprites/shrink.ts
 9c3dea0697fb132d apps/web/src/view/sprites/sprites.ts
 f9c5d4807c0c1ad6 apps/web/src/view/sprites/studio.ts

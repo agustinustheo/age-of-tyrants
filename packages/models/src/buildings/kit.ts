@@ -86,7 +86,7 @@ export class Kit extends Geo {
               ],
               { c: this.st.trim, m: M.WOOD, s: 4 },
             );
-            if (this.st.kind === 'norse') {
+            if (this.st.kind === 'norse' && !o.bare) {
               g.tube(
                 [
                   [q * W, h * 0.92, 0, 0.04, 0.04],
@@ -452,6 +452,8 @@ interface GableOptions {
   ov?: number;
   c?: string;
   m?: number;
+  /** Without the carved ends of a norse roof. */
+  bare?: boolean;
 }
 interface TowerOptions {
   sq?: Flag;

@@ -176,7 +176,8 @@ export function measure(geos: ModelGeometry[], frames: Frame[], o: BakeOptions):
       const cr = Math.cos(f.roll || 0);
       const sr = Math.sin(f.roll || 0);
       const [from, to] = o.poses ? cornersOf(geos[gi], f.vr || 0) : [0, P.length];
-      const step = o.poses ? 3 : 9; // a pose is exact: count every corner, and little room is needed beside it
+      // A pose is exact: count every corner, and little room is needed beside it. So is a scaffold, which has few.
+      const step = o.poses || gi ? 3 : 9;
       for (let i = from; i < to; i += step) {
         const a = P[i] * s;
         const b = P[i + 1] * s * sy;
