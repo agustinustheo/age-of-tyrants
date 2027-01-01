@@ -403,7 +403,7 @@ priv fn Game.put_age(g: Game, mut o: str, p: tyrants.sim.Player) {
     o.push("<b>${tyrants.sim.AGES[p.age.to_u64()]}</b>")
     if part >= 0.0 { o.push("<u class=\"${if saving { "saving" } else { "" }}\"><i style=\"width:${part}%\"></i></u>") }
 }
-/// Who will win soon by a Wonder or the relics. In a watched battle the players are called by their factions, and one of those is plural.
+/// Who will win soon by a Wonder or the relics, and how long a battle still has when nobody can rebuild. In a watched battle the players are called by their factions, and one of those is plural.
 priv fn Game.put_countdowns(g: Game, mut o: str) {
     for h in g.w.hold {
         let p = g.w.players[(h.0.byte(0) - 48).to_u64()]
@@ -411,6 +411,7 @@ priv fn Game.put_countdowns(g: Game, mut o: str) {
         let one = if relics { "holds every relic" } else { "guards a Wonder" }
         o.push("<div>${esc(if g.is_show { does(p, one, if relics { "hold every relic" } else { "guard a Wonder" }) } else { "${p.name} ${one}" })}: ${clock(h.1.to_f64())}</div>")
     }
+    if g.w.standoff > 0i32 { o.push("<div>Most units and finished buildings win: ${clock(g.w.standoff.to_f64())}</div>") }
 }
 priv fn Game.put_grid(g: Game, mut o: str, p: tyrants.sim.Player) {
     let i = 0u64; for s in g.make_slots() {

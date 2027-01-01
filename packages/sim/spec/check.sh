@@ -28,9 +28,11 @@ holds() {
     echo "BROKEN  $1"; grep -vE '^(Parsing|Semantic|Starting)' "$dir/$1/log" | head -60; bad=1
   fi
 }
-# finds <name> <invariant>
+# finds <name> <invariant>, or <name> AlwaysEnds: that is no invariant, and TLC does not say its name
 finds() {
-  if grep -q "Invariant $2 is violated" "$dir/$1/log"; then
+  local says="Invariant $2 is violated"
+  [[ $2 == AlwaysEnds ]] && says='Temporal properties were violated'
+  if grep -q "$says" "$dir/$1/log"; then
     echo "found   $1: $2"
   else
     echo "MISSED  $1: $2"; tail -20 "$dir/$1/log"; bad=1
@@ -39,15 +41,20 @@ finds() {
 
 run kingdom Kingdom '' &
 run battle Battle '' &
+run hunt Hunt '' &
 wait
 holds kingdom
 holds battle
+holds hunt
 
 run camps Kingdom 's/"paid"/"old"/' &
 run no-housing Kingdom 's/"paid"/"trains"/' &
 run no-money Kingdom 's/"paid"/"housed"/' &
 run wood-twice Kingdom 's/"paid"/"twice"/' &
 wait
+run no-town Kingdom 's/"town"/"villagers"/' &
+run no-countdown Hunt 's/StandOff = TRUE/StandOff = FALSE/' &
+run no-restart Hunt 's/Restarts = TRUE/Restarts = FALSE/' &
 run all-fall Battle 's/"spare", //' &
 run all-resign Battle 's/"resign", //' &
 run connection-lost Battle 's/, "seat"//' &
@@ -56,6 +63,9 @@ finds camps NoGhost
 finds no-housing NoGhost
 finds no-money NoGhost
 finds wood-twice NoGhost
+finds no-town Grow
+finds no-countdown AlwaysEnds
+finds no-restart Shown
 finds all-fall Somebody
 finds all-resign Somebody
 finds connection-lost NoTheft

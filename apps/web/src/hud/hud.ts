@@ -221,7 +221,7 @@ function ageBar(w: World, p: Player): string {
   return `<b>${AGES[p.age]}</b>${bar === null ? '' : `<u class="${kept === null ? '' : 'saving'}"><i style="width:${bar}%"></i></u>`}`;
 }
 
-/** Who will win soon by a Wonder or the relics. */
+/** Who will win soon by a Wonder or the relics, and how long a battle still has when nobody can rebuild. */
 const countdowns = (w: World, all = false): string =>
   Object.entries(w.hold)
     .map(([k, seconds]) => {
@@ -234,6 +234,9 @@ const countdowns = (w: World, all = false): string =>
         : `${p.name} ${text}`;
       return `<div>${esc(told)}: ${clock(seconds)}</div>`;
     })
+    .concat(
+      w.standoff ? `<div>Most units and finished buildings win: ${clock(w.standoff)}</div>` : [],
+    )
     .join('');
 
 /** Who watches, for the players. */

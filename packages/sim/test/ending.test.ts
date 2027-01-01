@@ -69,6 +69,11 @@ test.each([
     says(!!w.over === (sides.size === 1), 'over when one side is left, and only then');
     says(!w.over || sides.has(w.over.team), 'the winner is still there');
     says(!!w.over || left.every((p) => canGoOn(w, p)), 'somebody hangs on without hope');
+    const grows = left.some((p) => ['town', 'wonder'].includes(mix[p.id - 1]));
+    says(
+      !!w.standoff === (!w.over && !grows),
+      'a countdown runs when nobody can grow, and only then',
+    );
     // a side falls with somebody who could go on only for want of a town, or as a computer
     for (const p of could.filter((p) => p.dead)) {
       const s = mix[p.id - 1];

@@ -25,9 +25,11 @@ Play solo against 1 to 5 computers in free-for-all or even teams, or open a room
 
 ## Three ways to win
 
-- **Conquest**: Leave every enemy with nobody who can fight and no way to replace them. A kingdom without villagers or soldiers falls unless it holds a Wonder or every relic, or still has a building that can train someone, housing for them and the means to pay. Walls, towers, camps, workshops and unarmed boats cannot keep it alive. A kingdom whose Town Center falls before the Fang Age cannot build another and loses at once, unless an ally still has one or has reached the Fang Age.
+- **Conquest**: Leave every enemy unable to fight or train more. A kingdom without villagers or soldiers falls unless it holds a Wonder or every relic, or has a building that can train them, enough housing and the means to pay. Walls, towers, camps, workshops and unarmed boats cannot save it. A kingdom that loses its Town Center before the Fang Age cannot build another and falls at once, unless an ally still has one or has reached the Fang Age.
 - **Wonder**: Raise a **Wonder** in the Tyrant Age and keep it standing for **200 seconds**. Every kingdom is warned the moment it is finished.
 - **Amber relics**: Bring every amber relic on the map into your Shrines with Shamans and hold them for **200 seconds**.
+
+A countdown of **5 minutes** prevents an endless hunt when no side can rebuild: no Town Center able to train a villager, and no villagers with a Town Center or the Fang Age. It stops and resets if a side can rebuild again. At zero, the side with the most units and finished buildings wins, excluding walls, gates and herd animals; kills break ties.
 
 Watched computer battles can also set a time limit, awarding victory to the highest score when the clock runs out.
 

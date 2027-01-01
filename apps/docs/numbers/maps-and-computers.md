@@ -22,6 +22,7 @@ description: Map tile dimensions, victory timers, computer difficulty settings, 
 | ------------------------ | -------------------------------------------------- |
 | Wonder cost and build    | 1,000 Wood, 1,000 Gold, 1,000 Stone; 500 s (1 vil) |
 | Wonder / Relic hold time | 200 seconds                                        |
+| No-rebuild countdown     | 5 minutes (resets if a side can rebuild)           |
 | Watch time limits        | None, 30, 60 or 90 minutes                         |
 | Room seats / viewers     | Up to 6 player seats, up to 6 viewers              |
 | Disconnect takeover      | Knight computer takes over after 20 seconds        |

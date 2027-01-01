@@ -89,6 +89,7 @@ export function packWorld(world: World, exact: boolean): SavedWorld {
     rng: world.R.at(),
     over: world.over,
     hold: world.hold,
+    ...(world.standoff && { standoff: world.standoff }),
     remap: [...world.remap],
     projs: world.projs,
     units,
@@ -132,6 +133,7 @@ export function restore(world: World, s: SavedWorld): void {
   world.tick = s.tick;
   world.time = s.time;
   world.hold = s.hold;
+  world.standoff = s.standoff ?? 0;
   world.over = s.over || null;
   world.remap = new Map(s.remap || []);
   world.projs = s.projs || [];

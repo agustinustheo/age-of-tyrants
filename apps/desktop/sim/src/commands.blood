@@ -339,6 +339,7 @@ pub fn push_game_event_json(mut out: str, ev: GameEvent) {
         }
         .Herd { x, z, p } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"herd\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
         .Hold { p, why } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"hold\",\"why\":\""); out.push(why.as_str()); out.push("\"}") }
+        .Standoff { on } => out.push(if on { "{\"on\":true,\"t\":\"standoff\"}" } else { "{\"on\":false,\"t\":\"standoff\"}" })
         .Over { team, why } => { out.push("{\"t\":\"over\",\"team\":"); std.text.push_i64(mut out, team.to_i64()); out.push(",\"why\":\""); out.push(why.as_str()); out.push("\"}") }
         .Relic { p, x, z } => { out.push("{\"p\":"); std.text.push_i64(mut out, p.to_i64()); out.push(",\"t\":\"relic\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }
         .Heal { x, z, id } => { out.push("{\"id\":"); std.text.push_i64(mut out, id.to_i64()); out.push(",\"t\":\"heal\",\"x\":"); push_js_f64(mut out, x); out.push(",\"z\":"); push_js_f64(mut out, z); out.push("}") }

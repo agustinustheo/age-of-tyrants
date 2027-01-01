@@ -425,7 +425,9 @@ pub fn push_save_world_json(mut out: str, w: World, for_copy: bool = false, more
     }
     out.push("],\"ress\":[")
     for i in 0..w.ress.len() { if i > 0u64 { out.push(",") }; j_res(mut out, w.ress[i], for_copy) }
-    out.push("],\"rng\":"); std.text.push_i64(mut out, w.r.at()); out.push(",\"tick\":"); std.text.push_i64(mut out, w.tick.to_i64())
+    out.push("],\"rng\":"); std.text.push_i64(mut out, w.r.at())
+    if w.standoff != 0i32 { out.push(",\"standoff\":"); std.text.push_i64(mut out, w.standoff.to_i64()) }
+    out.push(",\"tick\":"); std.text.push_i64(mut out, w.tick.to_i64())
     out.push(",\"time\":"); push_js_f64(mut out, w.time); out.push(",\"units\":[")
     let u_first = true
     for i in 0..w.units.len() { if for_copy || !w.units[i].dead { if !u_first { out.push(",") }; u_first = false; j_unit(mut out, w.units[i]) } }
@@ -761,7 +763,7 @@ pub fn restore_from_node(mut w: World, root: std.json.DocNode) fails { SaveParse
     let v = opt_i32(root, "v")? ?? 0i32; w.tick = ri(root, "tick")?; w.time = rf(root, "time")?
     let hold: Vec<(str, i32)> = []
     if root.get("hold") is .Some(hn) && hn.is_object() { let it = hn.fields(); while it.next(hn) is .Some(f) { hold.push((f.key_str(), node_i32(f.value, "hold")?)) } }
-    w.hold = move hold
+    w.hold = move hold; w.standoff = opt_i32(root, "standoff")? ?? 0i32
     w.over = match root.get("over") {
         .Some(on) => if on.is_null() { .None } else {
             let ws = rs(on, "why")?; let .Some(why) = WinReason.from_str(ws) else { fail save_err("why $ws") }

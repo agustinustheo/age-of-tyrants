@@ -1,6 +1,6 @@
 // One tick of the battle.
 import { think } from './ai/think.ts';
-import { beaten, holdsRelics } from './beaten.ts';
+import { beaten, canGrow, holdsRelics, strongest } from './beaten.ts';
 import { updateProjectiles } from './combat.ts';
 import { DIFFICULTY } from './data/rules.ts';
 import { UNITS } from './data/units.ts';
@@ -12,11 +12,12 @@ import { updateSight } from './sight.ts';
 import { forNear, rebuildGrid, separate } from './space.ts';
 import { steadyWork } from './steady.ts';
 import { DT } from './time.ts';
-import type { HoldReason, Unit, WinReason } from './types.ts';
+import type { HoldReason, Player, Unit, WinReason } from './types.ts';
 import { updateUnit } from './units.ts';
 import type { World } from './world.ts';
 
 const HOLD = 200; // seconds a Wonder or every relic must be held
+const STANDOFF = 300; // seconds a battle still has when nobody can grow again
 
 export function stepWorld(world: World): void {
   world.tick++;
@@ -149,9 +150,27 @@ export function everySecond(world: World): void {
       }
     }
   }
-  const teams = new Set(world.players.filter((p) => p.id && !p.dead).map((p) => p.team));
+  const left = world.players.filter((p) => p.id && !p.dead);
+  const teams = new Set(left.map((p) => p.team));
   if (teams.size === 1) {
-    win(world, [...teams][0], fallen.some((f) => f.why) ? 'town' : 'conquest');
+    win(world, left[0].team, fallen.some((f) => f.why) ? 'town' : 'conquest');
+  } else if (teams.size) {
+    standoff(world, left);
+  }
+}
+
+/** Nobody left can build a Wonder any more, so two who never meet would go on for ever. The strongest wins in the end. */
+function standoff(world: World, left: readonly Player[]): void {
+  if (left.some((p) => canGrow(world, p))) {
+    if (world.standoff) {
+      world.standoff = 0;
+      world.ev.push({ t: 'standoff', on: false });
+    }
+  } else if (!world.standoff) {
+    world.standoff = STANDOFF;
+    world.ev.push({ t: 'standoff', on: true });
+  } else if (--world.standoff <= 0) {
+    win(world, strongest(world, left), 'standoff');
   }
 }
 

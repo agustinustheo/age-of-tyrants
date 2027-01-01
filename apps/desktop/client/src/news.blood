@@ -85,6 +85,7 @@ priv fn Game.tell_event(mut g: Game, e: tyrants.sim.GameEvent) {
                 !mine
             )
         }
+        .Standoff { on } => g.tell_standoff(on)
         .Defeat { p: who, town } => {
             let mine = who == me
             let name = g.w.players[who.to_u64()].name.clone()
@@ -140,6 +141,11 @@ priv fn Game.tell_call(mut g: Game, who: i32, x: f64, z: f64, answers: [tyrants.
         g.tell("${name} calls for help! Press Space to look.", true)
     }
 }
+/// A countdown starts when no side can build a Wonder any more, and stops when one can again.
+priv fn Game.tell_standoff(mut g: Game, on: bool) {
+    g.play(if on { "alarm" } else { "relic" })
+    g.tell(if on { "No side can rebuild. The side with the most units and finished buildings wins in 5 minutes." } else { "A side can rebuild again. The countdown has stopped." }, on)
+}
 /// The same for the eyes and ears of someone who watches. At high speed as much is heard in a second as at a brisk one.
 priv fn Game.tell_show(mut g: Game, news: [tyrants.sim.GameEvent]) {
     let share = if g.net.on && g.net.behind > 0.0 { 0.0 } else { std.f64.min(1.0, 2.0 / g.speed) }; let cast = g.show.cast()
@@ -155,6 +161,7 @@ priv fn Game.tell_show(mut g: Game, news: [tyrants.sim.GameEvent]) {
                 g.play("alarm")
                 g.tell("${name}: ${if why == .Wonder { "a Wonder" } else { "every relic" }}. 200 seconds remain.", true)
             }
+            .Standoff { on } => g.tell_standoff(on)
             .Defeat { p, .. } => { let name = g.w.players[p.to_u64()].name.clone(); g.tell("Defeated: ${name}.", true) }
             .Over { .. } => if !g.net.on { let id = g.id.clone(); g.wishes.push(.Finish(id)) }
             _ => {}

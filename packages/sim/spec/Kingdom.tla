@@ -3,9 +3,10 @@
 (* and compared with what it could still do if its enemies left it alone.     *)
 (*   NoGhost: who stays in can still fight, get someone who fights, or win.   *)
 (*   NoTheft: who is beaten could do none of that.                            *)
+(*   Grow: who is said to grow can get villagers and a town, and nobody else. *)
 (* Goods are counted in what one unit takes of them.                          *)
 EXTENDS Naturals, FiniteSets
-CONSTANT Rule
+CONSTANTS Rule, GrowRule
 
 Buildings == {"tc", "castle", "house", "barracks", "dock", "shrine",
               "market", "wonder", "camp", "tower"}
@@ -68,9 +69,14 @@ RECURSIVE Reach(_)
 Reach(S) == LET T == S \cup UNION {Steps(k) : k \in S}
             IN IF T = S THEN S ELSE Reach(T)
 
+Ways == Reach({[units |-> units, m |-> Means]})
 Hope == \/ units \cap Fighters # {}
         \/ Wins
-        \/ \E k \in Reach({[units |-> units, m |-> Means]}) : "soldier" \in k.units
+        \/ \E k \in Ways : "soldier" \in k.units
+(* With villagers and a Town Center one can rise and gather for anything. *)
+(* From the Fang Age on villagers can build the Town Center.             *)
+Future == \/ "villager" \in units /\ ("tc" \in Usable \/ late)
+          \/ "tc" \in Usable /\ Room /\ \E k \in Ways : Pays(k.m, {"f"})
 
 ----------------------------------------------------------------------------
 (* the first game: anything but walls, houses, farms and towers *)
@@ -81,10 +87,9 @@ Trains == units # {} \/ Usable \cap (Trainers \cup {"wonder"}) # {}
 Housed == units \cap Fighters # {} \/ Wins \/ (Room /\ Usable \cap Trainers # {})
 
 (* and the means to pay: this is canGoOn in src/beaten.ts *)
-Gets(m) ==
-  LET t == IF "market" \in Usable /\ \E g \in {"f","w","g"} : m[g] > 0
-           THEN [f |-> Plenty, w |-> Plenty, g |-> Plenty] ELSE m
-  IN \E b \in Usable : \E c \in Arms[b] : Pays(t, c)
+Trade(m) == IF "market" \in Usable /\ \E g \in {"f","w","g"} : m[g] > 0
+            THEN [f |-> Plenty, w |-> Plenty, g |-> Plenty] ELSE m
+Gets(m)  == \E b \in Usable : \E c \in Arms[b] : Pays(Trade(m), c)
 Ship == Means.w >= 1 \/ ("market" \in Usable /\ (Means.f > 0 \/ Means.g > 0))
 Fed(price) ==
   /\ "dock" \in Usable
@@ -100,6 +105,13 @@ In == CASE Rule = "old" -> Old [] Rule = "trains" -> Trains
         [] Rule = "twice" -> Paid(0)   \* the same wood for a boat and a soldier
         [] Rule = "paid" -> Paid(1)
 
+(* canGrow in src/beaten.ts *)
+Hires(m) == "tc" \in Usable /\ Trade(m).f >= 1
+Grows == IF GrowRule = "villagers" THEN "villager" \in units
+         ELSE IF "villager" \in units THEN late \/ "tc" \in Usable
+         ELSE Hires(Means) \/ ("dock" \in Usable /\ "tc" \in Usable /\ ("boat" \in units \/ Ship))
+
 NoGhost == In => Hope
 NoTheft == Hope => In
+Grow    == Grows <=> Future
 =============================================================================

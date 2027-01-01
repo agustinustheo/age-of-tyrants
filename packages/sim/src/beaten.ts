@@ -1,6 +1,6 @@
 // Who is beaten: a kingdom with nobody left who can fight, no way to win, and no way to get anybody. The rule was checked
 // with TLA+ against every kind of kingdom there can be: spec/README.md says how. Nobody hangs on without hope, and nobody
-// falls who could still fight.
+// falls who could still fight. When nobody left can grow again, a countdown ends the battle: see everySecond in step.ts.
 import { BUILDINGS } from './data/buildings.ts';
 import { amount, costKeys } from './data/cost.ts';
 import type { UnitId } from './data/ids.ts';
@@ -8,7 +8,7 @@ import { unlockedUnits } from './data/select.ts';
 import type { Cost } from './data/types.ts';
 import { UNITS } from './data/units.ts';
 import { bCost, can, hasBuilding, unitOk } from './rules.ts';
-import type { Player } from './types.ts';
+import type { Building, Player } from './types.ts';
 import type { World } from './world.ts';
 
 /** Anyone but animals and the boats without weapons. A villager defends themself, and a shaman turns enemies. */
@@ -17,16 +17,42 @@ const fights = (type: UnitId): boolean =>
 
 /** Can this player still fight, win, or get somebody who does? */
 export function canGoOn(world: World, p: Player): boolean {
-  const { units, players } = world;
-  if (units.some((u) => u.owner === p.id && fights(u.type))) {
+  if (world.units.some((u) => u.owner === p.id && fights(u.type))) {
     return true;
   }
-  // an ally's villagers can finish what is begun
-  const helped = units.some((u) => u.type === 'villager' && players[u.owner].team === p.team);
-  const usable = world.blds.filter((b) => b.owner === p.id && (b.done || helped));
+  const usable = usableOf(world, p);
   if (usable.some((b) => b.type === 'wonder') || holdsRelics(world, p)) {
     return true;
   }
+  return canTrain(world, p, usable, fights);
+}
+
+/**
+ * Can this player build up again, as far as a Wonder? That takes villagers, and a Town Center or the age to build one.
+ * While anybody can, they can bring the battle to an end: spec/Hunt.tla.
+ */
+export function canGrow(world: World, p: Player): boolean {
+  const usable = usableOf(world, p);
+  const villagers = world.units.some((u) => u.owner === p.id && u.type === 'villager');
+  return villagers
+    ? p.age >= BUILDINGS.tc.age || usable.some((b) => b.type === 'tc')
+    : canTrain(world, p, usable, (t) => t === 'villager');
+}
+
+/** What stands, and what is begun while somebody can finish it: an ally's villagers can too. */
+function usableOf(world: World, p: Player): Building[] {
+  const { units, players } = world;
+  const helped = units.some((u) => u.type === 'villager' && players[u.owner].team === p.team);
+  return world.blds.filter((b) => b.owner === p.id && (b.done || helped));
+}
+
+/** Can this player still get one of these, with what is left and without villagers? */
+function canTrain(
+  world: World,
+  p: Player,
+  usable: readonly Building[],
+  wanted: (type: UnitId) => boolean,
+): boolean {
   // without a house, a Town Center or a Castle there is room for nobody
   if (!usable.some((b) => world.S(b).pop)) {
     return false;
@@ -36,14 +62,14 @@ export function canGoOn(world: World, p: Player): boolean {
   const gets = (purse: Player['res']) =>
     usable.some((b) =>
       unlockedUnits(p.faction, b.type).some(
-        (t) => fights(t) && !unitOk(p, t) && affords(p, purse, p.us[t].cost, sells),
+        (t) => wanted(t) && !unitOk(p, t) && affords(p, purse, p.us[t].cost, sells),
       ),
     );
   if (gets(res)) {
     return true;
   }
   // fishing brings food without end, but a boat that is not there yet has to be paid for first
-  const boats = units.some((u) => u.owner === p.id && u.type === 'fishingShip');
+  const boats = world.units.some((u) => u.owner === p.id && u.type === 'fishingShip');
   const { cost } = p.us.fishingShip;
   return (
     usable.some((b) => b.type === 'dock') &&
@@ -128,7 +154,7 @@ export function beaten(world: World): { p: Player; why?: 'town' }[] {
   const left = world.players.filter((p) => p.id && !p.dead);
   const fallen = left.filter((p) => !canGoOn(world, p) || givesUp(world, p));
   const rest = left.filter((p) => !fallen.includes(p));
-  if (!rest.length) {
+  if (left.length && !rest.length) {
     const winner = strongest(world, left);
     return fallen.filter((p) => p.team !== winner).map((p) => ({ p }));
   }
@@ -152,13 +178,20 @@ function lostTowns(world: World, left: readonly Player[]): Player[] {
   return goesOn.size ? left.filter((p) => !goesOn.has(p.team)) : [];
 }
 
-/** The side with the most left standing, and of equal ones the one with more kills. */
-function strongest(world: World, left: readonly Player[]): number | undefined {
-  const { blds, units, players } = world;
+/**
+ * The side with the most left, and of equal ones the one with more kills. Walls, herds and what was only begun do not
+ * count: nobody wins a battle with a long fence.
+ */
+export function strongest(world: World, left: readonly Player[]): number {
+  const { players } = world;
+  const counted = [
+    ...world.blds.filter((b) => b.done && !BUILDINGS[b.type].wall),
+    ...world.units.filter((u) => UNITS[u.type].cat !== 'animal'),
+  ];
   const sides = [...new Set(left.map((p) => p.team))].map((team) => ({
     team,
-    has: [...blds, ...units].filter((e) => e.owner && players[e.owner].team === team).length,
+    has: counted.filter((e) => e.owner && players[e.owner].team === team).length,
     kills: left.reduce((s, p) => s + (p.team === team ? p.stat.kills : 0), 0),
   }));
-  return sides.sort((a, b) => b.has - a.has || b.kills - a.kills)[0]?.team;
+  return sides.sort((a, b) => b.has - a.has || b.kills - a.kills)[0].team;
 }

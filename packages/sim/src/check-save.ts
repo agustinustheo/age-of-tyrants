@@ -295,6 +295,7 @@ const WORLD = shape({
   rng: maybe(num),
   over: maybe(isFields),
   hold: isFields,
+  standoff: maybe(num),
   remap: maybe(list(list(id))),
   projs: maybe(list(shape({ x: num, z: num, t: num, T: num, dmg: isFields }))),
 });

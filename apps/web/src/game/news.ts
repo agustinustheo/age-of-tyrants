@@ -169,6 +169,10 @@ function tell(g: Battle, e: GameEvent): void {
       ui.log(`${text}. 200 seconds remain.`, !mine);
       break;
     }
+    case 'standoff':
+      play(e.on ? 'alarm' : 'relic');
+      ui.log(STANDOFF[e.on ? 'on' : 'off'], e.on);
+      break;
     case 'defeat': {
       const how =
         e.why === 'town'
@@ -185,6 +189,12 @@ function tell(g: Battle, e: GameEvent): void {
       break;
   }
 }
+
+/** A countdown starts when no side can build a Wonder any more, and stops when one can again. */
+export const STANDOFF = {
+  on: 'No side can rebuild. The side with the most units and finished buildings wins in 5 minutes.',
+  off: 'A side can rebuild again. The countdown has stopped.',
+};
 
 const CAMP: Record<ResourceKey, string> = {
   f: 'The way home with food is long. A mill close to it saves time.',

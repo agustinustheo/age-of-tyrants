@@ -79,7 +79,7 @@ priv fn Game.put_help(g: Game, mut o: str) {
         let all = if g.net.on { WATCHING[0..8] } else { WATCHING[0..10] }; put_keys(mut o, all); return // friends set the pace themselves
     }
     o.push("<h2>How to play</h2><p style=\"max-width:70ch\">Villagers gather food, wood, gold and stone and raise buildings. They fish from the shore where they can reach a shoal, and fishing boats work further out. Buildings train troops and research upgrades. Villagers without an order find work by themselves, and an order from you always goes first.</p>")
-    o.push("<p style=\"max-width:70ch\">Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long. A side whose last Town Center falls before the Fang Age cannot build another and loses at once.</p>")
+    o.push("<p style=\"max-width:70ch\">Advance through four ages, then destroy your enemies, hold a Wonder for 200 seconds, or keep every amber relic in your shrines for as long. A side whose last Town Center falls before the Fang Age cannot build another and loses at once. If no side can rebuild, the side with the most units and finished buildings wins after 5 minutes; walls, gates and herd animals do not count.</p>")
     o.push("<p style=\"max-width:70ch\">To see computer players fight each other, open New battle and choose Watch. There is more about all of this in the <a data-a=\"docs\" href=\"#\">docs</a>.</p><h3>Counters</h3><p style=\"max-width:70ch\">Spearmen stop mounts and heavy beasts. Skirmishers beat archers and bring down flyers. Mounts run down archers and siege. Only ranged units, towers, castles and other flyers can hit flyers. Siege beasts, bombers and cannon break buildings.</p><h3>Controls</h3>")
     let all: Vec<(str, str)> = []
     for k in CONTROLS { all.push(k.clone()) }
@@ -146,6 +146,7 @@ priv fn Game.put_end(g: Game, mut o: str) {
             .Some(.Wonder) => "Your Wonder still stands."
             .Some(.Relics) => "The relics are yours."
             .Some(.Town) => "The enemy's last Town Center fell before the Fang Age, so they could not rebuild."
+            .Some(.Standoff) => "No side could rebuild, and your side stood strongest when the 5 minutes ended."
             _ => "No enemy banner is left on the field."
         }
     }
@@ -154,6 +155,7 @@ priv fn Game.put_end(g: Game, mut o: str) {
                 .Some(.Wonder) => "An enemy Wonder outlasted you."
                 .Some(.Relics) => "The enemy kept every relic."
                 .Some(.Town) => "Your last Town Center fell before the Fang Age, so you could not rebuild."
+                .Some(.Standoff) => "No side could rebuild, and the enemy stood strongest when the 5 minutes ended."
                 _ => "Your town has fallen."
             }
         }
@@ -185,6 +187,7 @@ priv fn Game.put_watch_end(g: Game, mut o: str) {
         .Some(.Wonder) => "Their Wonder stood for 200 seconds."
         .Some(.Relics) => "They held every relic for 200 seconds."
         .Some(.Town) => "The last enemy Town Center fell before the Fang Age and could not be rebuilt."
+        .Some(.Standoff) => "No side could rebuild, and they stood strongest when the 5 minutes ended."
         _ => "No enemy is left on the field."
     }
     o.push("<div class=\"watch-end\" data-end=\"1\"><h2>${esc(if many { "${list_of(names)} win" } else { does(g.w.players[first], "wins", "win") })}</h2><p>${why}${if e.why is .None { "" } else { " The battle took ${clock(g.w.time)}." }}</p><div class=\"lines\"><div class=\"paces\" role=\"group\">")

@@ -561,8 +561,11 @@ export interface Player {
 }
 
 // ---- what happened, for the page to show and play
-/** `town`: the last Town Center of the others fell before they could build another. */
-export type WinReason = 'wonder' | 'relics' | 'conquest' | 'town';
+/**
+ * `town`: the last Town Center of the others fell before they could build another. `standoff`: nobody could grow again,
+ * and this side had the most left when the time was up.
+ */
+export type WinReason = 'wonder' | 'relics' | 'conquest' | 'town' | 'standoff';
 export type HoldReason = Extract<WinReason, 'wonder' | 'relics'>;
 export interface Verdict {
   team: number;
@@ -595,6 +598,8 @@ export type GameEvent =
   | { t: 'defeat'; p: number; why?: 'town' }
   | { t: 'herd'; x: number; z: number; p: number }
   | { t: 'hold'; p: number; why: HoldReason }
+  /** Nobody can grow again and the countdown starts, or somebody can and it stops. */
+  | { t: 'standoff'; on: boolean }
   | { t: 'over'; team: number; why: WinReason }
   | { t: 'relic'; p: number; x: number; z: number }
   | { t: 'heal'; x: number; z: number; id: number }
@@ -719,6 +724,8 @@ export interface SavedWorld {
   rng?: number;
   over: Verdict | null;
   hold: Record<string, number>;
+  /** Only while it runs. */
+  standoff?: number;
   remap: [number, number][];
   projs: Projectile[];
   units: Omit<Unit, 'path'>[];

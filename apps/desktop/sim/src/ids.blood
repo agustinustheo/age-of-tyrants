@@ -232,9 +232,9 @@ pub fn Focus.as_str(f: Focus) -> str { match f { .Balanced => "balanced", .F => 
 pub fn Focus.from_str(s: str) -> Option<Focus> { if s == "balanced" { .Some(.Balanced) } else if s == "f" { .Some(.F) } else if s == "w" { .Some(.W) } else if s == "g" { .Some(.G) } else if s == "s" { .Some(.S) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
-pub enum WinReason { Wonder, Relics, Conquest, Town }
-pub fn WinReason.as_str(w: WinReason) -> str { match w { .Wonder => "wonder", .Relics => "relics", .Conquest => "conquest", .Town => "town" } }
-pub fn WinReason.from_str(s: str) -> Option<WinReason> { if s == "wonder" { .Some(.Wonder) } else if s == "relics" { .Some(.Relics) } else if s == "conquest" { .Some(.Conquest) } else if s == "town" { .Some(.Town) } else { .None } }
+pub enum WinReason { Wonder, Relics, Conquest, Town, Standoff }
+pub fn WinReason.as_str(w: WinReason) -> str { match w { .Wonder => "wonder", .Relics => "relics", .Conquest => "conquest", .Town => "town", .Standoff => "standoff" } }
+pub fn WinReason.from_str(s: str) -> Option<WinReason> { if s == "wonder" { .Some(.Wonder) } else if s == "relics" { .Some(.Relics) } else if s == "conquest" { .Some(.Conquest) } else if s == "town" { .Some(.Town) } else if s == "standoff" { .Some(.Standoff) } else { .None } }
 
 @derive(Copy, Eq, Hash, Show)
 pub enum HoldReason { Wonder, Relics }

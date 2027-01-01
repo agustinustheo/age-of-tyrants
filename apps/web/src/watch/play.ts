@@ -1,7 +1,7 @@
 // Runs a battle that is watched, once for every picture.
 import { DT } from '@tyrants/sim';
 import type { Battle } from '../game/game.ts';
-import { sound } from '../game/news.ts';
+import { sound, STANDOFF } from '../game/news.ts';
 import { play } from '../audio/play.ts';
 import { $ } from '../page/dom.ts';
 import { savesFailed } from '../telemetry/saves.ts';
@@ -102,6 +102,10 @@ export function tellShow(g: Battle, show: Show): void {
         );
         break;
       }
+      case 'standoff':
+        play(e.on ? 'alarm' : 'relic');
+        g.ui.log(STANDOFF[e.on ? 'on' : 'off'], e.on);
+        break;
       case 'defeat':
         g.ui.log(`Defeated: ${w.players[e.p].name}.`, true);
         break;
