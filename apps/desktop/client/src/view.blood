@@ -33,7 +33,7 @@ const FISH: u64 = 10
 @derive(Copy)
 priv struct Body { r: f64, h: f64, speed: f64, domain: tyrants.sim.Domain, animal: bool, volley: bool, meat: bool }
 @derive(Copy)
-priv struct Plot { w: f64, d: f64, h: f64, walk: bool, water: bool, wall: bool, gate: bool, shoots: bool, mill: bool, dock: bool }
+priv struct Plot { w: f64, d: f64, h: f64, walk: bool, water: bool, wall: bool, gate: bool, shoots: bool, mill: bool, dock: bool, wonder: bool }
 
 priv fn unit_frames(look: u64, d: Body, vr: u64, only: Option<u64>) -> (Vec<Frame>, Bake) {
     let fisher = look == FISHER; let load = look >= tyrants.sim.UNIT_COUNT && !fisher; let air = d.domain == .Air; let sea = d.domain == .Water
@@ -68,7 +68,8 @@ priv fn building_frames(d: Plot, rot: u8) -> (Vec<Frame>, Bake) {
     let poles: Option<(f64, f64)> = if d.wall { .None } else { .Some((size, std.f64.min(1.0, d.h / size * 1.05))) }
     let f = b; f.time = 0.4; out.push(f)
     for clip in [0.07f64, d.h * 0.3, d.h * 0.62] { let f = b; f.clip = clip; f.extra = poles; out.push(f) }
-    let f = b; f.clip = std.f64.min(0.3, d.h * 0.3); out.push(f)
+    // enough of a wonder stays to see which one it was
+    let f = b; f.clip = if d.wonder { 0.9 } else { std.f64.min(0.3, d.h * 0.3) }; out.push(f)
     if d.mill { for i in 0..8u64 { let f = b; f.time = i.to_f64() / 8.0 * (std.f64.PI / 2.0) / 0.9; out.push(f) } }
     (out, Bake { deep: d.dock, shadow: !d.dock })
 }
@@ -181,7 +182,7 @@ pub fn View.new(move s: Studio, w: f64, h: f64) -> Result<View, str> {
     }
     for i in 0..tyrants.sim.BUILDING_COUNT {
         let id = tyrants.sim.BuildingId.from_index(i) ?? .Tc; let d = tyrants.sim.building_def(id)
-        blds.push(Plot { w: d.w, d: d.d, h: d.h, walk: d.walk, water: d.water, wall: d.wall, gate: d.gate, shoots: d.range.is_some(), mill: id == .Mill, dock: id == .Dock })
+        blds.push(Plot { w: d.w, d: d.d, h: d.h, walk: d.walk, water: d.water, wall: d.wall, gate: d.gate, shoots: d.range.is_some(), mill: id == .Mill, dock: id == .Dock, wonder: id == .Wonder })
         for f in 0..tyrants.sim.FACTION_COUNT {
             let .Some(m) = s.find("b${id.as_str()}${(tyrants.sim.FactionId.from_index(f) ?? .Iron).as_str()}") else { return .Err(bad) }; bm.push(m)
         }

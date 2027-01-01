@@ -4,7 +4,7 @@ import { mix, shade } from './shape/colour.ts';
 import type { Geo } from './shape/geo.ts';
 import type { Colour, Vec } from './shape/types.ts';
 
-const leaf = (
+export const leaf = (
   g: Geo,
   x: number,
   y: number,

@@ -116,7 +116,8 @@ function buildingSpec(
     { ...b, clip: 0.07, extra: sc },
     { ...b, clip: d.h * 0.3, extra: sc },
     { ...b, clip: d.h * 0.62, extra: sc },
-    { ...b, clip: Math.min(0.3, d.h * 0.3) },
+    // enough of a wonder stays to see which one it was
+    { ...b, clip: type === 'wonder' ? 0.9 : Math.min(0.3, d.h * 0.3) },
   ];
   if (type === 'mill') {
     for (let i = 0; i < 8; i++) {

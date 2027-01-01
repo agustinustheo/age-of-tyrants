@@ -269,7 +269,7 @@ priv fn hull(m: [Model], data: [Vec<u8>], still: [Vec<f64>], f: Frame, o: Bake) 
             while i < end && f32_at(d, v + i / 3 * 2) != f.vr { i += 3 }
             end = i; while end < p.len() && f32_at(d, v + end / 3 * 2) == f.vr { end += 3 }
         }
-        let step: u64 = if o.poses { 3 } else { 9 }
+        let step: u64 = if o.poses || g > 0 { 3 } else { 9 } // a scaffold is exact too
         while i < end {
             let a = p[i] * big.0; let b = p[i + 1] * big.0 * big.1; let z = p[i + 2] * big.0; i += step
             let u = a * cr - b * sr; let y = a * sr + b * cr + f.y; let wx = u * cy + z * q; let wz = -u * q + z * cy
