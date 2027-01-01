@@ -551,7 +551,7 @@ priv fn check_world_body(root: std.json.DocNode) -> bool fails { UnknownName } {
     if !check_config(cfg)? { return false }
     let .Some(hold) = root.get("hold") else { return false }
     if !has_id(root, "tick") || !has_num(root, "time") || !has_id(root, "nid")
-        || !hold.is_object() || !maybe_num(root, "rng") || !maybe_obj(root, "over") { return false }
+        || !hold.is_object() || !maybe_num(root, "rng") || !maybe_num(root, "standoff") || !maybe_obj(root, "over") { return false }
     if root.get("remap") is .Some(rm) && !rm.is_null() {
         if !rm.is_array() { return false }
         let rit = rm.elems(); while rit.next(rm) is .Some(pair) { if !is_id_arr(pair) { return false } }

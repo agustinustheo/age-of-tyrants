@@ -12,11 +12,13 @@ const WON: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'Your Wonder still stands.',
   relics: 'The relics are yours.',
   town: "The enemy's last Town Center fell before the Fang Age, so they could not rebuild.",
+  standoff: 'No side could rebuild, and your side stood strongest when the 5 minutes ended.',
 };
 const LOST: Partial<Record<NonNullable<Result['why']>, string>> = {
   wonder: 'An enemy Wonder outlasted you.',
   relics: 'The enemy kept every relic.',
   town: 'Your last Town Center fell before the Fang Age, so you could not rebuild.',
+  standoff: 'No side could rebuild, and the enemy stood strongest when the 5 minutes ended.',
 };
 
 export function endDialog(g: Game): string {

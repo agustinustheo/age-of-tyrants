@@ -78,6 +78,8 @@ export class World {
   budget = 0;
   /** Seconds left for a player holding a Wonder or every relic, by player number and reason. */
   hold: Record<string, number> = {};
+  /** Seconds left when nobody can grow again, or 0. */
+  standoff = 0;
   /** The grid behind forNear: cells along one side, first unit of each cell, next unit in the same cell. */
   readonly HC: number;
   readonly head: Int32Array;

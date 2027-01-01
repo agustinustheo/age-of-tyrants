@@ -821,6 +821,27 @@ test "who has nobody left to fight goes on only while they can win or get somebo
     w4.cfg.players[1].ai = .Some(.Normal); every_second(mut w4); assert w4.players[2].dead
 }
 
+test "when nobody left can grow again a countdown runs, and the strongest wins" {
+    let w = mt_world(40i32, [.Iron, .Emerald], [1i32, 2i32]); w.players[1].age = 3u8; w.players[2].age = 3u8
+    let _ = add_unit(mut w, .Militia, 1i32, 5.5, 5.5); let _ = add_building(mut w, .Wall, 1i32, 5i32, 20i32, true); let _ = add_building(mut w, .House, 1i32, 8i32, 20i32, false)
+    let _ = add_unit(mut w, .Skyback, 2i32, 30.5, 30.5); let _ = add_building(mut w, .Tower, 2i32, 30i32, 20i32, true)
+    for _ in 0..100u64 { every_second(mut w) }
+    assert w.standoff == 201i32 && w.ev.len() == 1u64 && w.ev[0] is .Standoff { on: true }
+    // a save keeps the time that is left
+    let json = save_world_json(w); assert json.contains(",\"standoff\":201,\"tick\":") && read_save(json) == .Ok
+    assert read_save(json.replace("\"standoff\":201", "\"standoff\":\"soon\"")) == .Fault(.Damaged)
+    // a villager can build a Town Center in this age, so it stops, and starts again in full
+    let v = add_unit(mut w, .Villager, 1i32, 8.5, 8.5); assert can_grow(w, 1i32); every_second(mut w); assert w.standoff == 0i32
+    w.players[1].age = 1u8; assert !can_grow(w, 1i32); w.players[1].age = 3u8
+    kill(mut w, v, .None); every_second(mut w); assert w.standoff == STANDOFF
+    for _ in 0..299u64 { every_second(mut w) }; assert w.over is .None
+    every_second(mut w); assert w.over is .Some(o) && o.team == 2i32 && o.why == .Standoff && !w.players[1].dead
+    // a town that can pay for a villager can grow in any age
+    let w2 = mt_world(40i32, [.Iron, .Emerald], [1i32, 2i32]); let _ = add_building(mut w2, .Tc, 1i32, 8i32, 14i32, true)
+    w2.players[1].res = Purse { f: 49.0, w: 0.0, g: 0.0, s: 0.0 }; assert !can_grow(w2, 1i32)
+    w2.players[1].res.f = 50.0; assert can_grow(w2, 1i32)
+}
+
 test "smart right-click resolution, shore targeting, take_stand, raid_on" {
     let w = mt_world(48i32, [.Iron, .Emerald], [1i32, 2i32])
     for z in 0i32..48i32 { for x in 24i32..48i32 { mt_ter(mut w, x, z, TER_WATER) } }

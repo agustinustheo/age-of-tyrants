@@ -56,6 +56,8 @@ function reason({ why }: Outcome, show: Show, many: boolean): string {
       return 'They held every relic for 200 seconds.';
     case 'town':
       return 'The last enemy Town Center fell before the Fang Age and could not be rebuilt.';
+    case 'standoff':
+      return 'No side could rebuild, and they stood strongest when the 5 minutes ended.';
     default:
       return 'No enemy is left on the field.';
   }

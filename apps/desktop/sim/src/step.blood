@@ -2,6 +2,8 @@
 namespace tyrants.sim
 
 pub const HOLD: i32 = 200i32
+/// Seconds a battle still has when nobody can grow again.
+pub const STANDOFF: i32 = 300i32
 
 pub fn step_world(mut w: World) {
     w.tick += 1i32; w.time = w.time + DT; w.budget = 7000i32; let t = w.tick
@@ -95,7 +97,21 @@ pub fn every_second(mut w: World) {
             if first is .Some(t0) { if t0 != tm { many = true } } else { first = .Some(tm) }
         }
     }
-    if first is .Some(tm) && !many { win(mut w, tm, if by_town { .Town } else { .Conquest }) }
+    let .Some(tm) = first else { return }
+    if many { look_for_standoff(mut w) } else { win(mut w, tm, if by_town { .Town } else { .Conquest }) }
+}
+
+/// Nobody left can build a Wonder any more, so two who never meet would go on for ever. The strongest wins in the end.
+priv fn look_for_standoff(mut w: World) {
+    let left: Vec<i32> = []
+    for pi in 1..w.players.len() { if w.players[pi].id != 0i32 && !w.players[pi].dead { left.push(w.players[pi].id) } }
+    let grows = for i in 0..left.len() { if can_grow(w, left[i]) { break true } } else { false }
+    if grows {
+        if w.standoff != 0i32 { w.standoff = 0i32; w.ev.push(.Standoff { on: false }) }
+    } else if w.standoff == 0i32 { w.standoff = STANDOFF; w.ev.push(.Standoff { on: true }) } else {
+        w.standoff -= 1i32
+        if w.standoff <= 0i32 { let winner = strongest(w, left); win(mut w, winner, .Standoff) }
+    }
 }
 
 // ---- Who is beaten (`beaten.ts`) ----
@@ -105,39 +121,52 @@ priv fn fights(t: UnitId) -> bool { unit_cat(t) != .Animal && t != .FishingShip 
 
 /// Can this player still fight, win, or get somebody who does?
 pub fn can_go_on(w: World, pid: i32) -> bool {
-    let pu = pid.to_u64(); let team = w.players[pu].team; let helped = false; let boats = false
+    for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == pid && fights(w.units[ui].type_id) { return true } }
+    let usable = usable_of(w, pid)
+    usable.contains(.Wonder) || holds_relics(w, pid) || can_train(w, pid, usable, false)
+}
+
+/// Can this player build up again, as far as a Wonder? That takes villagers, and a Town Center or the age to build one.
+pub fn can_grow(w: World, pid: i32) -> bool {
+    let usable = usable_of(w, pid)
     for ui in 0..w.units.len() {
-        if w.units[ui].dead { continue }
-        let t = w.units[ui].type_id; let o = w.units[ui].owner
-        if o == pid && fights(t) { return true }
-        if o == pid && t == .FishingShip { boats = true }
-        if t == .Villager && w.players[o.to_u64()].team == team { helped = true }
+        if !w.units[ui].dead && w.units[ui].owner == pid && w.units[ui].type_id == .Villager {
+            return w.players[pid.to_u64()].age >= bld_age(.Tc) || usable.contains(.Tc)
+        }
     }
-    if holds_relics(w, pid) { return true }
-    // an ally's villagers can finish what is begun
-    let usable: Vec<BuildingId> = []; let room = false
-    for bi in 0..w.blds.len() {
-        if w.blds[bi].dead || w.blds[bi].owner != pid || !(w.blds[bi].done || helped) { continue }
-        let bt = w.blds[bi].type_id; usable.push(bt)
-        if bt == .Wonder { return true }
-        if w.players[pu].b_pop[bt.index()] != 0.0 { room = true }
-    }
+    can_train(w, pid, usable, true)
+}
+
+/// What stands, and what is begun while somebody can finish it: an ally's villagers can too.
+priv fn usable_of(w: World, pid: i32) -> Vec<BuildingId> {
+    let team = w.players[pid.to_u64()].team
+    let helped = for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].type_id == .Villager && w.players[w.units[ui].owner.to_u64()].team == team { break true } } else { false }
+    let out: Vec<BuildingId> = []
+    for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner == pid && (w.blds[bi].done || helped) { out.push(w.blds[bi].type_id) } }
+    out
+}
+
+/// Can this player still get somebody who fights, or a villager, with what is left and without villagers?
+priv fn can_train(w: World, pid: i32, usable: Vec<BuildingId>, villager: bool) -> bool {
+    let pu = pid.to_u64()
+    let room = for i in 0..usable.len() { if w.players[pu].b_pop[usable[i].index()] != 0.0 { break true } } else { false }
+    let boats = for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner == pid && w.units[ui].type_id == .FishingShip { break true } } else { false }
     // without a house, a Town Center or a Castle there is room for nobody
     if !room { return false }
     let sells = usable.contains(.Market); let res = means(w, pid)
-    if gets(w.players[pu], usable, res, sells) { return true }
+    if gets(w.players[pu], usable, res, sells, villager) { return true }
     // fishing brings food without end, but a boat that is not there yet has to be paid for first
     let cost = w.players[pu].us[UnitId.FishingShip.index()].cost
     if !usable.contains(.Dock) || !(boats || affords(w.players[pu], res, cost, sells)) { return false }
     res.f = std.f64.INFINITY
     if !boats && cost.has_w { res.w = res.w - cost.w }
-    gets(w.players[pu], usable, res, sells)
+    gets(w.players[pu], usable, res, sells, villager)
 }
 
-priv fn gets(p: Player, usable: Vec<BuildingId>, res: Purse, sells: bool) -> bool {
+priv fn gets(p: Player, usable: Vec<BuildingId>, res: Purse, sells: bool, villager: bool) -> bool {
     for i in 0..usable.len() {
         let who = unlocked_units(p.faction, usable[i])
-        for j in 0..who.len() { if fights(who[j]) && unit_ok(p, who[j]) is .None && affords(p, res, p.us[who[j].index()].cost, sells) { return true } }
+        for j in 0..who.len() { if (if villager { who[j] == .Villager } else { fights(who[j]) }) && unit_ok(p, who[j]) is .None && affords(p, res, p.us[who[j].index()].cost, sells) { return true } }
     }
     false
 }
@@ -236,13 +265,13 @@ priv fn lost_towns(w: World, left: Vec<i32>) -> Vec<i32> {
     out
 }
 
-/// The side with the most left standing, and of equal ones the one with more kills.
+/// The side with the most left, and of equal ones the one with more kills. Walls, herds and what was only begun do not count.
 priv fn strongest(w: World, left: Vec<i32>) -> i32 {
     let best: i32 = 0i32; let best_has: i32 = -1i32; let best_kills: i32 = -1i32
     for i in 0..left.len() {
         let team = w.players[left[i].to_u64()].team; let has: i32 = 0i32; let kills: i32 = 0i32
-        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].owner != 0i32 && w.players[w.blds[bi].owner.to_u64()].team == team { has += 1i32 } }
-        for ui in 0..w.units.len() { if !w.units[ui].dead && w.units[ui].owner != 0i32 && w.players[w.units[ui].owner.to_u64()].team == team { has += 1i32 } }
+        for bi in 0..w.blds.len() { if !w.blds[bi].dead && w.blds[bi].done && !bld_wall(w.blds[bi].type_id) && w.blds[bi].owner != 0i32 && w.players[w.blds[bi].owner.to_u64()].team == team { has += 1i32 } }
+        for ui in 0..w.units.len() { if !w.units[ui].dead && unit_cat(w.units[ui].type_id) != .Animal && w.units[ui].owner != 0i32 && w.players[w.units[ui].owner.to_u64()].team == team { has += 1i32 } }
         for j in 0..left.len() { if w.players[left[j].to_u64()].team == team { kills += w.players[left[j].to_u64()].stat.kills } }
         if has > best_has || (has == best_has && kills > best_kills) { best = team; best_has = has; best_kills = kills }
     }
